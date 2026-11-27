@@ -519,6 +519,17 @@ them in page-locked memory, which the GPU copies from without the host
 waiting. An update's windows are the same whether they were read ahead or
 not; with `--stream`, each update reads its own when it starts.
 
+The update's loss comes back from the device, and its event goes into the
+run's record, once the next update's work is queued, so the host does not
+wait for the device between two updates. This holds in one process, for a
+method whose update loss is the mean of its passes' losses (`next-token`
+without several weighed passes) and an environment that does nothing with
+that loss (`text-windows`), except at an update that evaluates, writes a
+checkpoint, ends its stage or is profiled, and at the first update a
+limit counts. The loss and the event are the same; the event's `seconds`
+run until its loss came back. A record that refuses such an event breaks
+during the next update, which the run then finishes and saves.
+
 ### Prefix
 
 `prefix_tokens`, above 0, makes the step's training tokens the first

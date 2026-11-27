@@ -259,10 +259,15 @@ class TextMethod(Method):
         x, y = examples
         return parts.learn(self, model, wrapped, x, y, 1 / passes, strategy, segment, quiet)
 
+    def batch_loss(self, losses) -> torch.Tensor:
+        """This process's loss over its micro-batches, as a tensor where the
+        losses are: what update_loss reads back."""
+        return torch.stack([torch.as_tensor(value).float() for value in losses]).mean()
+
     def update_loss(self, losses, strategy):
         """The loss over the whole batch, every micro-batch of every process
         (the sum of their shares with split windows)."""
-        whole = torch.stack([torch.as_tensor(value).float() for value in losses]).mean().item()
+        whole = self.batch_loss(losses).item()
         return strategy.mean(whole) * (strategy.world_size if strategy.splits_windows else 1)
 
     def loss(self, model, x, y):

@@ -16,7 +16,7 @@ import torch
 from wpt_telemetry import RecordError, Telemetry
 from wic_utils.lines import WARNING, say
 
-from .plugins import PluginError, Run, TextMethod
+from .plugins import Environment, PluginError, Run, TextMethod
 from .profiling import profiled
 from .states import load_state, save_state
 
@@ -392,43 +392,91 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         model.train()
         return value
 
-    def _update(update, index, first, last):
-        """One update, and its evaluation when one is due; True when the optimizer says stop."""
-        nonlocal best_val, best_state, best_step, skipped
-        started, stage = time.monotonic(), stages[index]
-        passes = environment.batch(update, model, strategy)
-        model.train()
-        if passes is None:  # nothing to learn: no update
-            skipped += 1
-            environment.after_update(update, None)
-            record.event("training.skipped", step=update)
-            return False
-        losses = []
-        for a, examples in enumerate(passes):
-            # by the pass's place in the batch, so dropout does not depend on the number of processes
-            torch.manual_seed(_seed(*draws, "dropout", update, a * strategy.world_size + strategy.rank))
+    # An update whose loss nothing reads before the next update starts (one process, a method whose update loss is
+    # the mean of its passes' losses, an environment that does nothing with it) can leave its bookkeeping (its loss
+    # read back from the device, its event) until the next update's work is queued: the host then never waits for
+    # the device between two updates. Its loss is the same number, read later.
+    deferrable = (strategy.world_size == 1 and isinstance(method, TextMethod)
+                  and type(method).update_loss is TextMethod.update_loss and not method.passes
+                  and type(environment).after_update is Environment.after_update)
+    pending = None  # the update whose bookkeeping waits for the next one's work to be queued
 
-            def quiet(final, a=a):  # the update's gradients are shared at its very last backward pass
-                return (contextlib.nullcontext() if final and a == len(passes) - 1
-                        else strategy.no_sync(wrapped))
-            losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
-        strategy.synchronize(model)
-        optimizer.before_update(update)
-        optimizer.optimizer.step()
-        optimizer.optimizer.zero_grad(set_to_none=True)
-        if hasattr(model, "after_update"):  # the model's own updates, such as expert balancing
-            model.after_update(strategy.reduce, balance)
-        optimizer.after_update(update, strategy.reduce)
-        method.after_update(update)
+    def _launched(update, stage, started, losses):
+        """What an update's bookkeeping needs, once its work is queued: its
+        loss on its way to the host, and a mark of the end of its work."""
+        rates = [group["lr"] for group in optimizer.optimizer.param_groups]
+        if not deferrable:
+            return update, stage, started, rates, losses, None
+        host = method.batch_loss(losses).to("cpu", non_blocking=True)  # into page-locked memory on a GPU
+        done = None
+        if host.device != losses[0].device and losses[0].is_cuda:
+            done = torch.cuda.Event()
+            done.record()
+        return update, stage, started, rates, [host], done
+
+    def _book(launched):
+        """An update's loss and each weighed pass's, and its event: the
+        bookkeeping of an update whose work is queued."""
+        update, stage, started, rates, losses, done = launched
+        if done is not None:
+            done.synchronize()  # the update's work, and nothing queued after it
         train_loss = method.update_loss(losses, strategy)
         train_passes = method.pass_losses("training", strategy)
         environment.after_update(update, train_loss)
         record.event("training.step", values={"train_loss": train_loss, "seconds": time.monotonic() - started,
                                               **_by_pass("train_loss", train_passes)},
-                     step=update, block_size=stage.block_size,
-                     learning_rates=[group["lr"] for group in optimizer.optimizer.param_groups])
+                     step=update, block_size=stage.block_size, learning_rates=rates)
+        return train_loss, train_passes
 
-        if environment.evaluates(update, first, last):
+    def _book_pending():
+        nonlocal pending
+        if pending is not None:
+            launched, pending = pending, None
+            _book(launched)
+
+    def _update(update, index, first, last):
+        """One update, and its evaluation when one is due; True when the optimizer says stop."""
+        nonlocal best_val, best_state, best_step, skipped, pending
+        started, stage = time.monotonic(), stages[index]
+        try:
+            passes = environment.batch(update, model, strategy)
+            model.train()
+            if passes is None:  # nothing to learn: no update
+                _book_pending()
+                skipped += 1
+                environment.after_update(update, None)
+                record.event("training.skipped", step=update)
+                return False
+            losses = []
+            for a, examples in enumerate(passes):
+                # by the pass's place in the batch, so dropout does not depend on the number of processes
+                torch.manual_seed(_seed(*draws, "dropout", update, a * strategy.world_size + strategy.rank))
+
+                def quiet(final, a=a):  # the update's gradients are shared at its very last backward pass
+                    return (contextlib.nullcontext() if final and a == len(passes) - 1
+                            else strategy.no_sync(wrapped))
+                losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
+            strategy.synchronize(model)
+            optimizer.before_update(update)
+            optimizer.optimizer.step()
+            optimizer.optimizer.zero_grad(set_to_none=True)
+            if hasattr(model, "after_update"):  # the model's own updates, such as expert balancing
+                model.after_update(strategy.reduce, balance)
+            optimizer.after_update(update, strategy.reduce)
+            method.after_update(update)
+            launched = _launched(update, stage, started, losses)
+        finally:
+            _book_pending()  # the update before this one, whose work came before this one's
+        evaluates = environment.evaluates(update, first, last)
+        # not an update that evaluates, saves, ends its stage or is profiled, nor the one a limit measures from
+        if (deferrable and not evaluates and update != last and options.profile_update not in (update, update + 1)
+                and not (keeps and update % options.checkpoint_every == 0)
+                and not (limit is not None and limit.started is None)):
+            pending = launched
+            return False
+        train_loss, train_passes = _book(launched)
+
+        if evaluates:
             val_loss = evaluate(update)
             val_passes = method.pass_losses("validation", strategy)
             verdict = optimizer.evaluated(update, val_loss)
@@ -508,6 +556,7 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                         flags = torch.tensor([asked, broken], device=strategy.device)
                         asked, broken = strategy.reduce(flags, "max").tolist()
                     if asked or broken:
+                        _book_pending()  # its event comes before the stop's
                         saves = keeps or (bool(asked) and checkpoint is not None)
                         if saves and not (keeps and update % options.checkpoint_every == 0):
                             save(update, next_step)

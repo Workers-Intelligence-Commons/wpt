@@ -333,7 +333,9 @@ def test_a_record_the_dock_refuses_stops_the_run_once_its_checkpoint_is_saved(bu
     steps = [e["attributes"]["step"] for e in run.events if e.get("name") == "training.step"]
     assert steps == [1, 2][:len(steps)]
     assert run.end is None and [path.name for path in (tmp_path / "model").iterdir()] == ["checkpoint"]
-    assert load_state(tmp_path / "model" / "checkpoint" / "checkpoint.safetensors")["step"] == 3
+    # update 3's event is recorded once update 4's work is queued (docs/training.md, "The read-text step"): the
+    # update the record broke in is 4, which the run finishes and saves
+    assert load_state(tmp_path / "model" / "checkpoint" / "checkpoint.safetensors")["step"] == 4
 
 
 def test_a_send_refused_in_the_background_keeps_the_step_in_the_dock_checkpoint(built, tmp_path, monkeypatch, capsys):
