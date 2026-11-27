@@ -56,8 +56,9 @@ def orthogonalize(G):
     X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
     for a, b, c in NEWTON_SCHULZ:
         A = X @ X.transpose(-1, -2)
-        X = a * X + (b * A + c * A @ A) @ X
-    return X.transpose(-1, -2) if tall else X
+        # X = a X + (b A + c A A) X, each sum taken by the matrix product that makes it
+        X = torch.baddbmm(X, torch.baddbmm(A, A, A, beta=b, alpha=c), X, beta=a)
+    return X.transpose(-1, -2).contiguous() if tall else X  # laid out as G, so each matrix's rows view as its own
 
 
 def roles(module: nn.Module, vectors=()):

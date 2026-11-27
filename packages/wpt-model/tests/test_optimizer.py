@@ -17,6 +17,27 @@ def agreeing(update, weight):
     return (torch.sign(update) == torch.sign(weight)).float()
 
 
+def test_the_newton_schulz_steps_are_deepseek_v4_s_within_fp32_rounding():
+    # X <- a X + (b A + c A A) X with A = X X^T, after X / |X|, a wide matrix as it is and a tall one transposed:
+    # written out in FP64, the FP32 steps (each sum taken inside its matrix product) stay within their rounding,
+    # about 1e-6 for entries near 0.1 (the same distance as each operation rounded on its own)
+    from wpt_model.optimizer import NEWTON_SCHULZ
+    torch.manual_seed(0)
+    for shape in [(8, 32, 64), (5, 64, 32), (2, 48, 48)]:
+        G = torch.randn(shape)
+        X = G.double()
+        tall = X.shape[-2] > X.shape[-1]
+        X = X.mT if tall else X
+        X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
+        for a, b, c in NEWTON_SCHULZ:
+            A = X @ X.mT
+            X = a * X + (b * A + c * A @ A) @ X
+        expected = X.mT if tall else X
+        found = orthogonalize(G)
+        assert found.dtype == torch.float32
+        assert (found.double() - expected).abs().max() < 4e-6
+
+
 def test_normuon_moves_each_matrix_of_a_batch_as_its_algorithm_moves_it_alone():
     # NorMuon's Algorithm 1 for each matrix of each view on its own, with the Nesterov momentum and the RMS of
     # 0.18 WPT keeps, and cautious decay: grouping matrices of the same rows and columns changes nothing but speed
