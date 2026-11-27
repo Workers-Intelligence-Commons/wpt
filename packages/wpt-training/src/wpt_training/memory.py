@@ -8,9 +8,11 @@ Windows the NVIDIA driver does not raise one, it spills into the
 machine's memory, and the machine stops answering. It is made from a
 measure instead. Two probe passes, forward and backward without
 recomputation, on one window of PROBE_TOKENS tokens (no longer than the
-stage's windows) and one of half as many, give the memory a pass takes per
-token and the part that does not grow with the tokens (the head's
-gradient, the loss's buffers); two more, with recomputation, give the same
+stage's windows) and one of half as many, each after an unmeasured pass
+of its length (a kernel's first pass at a shape may tune it, Triton's
+autotuner, whose trials take memory no later pass takes), give the memory
+a pass takes per token and the part that does not grow with the tokens
+(the head's gradient, the loss's buffers); two more, with recomputation, give the same
 two numbers for a pass that recomputes its layers. A pass is extrapolated
 from them, its activations given MARGIN more (the memory of a pass follows
 its tokens, whether they come as more windows or longer ones, and for the
@@ -248,6 +250,8 @@ def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=
     longer = min(PROBE_TOKENS, length, segment or length)
     lengths = sorted({max(1, longer // 2), longer})
     generator = torch.Generator().manual_seed(0)
+    for tokens in lengths:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
+        probe(model, tokens, memory, generator, recompute=False)
     kept, recomputed = (_per_token({tokens: probe(model, tokens, memory, generator, recompute) for tokens in lengths})
                         for recompute in (False, True))
     free, reserved, total = memory.left()

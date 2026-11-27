@@ -773,7 +773,12 @@ NVIDIA driver raises none: it spills into the machine's memory, which
 stops answering. Four probe passes, forward and backward, over one window
 of 2,048 tokens and one of 1,024 (no longer than the stage's windows or
 `--segment`), each without recomputing and with it, give for each way the
-memory per token and the part that does not grow with the tokens; a pass
+memory per token and the part that does not grow with the tokens. Each
+length first runs one pass that is not measured: the first pass at a new
+shape may tune a kernel (Triton's autotuner), whose trials take memory
+that no later pass takes: counted, they add a few hundred MiB to the
+longer probe, many times the real memory per token of a short window. A
+pass
 (its windows, each whole, a slice or a segment where the windows run in
 parts) is extrapolated from them, with 5 % more per token: the memory of a
 pass follows its tokens, whether they come as more windows or longer ones.

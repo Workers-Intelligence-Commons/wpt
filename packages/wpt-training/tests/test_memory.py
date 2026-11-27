@@ -143,7 +143,9 @@ def test_the_probes_give_the_fixed_part_and_the_bytes_per_token_and_the_optimize
 
     choice = measure(model, optimizer, 2, 32768, Left())
     weights = sum(p.numel() for p in model.parameters())
-    assert sorted(probed) == [(1024, False), (1024, True), (2048, False), (2048, True)]
+    # each length once unmeasured first: a kernel's first pass at a shape may tune it
+    assert probed[:2] == [(1024, False), (2048, False)]
+    assert sorted(probed[2:]) == [(1024, False), (1024, True), (2048, False), (2048, True)]
     assert choice.fixed == pytest.approx(GIB) and choice.per_token == pytest.approx(100 * 2 ** 10)
     assert choice.recomputed_fixed == pytest.approx(GIB / 2)
     assert choice.recomputed_per_token == pytest.approx(50 * 2 ** 10)
