@@ -42,7 +42,7 @@ def save_state(state, path):
     meanwhile leaves the previous one."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tensors, seen = {}, {}
+    tensors, seen = {}, _Seen()
     layout = _encode(state, tensors, seen, "state")
     partial = path.with_name(path.name + ".partial")
     save_file(tensors, partial, metadata={LAYOUT: json.dumps(layout, separators=(",", ":"))})
@@ -93,6 +93,15 @@ def _key(key):
     raise TypeError(f"{key!r}: a {type(key).__name__} is not a key a state holds")
 
 
+class _Seen(dict):
+    """The name each tensor stored so far has, by where it lies in memory;
+    `storages`, the memory blocks they lie in, looked up at once."""
+
+    def __init__(self):
+        super().__init__()
+        self.storages = set()
+
+
 def _store(tensor, tensors, seen, path) -> str:
     """The name the tensor is stored under: the one it already has when the
     state names the same memory twice, a copy when only a part of that
@@ -103,11 +112,12 @@ def _store(tensor, tensors, seen, path) -> str:
            str(tensor.device))
     if key in seen:
         return seen[key]
-    if storage is not None and any(found[0] == storage for found in seen):
+    if storage is not None and storage in seen.storages:
         tensor = tensor.clone()  # another view of the same memory: safetensors keeps no two tensors that overlap
     name = f"{len(tensors)}.{path}"
     tensors[name] = tensor.cpu().contiguous()
     seen[key] = name
+    seen.storages.add(storage)
     return name
 
 
