@@ -743,14 +743,22 @@ to fit:
 
 1. the whole pass, every activation kept: the process's share of the
    batch, or `--micro-batch` windows;
-2. the whole pass, the layers recomputed;
-3. fewer windows per pass, the layers recomputed: the largest number that
-   divides the process's share of the batch and fits. The process adds
-   the passes up until the batch is complete, as with `--micro-batch`
-   ("The batch is the same on any hardware", above);
-4. one window per pass in segments, the layers recomputed: the longest
+2. fewer windows per pass, every activation kept: the largest number that
+   divides the process's share of the batch and fits, as long as the pass
+   still holds at least 16,384 tokens (`FULL_PASS`). The process adds the
+   passes up until the batch is complete, as with `--micro-batch` ("The
+   batch is the same on any hardware", above);
+3. the whole pass, the layers recomputed;
+4. fewer windows per pass, the layers recomputed: the largest number that
+   divides the process's share of the batch and fits;
+5. one window per pass in segments, the layers recomputed: the longest
    segment that fits, a multiple of 128 tokens shorter than the window
    ("Long windows", below).
+
+A pass of 16,384 tokens already keeps the GPU busy, while recomputing runs
+the layers twice and, in a compiled run, without the recorded CUDA graphs
+("Compiling the passes", below): fewer windows kept whole take less time
+than more windows recomputed.
 
 When no pass fits, the stage is refused before it starts: the run stops
 with exit code 2 and a message that gives the numbers. `--micro-batch`

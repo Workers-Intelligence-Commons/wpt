@@ -8,7 +8,7 @@ import torch
 
 from wpt_model import WPT, ModelConfig
 from wpt_training import memory
-from wpt_training.memory import HEADROOM, MARGIN, choose, measure
+from wpt_training.memory import FULL_PASS, HEADROOM, MARGIN, choose, measure
 
 GIB = 2 ** 30
 TINY = dict(vocab_size=50, block_size=64, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -51,8 +51,8 @@ def chosen(free, **options):
 
 
 def test_the_first_way_that_fits_is_chosen_whole_then_recomputed_then_fewer_windows_then_segments():
-    # docs/training.md, "Recomputing layers": the whole pass of 8,192 tokens with every activation kept;
-    # recomputing; the largest number of windows that divides the share of 8; one window in the longest
+    # docs/training.md, "Recomputing layers": the whole pass of 8,192 tokens with every activation kept
+    # (fewer windows kept whole would hold fewer than FULL_PASS tokens); recomputing; the largest number of windows that divides the share of 8; one window in the longest
     # segments of a multiple of 128 tokens shorter than the window; and nothing when even 128 tokens do not fit
     assert chosen(left(8192, recompute=False)) == (False, 8, 0, True)
     assert chosen(left(8192, recompute=False) - 1) == (True, 8, 0, True)
@@ -65,6 +65,27 @@ def test_the_first_way_that_fits_is_chosen_whole_then_recomputed_then_fewer_wind
     assert chosen(left(128)) == (True, 1, 128, True)
     assert chosen(left(128) - 1) == (True, 1, 128, False)
     assert chosen(left(1024) - 1, part=0) == (True, 1, 0, False)  # windows that cannot run in segments
+
+
+def test_fewer_windows_that_keep_every_activation_come_before_recomputing_while_a_pass_holds_full_pass_tokens():
+    # a share of 8 windows of 4,096 tokens (32,768): 4 windows kept whole (16,384 tokens, FULL_PASS) before
+    # the whole pass recomputed; 2 windows kept whole would hold fewer than FULL_PASS tokens, so recomputing
+    # comes first then; --micro-batch leaves the windows to the options
+    assert FULL_PASS == 16384
+
+    def long(free, **options):
+        choice = choose(0, 0, KEPT, RECOMPUTED, 8, 4096, free, 0, 0, **{"part": 128, **options})
+        return choice.recompute, choice.windows, choice.segment, choice.fits
+
+    assert long(left(32768, recompute=False)) == (False, 8, 0, True)
+    assert long(left(32768, recompute=False) - 1) == (False, 4, 0, True)
+    assert long(left(16384, recompute=False)) == (False, 4, 0, True)
+    assert long(left(16384, recompute=False) - 1) == (True, 4, 0, True)
+    assert long(left(16384)) == (True, 4, 0, True)
+    assert long(left(16384, recompute=False), windows=8) == (True, 8, 0, True)
+    text = choose(0, 0, KEPT, RECOMPUTED, 8, 4096, left(16384, recompute=False), 0, 0, part=128).text()
+    assert text.startswith("every activation kept, 4 windows per pass: a pass of 32,768 tokens foreseen at 67.2 GiB")
+    assert text.endswith("; a pass of 16,384 tokens foreseen at 33.6 GiB with every activation kept")
 
 
 def test_the_options_windows_per_pass_and_segment_are_kept_and_the_rule_chooses_what_is_left():

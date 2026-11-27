@@ -22,10 +22,16 @@ free or held by PyTorch, less HEADROOM of the device's whole memory (the
 CUDA context, fragments of the allocator).
 
 The first of these that is foreseen to fit is chosen: the whole pass with
-every activation kept; the whole pass with the layers recomputed; fewer
-windows per pass, the largest number that divides the process's share of
-the batch, with the layers recomputed; one window per pass in segments
-(parts.py), the longest that fits, with the layers recomputed. The number
+every activation kept; fewer windows per pass with every activation kept,
+the largest number that divides the process's share of the batch, while
+the pass still holds at least FULL_PASS tokens; the whole pass with the
+layers recomputed; fewer windows per pass, the largest number that divides
+the share, with the layers recomputed; one window per pass in segments
+(parts.py), the longest that fits, with the layers recomputed. Recomputing
+runs the layers twice and, compiled, without the recorded CUDA graphs
+(wpt_model's graphs.py), while a pass of FULL_PASS tokens already keeps
+the GPU busy: fewer windows kept whole cost less time than more windows
+recomputed. The number
 of windows per pass and the segment's length are chosen only where the
 options name none. When nothing fits, the choice says so (Choice.fits) and
 the stage does not start. A segment is foreseen as a pass of its tokens:
@@ -47,6 +53,7 @@ import torch
 PROBE_TOKENS = 2048  # the longer probe window; the other holds half as many
 MARGIN = 0.05  # more memory per token than the probes measured
 HEADROOM = 0.1  # of the device's whole memory, never planned for
+FULL_PASS = 16384  # the fewest tokens of a pass with fewer windows that keeps every activation
 GIB = 2 ** 30
 
 
@@ -112,7 +119,8 @@ class Choice:
         text += f", against {self.usable / GIB:.1f} GiB usable"
         if fewer:
             text += (f"; a pass of {self.pass_tokens:,} tokens foreseen at "
-                     f"{self.peak(True, self.pass_tokens) / GIB:.1f} GiB recomputing")
+                     f"{self.peak(self.recompute, self.pass_tokens) / GIB:.1f} GiB "
+                     + ("recomputing" if self.recompute else "with every activation kept"))
         return text
 
 
@@ -122,9 +130,11 @@ def choose(allocated, state, kept, recomputed, share, length, free, reserved, to
     windows of `length` tokens each, from the first that is foreseen to fit
     what the device has left (free: not held by any process; reserved: held
     by this process's allocator, of which `allocated` holds tensors) less
-    HEADROOM of its total: the whole pass with every activation kept, the
-    whole pass recomputing, fewer windows per pass recomputing (the largest
-    number that divides the share), one window per pass in segments
+    HEADROOM of its total: the whole pass with every activation kept, fewer
+    windows per pass with every activation kept (the largest number that
+    divides the share, a pass of at least FULL_PASS tokens), the whole pass
+    recomputing, fewer windows per pass recomputing (the largest number
+    that divides the share), one window per pass in segments
     recomputing (the longest multiple of `part` tokens shorter than a
     window). kept and recomputed: (the part that does not grow with the
     tokens, the bytes per token) of a pass without recomputation and with
@@ -138,10 +148,14 @@ def choose(allocated, state, kept, recomputed, share, length, free, reserved, to
                     recomputed[1], asked * whole, whole, usable)
     if choice.foreseen <= usable:
         return choice
+    divisors = () if windows else [count for count in range(asked - 1, 0, -1) if asked % count == 0]
+    for fewer in divisors:
+        if fewer * whole >= FULL_PASS and choice.peak(False, fewer * whole) <= usable:
+            return replace(choice, windows=fewer)
     choice = replace(choice, recompute=True)
     if choice.peak(True, choice.tokens) <= usable:
         return choice
-    for fewer in () if windows else [count for count in range(asked - 1, 0, -1) if asked % count == 0]:
+    for fewer in divisors:
         if choice.peak(True, fewer * whole) <= usable:
             return replace(choice, windows=fewer)
     count = asked if windows else 1

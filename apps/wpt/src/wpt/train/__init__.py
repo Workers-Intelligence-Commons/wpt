@@ -371,8 +371,10 @@ def parse_args(argv=None, environ=None):
                         help="keep only the input of each window layer's attention and of each experts sublayer, and "
                              "run it again for the backward pass: the same training with much less memory, slower. "
                              "Unset, each stage of text windows chooses from short probe passes that measure the "
-                             "GPU's memory: every activation kept where its pass fits, else the layers recomputed, "
-                             "then fewer windows per pass (without --micro-batch), then one window in segments "
+                             "GPU's memory: every activation kept where its pass fits, else fewer windows per pass with "
+                             "every activation kept while a pass holds at least 16,384 tokens (without --micro-batch), "
+                             "else the layers recomputed, then fewer windows per pass (without --micro-batch), then "
+                             "one window in segments "
                              "(without --segment), and the stage is refused when no pass fits; --recompute "
                              "recomputes in every stage, --no-recompute in none, and neither measures "
                              "(WPT_RECOMPUTE=1 or 0)")
