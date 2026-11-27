@@ -24,6 +24,7 @@ from wpt_tokenizer import Tokenizer
 from wpt_utils.device import select_device
 from wpt.eval import open_context
 from wpt.train import InputError, DockCheckpoint, check_record, main
+from wpt.train.notice import model_notice
 from wpt_training import load_state
 from wic_utils.lines import bare
 from freight import corpora
@@ -252,6 +253,30 @@ def test_the_model_folder_is_written_from_the_state_the_run_holds_without_fetchi
     main([order, built.corpus_id, "--out", "again"])  # every step reused: the drafter alone trains
     assert fetched.count(state["key"]) == 1
     assert all(torch.equal(value, kept[name]) for name, value in weights(tmp_path / "again").items())
+
+
+def test_what_the_model_folder_reads_from_the_dock_is_read_while_the_drafter_trains(built, tmp_path, monkeypatch):
+    # the vocabulary and CREDITS do not depend on the drafter: they are read on a thread of their own from the
+    # last step's end, or from the plan when every step is reused, before the gpu worker sends its drafter, and the
+    # folder holds what reading them at the end gives
+    from wpt.train import remote
+    order = built.order("three", training=one_stage(3))
+    started, finished = [], remote.Training._finished
+
+    def finishing(self, header, body):
+        started.append(self.reading_end is not None)
+        return finished(self, header, body)
+
+    monkeypatch.setattr(remote.Training, "_finished", finishing)
+    main([order, built.corpus_id, "--out", "model"])
+    main([order, built.corpus_id, "--out", "reused"])  # every step reused
+    assert started == [True, True]
+    record = readers.find(built.dock, built.corpus_id)
+    learned = json.loads((tmp_path / "model" / "provenance.json").read_text())["learned"]
+    for folder in ("model", "reused"):
+        assert (tmp_path / folder / "CREDITS").read_text() == model_notice(built.dock, record, learned)
+        assert (tmp_path / folder / "tokenizer.json").read_bytes() == dock_api.fetch(
+            built.dock, record["tokenizer"]["vocabulary"]["key"])
 
 
 def test_drafter_feature_layers_the_model_does_not_have_are_refused_before_training(built, tmp_path, capsys):

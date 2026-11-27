@@ -223,6 +223,7 @@ error output, to be moved into place by hand.
 """
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -1293,7 +1294,8 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
         raise Refused(f"{type(error).__name__}: {error}") from None
     except LinkError as error:
         return _lost(error, telemetry)
-    answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="wpt-train-link-"))), Refused)
+    answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="wpt-train-link-"))), Refused,
+                       end=functools.partial(end_reads, dock, record))
     try:
         with telemetry.span("gpu_worker.checkout", workers=len(workers)):
             for worker in workers:
@@ -1336,6 +1338,15 @@ def _lost(error, telemetry) -> int:
     return LOST
 
 
+def end_reads(dock, record, done) -> dict:
+    """What the model folder reads from the dock once the steps are done
+    (done: what each step did), which the drafter never changes: the
+    vocabulary's bytes and CREDITS, every text the steps learned from."""
+    named = record["tokenizer"]
+    return {"vocabulary": dock_api.fetch(dock, named["vocabulary"]["key"], named["vocabulary"]["sha256"]),
+            "credits": model_notice(dock, record, learned(done))}
+
+
 def _finish(args, order, record, model_config, drafter_config, answers, tokenizer, checkpoint, out, dock,
             telemetry, log):
     """The model folder, from the last step's kept state and what the gpu
@@ -1367,7 +1378,8 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
     try:
         with telemetry.span("model.write", folder=str(out)):
             with telemetry.span("model.weights"):
-                vocabulary = dock_api.fetch(dock, named["vocabulary"]["key"], named["vocabulary"]["sha256"])
+                ahead = answers.end()  # read while the gpu worker trained the drafter (end_reads)
+                vocabulary = ahead["vocabulary"]
                 tokenizer_name = named["recipe"] + (f" version {named['recipe_version']}"
                                                     if named.get("recipe_version") is not None else "")
                 save_model(model, staging, vocabulary, tokenizer_name, max_shard_bytes=args.max_shard_size,
@@ -1377,7 +1389,7 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                                  metadata=WEIGHT_METADATA,
                                  provenance={**drafter.provenance, "target": {"weights": weight_hashes(staging)}})
             with telemetry.span("model.notice") as span:  # every text learned from, NOTICE, LICENSE, the model card
-                credits = model_notice(dock, record, learned(done))
+                credits = ahead["credits"]
                 (staging / CREDITS_NAME).write_text(credits, encoding="utf-8", newline="\n")
                 texts = sum(1 for line in credits.split("\n\n", 1)[0].splitlines() if line)
                 span.set(texts=texts)

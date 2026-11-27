@@ -27,6 +27,7 @@ part gets (Context.writer): the model on the gpu worker writes its tokens.
 """
 
 import collections
+import concurrent.futures
 import functools
 import json
 import threading
@@ -60,8 +61,11 @@ class Training:
     workers, refuse: the exception a refusal raises (its type's name is
     what the job hears)."""
 
-    def __init__(self, run, workers, files, refuse):
+    def __init__(self, run, workers, files, refuse, end=None):
         self.run, self.workers, self.files, self.refuse = run, workers, files, refuse
+        # end(done): what the model folder reads once every step is done, read on a thread of its own from then
+        # on, while the gpu worker trains the drafter (end())
+        self.reads_end, self.reading_end, self.ending = end, None, None
         self.allowed = named_files(run.record)  # the files the gpu worker may ask for, by their sha256
         self.parts = {}  # (worker's number, channel, step number): the environment's part on the manager
         self.lock = threading.Lock()  # around self.parts, which every worker's thread changes
@@ -80,9 +84,23 @@ class Training:
                 "finished": self._finished, **self.files.handlers()}
 
     def close(self):
+        if self.ending is not None:
+            self.ending.shutdown(wait=False, cancel_futures=True)
         for file in self.offered.values():
             self.run.files.release(file)
         self.files.close()
+
+    def _steps_done(self):
+        """Every step is done: what the model folder reads starts on its own thread."""
+        if self.reads_end is not None and self.reading_end is None:
+            self.ending = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-end")
+            self.reading_end = self.ending.submit(self.reads_end, list(self.done))
+
+    def end(self):
+        """What end(done) gave, read while the drafter trained, or now."""
+        if self.reading_end is None:
+            return self.reads_end(list(self.done))
+        return self.reading_end.result()
 
     def _offer(self, file: dict) -> dict:
         """A file of the dock, offered to the job: fetched once, whole and
@@ -129,6 +147,8 @@ class Training:
             state = _reference(found[-1]["state"])
             self.allowed[state["sha256"]] = state
         self.marks, self.last_state = marks, state
+        if reused == len(run.steps):
+            self._steps_done()
         self.plan = {"marks": marks, "reused": reused, "state": None if state is None else self._offer(state),
                      "costs": costs}
         return self.plan, b""
@@ -233,6 +253,8 @@ class Training:
         run.checkpoint.remove()  # the step's result is kept
         with self.lock:
             self.parts = {key: part for key, part in self.parts.items() if key[2] != number}
+        if number == len(run.steps):
+            self._steps_done()
         return {"result": sha}, b""
 
     def _finished(self, header, body):

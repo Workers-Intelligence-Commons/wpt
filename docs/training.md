@@ -1276,7 +1276,11 @@ one shard only when the shards were not already local: with `--stream`,
 which released each one once its tokens were in the token file, or when
 every step that reads text windows was reused. Otherwise the shards
 training fetched to build its token file are still on disk when the
-drafter starts, and each one goes as the drafter reads it.
+drafter starts, and each one goes as the drafter reads it. Meanwhile the
+wpt manager reads from the dock what the model folder needs and the
+drafter never changes, the vocabulary and the corpus's tables that
+`CREDITS` comes from, so the folder is written as soon as the drafter
+arrives.
 
 Then the run measures the drafter scheduler's pass times once and writes
 them into its record as `scheduler-costs.json`, with the setup they were
