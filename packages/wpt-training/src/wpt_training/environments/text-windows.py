@@ -540,8 +540,11 @@ class TextWindows(Environment):
 
     @torch.no_grad()
     def evaluate(self, step, method, model, wrapped, strategy, segment):
-        losses = [float(windows_in_parts.validation_loss(method, model, wrapped, x, y, strategy, segment))
-                  for x, y in self.evaluation_passes(step)]
+        # each batch's loss stays on the device until the last one is queued: one wait for the device, not one
+        # per batch; the same numbers, summed on the host in the same order
+        found = [torch.as_tensor(windows_in_parts.validation_loss(method, model, wrapped, x, y, strategy, segment))
+                 for x, y in self.evaluation_passes(step)]
+        losses = [float(one) for one in torch.stack(found).cpu()]
         value = strategy.mean(sum(losses) / len(losses))
         return value * (strategy.world_size if strategy.splits_windows else 1)  # split windows: the shares add up
 

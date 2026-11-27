@@ -254,6 +254,23 @@ def test_a_corpus_with_a_held_out_portion_is_evaluated_on_it_alone_on_the_same_w
     assert environment.validation == "training"
 
 
+def test_the_validation_loss_is_the_mean_of_its_batches_losses(positions):
+    # every batch is queued before one wait for the device; the number is the batches' own, averaged on the host
+    step, (dock, record) = read_text(), positions
+    torch.manual_seed(1337)
+    model, method = WPT(ModelConfig(**TINY)).eval(), step.start_method()
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    try:
+        environment.stage(0)
+        with torch.no_grad():
+            each = [float(method.validation_loss(model, x, y)) for x, y in environment.evaluation_passes(1)]
+        assert len(each) == 20
+        assert environment.evaluate(1, method, model, model, CPU, 0) == sum(each) / len(each)
+    finally:
+        environment.close()
+
+
 def test_the_evaluation_reads_the_same_windows_whatever_the_readings(positions):
     _, once = drawn(positions, read_text())
     _, thrice = drawn(positions, read_text(3))
