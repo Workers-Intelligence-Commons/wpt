@@ -30,7 +30,11 @@ token per row, and the cache holds each row's keys and values of its
 exact layers, a few MiB.
 
 Each answer is read whole by the model, which gives its hidden states at
-the drafter's feature layers and its distribution of each next token. From
+the drafter's feature layers and its distribution of each next token. The
+model is frozen, so an answer read again gives the same numbers: the reads
+of the first epoch are kept on the device for the later ones while they
+fit in half of the GPU's free memory (room), and the answers past that are
+read again in each epoch, the drafter the same either way. From
 random anchors in the answer (`anchors` at most per answer, drawn again
 each epoch, as DFlash), the drafter learns DSpark's losses: cross-entropy on
 the answer's tokens, the total variation distance to the model's
@@ -198,6 +202,7 @@ def _train(model, prompts, held, config, settings, stops, device, telemetry):
                                              0.5 * (1 + math.cos(math.pi * (u - warm) / max(1, updates - warm))))
     anchors = torch.Generator().manual_seed(settings.seed)
     order = random.Random(settings.seed)
+    read = Reads(model, drafter, device, room(device))
     losses = []
     telemetry.log(f"drafter: training, {settings.epochs} epochs of {updates // settings.epochs} updates on "
                   f"{len(training)} answers")
@@ -209,7 +214,7 @@ def _train(model, prompts, held, config, settings, stops, device, telemetry):
         for first in range(0, len(chosen), settings.batch):
             batch = [training[i] for i in chosen[first:first + settings.batch]]
             optimizer.zero_grad(set_to_none=True)
-            loss, parts = _learn(model, drafter, batch, settings.anchors, anchors, device)
+            loss, parts = _learn(model, drafter, batch, settings.anchors, anchors, device, read)
             if not math.isfinite(loss):
                 raise DrafterFailed(f"epoch {epoch}: the loss is {loss}; lower the drafter's learning_rate")
             torch.nn.utils.clip_grad_norm_(drafter.parameters(), settings.clip)
@@ -222,6 +227,7 @@ def _train(model, prompts, held, config, settings, stops, device, telemetry):
         losses.append(sum(totals) / len(totals))
         telemetry.log(f"drafter epoch {epoch}/{settings.epochs}: mean loss {losses[-1]:.4f} over {len(training)} "
                       "answers")
+    del read  # the device's memory, for the calibration
     drafter.eval()
 
     telemetry.log(f"drafter: calibrating its confidence on {len(held_out)} held-out prompts")
@@ -306,17 +312,52 @@ def _model_reads(model, drafter, ids, device):
     return scores[0], features[0]
 
 
-def _learn(model, drafter, answers, most, generator, device):
+def room(device) -> int:
+    """The bytes the model's reads of the answers may keep between epochs
+    (Reads): half of the memory no process holds on a CUDA device; none on
+    another device, whose memory is the machine's own."""
+    if device.type != "cuda":
+        return 0
+    free, _ = torch.cuda.mem_get_info(device)
+    return free // 2
+
+
+class Reads:
+    """The model's reads of answers (_model_reads: its scores and the
+    drafter's features), each kept from its first read while the kept ones
+    fit in `room` bytes; the others are read again each time. The model is
+    frozen, so a kept read is the one reading the answer again gives."""
+
+    def __init__(self, model, drafter, device, room):
+        self.model, self.drafter, self.device, self.room = model, drafter, device, room
+        self.kept = {}
+
+    def __call__(self, ids):
+        key = tuple(ids)
+        found = self.kept.get(key)
+        if found is None:
+            found = _model_reads(self.model, self.drafter, ids, self.device)
+            size = sum(t.numel() * t.element_size() for t in found)
+            if size <= self.room:
+                self.kept[key] = found
+                self.room -= size
+        return found
+
+
+def _learn(model, drafter, answers, most, generator, device, read=None):
     """The backward pass of Drafter.losses over every block of the answers
     ((ids, start) each), as one pass over all of them would give it, made an
     answer at a time and, within one, CHUNK_SCORES scores at a time: each
     chunk's loss weighs its share of the blocks, since the loss averages
-    over blocks. Returns (the loss, {its parts}), as floats."""
+    over blocks. read(ids): the model's read of an answer (default: read
+    again, _model_reads). Returns (the loss, {its parts}), as floats."""
+    if read is None:
+        read = Reads(model, drafter, device, 0)
     total = sum(min(most, len(ids) - start) for ids, start in answers)
     chunk = max(1, CHUNK_SCORES // (drafter.block * model.config.vocab_size))
     loss, parts = 0.0, {}
     for ids, start in answers:
-        blocks = _blocks(model, drafter, ids, start, most, generator, device)
+        blocks = _blocks(model, drafter, ids, start, most, generator, device, read)
         for first in range(0, len(blocks[0]), chunk):
             part_loss, part_parts = drafter.losses(model, *[t[first:first + chunk] for t in blocks])
             share = len(blocks[0][first:first + chunk]) / total
@@ -327,10 +368,11 @@ def _learn(model, drafter, answers, most, generator, device):
     return loss, parts
 
 
-def _blocks(model, drafter, ids, start, most, generator, device):
+def _blocks(model, drafter, ids, start, most, generator, device, read):
     """The blocks of one answer for Drafter.losses: anchors drawn among the
-    tokens whose next token is the answer's, at most `most`."""
-    scores, features = _model_reads(model, drafter, ids, device)
+    tokens whose next token is the answer's, at most `most`; read(ids), the
+    model's read of the answer (Reads)."""
+    scores, features = read(ids)
     places = len(ids) - start  # anchors start - 1 .. len(ids) - 2
     chosen = torch.randperm(places, generator=generator)[:most] + start - 1
     return training_blocks(features, torch.tensor(ids, device=device), scores, chosen.to(device), drafter.block)

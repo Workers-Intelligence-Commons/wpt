@@ -10,6 +10,7 @@ from wpt_inference import DRAFT, costs_file, costs_setup, measure_costs, replaye
 from wpt_inference import drafting
 from wpt_inference.drafting import DrafterFailed, Settings, settings, train_drafter
 from wpt_model import WPT, DrafterConfig, ModelConfig
+from wpt_model.drafter import Drafter
 from wpt_utils.device import processor_name
 
 CONFIG = ModelConfig(vocab_size=50, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -151,6 +152,41 @@ def test_the_drafter_s_update_is_the_same_one_block_at_a_time(monkeypatch):
     assert len(whole[2]) == len(one[2]) > 0
     for a, b in zip(whole[2], one[2]):
         assert torch.allclose(a, b, rtol=1e-4, atol=1e-6)
+
+
+def test_the_reads_kept_between_epochs_leave_the_drafter_the_same_bit_for_bit(monkeypatch):
+    # the model is frozen: a read kept from the first epoch is the one reading the answer again gives, so keeping
+    # every read, some or none trains the same drafter, and keeping them reads each answer once
+    settings = dataclasses.replace(SMALL, epochs=3, prompts=6, held_out=0.2)
+    reads = drafting._model_reads
+
+    def trained(kept):
+        counted = []
+
+        def reading(model, drafter, ids, device):
+            counted.append(tuple(ids))
+            return reads(model, drafter, ids, device)
+
+        monkeypatch.setattr(drafting, "_model_reads", reading)
+        monkeypatch.setattr(drafting, "room", lambda device: kept)
+        drafter = train_drafter(model(), documents(), DrafterConfig.for_model(CONFIG), settings, end=END,
+                                stops=(END,), device=torch.device("cpu"), telemetry=Quiet())
+        return drafter, counted
+
+    none, read_again = trained(0)
+    every, read_once = trained(2 ** 40)
+    first = read_again[0]  # room for the first answer's read alone: it is kept, the others read again
+    some, read_some = trained(sum(t.numel() * t.element_size()
+                                  for t in reads(model(), Drafter(CONFIG, DrafterConfig.for_model(CONFIG)),
+                                                 list(first), "cpu")))
+    assert len(read_again) == settings.epochs * len(set(read_again)) and len(set(read_again)) > 1
+    assert sorted(read_once) == sorted(set(read_again))
+    assert read_some.count(first) == 1 and [ids for ids in read_some if ids != first] == \
+        [ids for ids in read_again if ids != first]
+    for found in (every, some):
+        assert found.state_dict().keys() == none.state_dict().keys()
+        assert all(torch.equal(found.state_dict()[name], value) for name, value in none.state_dict().items())
+        assert found.provenance == none.provenance
 
 
 def test_too_few_prompts_fail_the_drafter():

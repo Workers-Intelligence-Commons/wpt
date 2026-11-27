@@ -789,7 +789,10 @@ of 5; the drafter learns
 `exp(-(k - 1) / 5)`: cross-entropy on the answer's tokens, the total
 variation distance to the model's distribution, and binary cross-entropy
 of the confidence against `c*_k = 1 - ||p_d - p_t||_1 / 2`. The target is
-frozen; only the drafter learns.
+frozen; only the drafter learns. Since it is frozen, its read of an answer
+is the same in every epoch: the reads of the first epoch are kept on the
+GPU for the later ones while they fit in half of its free memory, and the
+answers past that are read again.
 
 Details DSpark leaves open, and WPT's choice for each:
 
