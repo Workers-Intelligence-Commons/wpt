@@ -513,6 +513,12 @@ recorded then, and builds it again otherwise. A change that keeps both
 the size and the time, such as a fault of the disk, goes unseen.
 `scratch/` can be deleted at any time.
 
+While the device trains on one update, a thread of the process reads the
+windows of the next update of the same stage, and on a CUDA device puts
+them in page-locked memory, which the GPU copies from without the host
+waiting. An update's windows are the same whether they were read ahead or
+not; with `--stream`, each update reads its own when it starts.
+
 ### Prefix
 
 `prefix_tokens`, above 0, makes the step's training tokens the first

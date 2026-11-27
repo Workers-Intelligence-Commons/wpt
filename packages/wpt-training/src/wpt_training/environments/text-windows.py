@@ -38,7 +38,10 @@ token is predicted twice in one pass and none of its slots is left unread;
 the tokens before a segment's offset and after its last whole slot are not
 read in that pass. With
 --stream, the windows are read from the shards in use from the segment
-of the update's first window (wpt_corpus.shards.ShardStream).
+of the update's first window (wpt_corpus.shards.ShardStream). Without it,
+the next update's windows of the same stage are read on a thread while the
+device trains on the current one (TextWindows._ahead), into page-locked
+memory on a CUDA device, so the copy to the GPU waits for nothing.
 
 prefix_tokens, above 0, makes the training tokens the first prefix_tokens
 of the corpus's, in the token files' order, and nothing after them: the
@@ -73,6 +76,7 @@ step says so in the run's record (`validation`: "training", else
 import bisect
 import hashlib
 import math
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 import numpy as np
@@ -234,9 +238,15 @@ def _starts(length, block_size, count, *seed_parts) -> list[int]:
     return torch.randint(length - block_size - 1, (count,), generator=generator).tolist()
 
 
-def _gathered(tokens, starts, block_size):
-    """The windows of block_size + 1 tokens that start at starts, as one tensor."""
-    return torch.from_numpy(np.stack([np.asarray(tokens[s:s + block_size + 1], dtype=np.int64) for s in starts]))
+def _gathered(tokens, starts, block_size, pinned=False):
+    """The windows of block_size + 1 tokens that start at starts, as one
+    tensor; with pinned, in page-locked memory, which a GPU copies from
+    while the host goes on."""
+    found = torch.empty((len(starts), block_size + 1), dtype=torch.int64, pin_memory=pinned)
+    rows = found.numpy()
+    for row, s in enumerate(starts):
+        rows[row] = tokens[s:s + block_size + 1]
+    return found
 
 
 def _windows(tokens, block_size, count, *seed_parts):
@@ -369,6 +379,8 @@ def batching(stages, micro_batch, sharing, first=1) -> list[dict]:
 class TextWindows(Environment):
     def __init__(self, settings, data):
         self.settings, self.data, strategy = settings, data, data.strategy
+        self.drawer, self.drawing = None, None  # the thread that draws the next update's batch, and that draw
+        self.pinned = strategy.device.type == "cuda"  # batches in page-locked memory, copied without waiting
         self.readings = settings["readings"]
         self.stage_list = tuple(Stage(stage["steps"], stage["batch_size"], stage["block_size"])
                                 for stage in stages(settings))
@@ -446,7 +458,8 @@ class TextWindows(Environment):
         micro, found = split["micro_batch"], []
         for a in range(split["accumulation"]):
             start = (a * shared + rank) * micro
-            part = batch[start:start + micro].to(strategy.device)
+            # from page-locked memory the copy waits for nothing: the device takes it in its turn
+            part = batch[start:start + micro].to(strategy.device, non_blocking=batch.is_pinned())
             found.append((part[:, :-1], part[:, 1:]))
         return found
 
@@ -464,12 +477,42 @@ class TextWindows(Environment):
             first += stage.steps
         return place
 
+    def _starts(self, step, stage):
+        """Where each window of update `step`'s global batch starts in the tokens."""
+        place = self._place(step)
+        return [self.walk.start(place + i * stage.block_size, stage.block_size) for i in range(stage.batch_size)]
+
+    def _drawn(self, step, stage):
+        """The global batch of update `step` on the host, from the tokens read whole (not streamed)."""
+        return _gathered(self.train_tokens, self._starts(step, stage), stage.block_size, self.pinned)
+
+    def _ahead(self, step, stage):
+        """The global batch of update `step` on the host: the one drawn ahead
+        for it, else drawn now. Then the next update's, when it is in the
+        same stage, starts on a thread of its own, which reads the tokens
+        while the device trains on this one. Only one draw runs at a time:
+        the walk is never read by two at once."""
+        key, found = (step, stage.block_size), None
+        if self.drawing is not None:
+            drawn_key, future = self.drawing
+            self.drawing = None
+            ready = future.result()  # waited for even when not wanted, so the walk is free
+            if drawn_key == key:
+                found = ready
+        if found is None:
+            found = self._drawn(step, stage)
+        first = 1 + sum(one.steps for one in self.stage_list[:self.index])
+        if step + 1 < first + stage.steps:
+            if self.drawer is None:
+                self.drawer = ThreadPoolExecutor(1, thread_name_prefix="wpt-windows")
+            self.drawing = ((step + 1, stage.block_size), self.drawer.submit(self._drawn, step + 1, stage))
+        return found
+
     def batch(self, step, model, strategy):
         stage = self.stage_list[self.index]
-        place = self._place(step)
-        starts = [self.walk.start(place + i * stage.block_size, stage.block_size) for i in range(stage.batch_size)]
         if not isinstance(self.train_tokens, ShardStream):
-            return self._split(_gathered(self.train_tokens, starts, stage.block_size))
+            return self._split(self._ahead(step, stage))
+        starts = self._starts(step, stage)
         stream, total, found, base, joined = self.train_tokens, len(self.train_tokens), [], None, None
         for start in starts:  # the shards in use from a window's token file on, kept while they hold the next ones
             if joined is None or (start - base) % total + stage.block_size + 1 > len(joined):
@@ -503,6 +546,9 @@ class TextWindows(Environment):
         return value * (strategy.world_size if strategy.splits_windows else 1)  # split windows: the shares add up
 
     def close(self):
+        if self.drawer is not None:
+            self.drawer.shutdown(cancel_futures=True)
+            self.drawer, self.drawing = None, None
         if isinstance(self.train_tokens, ShardStream):
             self.train_tokens.close()
 

@@ -179,6 +179,55 @@ def test_a_stage_that_starts_inside_a_pass_predicts_no_token_the_pass_predicted(
     assert last - start + 1 == walk.starts[1]
 
 
+def test_an_update_draws_the_same_windows_whether_or_not_the_update_before_it_was_drawn(positions):
+    # the next update's windows are drawn ahead while the device trains (docs/training.md, "The batch is the same
+    # on any hardware"); a batch asked out of order, after an evaluation or in a new stage is the one drawn alone
+    step = load_step({"step": "read-text", "settings": {"prefix_tokens": 400, "tokens_per_update": 15, "stages": [
+        {"block_size": 5, "share": 3}, {"block_size": 15, "share": 24}]}}, PARTS)
+    in_order, _ = drawn(positions, step)
+    dock, record = positions
+
+    def alone(update, index):
+        environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(),
+                                                  lambda _: None, 1337, 1))
+        try:
+            environment.stage(index)
+            return torch.cat([x for x, _ in environment.batch(update, None, CPU)]).numpy()
+        finally:
+            environment.close()
+
+    for update in (1, 3, 4, 10, 27):
+        assert (alone(update, 0 if update <= 3 else 1) == in_order[update - 1]).all()
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    try:  # in order with an evaluation between, and an update skipped as a stage cut short skips them
+        environment.stage(0)
+        assert (torch.cat([x for x, _ in environment.batch(1, None, CPU)]).numpy() == in_order[0]).all()
+        environment.evaluation_passes(1)
+        assert (torch.cat([x for x, _ in environment.batch(2, None, CPU)]).numpy() == in_order[1]).all()
+        environment.stage(1)
+        assert (torch.cat([x for x, _ in environment.batch(4, None, CPU)]).numpy() == in_order[3]).all()
+    finally:
+        environment.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="a GPU copies the windows from page-locked memory")
+def test_a_gpu_receives_the_windows_the_cpu_reads(positions):
+    step, dock, record = read_text(3), *positions
+    on_cpu, _ = drawn(positions, step)
+    gpu = Strategy(torch.device("cuda"))
+    environment = step.start_environment(Data(step.name, dock, record, None, gpu, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    try:
+        environment.stage(0)
+        for update, expected in enumerate(on_cpu, 1):
+            passes = environment.batch(update, None, gpu)
+            assert all(x.is_cuda for x, _ in passes)
+            assert (torch.cat([x for x, _ in passes]).cpu().numpy() == expected).all()
+    finally:
+        environment.close()
+
+
 def test_a_corpus_with_a_held_out_portion_is_evaluated_on_it_alone_on_the_same_windows_for_every_run(positions,
                                                                                                      tmp_path):
     dock, record = positions
