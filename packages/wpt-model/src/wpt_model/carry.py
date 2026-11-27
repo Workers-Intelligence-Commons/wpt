@@ -41,8 +41,11 @@ class Tail:
         return empty if self.fill is None else self.fill(empty)
 
     def follow(self, earlier, x):
-        """The tail once x's steps follow the tail earlier."""
-        return torch.cat([earlier.to(x.dtype), x], 1)[:, -self.steps:]
+        """The tail once x's steps follow the tail earlier: a tensor of its
+        own, so that holding it holds neither x nor earlier whole."""
+        if 0 < self.steps <= x.shape[1]:
+            return x[:, x.shape[1] - self.steps:].clone()
+        return torch.cat([earlier.to(x.dtype), x], 1)[:, -self.steps:].clone()
 
     def share(self, x):
         """What one process's slice x hands the others: its last steps (all

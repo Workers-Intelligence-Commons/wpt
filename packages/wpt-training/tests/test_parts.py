@@ -253,6 +253,35 @@ def test_a_window_in_segments_trains_as_the_whole_window(recompute, routing):
                               TextMethod().validation_loss(model, x, y), rtol=1e-5)
 
 
+def test_a_tail_handed_on_holds_its_own_steps_alone_and_trains_the_same_to_the_bit(monkeypatch):
+    # a segment's tails (window layers' keys and values, Engram's ids and convolution inputs, In-Place TTT's
+    # tokens) are tensors of their own: holding one holds neither the segment's values nor the tail before
+    # them whole; and the training is the same bit for bit as with a tail kept as a view of their concatenation
+    from wpt_model.carry import Tail
+
+    def segments():
+        model, x, y = model_and_window(448)
+        loss = parts.learn(TextMethod(), model, model, x, y, 1.0, Strategy(torch.device("cpu")), 128,
+                           lambda last: contextlib.nullcontext())
+        return float(loss), [p.grad.clone() for p in model.parameters()]
+
+    handed = []
+    follow = Tail.follow
+
+    def kept(self, earlier, x):
+        found = follow(self, earlier, x)
+        handed.append(found)
+        return found
+
+    monkeypatch.setattr(Tail, "follow", kept)
+    loss, grads = segments()
+    assert handed and all(t.untyped_storage().nbytes() == t.numel() * t.element_size() for t in handed)
+    monkeypatch.setattr(Tail, "follow", lambda self, earlier, x: torch.cat([earlier.to(x.dtype), x], 1)[:, -self.steps:])
+    viewed_loss, viewed_grads = segments()
+    assert loss == viewed_loss
+    assert all(torch.equal(g, g_v) for g, g_v in zip(grads, viewed_grads, strict=True))
+
+
 @pytest.mark.parametrize("rules", [{}, {"loop_layers": 3}], ids=["every-layer", "first-half"])
 def test_each_weighed_pass_s_loss_is_its_mean_cross_entropy_whole_or_in_segments(rules):
     # with loop_losses, what the run's record gives for each pass (Method.pass_losses) is that pass's mean
