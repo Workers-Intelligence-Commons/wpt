@@ -228,6 +228,32 @@ def test_a_run_without_its_drafter_saves_the_same_weights_and_the_same_command_t
     assert "--no-drafter trains no drafter" in capsys.readouterr().err
 
 
+def test_the_model_folder_is_written_from_the_state_the_run_holds_without_fetching_it_back(built, tmp_path,
+                                                                                          monkeypatch):
+    # the state the gpu worker sends at the step's end goes onto the dock and stays as the run's local copy, from
+    # which the folder's weights come: the same weights, bit for bit, as the kept state, never fetched back; a run
+    # that reuses the step fetches that state once, for the worker, and writes the folder from the same copy
+    order = built.order("three", training=one_stage(3))
+    fetched = []
+    for name in ("fetch", "fetch_into", "fetch_range", "stream"):
+        def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
+            fetched.append(key)
+            return _read(dock, key, *args, **kwargs)
+        monkeypatch.setattr(dock_api, name, reading)
+    main([order, built.corpus_id, "--out", "model"])
+    [step] = json.loads((tmp_path / "model" / "provenance.json").read_text())["steps"]
+    state = json.loads(dock_api.get_result(built.dock, "steps", step["fingerprint"])[0])["state"]
+    assert state["key"] not in fetched
+    kept = load_state(dock_files.into(built.dock, state, tmp_path / "kept"), only=("model", "best_model"))
+    kept = kept["best_model"] if kept["best_model"] is not None else kept["model"]
+    assert all(torch.equal(value, kept[name]) for name, value in weights(tmp_path / "model").items())
+
+    fetched.clear()
+    main([order, built.corpus_id, "--out", "again"])  # every step reused: the drafter alone trains
+    assert fetched.count(state["key"]) == 1
+    assert all(torch.equal(value, kept[name]) for name, value in weights(tmp_path / "again").items())
+
+
 def test_drafter_feature_layers_the_model_does_not_have_are_refused_before_training(built, tmp_path, capsys):
     # checked against the model's layers at startup
     with pytest.raises(SystemExit) as refused:

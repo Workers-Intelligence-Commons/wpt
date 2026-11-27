@@ -1186,8 +1186,11 @@ by mistake.
 The gpu worker writes every checkpoint on its own disk, where a restart of
 its processes finds it. What comes back to the wpt manager is a setting,
 `WPT_LINK_CHECKPOINTS`: `step-ends` (the default) sends only each step's
-last checkpoint, with the step's end, which becomes its kept state;
-`every` sends each one as it is written, into the place below. With
+last checkpoint, with the step's end, which becomes its kept state, and
+the manager keeps its copy in the run's work folder until the next step's
+end, so the model folder's weights come from that copy without fetching
+the state back from the dock; `every` sends each one as it is written,
+into the place below. With
 `step-ends`, a step that fails leaves no checkpoint there, so `--resume`
 starts it over. A stop always leaves one: Ctrl+C or SIGTERM lets the
 current update finish, the worker writes a checkpoint, whatever

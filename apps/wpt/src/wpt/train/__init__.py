@@ -1305,7 +1305,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
             code = _crashed(code, len(workers), telemetry)
         if code == 0:
             _finish(args, order, record, model_config, drafter_config, answers, tokenizer, checkpoint, out, dock,
-                    telemetry, log, work)
+                    telemetry, log)
     except LinkError as error:
         code = _lost(error, telemetry)
     finally:
@@ -1337,13 +1337,16 @@ def _lost(error, telemetry) -> int:
 
 
 def _finish(args, order, record, model_config, drafter_config, answers, tokenizer, checkpoint, out, dock,
-            telemetry, log, work):
+            telemetry, log):
     """The model folder, from the last step's kept state and what the gpu
     worker sent at the end (the drafter, none with --no-drafter, and a
     sample's token ids)."""
     with telemetry.span("model.load", state=answers.last_state):
         model = WPT(model_config)  # on this machine's CPU: only written to the folder
-        state = fetched_state(dock, answers.last_state, work, only=("model", "best_model"))
+        # the local copy the run already holds (the state the job sent at the step's end, or the one it started
+        # from), else fetched from the dock
+        state = load_state(answers.run.files.path(answers.last_state), only=("model", "best_model"))
+        answers.run.files.release(answers.last_state)
         model.load_state_dict(weights(state))
         del state
         drafter = None

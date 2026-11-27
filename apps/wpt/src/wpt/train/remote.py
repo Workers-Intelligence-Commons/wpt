@@ -17,7 +17,8 @@ answers are the same for every worker, and only the run's main process
                       the step's first call from a process of a worker, dropped when the
                       step ends)
     step.done         a step ended: its result kept (the checkpoint's state, or the state the
-                      job sent with it), the checkpoint removed
+                      job sent with it, whose local copy stays in run.files until the next
+                      step's end, for the model folder), the checkpoint removed
     finished          the drafter (none with --no-drafter) and the sample's token ids, once every step is done
     file.range, upload.*   the files offered and sent (wpt_worker.manager.Files)
 
@@ -214,10 +215,14 @@ class Training:
                 try:
                     stored = dock_api.put_content_from(run.dock, path)
                     state = _reference(stored)
+                    # kept as its local copy: the model folder is written from the last one without fetching it
+                    run.files.keep(state, path)
                 finally:
                     path.unlink(missing_ok=True)
             else:
                 state = run.kept_state()
+            if self.last_state is not None and self.last_state["sha256"] != state["sha256"]:
+                run.files.release(self.last_state)  # the state of the step before: no longer the folder's
             sha = run.results.keep(mark, state, kept)
             run.kept_states.add(state["key"])  # the checkpoint's record goes, its file stays as the step's state
             span.set(result=sha)
