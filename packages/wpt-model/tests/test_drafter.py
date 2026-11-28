@@ -154,3 +154,23 @@ def test_on_a_gpu_the_drafter_scores_as_on_the_cpu():
         agree &= (cpu == gpu).all(-1).view(len(anchors), -1).all(-1)
     assert agree.any()
     assert (found[agree] - expected[agree]).abs().max() <= 3e-2 * expected[agree].abs().max()
+
+
+def test_the_calibration_error_is_summed_in_a_set_order_on_every_device():
+    # a GPU's weighted bincount adds with atomic additions, in no set order, so the same rounds could give errors
+    # that differ in their last bits and, at a near tie, another temperature; the sums run on the CPU instead,
+    # which the deterministic mode accepts where a GPU's weighted bincount is refused
+    from wpt_model.drafter import calibrate, temperature_grid
+
+    device = select_device()
+    generator = torch.Generator().manual_seed(3)
+    logits = torch.randn(4000, 3, generator=generator).to(device)
+    kept = (torch.rand(4000, 3, generator=generator) < 0.6).float().to(device)
+    valid = torch.ones(4000, 3, device=device)
+    torch.use_deterministic_algorithms(True)
+    try:
+        first = calibrate(logits, kept, valid, 15, temperature_grid())
+        again = calibrate(logits, kept, valid, 15, temperature_grid())
+    finally:
+        torch.use_deterministic_algorithms(False)
+    assert torch.equal(first[0], again[0]) and first[1:] == again[1:]

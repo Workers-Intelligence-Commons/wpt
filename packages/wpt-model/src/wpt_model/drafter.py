@@ -326,7 +326,10 @@ def calibrate(logits, kept, valid, bins, grid):
 def _ece(predicted, observed, bins):
     """Expected calibration error: over equal-width bins of the predicted
     probabilities, the gap between the mean prediction and the mean observed
-    value, weighed by the bin's share."""
+    value, weighed by the bin's share. The sums run on the CPU, one after
+    another, so the error is the same at every call: a GPU adds them with
+    atomic additions, in no set order."""
+    predicted, observed = predicted.cpu(), observed.cpu()
     index = (predicted * bins).long().clamp(max=bins - 1)
     count = torch.bincount(index, minlength=bins).float()
     gap = (torch.bincount(index, predicted, minlength=bins) - torch.bincount(index, observed, minlength=bins)).abs()

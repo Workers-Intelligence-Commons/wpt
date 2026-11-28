@@ -831,7 +831,8 @@ Details DSpark leaves open, and WPT's choice for each:
   temperature is chosen among 200 values evenly spaced in log from 0.05 to
   20 to lower the expected calibration error over 15 equal-width bins on
   those outcomes, position by position (Sequential Temperature Scaling).
-  The same rounds measure how many drafts the model keeps, recorded in the
+  The error's sums run on the CPU in a set order, so the same outcomes
+  give the same errors and temperatures on any run. The same rounds measure how many drafts the model keeps, recorded in the
   drafter's provenance.
 - The scheduler: DSpark's production server schedules from the confidences
   of two steps before and drops the early stop, for its zero-overhead
