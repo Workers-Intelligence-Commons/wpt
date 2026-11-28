@@ -7,13 +7,15 @@ The choice never tries the pass and catches an out-of-memory error: on
 Windows the NVIDIA driver does not raise one, it spills into the
 machine's memory, and the machine stops answering. It is made from a
 measure instead. Two probe passes, forward and backward without
-recomputation, on one window of PROBE_TOKENS tokens (no longer than the
-stage's windows) and one of half as many, each after an unmeasured pass
-of its length (a kernel's first pass at a shape may tune it, Triton's
-autotuner, whose trials take memory no later pass takes), give the memory
-a pass takes per token and the part that does not grow with the tokens
-(the head's gradient, the loss's buffers); two more, with recomputation, give the same
-two numbers for a pass that recomputes its layers. A pass is extrapolated
+recomputation, of PROBE_TOKENS tokens and of half as many, in windows of
+the stage's length when it is shorter (more windows, never fewer tokens:
+below about a thousand tokens, a peak set by what does not grow with the
+tokens hides how much grows), each after an unmeasured pass of its shape
+(a kernel's first pass at a shape may tune it, Triton's autotuner, whose
+trials take memory no later pass takes), give the memory a pass takes per
+token and the part that does not grow with the tokens (the head's
+gradient, the loss's buffers); two more, with recomputation, give the
+same two numbers for a pass that recomputes its layers. A pass is extrapolated
 from them, its activations given MARGIN more (the memory of a pass follows
 its tokens, whether they come as more windows or longer ones, and for the
 orders' shapes the extrapolation without recomputation alone stood 4 % to
@@ -52,7 +54,7 @@ from dataclasses import dataclass, replace
 
 import torch
 
-PROBE_TOKENS = 2048  # the longer probe window; the other holds half as many
+PROBE_TOKENS = 2048  # the tokens of the longer probe; the other holds half as many
 MARGIN = 0.05  # more memory per token than the probes measured
 HEADROOM = 0.1  # of the device's whole memory, never planned for
 FULL_PASS = 16384  # the fewest tokens of a pass with fewer windows that keeps every activation
@@ -205,13 +207,14 @@ class DeviceMemory:
         return free, torch.cuda.memory_reserved(self.device), total
 
 
-def probe(model, tokens, memory, generator, recompute=False) -> int:
+def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
     """The peak bytes above what is held now of one training pass, forward
-    and backward, with its layers recomputed or not, over one window of
-    `tokens` synthetic tokens; leaves no trace (the module's docstring)."""
+    and backward, with its layers recomputed or not, over `tokens`
+    synthetic tokens in `windows` windows of equal length; leaves no trace
+    (the module's docstring)."""
     device = next(model.parameters()).device
     trained = [p for p in model.parameters() if p.requires_grad]
-    ids = torch.randint(model.config.vocab_size, (1, tokens + 2), generator=generator).to(device)
+    ids = torch.randint(model.config.vocab_size, (windows, tokens // windows + 2), generator=generator).to(device)
     x, y, after = ids[:, :-2], ids[:, 1:-1], ids[:, 2:]
     cpu, gpus = torch.get_rng_state(), torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
     recomputes, replayed = model.recompute, model.replayed
@@ -244,16 +247,18 @@ def _per_token(peaks) -> tuple[float, float]:
 
 def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0) -> Choice:
     """The choice for a stage that gives this process `share` windows of
-    `length` tokens, of model on memory's device, from probe passes no
-    longer than a window or the options' segment; windows, segment and
+    `length` tokens, of model on memory's device, from probe passes in
+    windows no longer than the stage's or the options' segment; windows, segment and
     part as choose reads them (the module's docstring)."""
-    longer = min(PROBE_TOKENS, length, segment or length)
-    lengths = sorted({max(1, longer // 2), longer})
+    window = min(PROBE_TOKENS, length, segment or length)
+    count = max(1, PROBE_TOKENS // window)  # windows of the longer probe
+    shapes = {(count, window), (count // 2, window)} if count > 1 else {(1, window), (1, max(1, window // 2))}
+    shapes = sorted(shapes, key=lambda shape: shape[0] * shape[1])  # (windows, their length), the shorter first
     generator = torch.Generator().manual_seed(0)
-    for tokens in lengths:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
-        probe(model, tokens, memory, generator, recompute=False)
-    kept, recomputed = (_per_token({tokens: probe(model, tokens, memory, generator, recompute) for tokens in lengths})
-                        for recompute in (False, True))
+    for n, w in shapes:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
+        probe(model, n * w, memory, generator, recompute=False, windows=n)
+    kept, recomputed = (_per_token({n * w: probe(model, n * w, memory, generator, recompute, windows=n)
+                                    for n, w in shapes}) for recompute in (False, True))
     free, reserved, total = memory.left()
     return choose(memory.allocated(), state_to_come(optimizer), kept, recomputed, share, length, free, reserved,
                   total, windows, segment, part)

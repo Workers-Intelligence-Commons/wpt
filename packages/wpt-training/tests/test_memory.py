@@ -123,13 +123,13 @@ def test_the_probes_give_the_fixed_part_and_the_bytes_per_token_and_the_optimize
         monkeypatch):
     # probes of 2,048 and 1,024 tokens at 1 GiB + 100 KiB per token, and half of each recomputing; a fresh
     # AdamW has 8 bytes per weight to come, none once it stepped; a window, or the options' segment, shorter
-    # than the probe probes itself and half of it
+    # than the probe is probed as that many windows of its length and half as many
     model = WPT(ModelConfig(**TINY))
     optimizer = torch.optim.AdamW(model.parameters())
     probed = []
 
-    def probe(model, tokens, found, generator, recompute):
-        probed.append((tokens, recompute))
+    def probe(model, tokens, found, generator, recompute, windows=1):
+        probed.append((tokens, recompute) if windows == 1 else (tokens, windows, recompute))
         return (GIB + 100 * 2 ** 10 * tokens) // (2 if recompute else 1)
 
     monkeypatch.setattr(memory, "probe", probe)
@@ -156,9 +156,10 @@ def test_the_probes_give_the_fixed_part_and_the_bytes_per_token_and_the_optimize
     optimizer.step()
     probed.clear()
     assert measure(model, optimizer, 2, 32, Left()).state == 0
-    assert sorted({tokens for tokens, _ in probed}) == [16, 32]
+    assert sorted(set(probed)) == [(1024, 32, False), (1024, 32, True), (2048, 64, False), (2048, 64, True)]
     probed.clear()
-    assert measure(model, optimizer, 2, 32, Left(), segment=16).tokens == 32 and min(probed) == (8, False)
+    assert measure(model, optimizer, 2, 32, Left(), segment=16).tokens == 32
+    assert sorted(set(probed)) == [(1024, 64, False), (1024, 64, True), (2048, 128, False), (2048, 128, True)]
 
 
 @pytest.mark.parametrize("recompute", [False, True], ids=["kept", "recomputed"])

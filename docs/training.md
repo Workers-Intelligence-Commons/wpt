@@ -770,11 +770,16 @@ than the one before it, and a resumed run chooses again.
 The choice never
 tries the pass and catches an out-of-memory error, since on Windows the
 NVIDIA driver raises none: it spills into the machine's memory, which
-stops answering. Four probe passes, forward and backward, over one window
-of 2,048 tokens and one of 1,024 (no longer than the stage's windows or
-`--segment`), each without recomputing and with it, give for each way the
-memory per token and the part that does not grow with the tokens. Each
-length first runs one pass that is not measured: the first pass at a new
+stops answering. Four probe passes, forward and backward, over 2,048
+tokens and over 1,024, each without recomputing and with it, give for each
+way the memory per token and the part that does not grow with the tokens.
+A stage whose windows (or `--segment`) are shorter than 2,048 tokens probes
+as many windows of its length as make those tokens, since in a pass of a
+few hundred tokens the peak is set by what does not grow with them: with
+probes of one window of 512 and of 256 tokens, the memory per token
+recomputing came out at half of what passes of 16,384 tokens and more
+take on an RTX 5080 laptop GPU. Each shape first runs one pass that is not
+measured: the first pass at a new
 shape may tune a kernel (Triton's autotuner), whose trials take memory
 that no later pass takes: counted, they add a few hundred MiB to the
 longer probe, many times the real memory per token of a short window. A
