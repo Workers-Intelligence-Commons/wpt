@@ -178,12 +178,15 @@ GIB = 2 ** 30
 
 class FakeMemory:
     """A device's memory as wpt_training.memory reads it, its numbers given: nothing held, (free, reserved,
-    total) left, and every probe pass at the peak given for its way, (every activation kept, recomputed),
-    whatever its tokens: a probe's longer window is a stage's window when it is short, so each window of a
-    pass is foreseen at that peak, and 5 % more."""
+    total) left, and every window of a probe pass at the peak given for its way, (every activation kept,
+    recomputed), whatever its tokens: a probe holds windows of a stage's length when it is short, so each
+    window of a pass is foreseen at that peak, and 5 % more."""
 
     def __init__(self, left, model=None, peaks=(0, 0)):
         self.numbers, self.model, self.peaks = left, model, peaks
+        if model is not None and not hasattr(model, "fake_windows"):  # the windows of the model's last pass
+            model.fake_windows = 1
+            model.register_forward_pre_hook(lambda module, args: setattr(module, "fake_windows", args[0].shape[0]))
 
     def allocated(self):
         return 0
@@ -192,7 +195,7 @@ class FakeMemory:
         pass
 
     def peak(self):
-        return self.peaks[self.model.recompute] if self.model is not None else 0
+        return self.peaks[self.model.recompute] * self.model.fake_windows if self.model is not None else 0
 
     def left(self):
         return self.numbers
@@ -268,9 +271,9 @@ def test_a_stage_left_to_the_runner_chooses_from_memory_and_trains_as_chosen_by_
             environment.close()
         results.append(({k: v.clone() for k, v in model.state_dict().items()}, set(passes), said))
     (none, _, _), (every, _, _), (chosen, chosen_passes, said) = results
-    # half a window and a window, of each stage, each way
-    probes = {(length, recompute) for length in (8, 16, 32) for recompute in (False, True)}
-    assert chosen_passes == probes | ({(16, True)} if not fits else set())
+    # windows of each stage's length, each way (as many as make the probes' tokens); the first stage's
+    # passes recompute when they do not fit
+    assert chosen_passes == {(length, recompute) for length in (16, 32) for recompute in (False, True)}
     choices = [line for line in said if "foreseen" in line]
     assert len(choices) == 2 and ("every activation kept: " if fits else "recompute the layers: ") in choices[0]
     assert "every activation kept: " in choices[1]
@@ -289,11 +292,11 @@ def test_a_stage_whose_pass_does_not_fit_takes_fewer_windows_per_pass_and_trains
     stages = [(16, 4), (32, 2)]
     whole, _, _ = stages_run(dataset, monkeypatch, stages, usable, automatic=False)
     fewer, passes, said = stages_run(dataset, monkeypatch, stages, usable)
-    # each update's passes, and where a pass holds 1 window, the probes of as many tokens that recompute
+    # each update's passes, beside the probes of 2,048 and 1,024 tokens in windows of the stage's length
     first, second = windows
-    assert passes.count((first, 16, True)) == 2 * 4 // first + (2 if first == 1 else 0)
-    assert passes.count((second, 32, True)) == 2 * 2 // second + (1 if second == 1 else 0)
-    assert {one[0] for one in passes} == {1, *windows}
+    assert passes.count((first, 16, True)) == 2 * 4 // first
+    assert passes.count((second, 32, True)) == 2 * 2 // second
+    assert {one[0] for one in passes} == {*windows, 32, 64, 128}
     choices = [line for line in said if "foreseen" in line]
     assert f"stage 1: recompute the layers, {windows[0]} window{'s' if windows[0] > 1 else ''} per pass: " in choices[0]
     assert "a pass of 64 tokens" in choices[0] and f"a pass of {windows[0] * 16} tokens foreseen at" in choices[0]
@@ -305,8 +308,8 @@ def test_a_stage_whose_window_does_not_fit_runs_in_segments_and_one_no_segment_f
     # of 128 tokens, and with 1 GiB no pass fits, which stops the step before the stage starts
     _, passes, said = stages_run(dataset, monkeypatch, [(256, 1)], 1.5, block_size=256)
     assert {one for one in passes if one[1] not in (128, 256)} == set()
-    assert (1, 128, True) in passes and (1, 256, True) in passes  # the stage's segments, and a probe
-    assert passes.count((1, 128, True)) == 1 + 2 * 2  # a probe, then 2 segments in each of 2 updates
+    assert (8, 256, True) in passes and (4, 256, True) in passes  # the probes, in windows of the stage's length
+    assert passes.count((1, 128, True)) == 2 * 2  # 2 segments in each of 2 updates
     assert any("stage 1: recompute the layers, 1 window per pass in segments of 128 tokens: " in line for line in said)
     with pytest.raises(ValueError, match="stage 1: no pass fits the device's memory, down to 1 window per pass in "
                                          "segments of 128 tokens: a pass of 256 tokens .* nothing was started"):
@@ -317,7 +320,7 @@ def test_the_windows_per_pass_the_options_ask_for_are_kept(dataset, monkeypatch)
     # --micro-batch 2 of a batch of 4: with 5 GiB the pass of 2 windows recomputes (4.2 GiB); with 3 GiB it
     # does not fit, and the stage is refused instead of taking 1 window per pass
     _, passes, said = stages_run(dataset, monkeypatch, [(16, 4)], 5, micro_batch=2)
-    assert {one for one in passes if one[0] != 1} == {(2, 16, True)}
+    assert {one for one in passes if one[0] not in (64, 128)} == {(2, 16, True)}  # beside the probes
     assert any("stage 1: recompute the layers: a pass of 32 tokens" in line for line in said)
     with pytest.raises(ValueError, match="stage 1: no pass fits the device's memory: a pass of 32 tokens"):
         stages_run(dataset, monkeypatch, [(16, 4)], 3, micro_batch=2)
