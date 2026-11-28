@@ -9,7 +9,8 @@ answers are the same for every worker, and only the run's main process
                       with the plan: each step's fingerprint (on this side's code,
                       wic_utils.programs.code: the checkout the worker runs), the steps reused, the state the
                       run starts from, the scheduler's pass times to replay
-    file.offer        a file of the run's corpus or of a state it starts from
+    file.offer        a file of the run's corpus or of a state it starts from; a shard's offer
+                      starts copying the shard after it in the corpus, which the job reads next
     record.*          a file of the run's record folder (read, write, append), and only of it;
                       flush: the lines the manager's dock holds back, sent
     checkpoint.*      the run's checkpoint: exists, load, save (a file the job sent), remove
@@ -55,6 +56,14 @@ def named_files(value) -> dict[str, dict]:
     return {}
 
 
+def following_shards(record) -> dict[str, dict]:
+    """{sha256 of a shard: the reference of the shard after it} in each list
+    of shards of a corpus's record (each kind's, the held-out portion's),
+    the order a token file reads them in."""
+    lists = list(record.get("shards", {}).values()) + [(record.get("held_out") or {}).get("shards", [])]
+    return {one["sha256"]: _reference(after) for shards in lists for one, after in zip(shards, shards[1:])}
+
+
 class Training:
     """The answers to one run's jobs; see the module's docstring. run: what
     the caller knows of the run (wpt.train._train), workers: its gpu
@@ -73,6 +82,10 @@ class Training:
         self.done, self.outputs = list(run.done), {}
         self.offered = {}  # sha256: the reference of a file copied from the dock into the run's folder for the job
         self.copying = collections.defaultdict(threading.Lock)  # sha256: held while that file is copied, once
+        # the shard after each one, copied from the dock on a thread of its own while the job reads the one offered
+        self.following = following_shards(run.record)
+        self.ahead = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-ahead")
+        self.started = set()  # sha256 of the files whose copy is started (or done)
 
     def handlers(self, worker) -> dict:
         """The answers to worker's job."""
@@ -84,6 +97,7 @@ class Training:
                 "finished": self._finished, **self.files.handlers()}
 
     def close(self):
+        self.ahead.shutdown(wait=True, cancel_futures=True)  # a copy under way ends before its file is released
         if self.ending is not None:
             self.ending.shutdown(wait=False, cancel_futures=True)
         for file in self.offered.values():
@@ -106,13 +120,30 @@ class Training:
         """A file of the dock, offered to the job: fetched once, whole and
         checked against its sha256, into the run's own folder (run.files,
         several parts at once from an S3 dock), and read there by every
-        worker's job; removed when the run ends."""
+        worker's job; removed when the run ends. The shard after it starts
+        copying on the thread `ahead`, so the dock's line keeps busy while
+        the job copies and reads this one."""
+        path = self._copy(file)
+        after = self.following.get(file["sha256"])
+        if after is not None:
+            with self.lock:
+                starting = after["sha256"] not in self.started
+                self.started.add(after["sha256"])
+            if starting:
+                # a copy that fails here fails again, and says why, when the job asks for the file
+                self.ahead.submit(self._copy, after)
+        return self.files.offer(path, file["sha256"])
+
+    def _copy(self, file: dict):
+        """The run's local copy of a file of the dock, fetched once."""
         with self.lock:
             copying = self.copying[file["sha256"]]
-        with copying:  # however many workers ask for it at once
+            self.started.add(file["sha256"])
+        with copying:  # however many workers, or the thread ahead, ask for it at once
             path = self.run.files.path(file)
-            self.offered[file["sha256"]] = file
-        return self.files.offer(path, file["sha256"])
+            with self.lock:
+                self.offered[file["sha256"]] = file
+        return path
 
     def _ready(self, header, body):
         run, telemetry = self.run, self.run.telemetry

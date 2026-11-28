@@ -506,7 +506,10 @@ corpus larger than memory trains:
 before the step's first update, the shards are checked against their
 token hashes and their tokens written once into one file per part, in the
 `scratch/` folder of the reader of the corpus's files (`wpt_corpus.files`:
-on a gpu worker, its own folder). A later run reuses that file without reading it while
+on a gpu worker, its own folder). The wpt manager copies each shard from
+the dock into the run's folder for the gpu worker, and copies the shard
+after it while the worker reads that one, so the dock's line stays busy;
+the file the worker builds is the same. A later run reuses that file without reading it while
 its size and modification time are those recorded when it was written;
 when either changed, it reuses it only if it still matches the sha256
 recorded then, and builds it again otherwise. A change that keeps both
@@ -535,8 +538,9 @@ during the next update, which the run then finishes and saves.
 `prefix_tokens`, above 0, makes the step's training tokens the first
 `prefix_tokens` of the corpus's (of its pretraining portion, in a corpus
 cut into portions), in the shards' order, and nothing after them: the
-tokens of one reading. Only the shards that hold them are copied (or
-streamed), the windows are drawn from them alone, and the step learned
+tokens of one reading. Only the shards that hold them are copied to the
+gpu worker (or streamed; the wpt manager copies one more from the dock,
+the shard after the last), the windows are drawn from them alone, and the step learned
 from the texts of that start. With `--stream`, the walk over the shards
 starts again after the prefix. A corpus with fewer tokens than the prefix
 is refused before any step runs. A family never writes it: each size's
