@@ -862,8 +862,13 @@ slices, conversations and task attempts run uncompiled, since their length
 or their place in a window changes from pass to pass and each new one would
 compile again. The run's log says whether it compiles. Compiling needs
 a C++ compiler where the run happens: a gpu worker installs `g++` when it
-starts, and on Windows the run starts from the Visual Studio build tools'
-shell, where `cl` is.
+starts, and on Windows it is `cl`, from the Visual Studio build tools.
+When `cl` is not on the search path, as in a shell that did not run the
+build tools' `vcvars64.bat`, the training process finds the latest build
+tools with `vswhere` (where the Visual Studio installer puts it), runs
+their `vcvars64.bat` and takes the environment it leaves into its own,
+and the log names the file (`wpt_utils.build_tools`); nothing outside
+the process changes. Without build tools, the run trains uncompiled.
 
 The exact and sparse layers' attention, the routing and the routed experts
 stay out of the compiled graphs: each is marked with

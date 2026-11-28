@@ -82,6 +82,7 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
                           SettingsMismatch, StepFailed, StopSignals, draw_numbers, load_state, load_step, load_strategy,
                           save_state, train, weights, window_tokens_left)
 from wpt_training.launch import REFUSED, STOPPED, launch
+from wpt_utils import build_tools
 from wpt_utils.device import describe, train_in_tf32
 from wic_utils.lines import ERROR, WARNING, say
 
@@ -343,6 +344,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
             log("output head: the fused head and loss")
     compiling = options["compile"]  # True: --compile, False: --no-compile, None: wherever it can
     if compiling is not False:
+        if strategy.device.type == "cuda" and (vcvars := build_tools.load()) is not None:
+            log(f"compile: the C++ compiler cl from {vcvars}, loaded into this run's environment")
         failure = compile_failure(strategy.device)
         if failure and compiling:
             raise Refused(f"--compile: {failure}: run without it")
