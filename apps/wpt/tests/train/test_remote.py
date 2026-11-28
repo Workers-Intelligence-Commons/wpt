@@ -17,7 +17,10 @@ def test_a_shard_offered_starts_copying_the_shard_after_it_which_is_then_copied_
               "state": {"key": "steps/s", "sha256": "s" * 8}}
     fetched, released = [], []
 
-    def path(file):  # as DockFiles.path: fetched unless the local copy is there
+    kept = []
+
+    def path(file, keep=False):  # as DockFiles.path: fetched unless the local copy is there
+        kept.append((file["sha256"], keep))
         local = tmp_path / file["sha256"]
         if not local.is_file():
             fetched.append((file["sha256"], threading.current_thread().name.startswith("wpt-train-ahead")))
@@ -36,6 +39,8 @@ def test_a_shard_offered_starts_copying_the_shard_after_it_which_is_then_copied_
     assert sorted(fetched) == sorted([("aaaaaaaa", False), ("bbbbbbbb", True), ("cccccccc", True),
                                       ("dddddddd", False), ("eeeeeeee", True), ("ssssssss", False)])
     assert sorted(file["sha256"] for file in released) == sorted(sha for sha, _ in fetched)
+    assert {sha for sha, keep in kept if keep} == {one["sha256"] for one in plain + held}  # the machine keeps shards
+    assert ("ssssssss", False) in kept  # and never a state
 
 
 def test_the_shard_after_each_is_the_next_one_of_its_list():

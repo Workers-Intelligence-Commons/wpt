@@ -123,6 +123,11 @@ the current folder; the command line wins, then the environment. The
 order may come from WPT_ORDER and the corpus id from WPT_CORPUS.
 WPT_GPU_WORKERS and WPT_LINK_CHECKPOINTS are read the same way.
 
+From a remote dock, the corpus's shards stay in this machine's file cache
+(wpt_corpus.files.cache_folder) for later runs, each checked against its
+sha256 before it is used again, at most --shard-cache bytes together
+(docs/training.md, "The read-text step").
+
 After each step, the dock keeps its result (cache/steps/<fingerprint>): the
 weights and the optimizer's state, under a fingerprint of the step before
 it, the step itself (method, optimizer, environment, settings, locked
@@ -243,11 +248,12 @@ from wpt_model.drafter import Drafter
 from wpt_model.kernels import FORMS, named_form
 from wpt_model.notice import CREDITS_NAME, WEIGHT_METADATA, write_documents
 from wpt_corpus import corpora, roles
-from wpt_corpus.files import DockFiles
+from wpt_corpus.files import DockFiles, FileCache, cache_folder
 from wpt_orders import SIZE_OF, OrderError, Orders, counts
 from wpt_orders import family as families
 from dock.api import NAME as DOCK_NAME
 from dock import api as dock_api
+from dock import local_folder
 from dock.api import DockError, DockSettingError
 from wic_utils.env import read_env_file
 from wpt.models import checkpoint_key, state_key
@@ -311,7 +317,10 @@ OPTIONS = [
     ("strategy", str, "single", "how the hardware is used: a built-in name or a .py file"),
     ("processes", int, 1, "start this many processes on this machine, one per GPU (with --strategy ddp or split)"),
     ("max-shard-size", parse_size, None, "split the weights into files of at most this size, e.g. 500MB"),
-    ("stream-shards", int, 8, "with --stream: token files of the corpus in use at once (windows are drawn from them)"),
+    ("shard-cache", parse_size, 20 * SIZE_UNITS["GB"], "keep the corpus's shards copied from a remote dock on "
+                                                       "this machine for later runs, at most this size together "
+                                                       "(the least recently used go first; 0: keep none)"),
+    ("stream-shards", int, 8,"with --stream: token files of the corpus in use at once (windows are drawn from them)"),
     ("run", str, None, "keep the checkpoint on the dock under this name, so any machine using the dock can "
                        "continue the run"),
     ("scheduler-costs", str, None, "replay the drafter scheduler's pass times that an earlier run recorded on the "
@@ -1243,7 +1252,10 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     out = Path(args.out)
     out_was_there = out.exists()  # a failed step then leaves the target as it was
     mode = link_checkpoints(environ)
-    corpus_files = DockFiles(dock, work)
+    # a remote dock's shards stay on this machine for later runs; a local dock's are on its disk already
+    cache = (FileCache(cache_folder(environ), args.shard_cache) if args.shard_cache and local_folder(dock) is None
+             else None)
+    corpus_files = DockFiles(dock, work, cache)
     try:
         with telemetry.span("inputs.corpus", corpus=record["id"], stream=args.stream) as span:
             kept_states = set()  # the keys of the kept steps' state files, which a dock checkpoint never deletes

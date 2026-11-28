@@ -484,6 +484,36 @@ def test_on_s3_the_model_folder_is_replaced_only_once_its_record_is_in_the_bucke
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".model")] == []
 
 
+def test_on_s3_a_later_run_takes_the_corpus_shards_from_the_machines_cache(built, s3, tmp_path, monkeypatch):
+    # the first run keeps the shards it copies from the bucket in the machine's file cache; a later run on another
+    # order of the same corpus takes them from there, each checked against its sha256, and fetches none; with
+    # --shard-cache 0 nothing is kept
+    s3.copy(built.dock)
+    record = readers.find(built.dock, built.corpus_id)
+    shards = {one["key"] for part in [*record["shards"].values(), (record.get("held_out") or {}).get("shards", [])]
+              for one in part}
+    fetched, real = [], dock_api.fetch_into
+
+    def fetch_into(dock, key, *args, **kwargs):
+        fetched.append(key)
+        return real(dock, key, *args, **kwargs)
+
+    monkeypatch.setattr(dock_api, "fetch_into", fetch_into)
+    main(["d:s", built.corpus_id, "--out", "first"])
+    read = shards & set(fetched)
+    assert read  # the shards the step reads, each fetched once
+    kept = tmp_path / "cache" / "wpt" / "files"
+    assert {path.name for path in kept.glob("*/*")} >= {one["sha256"] for part in record["shards"].values()
+                                                       for one in part if one["key"] in read}
+    fetched.clear()
+    main([built.order("seven", training={"seed": 7}), built.corpus_id, "--out", "later"])
+    assert not shards & set(fetched)
+
+    shutil.rmtree(kept)
+    main([built.order("eight", training={"seed": 8}), built.corpus_id, "--out", "none", "--shard-cache", "0"])
+    assert shards & set(fetched) and not kept.exists()
+
+
 def test_every_checkpoint_deleted_from_the_dock_is_named_in_the_record_first(built, tmp_path, monkeypatch):
     # a file leaves the dock only once the record says which one went:
     # each replaced checkpoint; the last one loses its name only, its file

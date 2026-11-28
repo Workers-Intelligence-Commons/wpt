@@ -509,7 +509,18 @@ token hashes and their tokens written once into one file per part, in the
 on a gpu worker, its own folder). The wpt manager copies each shard from
 the dock into the run's folder for the gpu worker, and copies the shard
 after it while the worker reads that one, so the dock's line stays busy;
-the file the worker builds is the same. A later run reuses that file without reading it while
+the file the worker builds is the same. From a remote dock (S3), the
+manager also keeps each shard it copies in its machine's file cache,
+`wpt/files` under `LOCALAPPDATA` on Windows, under `XDG_CACHE_HOME`
+elsewhere, or under `~/.cache` without either: a later run on that
+machine takes a shard from there, after checking it against its sha256,
+and copies from the dock only a shard the cache lacks or one that fails
+the check. The cache holds at most `--shard-cache` bytes (default 20GB);
+once a shard is added, the least recently used go until the rest fit,
+and `--shard-cache 0` keeps none. The folder can be deleted at any time.
+A local dock's shards are on the machine's disk already, and none is
+kept. The gpu worker, a rented machine included, gets the shards from
+the manager as before. A later run reuses that file without reading it while
 its size and modification time are those recorded when it was written;
 when either changed, it reuses it only if it still matches the sha256
 recorded then, and builds it again otherwise. A change that keeps both

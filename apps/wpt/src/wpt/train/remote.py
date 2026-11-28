@@ -56,12 +56,21 @@ def named_files(value) -> dict[str, dict]:
     return {}
 
 
+def _shard_lists(record) -> list[list[dict]]:
+    """Each list of shards of a corpus's record: each kind's, the held-out portion's."""
+    return list(record.get("shards", {}).values()) + [(record.get("held_out") or {}).get("shards", [])]
+
+
 def following_shards(record) -> dict[str, dict]:
     """{sha256 of a shard: the reference of the shard after it} in each list
-    of shards of a corpus's record (each kind's, the held-out portion's),
-    the order a token file reads them in."""
-    lists = list(record.get("shards", {}).values()) + [(record.get("held_out") or {}).get("shards", [])]
-    return {one["sha256"]: _reference(after) for shards in lists for one, after in zip(shards, shards[1:])}
+    of shards of a corpus's record, the order a token file reads them in."""
+    return {one["sha256"]: _reference(after) for shards in _shard_lists(record)
+            for one, after in zip(shards, shards[1:])}
+
+
+def shard_files(record) -> set[str]:
+    """The sha256 of every shard of a corpus's record."""
+    return {one["sha256"] for shards in _shard_lists(record) for one in shards}
 
 
 class Training:
@@ -84,6 +93,7 @@ class Training:
         self.copying = collections.defaultdict(threading.Lock)  # sha256: held while that file is copied, once
         # the shard after each one, copied from the dock on a thread of its own while the job reads the one offered
         self.following = following_shards(run.record)
+        self.shards = shard_files(run.record)  # what the machine's file cache keeps (DockFiles.path, keep)
         self.ahead = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-ahead")
         self.started = set()  # sha256 of the files whose copy is started (or done)
 
@@ -140,7 +150,7 @@ class Training:
             copying = self.copying[file["sha256"]]
             self.started.add(file["sha256"])
         with copying:  # however many workers, or the thread ahead, ask for it at once
-            path = self.run.files.path(file)
+            path = self.run.files.path(file, keep=file["sha256"] in self.shards)
             with self.lock:
                 self.offered[file["sha256"]] = file
         return path
