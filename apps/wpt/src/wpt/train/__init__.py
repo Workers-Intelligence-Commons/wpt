@@ -253,7 +253,6 @@ from wpt_orders import SIZE_OF, OrderError, Orders, counts
 from wpt_orders import family as families
 from dock.api import NAME as DOCK_NAME
 from dock import api as dock_api
-from dock import local_folder
 from dock.api import DockError, DockSettingError
 from wic_utils.env import read_env_file
 from wpt.models import checkpoint_key, state_key
@@ -1253,7 +1252,8 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     out_was_there = out.exists()  # a failed step then leaves the target as it was
     mode = link_checkpoints(environ)
     # a remote dock's shards stay on this machine for later runs; a local dock's are on its disk already
-    cache = (FileCache(cache_folder(environ), args.shard_cache) if args.shard_cache and local_folder(dock) is None
+    # (a dock's URL is file:// or s3://, dock.api.url)
+    cache = (FileCache(cache_folder(environ), args.shard_cache) if args.shard_cache and not dock.startswith("file:")
              else None)
     corpus_files = DockFiles(dock, work, cache)
     try:
