@@ -752,7 +752,6 @@ source = { editable = "packages/freight" }
 dependencies = [
     { name = "depot" },
     { name = "dock" },
-    { name = "numpy" },
     { name = "pyarrow" },
     { name = "wic-utils" },
 ]
@@ -761,7 +760,6 @@ dependencies = [
 requires-dist = [
     { name = "depot", editable = "packages/depot" },
     { name = "dock", editable = "packages/dock" },
-    { name = "numpy", specifier = ">=2" },
     { name = "pyarrow", specifier = ">=21" },
     { name = "wic-utils", editable = "packages/wic-utils" },
 ]

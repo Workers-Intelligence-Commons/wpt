@@ -6,5 +6,6 @@ makes a base model."""
 METHOD = "next-token"
 ENVIRONMENT = "text-windows"
 KINDS = ("plain",)
+PART = "pretrain"  # the part of a corpus it reads (wpt_corpus.roles)
 OPTIMIZER = {"name": "by-part"}
 LOCKED = ()

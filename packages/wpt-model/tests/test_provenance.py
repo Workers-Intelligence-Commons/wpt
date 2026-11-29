@@ -56,16 +56,21 @@ def test_a_provenance_of_deliveries_names_both_and_the_model_card_says_so():
     from wpt_model.notice import _corpus_lines
     data = {"depot": "fox", "snapshot": "2026-11", "change": 1234, "digest": "ab" * 32, "total_tokens": 1_000,
             "vocabulary": {"size": 600, "sample_bytes": 5_000}}
+    def made(name, selection, preparation):
+        return {"name": name, "selection": {"code": {"entry": selection}},
+                "preparation": {"code": {"entry": preparation}, "version": "1", "settings": {}}}
     named = {"vocabulary": {"key": "01" * 32, "id": "02" * 32,
-                            "preparation": {"name": "wpt-vocabulary", "version": "1", "settings": {}}},
+                            "parts": [made("vocabulary", "wpt_corpus.parts.entries:sample",
+                                           "wpt_corpus.vocabulary:wpt_vocabulary")]},
              "corpus": {"key": "03" * 32, "id": "04" * 32,
-                        "preparation": {"name": "wpt-tokens", "version": "1", "settings": {}}}}
+                        "parts": [made("pretrain", "wpt_corpus.parts.entries:pretrain",
+                                       "wpt_corpus.programs:wpt_tokens")]}}
     request = {"selection": {"size": {"unit": "tokens", "amount": 1_000}}}
     provenance = {"data": data, "deliveries": named, "order_name": "small", "repository_commit": None,
-                  "corpus": {"id": "04" * 32, "delivery": "03" * 32, "rules": 8, "request": request}}
+                  "corpus": {"id": "04" * 32, "delivery": "03" * 32, "request": request}}
     assert on_snapshot(provenance) and corpus_id(provenance) == "04" * 32 and deliveries(provenance) == named
     assert deliveries({"corpus": {"id": "x"}}) == {}
     lines = _corpus_lines(provenance)
     assert lines[1] == (f"- Corpus: `{'04' * 32}`, delivery `{'03' * 32}` (a cache: the same request to the freight "
                         "makes it again)")
-    assert lines[2] == f"- Vocabulary: delivery `{'01' * 32}` (made by wpt-vocabulary)"
+    assert lines[2] == f"- Vocabulary: delivery `{'01' * 32}` (made by wpt_corpus.vocabulary:wpt_vocabulary)"

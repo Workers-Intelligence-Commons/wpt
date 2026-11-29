@@ -3,7 +3,10 @@ the order they came, each in a process of its own that has the whole
 machine (docs/api/freight.md, "The queue").
 
 The queue is a small SQLite file in the freight's own folder, its home
-(FREIGHT_HOME): queue.sqlite, which nothing backs up. It holds each job's
+(FREIGHT_HOME): queue.sqlite, which nothing backs up. It is the one way a
+request reaches the freight, and a request makes it run code, so the home
+is made readable and writable by its user alone, and the queue refuses a
+home or a file another user may write (guarded, Unsafe). It holds each job's
 request, the delivery key it was given when queued, the depot it reads and
 the dock it delivers on, its state, its progress and its answer (the
 delivery note), the checkpoints of the jobs by delivery key, and the mark
@@ -28,7 +31,9 @@ check did to the deliveries (freight.erasures).
 
 import json
 import multiprocessing
+import os
 import secrets
+import stat
 import sqlite3
 import time
 import traceback
@@ -67,11 +72,36 @@ class NoJob(QueueError):
     """The queue holds no such job."""
 
 
+class Unsafe(QueueError):
+    """The freight's home, or its queue's file, may be written by a user other than the one the freight runs as:
+    a request written there would make the freight run its code. Nothing was read or queued."""
+
+
+def guarded(home: Path):
+    """Make home, readable and writable by this user alone, and check that nobody else may write it or its queue:
+    Unsafe otherwise. A request reaches the freight only through the queue's file, so whoever may write it may
+    have the freight run code; on a system without POSIX owners (Windows) the folder's own permissions decide."""
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not hasattr(os, "getuid"):
+        return
+    for path in (home, home / "queue.sqlite"):
+        if not path.exists():
+            continue
+        found = path.stat()
+        if found.st_uid != os.getuid():
+            raise Unsafe(f"{path} belongs to another user: the freight runs only from a home of its own user")
+        if found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise Unsafe(f"{path} may be written by other users ({stat.filemode(found.st_mode)}): a request written "
+                         f"there would make the freight run its code; take their write permission away "
+                         f"(chmod go-w {path})")
+
+
 @contextmanager
 def connected(home: Path, write: bool = False):
     """A connection to the queue's file in home, its tables made; with
-    write, one transaction that holds the file's write lock from its start."""
-    home.mkdir(parents=True, exist_ok=True)
+    write, one transaction that holds the file's write lock from its start.
+    Unsafe when another user may write the home or the file (guarded)."""
+    guarded(home)
     con = sqlite3.connect(home / "queue.sqlite", timeout=60, isolation_level=None)
     try:
         con.row_factory = sqlite3.Row
@@ -94,7 +124,7 @@ def connected(home: Path, write: bool = False):
 
 def _shown(row) -> dict:
     """A job's row as the api and the command line give it."""
-    return {"id": row["id"], "key": row["key"], "request": json.loads(row["request"]), "state": row["state"],
+    return {"id": row["id"], "key": row["key"], "request": _request_shown(row["request"]), "state": row["state"],
             "stages": json.loads(row["stages"]), "progress": json.loads(row["progress"] or "null"),
             "answer": json.loads(row["answer"] or "null"), "problem": row["problem"], "created": row["created"],
             "started": row["started"], "ended": row["ended"], "restarts": row["restarts"]}
@@ -271,9 +301,10 @@ def _work(home: str, job: str):
 
     from . import erasures
     from .deliveries import DeliveryError
-    from .exchange import PreparationFailed
+    from .exchange import ProgramFailed
     from .job import Job
-    from .selection import Refused
+    from .requests import Refused
+    from .sandbox import SandboxUnavailable
 
     queue = Queue(home)
     with connected(queue.home) as con:
@@ -304,7 +335,7 @@ def _work(home: str, job: str):
         found = Job(json.loads(row["request"]), row["depot"], dock, queue.work_folder(key),
                     checkpoint=queue.checkpoint(key), save=lambda state: queue.save(key, state), progress=progress,
                     cap=row["cap"], code_commit=code()["commit"]).run()
-    except (Refused, DeliveryError, PreparationFailed) as error:
+    except (Refused, DeliveryError, ProgramFailed, SandboxUnavailable) as error:
         ended("refused" if isinstance(error, Refused) else "failed", problem=f"{type(error).__name__}: {error}")
     except Exception as error:  # noqa: BLE001 every other failure fails the job, with its trace in the log
         say(traceback.format_exc(), "ERROR")
@@ -316,3 +347,14 @@ def _work(home: str, job: str):
             return
         queue.save(key, None)
         ended("done", answer=found)
+
+
+def _request_shown(text: str) -> dict:
+    """A job's request as the api gives it: each code named by its digest (freight.requests.shown)."""
+    from .requests import Refused, canonical, shown
+
+    request = json.loads(text)
+    try:
+        return shown(canonical(request))
+    except Refused:
+        return request

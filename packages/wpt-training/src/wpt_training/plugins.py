@@ -26,7 +26,8 @@ Each is a Python file, a built-in by its name or any path:
                        from the dock made ready ahead, on a thread of the gpu worker from
                        the job's start (a failure there is left for start to meet), and
                        manager(settings, context) -> its part on the wpt manager (below)
-    step file:         METHOD, ENVIRONMENT, KINDS = ("<kind of texts>", ...),
+    step file:         METHOD, ENVIRONMENT, KINDS = ("<kind of texts>", ...), PART = "<part of the
+                       corpus it reads>" (part_view),
                        OPTIMIZER = {"name": ..., "settings": {...}}, LOCKED = (...),
                        SETTINGS = {...} (defaults of its method's and environment's
                        settings); optional check(settings)
@@ -578,6 +579,24 @@ def _typed(defaults, overrides, where):
         raise PluginError(str(error)) from None
 
 
+def part_view(record: dict | None, part: str | None) -> dict | None:
+    """The corpus record as a step that reads the part named part sees it: the token files, fingerprints, tasks,
+    counts and items rows (`trains_on`) of that part alone, from the record's `parts`. The record as it is for a
+    step that names no part, or for a corpus without parts (one built before the freight). ValueError for a part
+    the corpus does not hold."""
+    if record is None or part is None or "parts" not in record:
+        return record
+    if part not in record["parts"]:
+        raise ValueError(f"the step reads the part {part} of the corpus, which holds the parts "
+                         f"{', '.join(record['parts']) or 'none'}")
+    shared = {key: value for key, value in record.items() if key not in PART_FIELDS}
+    return {**shared, **record["parts"][part], "trains_on": [part]}
+
+
+# what a corpus record holds for each part, which part_view takes from the part a step reads
+PART_FIELDS = ("shards", "fingerprints", "tasks", "total_tokens", "items_tokens", "texts", "pieces", "conversations")
+
+
 @dataclass(frozen=True)
 class Step:
     """An order's step, every file read and every setting typed: its file
@@ -601,6 +620,7 @@ class Step:
     locked: tuple = field(default_factory=tuple)
     continues: bool = False
     kinds: tuple = ()
+    part: str | None = None
 
     @property
     def reads(self) -> str:
@@ -612,6 +632,7 @@ class Step:
         """What the step is, as its fingerprint and provenance.json read it."""
         return {"step": self.plugin.record(), "method": self.method.record(),
                 "environment": self.environment.record(), "reads": self.reads, "kinds": list(self.kinds),
+                "part": self.part,
                 "optimizer": {**self.optimizer.record(), "settings": self.optimizer_settings},
                 "settings": self.settings, "locked": list(self.locked), "continues": self.continues}
 
@@ -637,14 +658,14 @@ class Step:
         file's check_corpus(settings, record, dock, kinds); nothing when it
         has none."""
         getattr(self.environment.module, "check_corpus", lambda settings, record, dock, kinds: None)(
-            self.environment_settings, record, dock, self.kinds)
+            self.environment_settings, part_view(record, self.part), dock, self.kinds)
 
     def prepare(self, record: dict, dock):
         """What the step's environment reads from the corpus (its record, and
         its files, dock) made ready ahead, by its environment file's
         prepare(settings, record, dock, kinds); nothing when it has none."""
         getattr(self.environment.module, "prepare", lambda settings, record, dock, kinds: None)(
-            self.environment_settings, record, dock, self.kinds)
+            self.environment_settings, part_view(record, self.part), dock, self.kinds)
 
     def start_method(self) -> Method:
         method = self.method.module.start(self.method_settings)
@@ -663,10 +684,12 @@ class Step:
         """The environment's part on the wpt manager (its file's
         manager(settings, context)), or None when it has none."""
         made = getattr(self.environment.module, "manager", None)
-        return None if made is None else made(self.environment_settings, replace(context, kinds=self.kinds))
+        return None if made is None else made(self.environment_settings, replace(
+            context, kinds=self.kinds, record=part_view(context.record, self.part)))
 
     def start_environment(self, data: Data) -> Environment:
-        environment = self.environment.module.start(self.environment_settings, replace(data, kinds=self.kinds))
+        environment = self.environment.module.start(self.environment_settings, replace(
+            data, kinds=self.kinds, record=part_view(data.record, self.part)))
         if not isinstance(environment, Environment):
             raise PluginError(f"{self.environment.file}: start() returned {type(environment).__name__}, not "
                               "wpt_training.Environment")
@@ -709,6 +732,9 @@ def load_step(entry: dict, parts) -> Step:
     if unread:
         raise PluginError(f"{plugin.file}: its environment {environment.name} reads texts of kind "
                           f"{', '.join(environment.module.KINDS)}, not {', '.join(unread)}")
+    part = getattr(module, "PART", None)
+    if part is not None and not isinstance(part, str):
+        raise PluginError(f"{plugin.file}: PART names the part of the corpus the step reads: {part!r}")
     method_defaults = getattr(method.module, "SETTINGS", {})
     environment_defaults = getattr(environment.module, "SETTINGS", {})
     shared = sorted(set(method_defaults) & set(environment_defaults))
@@ -740,7 +766,7 @@ def load_step(entry: dict, parts) -> Step:
         raise PluginError(f"{plugin.file}: continues {continues!r}: true or false")
     return Step(plugin.name, plugin, method, environment, optimizer, settings,
                 {key: settings[key] for key in method_defaults}, {key: settings[key] for key in environment_defaults},
-                optimizer_settings, locked, continues, kinds)
+                optimizer_settings, locked, continues, kinds, part)
 
 
 def _updates(step: Step) -> int | None:

@@ -1,13 +1,13 @@
-"""How each share of a selection splits its budget over the tags its texts
+"""How each share of a part splits its budget over the tags its texts
 carry, each tag's part following the square root of what it holds
 (docs/data-selection.md, "Shares"): a first pass over the snapshot's
-order, the choice of texts it makes, and the chosen set a job follows
-as it walks the order again. Nothing here reads a depot: the
-entries come from the caller, a job's walk of the snapshot's listing
-(freight.selection.walk).
+order, the choice of texts it makes, and the chosen set the part follows
+as it walks the order again. Nothing here talks to the freight: the
+entries come from the caller, the part's walk of the snapshot's rows
+(wpt_corpus.parts.shares.entries).
 
 A plain text belongs to the first share whose tag it has
-(freight.selection.pool_of). Inside a share, every tag its texts carry other
+(wpt_corpus.parts.shares.pool_of). Inside a share, every tag its texts carry other
 than the share's own is a group, and the texts that carry no other tag are
 one group more, whose tag is None. Nothing here knows a tag's name or
 kind: the groups come from the texts' tags alone. A piece of a long text is
@@ -26,7 +26,7 @@ queues are made, and 5 bytes an entry more while it chooses (what is
 decided of each entry, and its weight when sizes are weights).
 
 A share with one group, or with no limit (a budget of None), is no part of
-the plan: it fills as freight.fill.Fill says. Every other share chooses
+the plan: it fills as wpt_corpus.parts.fill.Fill says. Every other share chooses
 its texts so (_choose): each group weighs the square root of the bytes its
 texts hold in the share (at least 1), and the share takes the next text,
 in the order, of the group that holds the smallest weight (or bytes) so far
@@ -39,8 +39,8 @@ the texts it met in a row did not fit; the share closes once what is left
 of its budget is at most a FULL-th of it, or once every group dropped out.
 
 Sizes are weights when a count is given (count: the weights of a list of
-entries, (the depot's address, id, revision, piece) each, that the
-preparation gives (freight.job), asked for the next texts of every group of
+entries, {id, piece} each, that the part's preparation gives through the
+freight (wpt_corpus.parts.link), asked for the next texts of every group of
 the share at once, LOOKAHEAD of each at first and twice as many each time
 after, at most LOOKAHEAD_MOST); else bytes. Weights never depend on what is
 chosen, so the same depot state chooses the same texts.
@@ -50,21 +50,19 @@ an entry's place is its rank among them. The chosen set is the sorted array
 of the places of the entries chosen, so a walk that counts the entries of
 those shares as it meets them knows whether each one is chosen (Picker).
 
-    plan(walked, tags, budget, count, progress, address)   the texts the shares choose, as a Plan
+    plan(walked, tags, budget, count, progress)            the texts the shares choose, as a Plan
     groups_of(tags, share)                                 the groups of a text of a share
 """
 
 import array
-import hashlib
 import heapq
-import json
 from collections.abc import Callable, Iterable
-from pathlib import Path
 
 import numpy as np
 
 from .fill import FULL, SKIPS
-from .selection import PLAIN
+
+PLAIN = "plain"
 
 LOOKAHEAD = 16  # texts of each group whose weights are asked for at first, ahead of the group's head
 LOOKAHEAD_MOST = 512  # and at most, the number doubling each time
@@ -76,11 +74,11 @@ BIG_NUMBER = 1 << 32  # an id's number from which it is kept apart, as an id of 
 QUEUED = 1 << 20  # pairs of an entry and a group placed in the queues at a time
 
 
-def groups_of(tags: str, share: str) -> list[str | None]:
-    """The groups of a plain text whose tags are tags (JSON text) in the
+def groups_of(tags, share: str) -> list[str | None]:
+    """The groups of a plain text whose tags are tags (in its order) in the
     share of tag share: each of its other tags once, in its order, or
     [None] when it has none."""
-    return [tag for tag in dict.fromkeys(json.loads(tags)) if tag != share] or [None]
+    return [tag for tag in dict.fromkeys(tags) if tag != share] or [None]
 
 
 class Plan:
@@ -90,25 +88,6 @@ class Plan:
 
     def __init__(self, last: dict[int, int], chosen: np.ndarray):
         self.last, self.chosen = last, chosen
-
-    def save(self, path: Path) -> str:
-        """Write the chosen places into path, as little-endian 64-bit
-        integers: the sha256 of those bytes."""
-        data = self.chosen.astype("<i8").tobytes()
-        path.write_bytes(data)
-        return hashlib.sha256(data).hexdigest()
-
-    @classmethod
-    def load(cls, path: Path, last: dict[int, int], sha256: str) -> "Plan | None":
-        """The plan whose chosen places save wrote into path, or None when
-        the file is missing or holds other bytes than those of sha256."""
-        try:
-            data = path.read_bytes()
-        except FileNotFoundError:
-            return None
-        if hashlib.sha256(data).hexdigest() != sha256:
-            return None
-        return cls(last, np.frombuffer(data, "<i8").astype(np.int64))
 
     def picker(self, seen: int = 0) -> "Picker":
         return Picker(self, seen)
@@ -145,31 +124,30 @@ class Picker:
         return not self.open
 
 
-def plan(walked: Iterable, tags: list[str], budget: dict, count: Callable[[list[tuple]], list[int]] | None = None,
-         progress=lambda state: None, address: str | None = None) -> Plan:
-    """The texts each share of a selection chooses, as the module says: walked
+def plan(walked: Iterable, tags: list[str], budget: dict, count: Callable[[list[dict]], list[int]] | None = None,
+         progress=lambda state: None) -> Plan:
+    """The texts each share of a part chooses, as the module says: walked
     the entries of the snapshot's order, every one, with the fields of
-    freight.selection.Entry the first pass reads (kind, pool, tags, id,
-    revision, piece, bytes), read only when a share is covered; tags the
-    tags of the shares in order, budget {pool: the most it takes, None for
-    no limit}; count, the weights of a list of entries, (address, id,
-    revision, piece) each, when sizes are weights (else bytes); address,
-    the address of the depot the entries come from, which count is given.
-    progress gets {stage: "choosing", ...} now and then."""
+    wpt_corpus.parts.shares.Entry the first pass reads (kind, pool, tags,
+    id, piece, bytes), read only when a share is covered; tags the tags of
+    the shares in order, budget {pool: the most it takes, None for no
+    limit}; count, the weights of a list of entries, {id, piece} each, when
+    sizes are weights (else bytes). progress gets {stage: "choosing", ...}
+    now and then."""
     covered = {pool for pool, limit in budget.items() if limit is not None}
     if not covered:
         return Plan({}, np.zeros(0, np.int64))
     entries = _first_pass(walked, tags, covered, progress)
     if entries is None:
         return Plan({}, np.zeros(0, np.int64))
-    return _choose(entries, budget, address, count, progress)
+    return _choose(entries, budget, count, progress)
 
 
 class _Entries:
     """What the first pass keeps of the entries of the shares a plan covers
     with two groups or more, in the order: whos (each interned id without
     its number), odd (the id of an id kept apart, whose
-    who is -1 - its index), and arrays: who, number, revision, piece (-1:
+    who is -1 - its index), and arrays: who, number, piece (-1:
     a whole text), bytes, offsets (an entry's groups are groups[offsets[e]:
     offsets[e + 1]]), groups, and for each group its pool, its tag and its
     queue (queue[starts[g]:starts[g + 1]], its entries in the order)."""
@@ -179,7 +157,7 @@ def _first_pass(walked, tags, covered, progress) -> _Entries | None:
     """The entries of the shares covered that have two groups or more
     (_Entries), from one walk of the whole order (walked); None when no share has."""
     share, who, number = array.array("h"), array.array("i"), array.array("I")
-    revision, piece, size = array.array("I"), array.array("i"), array.array("I")
+    piece, size = array.array("i"), array.array("I")
     counts, pairs = array.array("H"), array.array("i")
     whos, odd, interned_who = [], [], {}
     group_key, group_ids, interned = [], {}, {}
@@ -216,7 +194,6 @@ def _first_pass(walked, tags, covered, progress) -> _Entries | None:
             odd.append(entry.id)
             number.append(0)
         share.append(entry.pool)
-        revision.append(entry.revision)
         piece.append(-1 if entry.piece is None else entry.piece)
         size.append(entry.bytes)
         counts.append(len(ids))
@@ -239,8 +216,8 @@ def _first_pass(walked, tags, covered, progress) -> _Entries | None:
     per_entry = kept(counts, np.uint16)
     pair_mask = None if whole else np.repeat(mask, np.frombuffer(counts, np.uint16))
     found.who, found.number = kept(who, np.int32), kept(number, np.uint32)
-    found.revision, found.piece, found.bytes = kept(revision, np.uint32), kept(piece, np.int32), kept(size, np.uint32)
-    del share, mask, who, number, revision, piece, size
+    found.piece, found.bytes = kept(piece, np.int32), kept(size, np.uint32)
+    del share, mask, who, number, piece, size
     entries = len(per_entry)
     total = int(per_entry.sum(dtype=np.int64))
     found.offsets = np.zeros(entries + 1, np.uint32 if total < BIG_NUMBER else np.int64)
@@ -269,7 +246,7 @@ def _first_pass(walked, tags, covered, progress) -> _Entries | None:
     return found
 
 
-def _choose(entries: _Entries, budget: dict, address, count, progress) -> Plan:
+def _choose(entries: _Entries, budget: dict, count, progress) -> Plan:
     """The texts each share of entries chooses, as the module says, one
     share after the other."""
     decided = np.zeros(entries.entries, np.int8)
@@ -282,14 +259,14 @@ def _choose(entries: _Entries, budget: dict, address, count, progress) -> Plan:
     look = [LOOKAHEAD]
     asked = {}  # each group: the place in its queue up to which weights were asked for
 
-    def describe(entry: int) -> tuple:
+    def describe(entry: int) -> dict:
         held = int(entries.who[entry])
         if held >= 0:
             text = f"{entries.whos[held]}{int(entries.number[entry])}"
         else:
             text = entries.odd[-1 - held]
         number = int(entries.piece[entry])
-        return address, text, int(entries.revision[entry]), None if number < 0 else number
+        return {"id": text, "piece": None if number < 0 else number}
 
     def ask(entry: int, active: set, head: dict):
         """The weights of entry, and of the next texts of the groups active, worked out by count: the

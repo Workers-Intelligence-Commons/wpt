@@ -50,7 +50,7 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
     # the keys come from the order alone (and, for a vocabulary named by its sha256, the dock's notes)
     assert vocabulary["key"] == resources.vocabulary_key(data)
     assert corpus["key"] == resources.corpus_key(data, vocabulary["key"])
-    assert corpus["preparation"]["inputs"] == {"vocabulary": vocabulary["key"]}
+    assert {one["preparation"]["inputs"]["vocabulary"]["delivery"] for one in corpus["parts"]} == {vocabulary["key"]}
     rows = api.items(vocabulary["key"])
     if "sha256" in data["vocabulary"]:  # the depot's vocabulary, adopted, with the texts it read in order
         assert vocabulary["key"] == f"adopted-{trained.vocabulary}" and vocabulary["on_erasure"] == "note"
@@ -58,16 +58,17 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
         listed = [row["id"] for row in trained.depot.sql("SELECT id FROM texts ORDER BY id")]
         assert [row["id"] for row in rows] == listed and {row["depot"] for row in rows} == {trained.depot.name()}
     else:  # learned from every story, as the order's sample of bytes allows
-        assert vocabulary["preparation"]["name"] == "wpt-vocabulary" and len(rows) == 16
-        assert vocabulary["request"]["selection"]["size"] == {"unit": "bytes", "amount": data["vocabulary"]["sample_bytes"]}
+        (part,) = vocabulary["parts"]
+        assert part["preparation"]["code"]["entry"] == "wpt_corpus.vocabulary:wpt_vocabulary" and len(rows) == 16
+        assert part["selection"]["settings"]["bytes"] == data["vocabulary"]["sample_bytes"]
     # the model reads the vocabulary of the delivery, and its folder names both deliveries
-    assert hashlib.sha256(load_tokenizer(trained.folder)).hexdigest() == vocabulary["result"]["sha256"]
+    assert hashlib.sha256(load_tokenizer(trained.folder)).hexdigest() == resources.vocabulary_result(vocabulary)["sha256"]
     provenance = json.loads((trained.folder / "provenance.json").read_text())
     assert provenance["data"] == data
     assert {role: (one["key"], one["id"]) for role, one in provenance["deliveries"].items()} == {
         "vocabulary": (vocabulary["key"], vocabulary["id"]), "corpus": (corpus["key"], corpus["id"])}
     assert (provenance["corpus"]["id"], provenance["corpus"]["delivery"]) == (corpus["id"], corpus["key"])
-    # every story but the two of the held-out portion (conftest.HELD_OUT), which no training reads
+    # every story but the two of the held-out part (conftest.HELD_OUT), which no training reads
     assert len((trained.folder / "CREDITS").read_text().split("\n\n", 1)[0].splitlines()) == 14
     assert f"delivery `{corpus['key']}`" in (trained.folder / "README.md").read_text()
 
@@ -141,7 +142,7 @@ def test_wpt_train_given_a_corpus_delivery_by_its_id_or_key_trains_on_it_when_it
     with pytest.raises(SystemExit) as refused:
         train(["d:s", corpus["id"][:16], "--out", "other"])
     said = bare(capsys.readouterr().err)
-    assert refused.value.code == 2 and "with portions, shares or vocabulary other than the order's" in said
+    assert refused.value.code == 2 and "with parts, shares or vocabulary other than the order's" in said
 
 
 def test_wpt_build_resources_run_again_waits_for_the_job_a_stopped_run_left(built, tmp_path, monkeypatch, capsys):
@@ -176,4 +177,5 @@ def test_a_vocabulary_a_depot_s_tokenizer_recipe_trained_is_found_by_its_sha256(
     assert resources.vocabulary_key(data) == key
     note = api.delivery(key)
     assert resources.label(note) == f"vocabulary {built.tokenizer.vocab_size:,} · adopted · tokenizer recipe t version 1"
-    assert resources.corpus_request(data, key)["preparation"]["inputs"] == {"vocabulary": key}
+    assert {one["preparation"]["inputs"]["vocabulary"]["delivery"]
+            for one in resources.corpus_request(data, key)["parts"]} == {key}

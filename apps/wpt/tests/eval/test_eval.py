@@ -201,14 +201,14 @@ def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(train
     assert "sequence" not in record["data"] and "nothing measured" in record["text"]
 
 
-def test_bits_per_byte_measures_the_model_on_the_held_out_portion_of_its_corpus(trained):
+def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(trained):
     main([str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     data, note = record["data"], trained.notes["corpus"]
     held = resources.held_out(note)
-    # every text of the held-out portion, and its bytes as the depot's listing gives them
+    # every text of the held-out part, and its bytes as the depot's listing gives them
     assert data["delivery"] == note["key"] and (data["texts"], data["bytes"]) == (held["texts"], held["bytes"]) == (
-        2, sum(one["bytes"] for one in note["portions"] if one["name"] == "held_out"))
+        2, sum(one["bytes"] for one in note["parts"] if one["name"] == "held_out"))
     assert data["tokens"] == held["total_tokens"] and data["bits_per_byte"] > 0 and data["nats_per_token"] > 0
     # in windows of the model's context, 16 tokens here, with the error the spread between them gives
     assert data["block_size"] == 16 and data["windows"] == -(-data["tokens"] // 16) and data["texts_left_out"] == 0
@@ -221,9 +221,9 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_portion_of_its_corpus(
 
 NO_HELD_OUT = [
     (lambda provenance, notes: provenance.pop("deliveries"), "a corpus the freight did not deliver"),
-    # a delivery without portions: the vocabulary's stands for one here
+    # a delivery without a held-out part: the vocabulary's stands for one here
     (lambda provenance, notes: provenance["deliveries"]["corpus"].update(key=notes["vocabulary"]["key"]),
-     "has no held-out portion"),
+     "has no held-out part"),
 ]
 
 
@@ -239,7 +239,7 @@ def changed(trained, change):
     *NO_HELD_OUT,
     (lambda provenance, notes: provenance["deliveries"]["corpus"].update(key="0" * 64), "holds no corpus delivery"),
 ])
-def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_portion(trained, change, refused):
+def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(trained, change, refused):
     changed(trained, change)
     with pytest.raises(SystemExit, match=f"EvalError: .*{refused}"):
         main([str(trained.folder), "bits_per_byte"])
@@ -247,7 +247,7 @@ def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_portio
 
 
 @pytest.mark.parametrize("change, reason", NO_HELD_OUT)
-def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_portion_which_is_not_measured(
+def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_which_is_not_measured(
         trained, change, reason):
     changed(trained, change)
     main([str(trained.folder)])

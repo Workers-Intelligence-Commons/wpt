@@ -5,12 +5,12 @@ even once the depot it read changes or vanishes. The freight
 deliveries hold; this module builds the corpora the tests compare it
 with.
 
-It builds a corpus without portions, the shape of the corpora under the
-dock's corpora/: training reads all of it as its pretraining portion, with
-no held-out one (wpt_corpus.roles). So it is the reference of a delivery
-made without portions, and the corpora under corpora/ the tests train on;
-the portions of a delivery are checked against the freight's own rules
-(freight/test_portions.py).
+It builds a corpus without parts, the shape of the corpora under the
+dock's corpora/: training reads all of it as its pretraining part, with
+no held-out one (wpt_corpus.roles). So it is the reference of the part
+code wpt_corpus.parts sends (freight/test_requests.py), and the corpora
+under corpora/ the tests train on; the parts of a delivery are checked
+in freight/test_parts.py.
 
 A build reads one snapshot of a depot (depot.snapshots), each text at
 its revision as of its bound, and a data section of the shape of the

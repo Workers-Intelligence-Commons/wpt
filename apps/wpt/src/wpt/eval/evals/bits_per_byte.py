@@ -1,9 +1,9 @@
 """Bits per byte: how well the model predicts texts no training read, the
-held-out portion of its corpus (docs/data-selection.md, "The portions of a
+held-out part of its corpus (docs/data-selection.md, "The parts of a
 corpus").
 
 The test finds on the dock the corpus delivery the folder's provenance.json
-names, and reads the token files of its held-out portion
+names, and reads the token files of its held-out part
 (wpt.resources.held_out), each checked against its hashes. What it
 measures depends on nothing but those files and the model's context, its
 config's block_size B:
@@ -38,13 +38,13 @@ each token counted in its text's share.
 MAX_BYTES bounds the work: at most that many bytes of text, so at most
 that many tokens of text plus one END per text and the first one. It is
 twice wpt_corpus.roles.HELD_OUT_BYTES, the size the freight fills the
-held-out portion to, so the whole portion is measured, its last text
+held-out part to, so the whole part is measured, its last text
 included, whatever that size is set to.
 
-A model whose corpus has no held-out portion is not measured (NotMeasured):
+A model whose corpus has no held-out part is not measured (NotMeasured):
 one trained on a corpus the depot built under corpora/ or before
-snapshots, on a delivery made without portions or for an order whose roles
-leave the held-out portion out. Named, the test refuses it and the run of
+snapshots, on a corpus of the dock's corpora/ or for an order whose roles
+leave the held-out part out. Named, the test refuses it and the run of
 wpt eval stops; run with every built-in test, its result says it was not
 measured and the other tests run. A delivery the dock no longer holds, and
 one an erasure reached (stale), whose texts are not to be read again, are
@@ -65,17 +65,17 @@ from wpt_tokenizer import Tokenizer
 from wpt import resources
 from wpt.eval import EvalError, NotMeasured, Result
 
-MAX_BYTES = 2 * roles.HELD_OUT_BYTES  # bytes of text measured at most: the whole held-out portion
+MAX_BYTES = 2 * roles.HELD_OUT_BYTES  # bytes of text measured at most: the whole held-out part
 CALL_TOKENS = 1 << 16  # tokens sent to the model in one call, about: the windows of a call are whole
 
 
 def held_out(context) -> tuple[str, dict]:
-    """(the corpus delivery's key, its held-out portion); NotMeasured
+    """(the corpus delivery's key, its held-out part); NotMeasured
     without one, EvalError for a delivery not to be read."""
     corpus = deliveries(context.provenance).get("corpus")
     if corpus is None:
         raise NotMeasured(f"the model learned from {corpus_label(context.provenance)}, a corpus the freight did not "
-                          "deliver, which has no held-out portion to measure it on")
+                          "deliver, which has no held-out part to measure it on")
     note = freight.delivery(corpus["key"], dock=context.dock)
     if note is None:
         raise EvalError(f"{context.folder}: the dock holds no corpus delivery {corpus['key']}, the one it learned from")
@@ -84,8 +84,8 @@ def held_out(context) -> tuple[str, dict]:
             raise EvalError(f"{context.folder}: its corpus delivery {corpus['key']} is {mark}: {note[mark]}")
     found = resources.held_out(note)
     if found is None:
-        raise NotMeasured(f"the model's corpus delivery {corpus['key']} has no held-out portion (made without "
-                          "portions, or for an order whose roles leave it out): nothing to measure it on")
+        raise NotMeasured(f"the model's corpus delivery {corpus['key']} has no held-out part (made for an "
+                          "order whose roles leave it out): nothing to measure it on")
     return corpus["key"], found
 
 
@@ -172,18 +172,18 @@ def measure(read: dict, block_size: int, losses) -> dict:
 
 
 def run(context) -> Result:
-    key, portion = held_out(context)
+    key, part = held_out(context)
     rows = []
     with tempfile.TemporaryDirectory(prefix="wpt-eval-held-out-") as folder:
         files = DockFiles(context.dock, folder)
-        for shard in portion["shards"]:
+        for shard in part["shards"]:
             rows += read_verified(files, shard)
             files.release(shard_file(shard))
     read = stream(rows, context.tokenizer)
     data = {"delivery": key, "max_bytes": MAX_BYTES,
             **measure(read, context.model.config.block_size, context.model.losses)}
     if not data["bytes"]:
-        return Result(data, f"The held-out portion of corpus delivery {key} holds no text: nothing measured.")
+        return Result(data, f"The held-out part of corpus delivery {key} holds no text: nothing measured.")
     error = "" if data["bits_per_byte_error"] is None else f" ± {data['bits_per_byte_error']:.4f}"
     lines = [f"{data['texts']:,} held-out texts of corpus delivery {key}, which no training read "
              f"({data['bytes']:,} bytes, {data['tokens']:,} tokens, {data['windows']:,} windows of "

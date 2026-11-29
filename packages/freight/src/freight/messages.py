@@ -1,9 +1,11 @@
-"""The messages of the exchange between the freight and a preparation
-(docs/api/preparation.md), on byte streams: each one line of JSON in UTF-8
-ended by a line feed. Only the freight's `weigh` and `take` carry content
-(CONTENT): such a message names its length in `bytes`, and exactly that
-many bytes follow the line. In any other message, `bytes` is a field like
-the others.
+"""The messages of the exchanges between the freight and the programs of a
+request, a part's preparation and its selection (docs/api/preparation.md,
+docs/api/freight.md), on byte streams: each one line of JSON in UTF-8
+ended by a line feed. Only some of the freight's messages carry content (a
+preparation's `weigh` and `take`, a selection's `contents`): such a
+message names its length in `bytes`, and exactly that many bytes follow
+the line. The reader names the types that carry content; in any other
+message, `bytes` is a field like the others.
 
     read(stream, carrying)            the next message and its content, None at the stream's end
     write(stream, message, content)   one message, with its content when given
@@ -11,7 +13,8 @@ the others.
 
 import json
 
-CONTENT = ("weigh", "take")  # the messages that carry content, all of them the freight's
+CONTENT = ("weigh", "take")  # the messages to a preparation that carry content
+SELECTION_CONTENT = ("contents",)  # the messages to a selection that carry content
 
 
 class BadMessage(Exception):

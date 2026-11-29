@@ -20,14 +20,14 @@ table (family.py), each size's model order against the model order's
 schema (InvalidOrder), and check() and problems() add the rules on each
 size's data part. An order's data part
 names a snapshot of a depot, its change and digest, the roles of its
-corpus's portions, the shares by tag, the sizes and the vocabulary, named
+corpus's parts, the shares by tag, the sizes and the vocabulary, named
 by its sha256 or learned for the data part from a sample of a number of
 bytes; a data part that names a dataset instead is refused, saying that an
 order names a snapshot. An order whose depot, snapshot, digest or
 vocabulary is still empty passes its schema, so it reads, and the check
 names it for a person to fill in; the check also refuses shares that name
-a tag twice or sum above 1, a size of the finetune portion in a data
-part whose roles leave it out, and a held-out portion in a data part whose
+a tag twice or sum above 1, a size of the finetune part in a data
+part whose roles leave it out, and a held-out part in a data part whose
 total_tokens is too small for it (HELD_OUT_MIN_TOKENS).
 """
 
@@ -162,24 +162,24 @@ def _shares(where: str, data: dict, place: str):
 
 
 def _finetune(where: str, data: dict, place: str):
-    """InvalidOrder for a size of the finetune portion (finetune_tokens) in a
-    data part whose roles leave that portion out (the schema checks the
+    """InvalidOrder for a size of the finetune part (finetune_tokens) in a
+    data part whose roles leave that part out (the schema checks the
     roles themselves)."""
     if "finetune_tokens" in data and "finetune" not in (data.get("roles") or []):
-        raise InvalidOrder(f"{where}: {place}finetune_tokens sizes the finetune portion, which {place}roles leave "
+        raise InvalidOrder(f"{where}: {place}finetune_tokens sizes the finetune part, which {place}roles leave "
                             "out: add finetune to the roles, or give no finetune_tokens")
 
 
 def _held_out(where: str, data: dict, place: str):
     """InvalidOrder for a data part whose roles hold
     held_out (left out: they do) with a total_tokens under
-    HELD_OUT_MIN_TOKENS, too small a corpus for the held-out portion
+    HELD_OUT_MIN_TOKENS, too small a corpus for the held-out part
     (wpt_corpus.roles); data is a size's resolved one, which asks for the
     corpus it shares."""
     total = data.get("total_tokens")
     if ("held_out" in (data.get("roles") or ["held_out"]) and total is not None
             and total < HELD_OUT_MIN_TOKENS):
-        raise InvalidOrder(f"{where}: {place}total_tokens {total:,} is too small for the held-out portion, which "
+        raise InvalidOrder(f"{where}: {place}total_tokens {total:,} is too small for the held-out part, which "
                            f"needs at least {HELD_OUT_MIN_TOKENS:,}: name {place}roles without held_out, such as "
                            "[\"pretrain\"], or ask for more tokens")
 

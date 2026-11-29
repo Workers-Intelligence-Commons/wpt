@@ -1,5 +1,5 @@
 {
-  "note": "Sizes of one shape, to be compared on bits per byte of one held-out portion: 11 layers (two window layers on each side of an exact layer, then one exact layer and five sparse layers), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, one vocabulary table, a vocabulary of 16,384 tokens learned on the family's own mix. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens.",
+  "note": "Sizes of one shape, to be compared on bits per byte of one held-out part: 11 layers (two window layers on each side of an exact layer, then one exact layer and five sparse layers), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, one vocabulary table, a vocabulary of 16,384 tokens learned on the family's own mix. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-11-26T15-34-39Z",

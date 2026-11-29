@@ -22,9 +22,9 @@ finish-tasks-with-less-writing) or a .py file, with its
 method, environment, optimizer, settings and locked parts. The model's
 context is the last window length of the last step that reads text
 windows. The order's data part names a depot by its public address, a
-snapshot of it with the change and digest it reads, the roles of its
-corpus's portions (wpt_corpus.roles), its shares, the size of its
-pretraining portion (total_tokens) and its vocabulary, named by its sha256
+snapshot of it with the change and digest it reads, the parts of its
+corpus (wpt_corpus.roles), its shares, the size of its
+pretraining part (total_tokens) and its vocabulary, named by its sha256
 or learned for it from a sample of a number of bytes; `wpt build-resources ORDER` asks the
 freight for its vocabulary and corpus, which it delivers on the dock, the
 one named by DOCK (environment or .env) (wpt.resources). CORPUS_ID is a
@@ -36,26 +36,26 @@ depot built from that snapshot with that data part. No depot is read. No
 fresh corpus refuses the run, saying to run `wpt build-resources`. The
 vocabulary is the corpus's: a delivery's is the file of the vocabulary
 delivery it names. A corpus given by its id must be made from that
-snapshot with the order's portions, shares and vocabulary, at any size; a
-corpus without portions (a delivery made without them, or one of the
-dock's corpora/) is all of it its pretraining portion and needs the
+snapshot with the order's parts, shares and vocabulary, at any size; a
+corpus without parts (one of the dock's corpora/) is all of it its
+pretraining part and needs the
 order's shares and plain texts. A corpus of the dock's corpora/ built from
 a dataset, before snapshots, is refused. The corpus holds everything the
 steps read, by kind of texts, each step reading the kinds it names: the
 token files of plain texts and of conversations, and the tasks. Of a corpus
-cut into portions, each step reads its role's portion, the steps that read
+made of parts, each step reads the part its file names (PART), the steps that read
 text windows the pretraining one and those that read conversations and
-tasks the fine-tuning one. Of the held-out portion, the steps that read
+tasks the fine-tuning one. Of the held-out part, the steps that read
 text windows read only the token files, to measure their validation loss
 on, and never train on them (wpt.resources.corpus_record); the texts the
 model learned from never name one of its texts. Training never builds anything and writes nothing to the depot: it
 reads the corpus and checks every input against its recorded hash first. Every step's settings, the drafter's, the steps'
 locked parts, and that the corpus holds something for each step to learn
 from are checked before any step runs. The data part's total_tokens is the
-size of the pretraining portion the order asks for and a ceiling on what it
+size of the pretraining part the order asks for and a ceiling on what it
 reads: a corpus built at that size (its max_tokens) may hold fewer tokens of
-plain text (what the snapshot leaves the pretraining portion; for a corpus
-without portions, its conversations and tasks took their share of that
+plain text (what the snapshot leaves the pretraining part; for a corpus
+without parts, its conversations and tasks took their share of that
 size), and training reads what it holds. A corpus that is stale (an admitted
 erasure reached a text it was built from), or that holds fewer tokens of
 plain text than total_tokens and was built at another size, is refused. A
@@ -262,6 +262,7 @@ from wpt_tokenizer import RUSTC_VERSION, Tokenizer, chat
 from wpt_training import (WINDOWS, Checkpoint, FolderCheckpoint, PluginError, check_continuations, load_state,
                           load_step, save_state, strategy_plugin, weights)
 from wpt_training.launch import REFUSED, STOPPED
+from wpt_training.plugins import part_view
 from wic_utils.files import sha256_file
 from wic_utils.lines import ERROR, INFO, WARNING, say
 from wic_utils.programs import code, fingerprint, repository
@@ -512,7 +513,7 @@ def _delivered(dock, given) -> dict | None:
     """The record of the corpus delivery of the dock whose id or key
     starts with given, None when none does. ValueError when several do."""
     found = [note for note in freight.deliveries_on(dock=dock)
-             if note.get("preparation", {}).get("name") == resources.TOKENS
+             if any(part["name"] == roles.PRETRAIN for part in note.get("parts") or [])
              and (note["id"].startswith(given) or note["key"].startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
@@ -521,10 +522,11 @@ def _delivered(dock, given) -> dict | None:
 
 def _record_of(dock, note) -> dict:
     """A corpus delivery's note as training reads it, with the note of its vocabulary on the dock."""
-    vocabulary = freight.delivery(note["preparation"]["inputs"]["vocabulary"], dock=dock)
+    named = note["parts"][0]["preparation"]["inputs"]["vocabulary"]["delivery"]
+    vocabulary = freight.delivery(named, dock=dock)
     if vocabulary is None:
-        raise InputError(f"corpus delivery {note['key']} names the vocabulary delivery "
-                         f"{note['preparation']['inputs']['vocabulary']}, which the dock does not hold")
+        raise InputError(f"corpus delivery {note['key']} names the vocabulary delivery {named}, which the dock does "
+                         f"not hold")
     return resources.corpus_record(note, vocabulary)
 
 
@@ -580,27 +582,21 @@ def _same_build(record, data) -> bool:
     asks for, its sizes aside: the same snapshot (name, change and digest,
     which names its owner too) and vocabulary, and the same selection. A
     corpus delivery's vocabulary is the delivery the data part names (its
-    sha256, or the key of the vocabulary it learns). A delivery cut into
-    portions has the portions of the data part's roles (wpt_corpus.roles), in
-    the freight's canonical form, each with its kinds and shares and the
-    held-out one with its size. A corpus without portions (a delivery made
-    without them, or one the depot built onto corpora/) is all of it the
-    pretraining portion: it has the data part's shares and takes plain
-    texts."""
+    sha256, or the key of the vocabulary it learns). A delivery has the
+    parts of the data part (wpt_corpus.roles.corpus_parts), in order, each
+    with the same selection settings, sizes in tokens aside (_cut). A corpus
+    the depot built onto corpora/ is all of it the pretraining part: it has
+    the data part's shares and takes plain texts."""
     snapshot = record["snapshot"]
     try:
         if "build_key" in record:
             theirs = corpora.canonical(record["data"])
             same_selection = (theirs["shares"] == corpora.canonical({"shares": data.get("shares")})["shares"]
                               and (not theirs["kinds"] or PLAIN in theirs["kinds"]))
-        elif record["request"]["selection"].get("portions"):
-            same_selection = (_cut(freight.canonical(record["request"]["selection"]))
-                              == _cut(freight.canonical({"portions": roles.portions(data)})))
         else:
-            theirs = freight.canonical({**record["request"]["selection"], "size": None})
-            same_selection = (theirs["shares"] == freight.canonical({"shares": data.get("shares")})["shares"]
-                              and (not theirs["kinds"] or PLAIN in theirs["kinds"]))
-    except (freight.Refused, corpora.Refused, roles.Refused):
+            same_selection = (_cut(record["request"]["parts"])
+                              == _cut(roles.corpus_parts(data, {"delivery": "", "part": None})))
+    except (freight.Refused, corpora.Refused, roles.Refused, KeyError):
         return False
     if "delivery" in record:
         same_vocabulary = (record["vocabulary"]["sha256"] == data["vocabulary"]["sha256"]
@@ -614,22 +610,24 @@ def _same_build(record, data) -> bool:
             and same_selection and same_vocabulary)
 
 
-def _cut(selection: dict) -> list[dict]:
-    """The portions of a canonical selection with the sizes training lets vary set aside: every one's but the
-    held-out portion's, which is the same for every corpus."""
-    return [{**one, "size": one["size"] if one["name"] == roles.HELD_OUT else None} for one in selection["portions"]]
+def _cut(parts: list[dict]) -> list[dict]:
+    """The names and selection settings of a request's parts, with the sizes training lets vary set aside (every
+    part's tokens; the held-out part's bytes are the same for every corpus). The code of the parts is left out:
+    a corpus made by an earlier version of the same part code is the same corpus for training."""
+    return [{"name": one["name"], "settings": {key: value for key, value in one["selection"]["settings"].items()
+                                               if key != "tokens"}} for one in parts]
 
 
 def load_corpus(dock, record, order):
     """The corpus's tokenizer, its vocabulary checked, once the corpus is
     known to be the order's: a corpus built or delivered from the order's
-    snapshot (name, change, digest) with its portions, shares and
+    snapshot (name, change, digest) with its parts, shares and
     vocabulary (_same_build), at any size (check_record checks the size).
     The record is one find_corpus gives, of a corpus built from a
     snapshot."""
     data = order["data"]
     if not _same_build(record, data):
-        raise InputError(f"corpus {record['id']} was built from {_source(record)} with portions, shares or "
+        raise InputError(f"corpus {record['id']} was built from {_source(record)} with parts, shares or "
                          f"vocabulary other than the order's; this order names snapshot {data['snapshot']} (change "
                          f"{data['change']}, digest {data['digest']}) of the depot {data['depot']}")
     vocabulary = record["tokenizer"]["vocabulary"]
@@ -702,8 +700,8 @@ def with_prefixes(order, record, log=lambda text: None) -> dict:
                 log(f"step {number} {step.name} reads the first {prefix:,} tokens of plain text, all that corpus "
                     f"{record['id']} holds, not the {asked:,} it asks for: built at the order's size "
                     f"{order['data']['total_tokens']:,} (data.total_tokens), the corpus holds no more: a corpus "
-                    "without portions counts its conversations and tasks in that size, and a corpus with portions "
-                    "holds what its snapshot leaves its pretraining portion")
+                    "without parts counts its conversations and tasks in that size, and a corpus made of parts "
+                    "holds what its snapshot leaves its pretraining part")
             if prefix != step.settings["prefix_tokens"]:
                 entry = {**entry, "settings": {**entry.get("settings", {}), "prefix_tokens": prefix}}
         entries.append(entry)
@@ -777,8 +775,11 @@ def fingerprints(steps, model_config, record, seed, code) -> list[str]:
     shape = {key: value for key, value in model_config.numbers().items() if key != "block_size"}
     previous = fingerprint({"initial": shape})
     found = []
-    held = record.get("fingerprints", {})
     for number, step in enumerate(steps, 1):
+        try:
+            held = (part_view(record, step.part) or {}).get("fingerprints", {})
+        except ValueError as error:
+            raise InputError(f"step {number} {step.name}: {error}") from None
         missing = [kind for kind in step.kinds if kind not in held]
         if missing:
             raise InputError(f"step {number} {step.name} reads texts of the kind {', '.join(missing)}, of which corpus "
@@ -850,7 +851,7 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
     rules, snapshot and `data`, the data section it was built with."""
     processes = worker["processes"]
     if "delivery" in record:
-        corpus = {"id": record["id"], "delivery": record["delivery"], "rules": record["rules"],
+        corpus = {"id": record["id"], "delivery": record["delivery"],
                   "depot": record["depot"], "snapshot": record["snapshot"], "request": record["request"]}
         source = {"data": order["data"], "deliveries": record["deliveries"]}
     else:

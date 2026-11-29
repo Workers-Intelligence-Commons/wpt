@@ -72,7 +72,7 @@ class EvalError(Exception):
 
 class NotMeasured(EvalError):
     """A test that cannot measure this model (a bits-per-byte test on a model
-    whose corpus has no held-out portion): the reason, about the model and
+    whose corpus has no held-out part): the reason, about the model and
     not the machine, as the result of a run of every built-in test shows
     it."""
 

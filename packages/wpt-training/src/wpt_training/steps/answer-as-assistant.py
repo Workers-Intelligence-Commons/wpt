@@ -9,6 +9,7 @@ biases stay as they are."""
 METHOD = "assistant-tokens"
 ENVIRONMENT = "conversations"
 KINDS = ("conversation",)
+PART = "finetune"  # the part of a corpus it reads (wpt_corpus.roles)
 OPTIMIZER = {"name": "by-part", "settings": {"lr": 1e-4, "weight_decay": 0.0, "schedule": "constant", "patience": 10,
                                          "average_states": 0}}
 LOCKED = ("balancing",)

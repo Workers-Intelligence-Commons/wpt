@@ -8,11 +8,13 @@ is left of the size, until a thousandth of it is left or a thousand texts
 in a row did not fit (docs/data-selection.md, "Filling a part")."""
 
 import hashlib
+import re
 import json
 
 import pytest
 
 from freight import api
+from wpt_corpus import parts
 from depot import NewText
 from depot import api as depot_api
 import dock_files
@@ -48,9 +50,9 @@ def request(built, name, shares, size=SAMPLE) -> dict:
     snapshot = built.depot.snapshot(name)
     return {"depot": built.depot.name(),
             "snapshot": {"name": name, "change": snapshot["at_change"], "digest": snapshot["digest"]},
-            "selection": {"kinds": ["plain"], "shares": [{"tag": tag, "share": share} for tag, share in shares],
-                          "size": {"unit": "bytes", "amount": size}},
-            "preparation": {"name": "wpt-vocabulary", "settings": {"vocab_size": VOCAB_SIZE}}}
+            "parts": [parts.part("vocabulary", "sample", {"shares": [{"tag": tag, "share": share}
+                                                                     for tag, share in shares], "bytes": size},
+                                 "wpt-vocabulary", {"vocab_size": VOCAB_SIZE})]}
 
 
 def asked(built, folder, asking) -> dict:
@@ -80,24 +82,21 @@ def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_reque
         held[next(tag for tag in tags if tag in row["tags"])] += row["bytes"]
     for tag, share in SHARES:
         assert abs(held[tag] / SAMPLE - share) <= 0.001, (tag, held[tag])
-    assert [one["bytes"] for one in note["shares"]] == [held[tag] for tag in tags]
-    groups = {one["tag"]: one for one in note["shares"][0]["groups"]}
-    assert set(groups) == {None, "fable", "news"} and all(one["texts"] for one in groups.values())
-    assert sum(one["bytes"] for one in groups.values()) == held["en"]  # each English text is in one group here
-    assert note["on_erasure"] == "note" and note["preparation"]["unit"] is None
-    assert {row["weight"] for row in rows} == {None} and {one["weight"] for one in note["shares"]} == {None}
+    (part,) = note["parts"]
+    assert note["on_erasure"] == "note" and part["preparation"]["unit"] is None
+    assert {row["weight"] for row in rows} == {None} and part["weight"] is None
 
     # the vocabulary the tokenizer learns from the items, read once in the order the delivery lists them
     data = vocabulary_of(tmp_path / "a", note)
     contents = list(depot_api.contents(built.depot.address,
                                        [(row["id"], row["revision"], row["piece"]) for row in rows]))
     assert Tokenizer.train(contents, VOCAB_SIZE).to_bytes() == data
-    assert note["result"] == {"sha256": hashlib.sha256(data).hexdigest(), "size": Tokenizer.from_bytes(data).vocab_size,
+    assert part["result"] == {"sha256": hashlib.sha256(data).hexdigest(), "size": Tokenizer.from_bytes(data).vocab_size,
                               "tokenizer_version": json.loads(data)["tokenizer_version"]}
 
     # the same request, run again on another dock
     again = asked(built, tmp_path / "b", asking)
-    assert (again["key"], again["id"], again["result"]["sha256"]) == (note["key"], note["id"], note["result"]["sha256"])
+    assert (again["key"], again["id"], again["parts"][0]["result"]) == (note["key"], note["id"], part["result"])
     assert vocabulary_of(tmp_path / "b", again) == data
 
 
@@ -124,7 +123,7 @@ def test_without_shares_the_sample_takes_the_first_plain_texts_of_the_listing_th
 @pytest.mark.parametrize("settings, why", [({}, "vocab_size"), ({"vocab_size": 600, "merges": 3}, "no setting merges")])
 def test_a_request_without_the_vocabularys_size_or_with_a_setting_it_does_not_take_fails(built, tmp_path, settings, why):
     asking = request(built, "d", [("en", 1.0)])
-    asking["preparation"]["settings"] = settings
+    asking["parts"][0]["preparation"]["settings"] = settings
     where = {"home": str(tmp_path / "freight"), "depot": built.depot.address, "dock": (tmp_path / "dock").as_uri()}
-    with pytest.raises(Exception, match=f"wpt-vocabulary: Failed: .*{why}"):  # the program refuses its start as the freight asks its version
-        api.request(asking, **where)
+    done = api.wait(api.request(asking, **where)["id"], home=where["home"])  # the program refuses its start
+    assert done["state"] == "failed" and re.search(f"Failed: .*{why}", done["problem"]), done["problem"]

@@ -12,11 +12,15 @@
     freight delivery KEY            one delivery's note
     freight check                   mark what the erasures carried out since the last check did to the
                                     deliveries (a job checks the same before it runs)
+    freight sandbox                 run a probe in the sandbox the code of a request runs in, and say whether
+                                    it is confined (no network, no home folder)
 
 Settings (environment or .env): FREIGHT_HOME, the freight's own folder;
 DEPOT, the depot it reads; DOCK, the dock it delivers on;
 FREIGHT_CAP, the bytes its deliveries may take on the dock (none by
-default). Exit codes: 1 refused or failed, 2 a wrong command line.
+default); FREIGHT_SANDBOX, FREIGHT_MEMORY, FREIGHT_CPU_SECONDS, the
+sandbox and its limits (docs/api/freight.md, "The sandbox"). Exit codes:
+1 refused or failed, 2 a wrong command line.
 """
 
 import argparse
@@ -51,6 +55,7 @@ def main(argv=None) -> int:
     found = commands.add_parser("delivery", help="one delivery's note")
     found.add_argument("key")
     commands.add_parser("check", help="mark stale what an erasure reached")
+    commands.add_parser("sandbox", help="check the sandbox the code of a request runs in")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         if args.command == "request":
@@ -92,6 +97,8 @@ def main(argv=None) -> int:
             _print(note)
         elif args.command == "check":
             _print(api.check())
+        elif args.command == "sandbox":
+            say(f"the sandbox runs code: {api.sandbox()}")
     except Exception as error:  # noqa: BLE001 a refusal's reason, said once
         say(f"freight {args.command}: {type(error).__name__}: {error}", ERROR)
         return 1

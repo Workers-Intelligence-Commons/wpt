@@ -61,7 +61,7 @@ def named_files(value) -> dict[str, dict]:
 
 
 def _shard_lists(record) -> list[list[dict]]:
-    """Each list of shards of a corpus's record: each kind's, the held-out portion's."""
+    """Each list of shards of a corpus's record: each kind's, the held-out part's."""
     return list(record.get("shards", {}).values()) + [(record.get("held_out") or {}).get("shards", [])]
 
 

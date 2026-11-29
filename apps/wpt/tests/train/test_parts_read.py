@@ -1,11 +1,9 @@
-"""Training on a corpus cut into the portions of its order's roles
-(wpt_corpus.roles): each step reads its role's portion, the steps that read
-text windows the pretraining one and those that read conversations the
-fine-tuning one; of the held-out portion only the token files the
-validation reads are fetched, and the texts a model learned from never
-name one of its texts; a corpus delivered without portions still trains,
-all of it its pretraining portion, and says its validation is on training
-text."""
+"""Training on a corpus made of the parts of its order (wpt_corpus.roles):
+each step reads the part it names, the steps that read text windows the
+pretraining one and those that read conversations the fine-tuning one; of
+the held-out part only the token files the validation reads are fetched,
+and the texts a model learned from never name one of its texts; a corpus
+without a held-out part says its validation is on training text."""
 
 import json
 
@@ -23,9 +21,9 @@ TALK = {"messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}
 HELD_OUT = 3500  # two of the 16 stories
 
 
-def portion_files(note: dict, name: str, kind: str = "") -> set[str]:
-    """The keys of the files of a delivery's portion (of a kind, when one is given)."""
-    return {one["key"] for one in note["files"] if one["path"].startswith(f"{name}/{kind}")}
+def part_files(note: dict, name: str, kind: str = "") -> set[str]:
+    """The keys of the files of a delivery's part (of a kind, when one is given)."""
+    return {one["key"] for one in note["files"] if one["part"] == name and one["path"].startswith(kind)}
 
 
 def credited(folder) -> list[str]:
@@ -38,7 +36,7 @@ def delivered(built, tmp_path, monkeypatch, capsys):
     """resources(name, roles, steps): writes the family name, of one size, of the snapshot "chat" (the 16 stories and two
     conversations tagged answer-as-assistant) with those roles and steps after its read-text step, asks the freight
     for its corpus through `wpt build-resources` and gives its delivery note. The vocabulary is the test one, which
-    the dock holds as an adopted delivery; the held-out portion is HELD_OUT bytes."""
+    the dock holds as an adopted delivery; the held-out part is HELD_OUT bytes."""
     monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     built.snapshot("chat", [NewText(kind="conversation", content=json.dumps(TALK), tags=("answer-as-assistant",))] * 2)
@@ -61,28 +59,28 @@ def delivered(built, tmp_path, monkeypatch, capsys):
     return resources
 
 
-def test_the_held_out_portion_is_validated_on_and_never_trained_on_nor_credited(trained):
+def test_the_held_out_part_is_validated_on_and_never_trained_on_nor_credited(trained):
     note = trained.notes["corpus"]
-    assert [one["name"] for one in note["portions"]] == ["held_out", "pretrain"]
+    assert [one["name"] for one in note["parts"]] == ["held_out", "pretrain"]
     # its token files, which the read-text step's validation reads, and nothing else of it
-    held_out = portion_files(note, "held_out")
-    assert held_out & set(trained.fetched) == portion_files(note, "held_out", "plain-")
-    assert portion_files(note, "pretrain", "plain-") <= set(trained.fetched)  # what the read-text step read
+    held_out = part_files(note, "held_out")
+    assert held_out & set(trained.fetched) == part_files(note, "held_out", "plain-")
+    assert part_files(note, "pretrain", "plain-") <= set(trained.fetched)  # what the read-text step read
     rows = freight.items(note["key"])
     lines = credited(trained.folder)
     for row in rows:
         named = any(line.startswith(f"{row['depot']} {row['id']}:") for line in lines)
-        assert named == (row["portion"] == "pretrain"), row  # the step read the whole pretraining portion
+        assert named == (row["part"] == "pretrain"), row  # the step read the whole pretraining part
     provenance = json.loads((trained.folder / "provenance.json").read_text())
-    assert provenance["texts"] == sum(1 for row in rows if row["portion"] == "pretrain")
+    assert provenance["texts"] == sum(1 for row in rows if row["part"] == "pretrain")
     assert provenance["steps"][0]["validation"] == "held_out"
     assert "validated on held-out text" in (trained.folder / "README.md").read_text()
 
 
-def test_the_conversation_step_reads_the_fine_tuning_portion(built, delivered, tmp_path, monkeypatch, capsys):
+def test_the_conversation_step_reads_the_fine_tuning_part(built, delivered, tmp_path, monkeypatch, capsys):
     chat_step = [{"step": "answer-as-assistant"}]
     note = delivered("talks", ["held_out", "pretrain", "finetune"], chat_step)
-    assert [one["name"] for one in note["portions"]] == ["held_out", "pretrain", "finetune"]
+    assert [one["name"] for one in note["parts"]] == ["held_out", "pretrain", "finetune"]
     fetched = []
     for name in ("fetch", "fetch_into", "fetch_range", "stream"):
         def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
@@ -90,36 +88,30 @@ def test_the_conversation_step_reads_the_fine_tuning_portion(built, delivered, t
             return _read(dock, key, *args, **kwargs)
         monkeypatch.setattr(dock_api, name, reading)
     train(["talks:s", "--out", "model"])
-    assert portion_files(note, "finetune", "conversation-") <= set(fetched)
-    assert portion_files(note, "held_out") & set(fetched) == portion_files(note, "held_out", "plain-")
+    assert part_files(note, "finetune", "conversation-") <= set(fetched)
+    assert part_files(note, "held_out") & set(fetched) == part_files(note, "held_out", "plain-")
     provenance = json.loads((tmp_path / "model" / "provenance.json").read_text())
     assert provenance["steps"][1]["learned"]["conversation"] == 2
     talks = [row for row in freight.items(note["key"]) if row["kind"] == "conversation"]
-    assert {row["portion"] for row in talks} == {"finetune"}
+    assert {row["part"] for row in talks} == {"finetune"}
     assert all(any(line.startswith(f"{row['depot']} {row['id']}:") for line in credited(tmp_path / "model"))
                for row in talks)
-    # the same step, its order's corpus without a fine-tuning portion: nothing for it to read
+    # the same step, its order's corpus without a fine-tuning part: the step names the part it lacks
     delivered("plain", ["held_out", "pretrain"], chat_step)
     with pytest.raises(SystemExit) as stopped:
         train(["plain:s", "--out", "other"])
     assert stopped.value.code == 2
-    assert "step 2 answer-as-assistant: no conversations" in capsys.readouterr().err
+    assert ("step 2 answer-as-assistant: the step reads the part finetune of the corpus, which holds the parts "
+            "pretrain") in capsys.readouterr().err
 
 
-def test_a_corpus_delivered_without_portions_trains_as_its_pretraining_portion(built, delivered, tmp_path):
-    note = delivered("whole", ["held_out", "pretrain"])
-    snapshot = note["request"]["snapshot"]
-    request = {"depot": note["request"]["depot"], "snapshot": snapshot,
-               "selection": {"kinds": [], "shares": [{"tag": "en", "share": 1.0}], "size": None},
-               "preparation": note["request"]["preparation"]}
-    done = freight.wait(freight.request(request)["id"])
-    assert done["state"] == "done", done["problem"]
-    old = done["answer"]
-    assert "portions" not in old["result"]
-    train(["whole:s", old["id"], "--out", "model"])
+def test_a_corpus_without_a_held_out_part_validates_on_training_text(built, delivered, tmp_path):
+    note = delivered("whole", ["pretrain"])
+    assert [one["name"] for one in note["parts"]] == ["pretrain"]
+    train(["whole:s", note["id"], "--out", "model"])
     provenance = json.loads((tmp_path / "model" / "provenance.json").read_text())
-    assert provenance["corpus"]["id"] == old["id"]
-    assert provenance["texts"] == old["items"]["kinds"]["plain"]  # every story: none held out
+    assert provenance["corpus"]["id"] == note["id"]
+    assert provenance["texts"] == note["items"]["kinds"]["plain"]  # every story: none held out
     # nothing held out to validate on: the record and the card say the validation loss is on training text
     assert provenance["steps"][0]["validation"] == "training"
     assert "validated on training text" in (tmp_path / "model" / "README.md").read_text()

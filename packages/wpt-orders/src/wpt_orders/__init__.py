@@ -4,8 +4,8 @@ A model family (data/orders/<name>.json) writes once what its sizes
 share, then a table of its sizes, and family.py resolves each size to a
 model order. A model order says everything that changes a model: its data
 (the address of a depot, a snapshot there with its change and digest, the
-roles of its corpus's portions, the shares by tag it takes, the sizes of its
-pretraining portion (total_tokens) and of its finetune one, and its
+roles of its corpus's parts, the shares by tag it takes, the sizes of its
+pretraining part (total_tokens) and of its finetune one, and its
 vocabulary: its sha256 and size, or its size and the bytes of the sample it
 is learned from), its architecture, its seed, its training steps and its
 drafter (docs/model.md). counts.py counts what a model's numbers make: its

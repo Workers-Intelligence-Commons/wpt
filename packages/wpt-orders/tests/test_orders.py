@@ -128,16 +128,16 @@ def test_the_check_refuses_shares_a_corpus_cannot_be_built_with(orders, shares, 
     assert orders.problems("family", "m") == [f"data/orders/m.json, size s: {message}"]
 
 
-def test_the_check_refuses_a_size_of_the_finetune_portion_its_roles_leave_out(orders):
+def test_the_check_refuses_a_size_of_the_finetune_part_its_roles_leave_out(orders):
     write(orders, "m", snapshot_model(roles=["held_out", "pretrain"]))
     assert orders.model_order("m:s")["data"]["finetune_tokens"] == 40  # the schema takes it: the check refuses it
     assert orders.problems("family", "m") == [
-        "data/orders/m.json, size s: data.finetune_tokens sizes the finetune portion, which data.roles leave out: add "
+        "data/orders/m.json, size s: data.finetune_tokens sizes the finetune part, which data.roles leave out: add "
         "finetune to the roles, or give no finetune_tokens"]
 
 
 @pytest.mark.parametrize("named", [None, ["held_out", "pretrain"]])
-def test_the_check_refuses_a_held_out_portion_in_a_corpus_too_small_for_it(orders, named):
+def test_the_check_refuses_a_held_out_part_in_a_corpus_too_small_for_it(orders, named):
     # the role held_out, named or left out, needs a total_tokens of at least HELD_OUT_MIN_TOKENS
     def sized(total, roles=named):
         document = snapshot_model(roles=roles, total_tokens=total)
@@ -149,7 +149,7 @@ def test_the_check_refuses_a_held_out_portion_in_a_corpus_too_small_for_it(order
     write(orders, "m", sized(HELD_OUT_MIN_TOKENS - 1))
     assert orders.problems("family", "m") == [
         f"data/orders/m.json, size s: data.total_tokens {HELD_OUT_MIN_TOKENS - 1:,} is too small for the held-out "
-        f"portion, which needs at least {HELD_OUT_MIN_TOKENS:,}: name data.roles without held_out, such as "
+        f"part, which needs at least {HELD_OUT_MIN_TOKENS:,}: name data.roles without held_out, such as "
         '["pretrain"], or ask for more tokens']
     write(orders, "m", sized(HELD_OUT_MIN_TOKENS - 1, ["pretrain"]))
     write(orders, "enough", sized(HELD_OUT_MIN_TOKENS))

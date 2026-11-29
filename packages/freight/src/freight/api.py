@@ -11,8 +11,9 @@ connection, a row object or a path into the freight's own files, so each
 can become a route without its callers changing.
 
     settings(home, depot, dock, cap)        the freight's settings, those not given read from the environment
-    key(request, version)                   the delivery key of a request, its program answering that version
-    canonical(selection)                    a request's selection in the form its delivery key covers
+    key(request)                            the delivery key of a request
+    canonical(request)                      a request in the form its delivery key covers, its code checked
+    sandbox()                               run a probe in the sandbox the settings name: what it saw
     request(request, ...)                   queue a request: its job (done at once when its delivery is on the dock)
     wait(job, ...)                          the job once it ended, the queue run here while no other process does
     work(...)                               run the queue until stopped, or for a number of seconds
@@ -35,16 +36,18 @@ from pathlib import Path
 from wic_utils.env import read_env_file
 
 from . import deliveries, erasures
-from .jobs import ENDED, Busy, Queue
+from . import requests as requests_
+from . import sandbox as sandboxes
+from .jobs import ENDED, Busy, Queue, Unsafe
 from .job import Job
-from .selection import Refused, delivery_key
-from .selection import canonical as canonical_selection
+from .requests import Refused, delivery_key
 
 ENV_FILE = ".env"
 ADOPTED = deliveries.ADOPTED
-__all__ = ["ADOPTED", "Busy", "Refused", "SettingMissing", "adopt", "cancel", "canonical", "check", "deliveries_on",
-           "delivery", "items", "job", "jobs", "key", "request", "settings", "settings_dock", "settings_home", "wait",
-           "work"]
+SandboxUnavailable = sandboxes.SandboxUnavailable
+__all__ = ["ADOPTED", "Busy", "Refused", "SandboxUnavailable", "SettingMissing", "Unsafe", "adopt", "cancel",
+           "canonical", "check", "deliveries_on", "delivery", "items", "job", "jobs", "key", "request", "sandbox",
+           "settings", "settings_dock", "settings_home", "wait", "work"]
 
 
 class SettingMissing(Exception):
@@ -75,35 +78,36 @@ def settings(home: str | None = None, depot: str | None = None, dock: str | None
     return {**found, "cap": cap}
 
 
-def key(request: dict, version: str) -> str:
-    """The delivery key of request when its preparation's program answers
-    version (freight.selection.delivery_key): worked out from the request
-    alone, with no depot, dock or program at hand."""
-    preparation = request.get("preparation") or {}
-    return delivery_key(request["snapshot"], request.get("selection") or {},
-                        {"name": preparation["name"], "version": version, "settings": preparation.get("settings"),
-                         "inputs": preparation.get("inputs")})
+def key(request: dict) -> str:
+    """The delivery key of request (freight.requests.delivery_key): worked out from the request alone, with no
+    depot, dock or program at hand. Refused for a request that cannot run."""
+    return delivery_key(request)
 
 
-def canonical(selection: dict) -> dict:
-    """A request's selection in the form its delivery key covers
-    (freight.selection.canonical): {kinds sorted, each once; shares in
-    order, each share a float; size None or {unit, amount}}, or {portions:
-    [{name, kinds, shares, size}] in order}, each portion's in that form.
-    Refused for a selection that cannot be met."""
-    return canonical_selection(selection)
+def canonical(request: dict) -> dict:
+    """A request in the form its delivery key covers (freight.requests.canonical): its parts in order, each code
+    canonical and each settings an object. Refused for a request that cannot run."""
+    return requests_.canonical(request)
+
+
+def sandbox() -> str:
+    """Run a probe in the sandbox the settings name (freight.sandbox.configured): what it said, "confined" when
+    it reached no network and saw no file of the machine it was not handed. SandboxUnavailable when it cannot run
+    a program or does not confine it."""
+    return sandboxes.check(sandboxes.configured())
 
 
 def request(request: dict, *, home: str | None = None, depot: str | None = None, dock: str | None = None,
             cap: int | None = None) -> dict:
     """Queue request (docs/api/freight.md, "A request"): its job's state.
     The erasures carried out since the last check are marked first
-    (check). The request is checked against the depot (its snapshot, change
-    and digest), the dock (its inputs) and the program (its version, which
-    the delivery key covers): a request whose delivery the dock holds,
-    fresh, is a job done at once, its answer that delivery's note. Refused
-    for a request that cannot be met; Busy when its key has a job queued or
-    running."""
+    (check). The request is checked (its code, freight.requests), and
+    checked against the depot (its snapshot, change and digest) and the dock
+    (its inputs): a request whose delivery the dock holds, fresh, is a job
+    done at once, its answer that delivery's note. Refused for a request
+    that cannot be met; Busy when its key has a job queued or running;
+    Unsafe when a user other than this one may write the freight's home,
+    the one way in for a request, which makes the freight run its code."""
     found = settings(home, depot, dock, cap)
     queue = Queue(found["home"])
     dock = found["dock"]

@@ -55,6 +55,24 @@ TINY_DRAFTER = {"epochs": 1, "prompts": 4, "prompt_tokens": 8, "answer_tokens": 
                 "held_out": 0.25}
 
 
+@pytest.fixture(scope="session")
+def freight_sandbox() -> str:
+    """The sandbox the freight runs the code of the tests' requests in: bwrap where it confines a program on this
+    machine, else none (freight.sandbox)."""
+    from freight import sandbox
+
+    try:
+        sandbox.check(sandbox.chosen(sandbox.BWRAP))
+        return sandbox.BWRAP
+    except sandbox.SandboxUnavailable:
+        return sandbox.NONE
+
+
+@pytest.fixture(autouse=True)
+def _freight_sandbox(monkeypatch, freight_sandbox):
+    monkeypatch.setenv("FREIGHT_SANDBOX", freight_sandbox)
+
+
 @pytest.fixture
 def built(tmp_path, monkeypatch):
     """A corpus of a depot's snapshot "d": 16 plain texts. The working folder tmp_path is the
@@ -81,10 +99,10 @@ def built(tmp_path, monkeypatch):
     builds its corpus of every token and returns its id, and sized(label,
     size, url=None), which builds the corpus of the snapshot label at that
     size, its record naming the depot by url (default: its name), and
-    returns its record. Every corpus cut into portions here has a held-out
-    portion of HELD_OUT bytes and takes it whatever its total_tokens: the
+    returns its record. Every corpus made of parts here has a held-out
+    part of HELD_OUT bytes and takes it whatever its total_tokens: the
     sizes wpt_corpus.roles sets for real corpora would hold every text of
-    these small depots (the least total_tokens a held-out portion needs has
+    these small depots (the least total_tokens a held-out part needs has
     a test of its own)."""
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     monkeypatch.setattr(roles, "HELD_OUT_MIN_TOKENS", 0)
@@ -189,7 +207,7 @@ def worker_port():
 
 
 LEARNED = {"size": VOCAB_SIZE, "sample_bytes": 10**6}  # every byte of the 16 stories
-HELD_OUT = 3500  # the held-out portion's bytes in the app's tests: two of the 16 stories
+HELD_OUT = 3500  # the held-out part's bytes in the app's tests: two of the 16 stories
 
 
 @pytest.fixture(params=["named"])
@@ -203,7 +221,7 @@ def trained(request, built, tmp_path, monkeypatch):
     recipe TOKENIZER version 1 read them); with the parameter "learned"
     (indirect), the order learns its vocabulary of VOCAB_SIZE entries from
     the stories instead (LEARNED). The order's corpus has the default roles,
-    its held-out portion HELD_OUT bytes. Gives what built gives, folder,
+    its held-out part HELD_OUT bytes. Gives what built gives, folder,
     notes (the two delivery notes `wpt build-resources` printed),
     corpus_id, the corpus delivery's id, and fetched, the keys of every
     file `wpt train` fetched from the dock."""

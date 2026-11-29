@@ -4,13 +4,14 @@ delivery's files, the room a cap leaves, and a delivery adopted from files
 made elsewhere.
 
 Each delivery is a folder deliveries/<delivery key>/ of the dock
-(freight.selection.delivery_key), its note delivery.json written last:
+(freight.requests.delivery_key), its note delivery.json written last:
 
     deliveries/<delivery key>/
         delivery.json               the delivery note, written last
+        code/<sha256>.json          each code the request sent
         items/part-NNNNN.parquet    the items taken, in order, with their credits
         licenses.parquet, notices.parquet
-        files/...                   what the preparation wrote
+        files/<part>/...            what each part's preparation wrote
 
 A delivery is fresh while its note says neither `stale` (an erasure
 reached an item it holds: the ids of the erasures) nor `deleted` (its files
@@ -53,7 +54,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from dock import api
 
-from .selection import fingerprint
+from .requests import fingerprint
 
 FOLDER = "deliveries"
 NOTE = "delivery.json"
@@ -101,7 +102,7 @@ def fresh(note: dict) -> bool:
 def files(note: dict) -> list[dict]:
     """Every file of a delivery but its note, as the note names each ({key, sha256, bytes, ...})."""
     tables = note.get("tables", {})
-    found = list(note.get("files", []))
+    found = [*note.get("files", []), *note.get("code", [])]
     for table in tables.values():
         found += table if isinstance(table, list) else [table]
     return found
@@ -138,11 +139,13 @@ def _table(dock, one: dict, columns=None) -> pa.Table:
 
 
 def fetch(dock, note: dict, folder: Path) -> Path:
-    """Copy the files the preparation wrote into folder (each at its path
-    under files/), each checked by the dock: the folder."""
+    """Copy the files the preparations wrote into folder (each at its path
+    under files/: <part>/<path>, an adopted delivery's at its path), each
+    checked by the dock: the folder."""
     folder.mkdir(parents=True, exist_ok=True)
     for one in note.get("files", []):
-        api.fetch_into(dock, one["key"], folder / one["path"], one["sha256"])
+        place = folder / one["part"] / one["path"] if one.get("part") else folder / one["path"]
+        api.fetch_into(dock, one["key"], place, one["sha256"])
     return folder
 
 
@@ -291,7 +294,8 @@ class Room:
                     continue
                 if note["key"].startswith(ADOPTED):
                     self.kept_keys.add(note["key"])
-                self.kept_keys.update(((note.get("preparation") or {}).get("inputs") or {}).values())
+                self.kept_keys.update(one["delivery"] for part in note.get("parts") or []
+                                      for one in ((part.get("preparation") or {}).get("inputs") or {}).values())
                 left = [one for one in files(note) if "deleted" not in note or api.has(self.dock, one["key"])]
                 self._kept[note["key"]] = (note, [{**one, "bytes": self._size(one)} for one in left])
         return self._kept

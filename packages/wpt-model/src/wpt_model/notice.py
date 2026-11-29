@@ -214,7 +214,7 @@ def _step(step):
         text += f"; best validation loss {step['best_validation_loss']:.4f}"
     if step.get("validation") is not None:
         text += ("; validated on held-out text" if step["validation"] == "held_out"
-                 else "; validated on training text, as its corpus has no held-out portion")
+                 else "; validated on training text, as its corpus has no held-out part")
     if step["reused"]:
         text += f"; the result of an earlier run (`{step['result'][:12]}`)"
     return text + "."
@@ -243,7 +243,8 @@ def _corpus_lines(provenance):
                 f"- Vocabulary: delivery `{vocabulary['key']}`"
                 + (" (adopted from the depot's tokenizer recipe "
                    f"{vocabulary['adopted'].get('recipe')} version {vocabulary['adopted'].get('version')})"
-                   if "adopted" in vocabulary else f" (made by {vocabulary['preparation']['name']})")]
+                   if "adopted" in vocabulary else
+                   f" (made by {', '.join(one['preparation']['code']['entry'] for one in vocabulary['parts'])})")]
     if on_snapshot(provenance):
         built = (provenance["corpus"].get("data") or {}).get("total_tokens")
         wanted = (provenance.get("data") or {}).get("total_tokens")

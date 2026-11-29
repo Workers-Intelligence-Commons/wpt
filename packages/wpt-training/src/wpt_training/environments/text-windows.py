@@ -62,12 +62,12 @@ windows, every process takes every window and trains its slice of each.
 
 Every eval_tokens tokens trained, and at the last update of each stage,
 the model is evaluated on eval_batches batches of windows at the stage's
-window length, drawn at random places of the corpus's held-out portion
+window length, drawn at random places of the corpus's held-out part
 (the record's `held_out` token files, read whole), which no step trains
 on. A stage's evaluation windows are the same at every evaluation, and
 the same for any seed and any step of an order: they depend only on the
 held-out tokens, the window length, the batch size and eval_batches. A
-corpus without a held-out portion is evaluated on windows of the training
+corpus without a held-out part is evaluated on windows of the training
 tokens drawn the same way, with --stream from the shards in use, and the
 step says so in the run's record (`validation`: "training", else
 "held_out").
@@ -416,12 +416,12 @@ class TextWindows(Environment):
                                                                later=self._later())
         if self.held_out is not None and len(self.held_out) <= longest + 1:
             self.close()
-            raise ValueError(f"the held-out portion has {len(self.held_out):,} tokens, fewer than one window of "
+            raise ValueError(f"the held-out part has {len(self.held_out):,} tokens, fewer than one window of "
                              f"{longest}: the validation reads its windows there")
         self.validation = "held_out" if self.held_out is not None else "training"
-        data.log(f"{data.step}: validation on {len(self.held_out):,} tokens of the corpus's held-out portion, which "
+        data.log(f"{data.step}: validation on {len(self.held_out):,} tokens of the corpus's held-out part, which "
                  "no step trains on" if self.held_out is not None else
-                 f"{data.step}: validation on windows of the training tokens, as the corpus has no held-out portion: "
+                 f"{data.step}: validation on windows of the training tokens, as the corpus has no held-out part: "
                  "the validation loss is measured on text the step trains on")
 
     def _later(self):
@@ -617,7 +617,7 @@ class _Later:
 
 def prepare(settings, record, dock, kinds):
     """Build the token files the step reads (the training tokens', then the
-    held-out portion's), so that the step finds them built: the gpu worker
+    held-out part's), so that the step finds them built: the gpu worker
     calls it on a thread from the job's start, while it checks its kernels
     and starts the model."""
     token_file(dock, prefix_shards(shards(record, kinds), settings["prefix_tokens"]))

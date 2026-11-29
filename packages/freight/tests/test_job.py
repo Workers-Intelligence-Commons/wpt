@@ -3,8 +3,7 @@ goes on from its checkpoint to the delivery a job that never stopped
 makes; the note keeps the program's file messages apart from the dock's
 references; an erasure makes a delivery stale or is noted in it, as its
 program says; the dock's cap never deletes what nothing can make
-again or what another delivery needs; a size in bytes is measured by
-the freight, whatever the program's unit; the rows of a part wait in local
+again or what another delivery needs; the rows of a part wait in local
 files past a bound in memory and give the same part; and a program's `at`
 cannot take the name of a field the freight fills."""
 
@@ -12,7 +11,7 @@ import pytest
 
 from freight import api, deliveries
 from freight import job
-from freight.exchange import PreparationFailed
+from freight.exchange import ProgramFailed
 from freight.job import Job
 from dock import api as dock_api
 
@@ -41,7 +40,7 @@ def test_a_job_cut_short_goes_on_from_its_checkpoint_to_the_same_delivery(freigh
     with pytest.raises(Stop):
         Job(request, freight.depot.address, freight.dock, work, save=save).run()
     note = Job(request, freight.depot.address, freight.dock, work, checkpoint=saved[-1]).run()
-    assert (note["key"], note["id"], note["result"]) == (whole["key"], whole["id"], whole["result"])
+    assert (note["key"], note["id"], note["parts"][0]["result"]) == (whole["key"], whole["id"], whole["parts"][0]["result"])
     assert items(freight.dock, note) == items(whole_dock, whole)
     assert [one["sha256"] for one in note["files"]] == [one["sha256"] for one in whole["files"]]
 
@@ -51,11 +50,11 @@ def test_the_note_keeps_the_programs_file_messages_apart_from_the_docks_referenc
     for one in note["files"]:
         said = one["said"]
         assert (said["bytes"], said["key"], said["sha256"]) == (1 << 20, "mine", "mine")
-        assert one["key"] == f"deliveries/{note['key']}/files/{one['path']}" and one["sha256"] != "mine"
+        assert one["key"] == f"deliveries/{note['key']}/files/{one['part']}/{one['path']}" and one["sha256"] != "mine"
         assert one["bytes"] == dock_api.size(freight.dock, one["key"])
     rows = items(freight.dock, note)
     assert [row["line"] for row in rows] == list(range(len(rows)))
-    assert sum(one["said"]["items"] for one in note["files"]) == len(rows) == note["result"]["lines"]
+    assert sum(one["said"]["items"] for one in note["files"]) == len(rows) == note["parts"][0]["result"]["lines"]
 
 
 def test_an_erasure_makes_a_delivery_stale_or_is_noted_in_it_as_its_program_says(freight):
@@ -83,7 +82,8 @@ def test_the_cap_never_deletes_an_adopted_delivery_nor_an_input(freight):
         file = dock_api.put(dock, f"deliveries/{key}/files/f", b"x" * 100)
         dock_api.put_json(dock, f"deliveries/{key}/delivery.json", {
             "key": key, "id": key, "files": [{**file, "path": "f"}], "tables": {},
-            "made_at": made_at, "preparation": {"inputs": inputs or {}}})
+            "made_at": made_at, "parts": [{"preparation": {"inputs": {
+                name: {"delivery": key, "part": None} for name, key in (inputs or {}).items()}}}]})
     put("adopted-v", "2000-01-01")  # the oldest, which nothing can make again
     put("input", "2000-01-02")  # named as an input by "user"
     put("asked", "2000-01-03")  # named as an input by the delivery being made
@@ -107,19 +107,17 @@ def test_adopted_files_come_as_bytes_and_a_second_adoption_keeps_the_first(freig
         api.adopt("x", {}, {}, {}, dock=freight.dock)
 
 
-def test_a_size_in_bytes_is_the_freights_own_measure_whatever_the_programs_unit(freight):
-    # fake weighs a text by its bytes, which are those the listing gives a whole text: the same choice either way
+def test_the_weights_a_selection_asks_for_are_those_its_preparation_gives(freight):
+    # fake weighs a text by its bytes, which are those the listing gives a whole text: the same choice either way,
+    # and the settings that differ give another key
     weighed = Job(freight.request(), freight.depot.address, freight.dock, freight.tmp_path / "a").run()
-    request = freight.request()
-    request["selection"]["size"]["unit"] = "bytes"
+    request = freight.request([freight.part("all", {"budget": 1500, "by_bytes": True})])
     measured = Job(request, freight.depot.address, freight.dock, freight.tmp_path / "b").run()
     assert measured["key"] != weighed["key"]
     rows = items(freight.dock, measured)
     assert rows == items(freight.dock, weighed) and [row["bytes"] for row in rows] == [row["weight"] for row in rows]
-    assert [share["tag"] for share in measured["shares"]] == ["en", "de"]
-    assert all(0 < share["weight"] <= part for share, part in zip(measured["shares"], (1050, 450)))  # 0.7, 0.3 of 1,500
-    assert [share["bytes"] for share in measured["shares"]] == [
-        sum(row["bytes"] for row in rows if "en" in row["tags"]), sum(row["bytes"] for row in rows if "de" in row["tags"])]
+    assert 0 < sum(row["weight"] for row in rows) <= 1500 < sum(row["bytes"] for row in items(freight.dock, Job(
+        freight.request([freight.part("all")]), freight.depot.address, freight.dock, freight.tmp_path / "c").run()))
 
 
 def test_the_rows_of_a_part_held_in_local_files_past_the_bound_give_the_same_part(freight, monkeypatch):
@@ -137,5 +135,5 @@ def test_the_rows_of_a_part_held_in_local_files_past_the_bound_give_the_same_par
 
 @pytest.mark.parametrize("name", ["bytes", "weight", "id"])
 def test_an_at_field_named_as_a_field_the_freight_fills_fails_the_job(freight, name):
-    with pytest.raises(PreparationFailed, match=f"at fields {name}"):
+    with pytest.raises(ProgramFailed, match=f"at fields {name}"):
         Job(freight.request(at_name=name), freight.depot.address, freight.dock, freight.tmp_path / "work").run()

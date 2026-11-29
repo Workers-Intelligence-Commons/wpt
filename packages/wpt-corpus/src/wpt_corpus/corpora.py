@@ -22,7 +22,7 @@ has no build key, and no order trains on it.
     canonical(data), RULES               a data section in the form a build key covers, and the rules' version
     fresh(record), by_kind(record)       whether a corpus can train, whether it lists its token files by kind
     size(record)                         the size a corpus was built at
-    rows(dock, record, table)            the rows of one of a corpus's tables, of the portions it trains on
+    rows(dock, record, table)            the rows of one of a corpus's tables, of the parts it trains on
 
 dock is the dock's URL, read through dock.api.
 """
@@ -108,10 +108,10 @@ def find(dock, corpus_id: str) -> dict | None:
 def rows(dock, record: dict, table: str) -> list[dict]:
     """The rows of one of a corpus's tables (texts, licenses, notices), in
     order, each file checked by the dock: the texts table is the
-    concatenation of its parts. A record that names the portions training
-    reads (`trains_on`: a corpus delivery cut into portions, as
-    wpt.resources.corpus_record gives it) gives only the texts of those
-    portions, never one of its held-out portion."""
+    concatenation of its files. A record that names the parts training
+    reads (`trains_on`: a corpus delivery, as wpt.resources.corpus_record
+    gives it, or the view of one part a step reads) gives only the texts of
+    those parts, never one of its held-out part."""
     found = record["tables"][table]
     if isinstance(found, list):
         read = pa.concat_tables([_table(dock, one) for one in found]) if found else pa.table({})
@@ -119,7 +119,7 @@ def rows(dock, record: dict, table: str) -> list[dict]:
         read = _table(dock, found)
     found = read.to_pylist()
     if table == "texts" and "trains_on" in record:
-        found = [one for one in found if one["portion"] in record["trains_on"]]
+        found = [one for one in found if one["part"] in record["trains_on"]]
     return found
 
 

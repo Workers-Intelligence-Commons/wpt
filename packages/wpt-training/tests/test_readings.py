@@ -228,7 +228,7 @@ def test_a_gpu_receives_the_windows_the_cpu_reads(positions):
         environment.close()
 
 
-def test_a_corpus_with_a_held_out_portion_is_evaluated_on_it_alone_on_the_same_windows_for_every_run(positions,
+def test_a_corpus_with_a_held_out_part_is_evaluated_on_it_alone_on_the_same_windows_for_every_run(positions,
                                                                                                      tmp_path):
     dock, record = positions
     path = tmp_path / "held.parquet"  # 300 tokens no training file holds: 1000 to 1299

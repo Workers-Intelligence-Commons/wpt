@@ -9,6 +9,7 @@ balancing biases stay as they are."""
 METHOD = "grpo"
 ENVIRONMENT = "agent-tasks"
 KINDS = ("task",)
+PART = "finetune"  # the part of a corpus it reads (wpt_corpus.roles)
 OPTIMIZER = {"name": "by-part", "settings": {"lr": 1e-6, "weight_decay": 0.0, "schedule": "constant", "patience": 10,
                                          "average_states": 0}}
 LOCKED = ("routers", "balancing")
