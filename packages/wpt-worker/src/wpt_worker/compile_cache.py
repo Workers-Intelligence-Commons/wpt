@@ -5,8 +5,8 @@ cache").
 A training job points Triton's cache (TRITON_CACHE_DIR: its compiled
 kernels and its autotuner's choices) and inductor's (TORCHINDUCTOR_CACHE_DIR:
 torch.compile's graphs, kernels and tuned configs) at the folders triton/
-and inductor/ of the worker's own compile-cache/ folder, unless its
-environment names others. Before its first kernel, the job's first process
+and inductor/ of the worker's own compile-cache/ folder, whatever its
+environment held. Before its first kernel, the job's first process
 on the machine asks the manager for what the dock keeps under the key of
 this machine (compile.fetch) and adds every file it lacks; when the job
 ends, it sends the files it added (compile.keep), as one tar archive. The
@@ -143,8 +143,10 @@ class Cache:
 
     def __init__(self, link, folder: Path, log):
         self.link, self.folder, self.log = link, Path(folder), log
-        os.environ.setdefault(TRITON, str(self.folder / "triton"))
-        os.environ.setdefault(INDUCTOR, str(self.folder / "inductor"))
+        # set whatever the environment held: a local worker inherits the manager's, where importing inductor
+        # sets TORCHINDUCTOR_CACHE_DIR to the user's own cache, which the job would then fill and read
+        os.environ[TRITON] = str(self.folder / "triton")
+        os.environ[INDUCTOR] = str(self.folder / "inductor")
         self.folders = {top: Path(os.environ[setting]) for top, setting in FOLDERS.items()}
         self.key, self.whole, self.before = None, False, set()
 

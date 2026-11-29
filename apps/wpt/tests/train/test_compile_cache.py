@@ -94,6 +94,14 @@ def test_a_run_keeps_what_it_compiled_and_the_next_run_on_another_machine_of_the
     assert len(archives(dock)) == 2
 
 
+def test_the_job_s_folders_replace_those_its_environment_held(tmp_path, monkeypatch):
+    # a local worker inherits the manager's environment, where importing inductor names the user's own cache
+    monkeypatch.setenv(INDUCTOR, str(tmp_path / "user"))
+    monkeypatch.setenv(TRITON, str(tmp_path / "user-triton"))
+    cache = Cache(None, tmp_path / "worker", lambda text, level=None: None)
+    assert cache.folders == {"triton": tmp_path / "worker/triton", "inductor": tmp_path / "worker/inductor"}
+
+
 def test_another_machine_gets_another_key_and_nothing_of_the_first(dock, tmp_path, monkeypatch):
     lines = []
     first = Run(dock, tmp_path / "a", monkeypatch, lines)

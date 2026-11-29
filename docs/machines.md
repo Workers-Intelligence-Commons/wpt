@@ -158,8 +158,9 @@ the manager).
 
 A training job points Triton's cache (`TRITON_CACHE_DIR`) and inductor's
 (`TORCHINDUCTOR_CACHE_DIR`) at `compile-cache/triton` and
-`compile-cache/inductor` in the worker's folder, unless its environment
-names other folders. Before its first kernel, its first process on the
+`compile-cache/inductor` in the worker's folder, whatever its environment
+held, so the files it sends are those it made. Before its first kernel,
+its first process on the
 machine describes the machine and asks the manager for what the dock keeps
 under that description's key. The manager offers the archives it finds
 under `cache/compile/<key>/`, and the job adds each file it lacks to its
