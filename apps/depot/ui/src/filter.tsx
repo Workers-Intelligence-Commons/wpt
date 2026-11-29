@@ -12,7 +12,7 @@ import { Button } from "@workers-intelligence-commons/components";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { get, post, type Answer } from "./api";
 import { STATUSES, type Status } from "./parts";
-import { TickMenu } from "./ticks";
+import { Fold, TickMenu } from "./ticks";
 
 export type TextFilter = {
   ids: string[] | null; // only these texts; null: any
@@ -21,13 +21,17 @@ export type TextFilter = {
   statuses: Status[]; // the text has one of them
   kinds: string[]; // the text is of one of these kinds (plain, conversation, task...); empty: any
   decision: string | null; // a decision the text is on; null: any
+  scores: ScoreFilter[]; // the text has every one
   search: string; // words the title (with inText, the text too) holds, each one, or the exact id; empty: any
   where: string; // an SQL condition over the texts table, typed by the person; empty: none
   inText: boolean; // the search's words are looked for in the text itself too
   wholeWords: boolean; // each word of the search matches only as a whole word ("rivers" never in "drivers")
 };
 
-export const EVERY: TextFilter = { ids: null, tags: [], licenses: [], statuses: [], kinds: [], decision: null, search: "", where: "", inText: false, wholeWords: false };
+// a score the text has: its name, with a value from low to high, each included (null: no bound)
+export type ScoreFilter = { name: string; low: number | null; high: number | null };
+
+export const EVERY: TextFilter = { ids: null, tags: [], licenses: [], statuses: [], kinds: [], decision: null, scores: [], search: "", where: "", inText: false, wholeWords: false };
 
 export type Row = {
   id: string; kind: string | null; title: string | null; authors: string[] | null; tags: string[]; licenses: string[];
@@ -80,14 +84,23 @@ export function withoutGone(query: URLSearchParams): URLSearchParams {
   return kept;
 }
 
-// The filter a page's query names (#/texts?tag=en&status=admitted&kind=conversation&id=a&decision=d&q=w&words=whole&where=...).
+// A score filter in an address: its name, then its bounds after colons, each empty for none ("quality:3:5", "quality::").
+const scoreQuery = (s: ScoreFilter) => `${s.name}:${s.low ?? ""}:${s.high ?? ""}`;
+const bound = (text: string | undefined): number | null => (text === undefined || text.trim() === "" || !Number.isFinite(Number(text)) ? null : Number(text));
+function scoreOf(text: string): ScoreFilter | null {
+  const parts = text.split(":");
+  const name = parts.length > 2 ? parts.slice(0, -2).join(":") : parts[0];
+  return name.trim() ? { name, low: bound(parts.length > 2 ? parts[parts.length - 2] : undefined), high: bound(parts.length > 2 ? parts[parts.length - 1] : undefined) } : null;
+}
+
+// The filter a page's query names (#/texts?tag=en&status=admitted&kind=conversation&id=a&decision=d&score=quality:3:5&q=w&words=whole&where=...).
 // The Texts page refuses an address with a part of GONE_PARTS before it reads one.
 export function fromQuery(query: URLSearchParams): TextFilter {
   const ids = query.getAll("id");
   return {
     ids: ids.length ? ids : null, tags: query.getAll("tag"), licenses: query.getAll("license"),
     statuses: query.getAll("status").filter((s): s is Status => STATUSES.includes(s as Status)), kinds: query.getAll("kind"),
-    decision: query.get("decision"),
+    decision: query.get("decision"), scores: query.getAll("score").map(scoreOf).filter((s): s is ScoreFilter => s !== null),
     search: query.get("q") ?? "", where: query.get("where") ?? "", inText: query.get("in") === "text", wholeWords: query.get("words") === "whole",
   };
 }
@@ -96,7 +109,7 @@ export function fromQuery(query: URLSearchParams): TextFilter {
 // from it equals the draft and never rewrites what is being typed; body()
 // alone decides that a blank condition means none.
 export function toQuery(f: TextFilter): Record<string, string | string[] | null> {
-  return { id: f.ids ?? [], tag: f.tags, license: f.licenses, status: f.statuses, kind: f.kinds, decision: f.decision, q: f.search || null, where: f.where || null,
+  return { id: f.ids ?? [], tag: f.tags, license: f.licenses, status: f.statuses, kind: f.kinds, decision: f.decision, score: f.scores.map(scoreQuery), q: f.search || null, where: f.where || null,
     in: f.inText ? "text" : null, words: f.wholeWords ? "whole" : null };
 }
 
@@ -139,6 +152,64 @@ export function useSearch(filter: TextFilter, initialLimit = 50, initialOrder: O
     setAt({});
   }, []);
   return { answer, pending, next, previous, first, open, limit, setLimit, order, setOrder, reload };
+}
+
+// A score filter in words ("quality from 3 to 5", "symbols 0.9 or more", "quality").
+export function scoreWords(s: ScoreFilter): string {
+  if (s.low !== null && s.high !== null) return s.low === s.high ? `${s.name} ${s.low}` : `${s.name} from ${s.low} to ${s.high}`;
+  if (s.low !== null) return `${s.name} ${s.low} or more`;
+  return s.high !== null ? `${s.name} ${s.high} or less` : s.name;
+}
+
+// The Scores menu of the filter bar: the score filters set, each removed by
+// its cross, and a form that adds one: a name the depot's texts have (GET
+// /api/scores, read when the menu first opens), with the most texts first,
+// and optional bounds, each included.
+function ScoreMenu({ chosen, onChange }: { chosen: ScoreFilter[]; onChange: (scores: ScoreFilter[]) => void }) {
+  const [names, setNames] = useState<{ name: string; texts: number }[] | null>(null);
+  const [name, setName] = useState("");
+  const [low, setLow] = useState("");
+  const [high, setHigh] = useState("");
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const menu = panel.current?.closest("details");
+    if (!menu) return;
+    const opened = () => {
+      if (menu.open && names === null) get<{ name: string; texts: number }[]>("/api/scores").then((a) => setNames(a.ok ? a.data : []));
+    };
+    menu.addEventListener("toggle", opened);
+    return () => menu.removeEventListener("toggle", opened);
+  }, [names]);
+  const said = chosen.length === 0 ? "any" : chosen.length === 1 ? scoreWords(chosen[0]) : `${chosen.length} set`;
+  const add = () => {
+    const picked = name || names?.[0]?.name;
+    if (!picked) return;
+    onChange([...chosen.filter((s) => s.name !== picked), { name: picked, low: bound(low), high: bound(high) }]);
+    setLow(""); setHigh("");
+  };
+  const sorted = [...(names ?? [])].sort((a, b) => b.texts - a.texts || a.name.localeCompare(b.name));
+  return (
+    <Fold label="Scores" said={said} title={chosen.map(scoreWords).join(", ") || said}>
+      <div ref={panel} className="score-filter">
+        {chosen.map((s) => (
+          <span key={s.name} className="chip small">{scoreWords(s)}
+            <button type="button" className="forget wic-focus" aria-label={`Remove the filter: ${scoreWords(s)}`} onClick={() => onChange(chosen.filter((c) => c.name !== s.name))}>✕</button>
+          </span>
+        ))}
+        {names !== null && names.length === 0 && <p className="aside">No text has a score.</p>}
+        {sorted.length > 0 && (
+          <form className="score-filter-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
+            <select className="wic-input wic-focus" aria-label="Score name" value={name || sorted[0].name} onChange={(e) => setName(e.target.value)}>
+              {sorted.map((n) => <option key={n.name} value={n.name}>{n.name} ({n.texts.toLocaleString("en")})</option>)}
+            </select>
+            <input className="wic-input wic-focus" type="number" step="any" placeholder="from" aria-label="Lowest value, included; empty: none" value={low} onChange={(e) => setLow(e.target.value)} />
+            <input className="wic-input wic-focus" type="number" step="any" placeholder="to" aria-label="Highest value, included; empty: none" value={high} onChange={(e) => setHigh(e.target.value)} />
+            <Button type="submit" variant="quiet">Add</Button>
+          </form>
+        )}
+      </div>
+    </Fold>
+  );
 }
 
 type Tag = { tag: string; texts: number };
@@ -253,6 +324,7 @@ export function FilterBar({ value, onApply, onLeave, idsLabel, within, onCounts,
         <TickMenu label="Kinds" options={kindsHeld.map(([k, n]) => ({ value: k, label: k, count: n })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))}
           chosen={draft.kinds} onChange={(kinds) => change({ kinds })} />
       )}
+      <ScoreMenu chosen={draft.scores} onChange={(scores) => change({ scores })} />
       {(JSON.stringify(draft) !== JSON.stringify(cleared) || typedWhere !== "") && (
         <button type="button" className="forget wic-focus clear-filter" aria-label="Clear the filter" title="Clear the filter: every text again" onClick={() => { typing.current = false; setDraft(cleared); setTypedWhere(""); }}>✕</button>
       )}

@@ -35,7 +35,7 @@ from depot.filters import STATUSES as TEXT_STATUSES
 from depot.depot import (ALREADY, ALREADY_UNDER_REVIEW, BELONGS_TO_UPSTREAM, CHANGED_SINCE, COUNT_STEP, CREDITS, INDEXED,
                              NO_ALLOWED_LICENSE, ORDERS, SORTED, TEXT_WINDOW, WINDOW)
 from depot.erasure import CONTEXT
-from depot.filters import Filter
+from depot.filters import Filter, Score
 from depot.kinds import PLAIN
 from depot.schema import ADMITTED, REFUSED, UNDER_REVIEW
 from dock.api import DockError
@@ -94,9 +94,20 @@ def filter_of(found: dict, change: int | None = None, unticked=()) -> Filter:
     return Filter(ids=None if ids is None else tuple(ids), tags=tuple(found.get("tags", [])),
                   licenses=tuple(found.get("licenses", [])), statuses=tuple(found.get("statuses", [])),
                   kinds=tuple(found.get("kinds", [])), where=found.get("where"), unticked=tuple(unticked),
+                  scores=tuple(Score(one["name"], one.get("low"), one.get("high")) for one in found.get("scores", [])),
                   change=change,
                   decision=found.get("decision"), search=found.get("search"), in_text=found.get("in_text", False),
                   whole_words=found.get("whole_words", False))
+
+
+def score_words(score: dict) -> str:
+    """A score of a body's filter in words: its name, and its bounds when it has any ("quality from 3 to 5")."""
+    low, high = score.get("low"), score.get("high")
+    if low is not None and high is not None:
+        return f"{score['name']} {low:g}" if low == high else f"{score['name']} from {low:g} to {high:g}"
+    if low is not None:
+        return f"{score['name']} {low:g} or more"
+    return f"{score['name']} {high:g} or less" if high is not None else score["name"]
 
 
 def selected(selection: dict) -> Filter:
@@ -201,6 +212,7 @@ def routes(depot: Depot, jobs: Jobs) -> list[Route]:
             f"tagged {' and '.join(found['tags'])}" if found.get("tags") else None,
             f"under {' or '.join(found['licenses'])}" if found.get("licenses") else None,
             f"on the decision {found['decision']}" if found.get("decision") else None,
+            f"scored {' and '.join(score_words(one) for one in found['scores'])}" if found.get("scores") else None,
             f"holding “{found['search'].strip()}”{' as whole words' if found.get('whole_words') else ''}"
             f"{' in their text' if found.get('in_text') else ''}"
             if (found.get("search") or "").strip() else None,
@@ -495,6 +507,13 @@ def routes(depot: Depot, jobs: Jobs) -> list[Route]:
                                   "kinds": {**NAMES, "description": "the content version its current revision "
                                             "reads is of one of these kinds (plain, conversation, task, ...)"},
                                   "decision": {**nullable, "description": "the id of a decision the text is on"},
+                                  "scores": {"type": "array", "description": "the text has every one", "items": {
+                                      "type": "object", "required": ["name"], "additionalProperties": False,
+                                      "properties": {"name": TEXT,
+                                                     "low": {"type": ["number", "null"],
+                                                             "description": "its value is this or more"},
+                                                     "high": {"type": ["number", "null"],
+                                                              "description": "its value is this or less"}}}},
                                   "search": {**nullable, "description": "words, split at spaces, each in the text's "
                                              "title (with in_text, in its text too), in any case, or its exact id; "
                                              "% and _ are characters, not wildcards; without in_text, a word of 3 "

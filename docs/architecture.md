@@ -210,7 +210,11 @@ read from one range of its rows. It splits
 every text, and the texts of each tag and each license, by status. The
 tables `text_tags` and `text_licenses` list
 the current texts of each tag and of each license, in the numeric order of
-their ids.
+their ids. The table `text_scores` lists the current texts of each score
+name in that order, with their value, and its index `text_scores_value`
+holds them by name and value. The partial index `texts_kind` holds the
+current texts of every kind but `plain` by kind, then in the numeric order
+of their ids.
 The title index `text_titles` is an SQLite FTS5 table of the trigrams of
 each current text's title, which stores no title. Its rows are numbered by
 the texts' ids, through the slot `title_owners` gives each depot name the
@@ -223,7 +227,7 @@ characters and UTF-8 bytes: by kind (kinds are a closed list, the rows of
 that one) and, through the splits of each tag and license, by tag and by
 license. A snapshot's summary is read from these, so making one reads no
 text. Every
-write keeps the stored statuses, the counts, the two listings and the title
+write keeps the stored statuses, the counts, the listings and the title
 index right in its own transaction, so a page reads them at once whatever the depot's
 size; one module writes them (`depot/counts.py`), and `depot
 recount` makes them again from the rows, after copying again onto each
@@ -569,10 +573,22 @@ starts with it. It writes that one row of `kinds` and the about revision
 in one transaction, so a stop leaves the depot at format 14 and the step
 runs again whole; every conversation of format 14 matches the new schema,
 so none is read or rewritten. It changes no layout, so it is a change of
-the depot, kind `upgrade`, recorded in a change file: the next backup
-sends that change file on the depot's timeline and no full copy, and the
-check of a depot of format 14 says so. A depot that also runs the step to
-format 14 gets its full copy from that step, and the copy holds this one.
+the depot, kind `upgrade`, recorded in a change file. The steps to formats
+14 and 16 change the layout, so an upgrade that runs either gets its full
+copy from it, and the copy holds this step.
+
+The step to format 16 fills the table `text_scores` from the scores of
+every current text, in one statement that reads every revision once and
+sorts the scores in SQLite's temporary folder. It then builds the index
+`text_scores_value` from that table and the index `texts_kind` from the
+current texts' rows, each in one statement, between a transaction that
+marks the depot half upgraded and one that drops the mark; run again
+after a stop, it fills the table again. On the synthetic depot of
+`packages/depot/bench/filters.py`, 10,000,000 current texts and 9,092,907
+scores in an 8.7 GB file held by the page cache, it took 53 seconds and
+added 1.24 GB, about 137 bytes a score and 70 bytes a text of a kind
+other than `plain`; the check of a depot of format 15 or older says the
+seconds, the disk and the full copy the next backup sends.
 
 `depot upgrade` alone, or with `--check`, writes nothing in the depot: it opens the
 file read-only and says what the upgrade would do. For a depot of format
@@ -1014,15 +1030,27 @@ before it, in its order, or ends before the first row of the page after
 it, so a far page is read as fast as the first and the pages are read one
 after another, never by number. A page can also start at a text's place in
 its order, which the server finds, so the list opens on a text that a
-link or the blob opened. A page reads its candidates from the narrowest
+link or the blob opened. Every part of a filter that a page can name has
+a listing, the texts that part matches in the numeric order of ids with
+how many they are, or is tested on the texts another part lists (an SQL
+condition, a search in the texts themselves, the texts unticked, the
+texts changed since a change number); `depot/filters.py` declares which,
+and a test fails for a part that is neither. A page reads its candidates from the narrowest
 listing its filter names, chosen by the counts: the texts of a decision,
-of one tag, or of one or several licenses or statuses, from
+of one tag, of one or several licenses, statuses or kinds other than
+`plain`, or of one score, its value within the filter's bounds, from
 their indexes in the numeric order of ids, the windows of several values
 merged; the texts the title index gives for every word of a search of 3
 characters or more, each depot name's from the index in that order, with
 the text whose id a word is; the ids named, sorted, when they are at most `SORTED`
 (`depot/depot.py`); else every current text, from `texts_order`. It
-tests each candidate against the rest of the filter. In the numeric order
+tests each candidate against the rest of the filter. When the narrowest
+listing is one of two or more listings of the filter's parts in the
+numeric order of ids, a page in that order reads them together instead:
+it seeks in each in turn, from the key the seek before found, so its
+reads follow the texts they all hold rather than the size of any of them,
+and stops after `LEAP_STEPS` seeks with the last key it decided as the
+place the next page reads on from. In the numeric order
 of ids it reads at most `WINDOW` candidates after its place (`TEXT_WINDOW`
 with a search in the texts themselves), in that order, and stops at the
 page's last match, so a first page of every text reads about its own rows;

@@ -7,7 +7,7 @@ from pathlib import Path
 import apsw
 import pytest
 
-from depot.filters import Filter
+from depot.filters import Filter, Score
 from depot import About, Depot, NewText, clone, ids, upgrade
 from depot.errors import DepotExists, HalfUpgraded, OtherFormat, Refused
 from depot.filters import KEY_INDEXES
@@ -32,8 +32,9 @@ def table_rows(path) -> dict[str, list[tuple]]:
     snapshots aside."""
     con = apsw.Connection(f"file:{Path(path).as_posix()}?mode=ro", flags=apsw.SQLITE_OPEN_READONLY | apsw.SQLITE_OPEN_URI)
     try:
+        held = {name for (name,) in con.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
         found = {table: con.execute(f"SELECT * FROM {table} ORDER BY {', '.join(keys)}").fetchall()
-                 for table, keys in KEYS.items()}
+                 for table, keys in KEYS.items() if table in held}
     finally:
         con.close()
     found["changes"] = [(number, kind, None if kind == "upgrade" else made_at)
@@ -91,7 +92,7 @@ def test_an_upgrade_of_a_format_3_folder_writes_a_new_file_holding_what_the_fold
     assert [(one["id"], one["revision"]) for one in depot.snapshot_texts(snapshot["id"])["texts"]] == [("old-1", 2)]
     assert depot.sql("SELECT id, revision FROM texts WHERE EXISTS (SELECT 1 FROM json_each(tags) WHERE value = "
                      "'book')") == [{"id": "old-1", "revision": 2}]
-    assert [one["format"] for one in depot.sql("SELECT format FROM about_revisions ORDER BY revision")] == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one["format"] for one in depot.sql("SELECT format FROM about_revisions ORDER BY revision")] == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert depot.erasures()[0]["needles"][0]["text"] == "old-2"
     # the ids go on from the highest number of each kind the folder held
     assert depot.add([NewText(text="new", licenses=("CC0-1.0",))], me) == ["old-3"]
@@ -148,8 +149,8 @@ def test_an_upgrade_stopped_once_its_file_is_whole_only_renames_it_when_run_agai
 
     depot, _ = Depot.upgrade(str(folder))
 
-    assert [one["kind"] for one in depot.sql("SELECT kind FROM changes WHERE kind = 'upgrade'")] == ["upgrade"] * 12
-    assert [one["format"] for one in depot.sql("SELECT format FROM about_revisions ORDER BY revision")] == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one["kind"] for one in depot.sql("SELECT kind FROM changes WHERE kind = 'upgrade'")] == ["upgrade"] * 13
+    assert [one["format"] for one in depot.sql("SELECT format FROM about_revisions ORDER BY revision")] == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 
 def test_the_upgrade_of_a_clone_takes_its_upstream_s_web_address(make_legacy):
@@ -241,8 +242,26 @@ def tags_on_revisions(depot):
 
 
 def made_older(depot, format_: int):
-    """The depot as a depot of format_ (4 to 14) holds what it holds: the conversation kind's schema of formats 12 to
-    14, which takes no field of a harness; for 13 and older also no index texts_length and no counts of the
+    """The depot as a depot of format_ (4 to 15) holds what it holds: no table text_scores nor index texts_kind, and
+    for 14 and older what _made_older says. Its rows before (table_rows), the rows of text_scores the writes made
+    among them, which the upgrade makes again."""
+    scores = table_rows(depot.address)["text_scores"]
+    with depot.db.bulk() as con:
+        con.execute("DROP INDEX texts_kind")
+        con.execute("DROP TABLE text_scores")
+        con.execute("UPDATE about_revisions SET format = 15")
+    if format_ == 15:
+        before = table_rows(depot.address)
+        depot.db.close()
+        (depot.db.waiting / FULL_COPY_NEXT).unlink(missing_ok=True)
+    else:
+        before = _made_older(depot, format_)
+    return {**before, "text_scores": scores}
+
+
+def _made_older(depot, format_: int):
+    """The depot of format 15 as a depot of format_ (4 to 14) holds what it holds: the conversation kind's schema of
+    formats 12 to 14, which takes no field of a harness; for 13 and older also no index texts_length and no counts of the
     values of scores; for 12 and older each revision of a text holding the tags the
     text had while it was its current one, and no table taggings (its rows before, taggings_of what the revisions then
     hold); no tables snapshots, snapshot_sets and
@@ -473,7 +492,7 @@ def test_an_upgrade_of_a_format_4_file_builds_its_indexes_tables_and_statuses_in
     assert start == 4 and upgraded.format() == FORMAT and upgraded.address == depot.address
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] and after["changes"][-1][1] == "upgrade"
+    assert [one[-1] for one in after["about_revisions"]] == [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] and after["changes"][-1][1] == "upgrade"
     assert kept(after) == kept(before)
     assert (depot.db.waiting / FULL_COPY_NEXT).exists()  # the change files hold no change of layout
     assert "texts_order" in said[0] and "12 current texts" in said[0]
@@ -508,7 +527,7 @@ def test_an_upgrade_to_format_6_cut_short_marks_the_depot_and_goes_on_when_run_a
 
     assert start == 5 and upgraded.format() == FORMAT
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert any("at format 6" in line for line in said)
 
@@ -548,7 +567,7 @@ def test_an_upgrade_to_format_7_writes_every_export_key_goes_on_from_its_last_ba
     assert len(made) == 6 + 3 + 4  # the 3 memberships left, then the 4 pins
     assert any("rows a second" in line for line in said)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     for table, count in (("memberships", 8), ("pins", 4)):
         keys = upgraded.rows(f"SELECT text, export_key FROM {table}")
@@ -577,7 +596,7 @@ def test_an_upgrade_to_format_8_stopped_while_it_builds_the_decision_index_build
     assert start == 7 and upgraded.format() == FORMAT
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert "text_decisions_decision" in said[0] and any("at format 8" in line for line in said)
 
@@ -630,7 +649,7 @@ def test_an_upgrade_to_format_9_fills_what_libraries_hold_exactly_and_goes_on_af
     upgraded, start = upgrade.upgrade(depot.address, log=said.append)
     assert start == 9 and upgraded.format() == FORMAT
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [8, 9, 10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [8, 9, 10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
 
 
@@ -726,7 +745,7 @@ def test_an_upgrade_to_format_10_lists_and_counts_what_the_writes_keep_and_goes_
     assert "rows 3 to" in said[0] and "going on after the last transaction" in said[0]
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [9, 10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [9, 10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert title_index(upgraded) == indexed and indexed["terms"] and indexed["unfound"] == []
     assert [one["id"] for one in upgraded.search(Filter(search="number 1"))["rows"]] == ["depot-2", "depot-12"]
@@ -756,7 +775,7 @@ def test_an_upgrade_to_format_11_stopped_while_it_builds_the_long_content_index_
     assert start == 10 and upgraded.format() == FORMAT
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [10, 11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [10, 11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert "content_lists_long" in said[0] and any("at format 11" in line for line in said)
 
@@ -817,7 +836,7 @@ def test_an_upgrade_to_format_12_gives_every_text_a_kind_goes_on_after_a_stop_an
     [(written,)] = upgraded.db.reader().execute("SELECT schema FROM kinds WHERE id = 'conversation'").fetchall()
     [(fresh,)] = new.db.reader().execute("SELECT schema FROM kinds WHERE id = 'conversation'").fetchall()
     assert written == upgrade.CONVERSATION_15 == fresh
-    assert [one[-1] for one in after["about_revisions"]] == [11, 12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [11, 12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     kinds = upgraded.sql("SELECT kind, count(*) AS n FROM content_lists GROUP BY kind ORDER BY kind")
     assert [one["kind"] for one in kinds] == ["conversation", "plain", "probe"]
@@ -870,7 +889,7 @@ def test_an_upgrade_to_format_13_makes_the_snapshot_tables_and_counts_and_goes_o
     assert start == 12 and upgraded.format() == FORMAT
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [12, 13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [12, 13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert any("tables of the snapshots" in line for line in said) and any("at format 13" in line for line in said)
     kinds = dict((name, texts) for name, texts in upgraded.db.reader().execute(
@@ -917,7 +936,7 @@ def test_an_upgrade_to_format_14_builds_the_length_index_and_builds_it_again_aft
     assert start == 13 and upgraded.format() == FORMAT
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
-    assert [one[-1] for one in after["about_revisions"]] == [13, 14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [13, 14, 15, 16]
     assert kept(after) == kept(before)
     assert "scores" in said[0] and any("at format 14" in line for line in said)
     assert (upgraded.db.waiting / FULL_COPY_NEXT).exists()  # the index is a change of layout no change file records
@@ -932,7 +951,8 @@ def test_an_upgrade_to_format_15_gives_the_conversation_kind_the_schema_that_tak
     # a depot checks each conversation against the schema its own table holds, so a depot of format 14 refuses what
     # a harness records until the step writes the schema a new depot starts with; the step writes one row in one
     # change, so a stop leaves the depot at format 14 as it was, with no change file of it, and the check says what
-    # it costs first, a full copy at the next backup not among it (test_backup.py shows the backups carry the step)
+    # it costs first, a full copy at the next backup not among it (test_backup.py shows the backups carry the step);
+    # the step to format 16 after it changes the layout, so the check counts its full copy
     new = make_depot("new")
     depot = make_depot()
     depot.add([NewText(kind="conversation", content=json.dumps(CONVERSATION), licenses=("CC0-1.0",))], me)
@@ -941,8 +961,8 @@ def test_an_upgrade_to_format_15_gives_the_conversation_kind_the_schema_that_tak
     with pytest.raises(OtherFormat):
         Depot.open(depot.address)
     checked = upgrade.check(depot.address)
-    assert checked.passed and checked.cost["seconds"] == {"14 to 15": 0.0} and table_rows(depot.address) == held
-    assert checked.cost["backup"] == 0 and any("backup: no full copy" in line for line in checked.lines)
+    assert checked.passed and checked.cost["seconds"]["14 to 15"] == 0.0 and table_rows(depot.address) == held
+    assert set(checked.cost["seconds"]) == {"14 to 15", "15 to 16"} and checked.cost["backup"] > 0
     waiting = sorted(path.name for path in depot.db.waiting.iterdir())
 
     def stopped(con, number, reached):
@@ -956,16 +976,54 @@ def test_an_upgrade_to_format_15_gives_the_conversation_kind_the_schema_that_tak
 
     upgraded, start = upgrade.upgrade(depot.address, log=lambda line: None)
 
-    assert start == 14 and upgraded.format() == FORMAT == 15
+    assert start == 14 and upgraded.format() == FORMAT == 16
     assert schema_of(depot.address) == schema_of(new.address)
     after = table_rows(depot.address)
     assert after["kinds"] == table_rows(new.address)["kinds"]
-    assert [one[-1] for one in after["about_revisions"]] == [14, 15]
+    assert [one[-1] for one in after["about_revisions"]] == [14, 15, 16]
     assert kept(after) == kept(before)
     recorded = {"harness": {"name": "pi", "version": "1.6.0"}, "messages": [
         *CONVERSATION["messages"][:1],
         {"role": "assistant", "end": "tool_calls", "content": [{"type": "tool_call", "id": "c1", "raw": "{"}]}]}
     assert upgraded.add([NewText(kind="conversation", content=json.dumps(recorded), licenses=("CC0-1.0",))], me)
+
+
+def test_an_upgrade_to_format_16_lists_the_scores_and_indexes_the_kinds_and_goes_on_after_a_stop(
+        make_depot, me, monkeypatch):
+    # a page filtered by a kind or a score reads the index texts_kind or the listing text_scores: an upgraded depot
+    # must hold them as the writes of a new one make them, and a stop while it builds them, which reads every current
+    # text, must leave a depot only the upgrade opens; the check says what the step costs before it runs
+    new = make_depot("new")
+    depot = make_depot()
+    texts = depot.add([NewText(text=f"text {n}", licenses=("CC0-1.0",)) for n in range(3)], me)
+    talk, = depot.add([NewText(kind="conversation", content=json.dumps(CONVERSATION), licenses=("CC0-1.0",))], me)
+    depot.edit_scores([{"id": one, "scores": [{"name": "quality", "value": value, "content_version": 1}]}
+                       for one, value in zip(texts, (7, 9, 7))], me)
+    depot.edit_scores([{"id": texts[1], "scores": [{"name": "quality", "value": 3, "content_version": 1}]}], me)
+    before = made_older(depot, 15)
+    assert len(before["text_scores"]) == 3
+    held = table_rows(depot.address)
+    checked = upgrade.check(depot.address)
+    assert checked.passed and set(checked.cost["seconds"]) == {"15 to 16"} and checked.cost["added"] > 0
+    assert checked.cost["backup"] > 0 and table_rows(depot.address) == held
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrade, "KIND_16", "CREATE INDEX texts_kind ON no_table (x)")
+        with pytest.raises(apsw.SQLError):
+            upgrade.upgrade(depot.address, log=lambda line: None)
+    for way_in in (Depot.view, Depot.open):
+        with pytest.raises((HalfUpgraded, OtherFormat), match="depot upgrade"):
+            way_in(depot.address)
+
+    upgraded, start = upgrade.upgrade(depot.address, log=lambda line: None)
+
+    assert start == 15 and upgraded.format() == FORMAT
+    assert schema_of(depot.address) == schema_of(new.address)
+    after = table_rows(depot.address)
+    assert [one[-1] for one in after["about_revisions"]] == [15, 16]
+    assert kept(after) == kept(before)
+    assert (upgraded.db.waiting / FULL_COPY_NEXT).exists()  # a change of layout no change file records
+    assert [one["id"] for one in upgraded.search(Filter(kinds=("conversation",)))["rows"]] == [talk]
+    assert [one["id"] for one in upgraded.search(Filter(scores=(Score("quality", 5),)))["rows"]] == [texts[0], texts[2]]
 
 
 def upgraded_tables(path) -> bool:

@@ -61,7 +61,10 @@ texts, characters and bytes (depot.counts). text_tags and
 text_licenses list the current texts of each tag and of each license, each
 row a name and the text's place in the numeric order of ids
 (ids.order_sql), so the texts of one tag or license are read in that order
-from their key alone. text_titles is an SQLite FTS5 table of the trigrams of
+from their key alone. text_scores lists the current texts of each score
+name the same way, each row with the text's value, and its index
+text_scores_value holds them by name and value, so a page reads the texts
+of a score, or of a range of its values, without reading every text. text_titles is an SQLite FTS5 table of the trigrams of
 each current text's title, with title_owners, the slot of each depot name
 the ids carry, which numbers its rows (depot.titles), so a plain search
 of words of 3 characters or more reads only the texts whose title holds
@@ -166,7 +169,9 @@ characters of the content version each reads (content_length), then in the
 numeric order of their ids, so a page of texts ordered by length, the
 longest first or last, reads only its own rows whatever the depot's size
 (Depot.search), and so do the texts of a snapshot read by length
-(depot.sizes). The table quotes holds,
+(depot.sizes). The partial index texts_kind holds the current texts of
+every kind but plain by kind, then in the numeric order of their ids, so a
+page of the texts of a kind reads only its own rows. The table quotes holds,
 for each content version of a conversation, the ids of the texts its
 excerpts quote (depot.quotes), written with the version itself by
 every change that writes one (an add, a change of content, an erasure's
@@ -204,7 +209,7 @@ brings it up (depot.upgrade).
 from . import ids, titles
 from .kinds import PLAIN
 
-FORMAT = 15  # the format of the layout below: what a depot this code reads and writes is written at
+FORMAT = 16  # the format of the layout below: what a depot this code reads and writes is written at
 
 UNDER_REVIEW, ADMITTED, REFUSED = "under review", "admitted", "refused"
 SQL_STRING = 1_000_000_000  # bytes: the longest value SQLite holds
@@ -257,6 +262,7 @@ TABLES = {
     "taggings": "text TEXT NOT NULL, tag TEXT NOT NULL, joined_change INTEGER NOT NULL, left_change INTEGER, "
                 "change INTEGER NOT NULL",
     "text_licenses": "license TEXT NOT NULL, key TEXT NOT NULL",
+    "text_scores": "name TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL",
     titles.OWNERS: "owner TEXT NOT NULL, slot INTEGER NOT NULL",
     "snapshots": """id TEXT NOT NULL, change INTEGER NOT NULL, name TEXT NOT NULL, at_change INTEGER NOT NULL,
         made_at TEXT NOT NULL, origin TEXT NOT NULL, note TEXT, texts INTEGER NOT NULL, characters INTEGER NOT NULL,
@@ -274,20 +280,28 @@ KEYS = {"about_revisions": ("revision",), "changes": ("id",), "numbers": ("name"
         "tokenizers_revisions": ("id", "revision"), "vocabularies": ("recipe", "version"),
         "vocabulary_texts": ("recipe", "version", "position"), "library_moves": ("library",),
         "quotes": ("conversation", "version", "text"),
-        "text_tags": ("tag", "key"), "text_licenses": ("license", "key"), titles.OWNERS: ("owner",),
+        "text_tags": ("tag", "key"), "text_licenses": ("license", "key"), "text_scores": ("name", "key"),
+        titles.OWNERS: ("owner",),
         "taggings": ("text", "tag", "joined_change"), "snapshots": ("id",), "snapshot_sets": ("snapshot", "part", "owner"),
         "legacy_snapshot_of": ("dataset", "revision")}
 # the tables stored in the order of their key alone (SQLite's WITHOUT ROWID): small rows read by their key
 WITHOUT_ROWID = frozenset({"text_decisions", "counts", "vocabulary_texts", "library_moves", "text_tags",
-                           "text_licenses", "quotes", "taggings"})
+                           "text_licenses", "text_scores", "quotes", "taggings"})
 # the current texts by status, then length, then id (format 14)
 LENGTH_INDEX = (f"CREATE INDEX texts_length ON texts_revisions (status, content_length, {ids.order_sql()}) "
                 "WHERE latest")
+# the current texts of every kind but plain, by kind, then id (format 16)
+KIND_INDEX = (f"CREATE INDEX texts_kind ON texts_revisions (content_kind, {ids.order_sql()}) "
+              f"WHERE latest AND content_kind <> '{PLAIN}'")
+# the rows of text_scores by score name, then value (format 16)
+SCORE_VALUE_INDEX = "CREATE INDEX text_scores_value ON text_scores (name, value)"
 INDEXES = (
     "CREATE UNIQUE INDEX texts_latest ON texts_revisions (id) WHERE latest",
     f"CREATE INDEX texts_order ON texts_revisions ({ids.order_sql()}) WHERE latest",
     f"CREATE INDEX texts_status ON texts_revisions (status, {ids.order_sql()}) WHERE latest",
     LENGTH_INDEX,
+    KIND_INDEX,
+    SCORE_VALUE_INDEX,
     "CREATE UNIQUE INDEX libraries_latest ON libraries_revisions (id) WHERE latest",
     "CREATE UNIQUE INDEX erasures_latest ON erasures_revisions (id) WHERE latest",
     "CREATE UNIQUE INDEX datasets_latest ON datasets_revisions (id) WHERE latest",

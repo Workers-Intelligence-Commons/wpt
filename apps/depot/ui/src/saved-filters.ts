@@ -4,7 +4,7 @@
 // that refuses storage keeps none, and saving says so.
 
 import { useEffect, useState } from "react";
-import { EVERY, type TextFilter } from "./filter";
+import { EVERY, type ScoreFilter, type TextFilter } from "./filter";
 
 // gone: the parts a filter saved before snapshots held that limited it to
 // libraries (libraries, outside, locked); such a filter is listed but not
@@ -30,6 +30,8 @@ function checked(found: unknown): TextFilter | null {
   return {
     ...EVERY, tags: strings(f.tags), licenses: strings(f.licenses), statuses: strings(f.statuses) as TextFilter["statuses"],
     kinds: strings(f.kinds),
+    scores: (Array.isArray(f.scores) ? f.scores : []).filter((s): s is ScoreFilter =>
+      !!s && typeof s.name === "string" && [s.low, s.high].every((b: unknown) => b === null || (typeof b === "number" && Number.isFinite(b)))),
     decision: typeof f.decision === "string" ? f.decision : null, search: typeof f.search === "string" ? f.search : "", where: typeof f.where === "string" ? f.where : "",
     inText: f.inText === true, wholeWords: f.wholeWords === true,
   };

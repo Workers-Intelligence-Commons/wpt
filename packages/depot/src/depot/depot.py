@@ -164,8 +164,8 @@ from .database import Database, person_columns
 from .erasure import Needle
 from .errors import (BadContent, BelongsToUpstream, DepotExists, HalfUpgraded, NotADepot, NotFound, OtherFormat, Refused,
                      UnsupportedAddress)
-from .filters import (Filter, changed_since, condition, is_id,
-                      listed as listed_ids, literal, words)
+from .filters import (Filter, Score, changed_since, condition, is_id, score_condition,
+                      listed as listed_ids, literal, number, words)
 from .kinds import PLAIN
 from .parts import WINDOW, FileText, Parted, Reader, Source, listed, made, pack, parted, split
 from .schema import (ADMITTED, CONTENT_JOIN, FORMAT, JSON_COLUMNS, LISTED_COLUMNS, REFUSED, SIZES, UNDER_REVIEW,
@@ -218,6 +218,12 @@ COUNT_STEP = 1_000_000
 # how many candidates a page reads at most (Depot.search), and with a search in the texts themselves, which reads
 # each candidate's text
 WINDOW, TEXT_WINDOW = 10_000, 200
+# how many seeks a page that reads several listings together makes at most (Depot._leapt), each one step of a B-tree
+# of an index, cheaper than a candidate's test, which looks the text up
+LEAP_STEPS = 2 * WINDOW
+# a text that sorts after every key (ids.order_sql: its first characters are a depot's name, letters, digits, '.',
+# '_' and '-'), where a page that reads several listings together from the last key backward starts
+_PAST_EVERY_KEY = "\U0010ffff"
 # how many entries of the index of lengths a page in the order of length reads at most when it walks that index for a
 # listing of at most SORTED texts (Depot._page): it tests each entry's key against the listing's keys, read once, so
 # it looks up only the texts the listing holds
@@ -269,13 +275,20 @@ class _Plan:
     without what the listing holds already (the tag of a listing of one
     tag's texts), None when it is where itself; walked, how many texts the
     index of lengths holds for the plan's statuses (its one status, else
-    every current text), 0 when unknown."""
+    every current text), 0 when unknown; meets, the listings in the
+    numeric order of ids of the filter's parts (_plan), two or more, that
+    a page in the order of ids reads together by seeking in each in turn
+    (_leapfrog), when listing is one of them, else none; exact, whether
+    every text all of meets hold matches, so a page stops seeking once it
+    has its rows."""
     where: str
     listing: _Listing
     status: str | None = None
     in_text: bool = False
     within: str | None = None
     walked: int = 0
+    meets: tuple[_Listing, ...] = ()
+    exact: bool = False
 
     @property
     def candidates(self) -> str:
@@ -372,6 +385,64 @@ def _window(listing: _Listing, compare: str | None, direction: str, size: int) -
         return reads[0], uses
     merged = " UNION ".join(f"SELECT key FROM ({one})" for one in reads)
     return f"SELECT key FROM ({merged}) ORDER BY key{direction} LIMIT {int(size)}", uses
+
+
+def _seek(listing: _Listing, bound: str, strict: str, down: bool) -> str:
+    """The SQL of the first key of the listing past the SQL expression
+    bound in the order asked (down: descending), bound itself included
+    unless the SQL condition strict holds, null when none: one seek in the
+    index of each of its parts, the nearest of them."""
+    compare, extreme, direction = ("<", "max", " DESC") if down else (">", "min", "")
+    # what stands for no key in the comparison of the parts' keys: past every key in the order asked
+    none = literal("" if down else _PAST_EVERY_KEY)
+
+    def one(rows: str) -> str:
+        def at(test: str) -> str:
+            return f"(SELECT l.key FROM ({rows}) l WHERE l.key {test} {bound} ORDER BY l.key{direction} LIMIT 1)"
+        return f"(CASE WHEN {strict} THEN {at(compare)} ELSE {at(compare + '=')} END)"
+
+    parts = listing.parts or (listing.rows,)
+    if len(parts) == 1:
+        return one(parts[0])
+    return f"nullif({extreme}({', '.join(f'coalesce({one(part)}, {none})' for part in parts)}), {none})"
+
+
+def _leapfrog(listings: Sequence[_Listing], down: bool, strict_first: bool) -> str:
+    """The SQL of a walk over the keys every listing holds (each in the
+    numeric order of ids, of a filter's parts), from the key :start (the
+    keys past it, or with strict_first false it too) in the order asked,
+    each step one seek in one listing, the listings in turn: from the key
+    the step before found, the next key of the next listing, that key
+    itself included unless every listing held it. A key every listing
+    holds in a row is one they all hold. A row for each step: prev, the key
+    it sought from; key, the key it found (null: the listing has none
+    past it, and the walk ends); emitted, whether prev is a key every
+    listing holds; found, how many such keys the walk gave up to prev;
+    decided, the farthest key the walk knows whether every listing holds,
+    and every key before it, null before it knows one; steps. The walk
+    stops at its end, once it gave :wanted keys or after :budget steps, so
+    a page's seeks follow the keys its listings share, not their size."""
+    count = len(listings)
+    agree = "(CASE WHEN walk.emitted THEN 1 WHEN walk.key = walk.prev THEN walk.agree + 1 ELSE 1 END)"
+    held = f"({agree} = {count})"
+    turns = " ".join(f"WHEN {at} THEN {_seek(one, 'walk.key', held, down)}" for at, one in enumerate(listings))
+    first = _seek(listings[0], ":start", "1" if strict_first else "0", down)
+    return (f"WITH RECURSIVE walk(prev, key, turn, agree, emitted, found, decided, steps) AS ("
+            f"SELECT :start, {first}, 0, 0, 0, 0, NULL, 1 "
+            f"UNION ALL SELECT key, CASE (turn + 1) % {count} {turns} END, (turn + 1) % {count}, {agree}, {held}, "
+            f"found + {held}, CASE WHEN {held} THEN key WHEN key IS NOT prev AND steps > 1 THEN prev "
+            "ELSE decided END, steps + 1 "
+            "FROM walk WHERE key IS NOT NULL AND found < :wanted AND steps < :budget) "
+            "SELECT prev, emitted, key IS NULL AS ended, decided FROM walk "
+            "WHERE emitted OR key IS NULL OR found >= :wanted OR steps >= :budget")
+
+
+def _only_listed(found: Filter, latest: int) -> bool:
+    """Whether the filter has no part but those of filters.LISTED that a
+    listing reads in key order: no ids, plain search, SQL, unticked texts,
+    change number before latest, nor the kind plain, which no index lists."""
+    return (found.ids is None and not (found.search or "").strip() and not (found.where or "").strip()
+            and not found.unticked and (found.change is None or found.change >= latest) and PLAIN not in found.kinds)
 
 
 class _Nothing(Exception):
@@ -677,15 +748,20 @@ class Depot:
         depot's change number, read before its rows}.
 
         A page reads its candidates from the narrowest stored listing the
-        selection names (_plan): the texts of one tag, one license or one
-        status, in the order of their ids, from their index;
-        a decision's texts, several licenses, or the ids
-        given, when they are at most SORTED, sorted; else every text in the
-        order of its index. In the order id it reads at most WINDOW
-        candidates (TEXT_WINDOW with a search in the texts themselves) after
-        its place, and tests each on the rest of the selection, so a page
-        is bounded whatever the depot's size and however few texts match:
-        a page with fewer than limit rows and a next place is partial. In
+        selection names (_plan): the texts of a decision, of one tag, of one
+        or several licenses, statuses or kinds but plain, or of one score,
+        in the order of their ids, from their index; a score's range of
+        values, or the ids given, when they are at most SORTED, sorted; else
+        every text in the order of its index. In the order id it reads at
+        most WINDOW candidates (TEXT_WINDOW with a search in the texts
+        themselves) after its place, and tests each on the rest of the
+        selection, so a page is bounded whatever the depot's size and
+        however few texts match: a page with fewer than limit rows and a
+        next place is partial. When that listing is one of two or more
+        listings of the filter's parts in the order of ids (plan.meets), it
+        reads their keys in common instead, within LEAP_STEPS seeks
+        (_leapfrog), so few texts in common among large listings fill a page
+        as fast as many. In
         the order status, the same over the index of statuses, and in the
         order length over the index of lengths (each status's texts by
         length, then id, merged), unless the listing is at most SORTED
@@ -807,7 +883,11 @@ class Depot:
         if found.decision is not None:  # in key order through the index text_decisions_order
             options.append(_Listing(f"SELECT {ids.order_sql('text')} AS key FROM text_decisions WHERE decision = "
                                     f"{literal(found.decision)}", held[counts.DECISION].get(found.decision, 0), True))
+        options.append(self._kinds_listing(found.kinds))
+        options += [self._score_listing(one) for one in found.scores]
         options = [one for one in options if one is not None and (one.ordered or one.always or one.texts <= SORTED)]
+        # the listings of the parts in key order, which a page reads together when the smallest listing is one of them
+        ordered = [one for one in options[1:] if one.ordered and not one.always]
         if found.search and not found.in_text:  # counted up to the smallest other listing it competes with
             titled = self._titled(words(found.search), min((one.texts for one in options[1:]), default=SORTED))
             options += [] if titled is None else [titled]
@@ -818,7 +898,47 @@ class Depot:
         within = None if listing.tag is None else self.condition(
             replace(found, tags=tuple(one for one in found.tags if one != listing.tag)), latest)
         walked = held[counts.STATUS].get(status, 0) if status is not None else options[0].texts
-        return _Plan(self.condition(found, latest), listing, status, found.in_text, within, walked)
+        meets = tuple(sorted(ordered, key=lambda one: one.texts)) if len(ordered) > 1 and any(
+            one is listing for one in ordered) else ()
+        # every part has its listing among them, and nothing else is tested
+        exact = bool(meets) and len(meets) == len(options) - 1 and _only_listed(found, latest)
+        return _Plan(self.condition(found, latest), listing, status, found.in_text, within, walked, meets, exact)
+
+    def _kinds_listing(self, chosen: Sequence[str]) -> "_Listing | None":
+        """The listing of the texts of the kinds chosen, from the index
+        texts_kind, each kind read in key order, how many from the counts of
+        each status's kinds (counts.KIND); None without a kind, or with
+        plain, which nearly every text is of and the index leaves out: every
+        text's listing reads those."""
+        chosen = list(dict.fromkeys(chosen))
+        if not chosen or PLAIN in chosen:
+            return None
+        con = self.db.reader()
+        held = {one: sum(counts.of_kinds(con, (UNDER_REVIEW, ADMITTED, REFUSED), [one]).values()) for one in chosen}
+        # the index's own condition is named, so SQLite reads the index (schema.KIND_INDEX)
+        return _listing(f"SELECT {ids.order_sql('id')} AS key FROM texts_revisions WHERE latest "
+                        f"AND content_kind <> '{PLAIN}' AND content_kind {{names}}", chosen, held)
+
+    def _score_listing(self, score: Score) -> _Listing:
+        """The listing of the texts that have the score (filters.Score),
+        from text_scores: in key order through its key (name, then key),
+        each row's value tested there; or, when the score has bounds that
+        leave at most SORTED texts, the rows of those values through the
+        index text_scores_value, sorted. How many: at most what the counts
+        give (counts.scored). Refused as filters.score_condition is."""
+        score_condition(score)
+        name = score.name.strip()
+        sized = counts.scored(self.db.reader(), name, score.low, score.high)
+        bounds = [(bound, compare) for bound, compare in ((score.low, ">="), (score.high, "<=")) if bound is not None]
+
+        def rows(value: str) -> str:
+            tests = "".join(f" AND {value} {compare} {number(bound)}" for bound, compare in bounds)
+            return f"SELECT key FROM text_scores WHERE name = {literal(name)}{tests}"
+        if bounds and sized <= SORTED:
+            return _Listing(rows("value"), sized, False)
+        # the value is no term the index text_scores_value can serve (unary +), so SQLite reads the table by its key,
+        # in key order
+        return _Listing(rows("+value"), sized, True)
 
     def _titled(self, searched: list[str], rival: int) -> "_Listing | None":
         """The listing of the texts a plain search's words may match in their
@@ -877,7 +997,11 @@ class Depot:
         direction = " DESC" if down else ""
         params: tuple = ()
         kept = ""  # a test on the window's keys before any text is looked up
-        if order == "id":
+        leapt = None  # the end of the walk over the plan's listings together, when a page reads them so
+        if order == "id" and plan.meets:
+            window, leapt = self._leapt(plan, place, compare, down, limit + 1 if plan.exact else size)
+            last = None
+        elif order == "id":
             window, uses = _window(listing, None if place is None else compare, direction, size)
             params = (place[0],) * uses if place is not None else ()
             last = f"SELECT json_array(key) FROM ({window}) ORDER BY key{' ASC' if down else ' DESC'} LIMIT 1"
@@ -971,11 +1095,34 @@ class Depot:
                    f"LIMIT {int(limit) + 1}")
         found = self.db.person_rows(sql, params + (tuple(place) if compared else ()))
         edge = None
-        if last is not None and len(found) <= limit:
+        if leapt is not None and len(found) <= limit:
+            edge = None if leapt["ended"] else [leapt["decided"]]
+        elif last is not None and len(found) <= limit:
             read = self.db.person_rows(f"SELECT count(*) AS n FROM ({window})", params)[0]["n"]
             if read >= size:
                 edge = json.loads(self.db.person_rows(f"SELECT ({last}) AS place", params)[0]["place"])
         return [{**one, "place": json.loads(one["place"])} for one in found], edge
+
+    def _leapt(self, plan: "_Plan", place: Sequence | None, compare: str, down: bool, wanted: int
+               ) -> tuple[str, dict]:
+        """(the SQL of the keys every listing of plan.meets holds, from
+        place on as compare says, the first wanted of them in the order
+        asked (down: descending), found within LEAP_STEPS seeks (_leapfrog);
+        {ended: whether no such key follows them, decided: the farthest key
+        the walk knows about, and every key before it, the place a page
+        that stops there reads on from})."""
+        start = place[0] if place is not None else (_PAST_EVERY_KEY if down else "")
+        strict = place is not None and "=" not in compare
+        # a walk decides a key within two rounds of seeks, so a page that stops at its bound always moves on
+        budget = max(LEAP_STEPS, 2 * len(plan.meets) + 2)
+        rows = self.db.person_rows(_leapfrog(plan.meets, down, strict),
+                                   {"start": start, "wanted": int(wanted), "budget": budget})
+        keys = [one["prev"] for one in rows if one["emitted"]]
+        decided = rows[-1]["decided"] if rows and rows[-1]["decided"] is not None else (
+            keys[-1] if keys else start if place is not None else None)
+        ended = any(one["ended"] for one in rows) or decided is None
+        return (f"SELECT value AS key FROM json_each({literal(_json(keys))})",
+                {"ended": ended, "decided": decided})
 
     def count(self, where: "Selection", start: str | None = None, size: int = COUNT_STEP,
               texts: Sequence[str] | None = None) -> dict:
@@ -1050,7 +1197,7 @@ class Depot:
         statuses and of at most one tag or license; and they split the texts
         of each status by kind (counts.KIND), so they answer a filter of any
         statuses and kinds that names no tag nor license; and nothing else
-        (no ids, search, SQL, decision, unticked texts, two tags or
+        (no ids, search, SQL, decision, score, unticked texts, two tags or
         licenses, kinds with either, nor a change number older than the
         depot's). tags, licenses and blocked are None where the counts do
         not give them: tags and licenses when the filter names statuses
@@ -1060,7 +1207,7 @@ class Depot:
         names is allowed (every text names one). held: True."""
         named_parts = [(facet, values) for facet, values in ((counts.TAG, found.tags), (counts.LICENSE, found.licenses))
                        if values]
-        if (found.ids is not None or found.unticked or found.decision
+        if (found.ids is not None or found.unticked or found.decision or found.scores
                 or any(one not in (UNDER_REVIEW, ADMITTED, REFUSED) for one in found.statuses)
                 or (found.where or "").strip() or (found.search or "").strip() or len(named_parts) > 1
                 or any(len(set(values)) > 1 for _, values in named_parts)

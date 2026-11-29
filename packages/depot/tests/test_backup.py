@@ -132,7 +132,9 @@ def test_the_step_to_format_15_is_a_change_the_backups_carry_and_restore(make_de
     # the step changes no layout, so a depot backed up onto the dock goes on with change files: its next backup
     # sends no full copy of a file that may weigh terabytes, and its backups still give the depot back as it is after
     # the step, at format 15 with the new conversation schema, and as it was before it, at format 14, for the wpt of
-    # that format
+    # that format; run as the wpt of format 15 runs it, the step to format 16 after it changing the layout
+    for module in ("depot.upgrade", "depot.depot", "depot.backup"):
+        monkeypatch.setattr(sys.modules[module], "FORMAT", 15)
     depot = make_depot()
     depot.add([plain("one")], me)
     with depot.db.bulk() as con:  # the depot as a depot of format 14 holds it: the conversation schema of format 14

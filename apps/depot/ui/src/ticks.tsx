@@ -78,7 +78,7 @@ export function TickList({ label, legend, hint, options, chosen, onChange, searc
 // closes on Escape or a click outside. A panel that would pass the window's
 // right edge (a menu at the right of a phone's filter bar) moves left, to
 // end a gutter before it.
-function Fold({ label, said, title, children }: { label: string; said: string; title?: string; children: ReactNode }) {
+export function Fold({ label, said, title, children }: { label: string; said: string; title?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const away = (e: MouseEvent | KeyboardEvent) => {

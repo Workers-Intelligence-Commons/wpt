@@ -254,6 +254,10 @@ the depot's counts, each to three significant digits: how many have it,
 its smallest and largest value, and its most frequent values. The review
 panel of the Texts page offers them as its choices.
 
+A filter of the texts takes scores too: the texts that have a score of
+each name it gives, its value within the bounds given, each included
+(`scores` of a filter, the "Scores" menu of the Texts page's filter bar).
+
 A score's value comes from a person or from a program a person chose,
 never from the judgment of another company's AI assistant ("Models in
 training", below).

@@ -3,9 +3,10 @@ have each status, each tag, each license and each score name, and how many
 each decision is on, with what the texts of each status hold by kind, by
 plain tag set, by tag and by license, in characters and bytes, kept in the
 table counts (depot.schema) so that a page reads them at once whatever
-the depot's size; and the listings of the current texts of each tag and of
-each license (LISTINGS: the tables text_tags and text_licenses), from which
-a page reads the texts of one of them in the numeric order of ids, and the
+the depot's size; and the listings of the current texts of each tag, each
+license and each score name (LISTINGS: the tables text_tags, text_licenses
+and text_scores, the last with each text's value), from which a page reads
+the texts of one of them in the numeric order of ids, and the
 index of their titles (TITLE, depot.titles), which a plain search reads.
 
 This module is the only code that writes those tables, and the index through
@@ -51,6 +52,7 @@ Keys of a delta (shift): (facet, name) for its texts, (facet, name,
 
 import contextlib
 import json
+import math
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
@@ -132,22 +134,29 @@ _WHOLE_SIZED = {
     PLAIN_TAGSET: f"SELECT t.status || ' ' || {TAGS}, {SUMS} FROM texts_revisions t "
                   f"WHERE t.latest AND t.content_kind = '{PLAIN}' GROUP BY 1",
 }
-# the stored listings (LISTINGS): for each facet listed, its table, the column of the name, and the rows of the
-# listing of the texts of a table of ids `{chosen}` now (_LISTED): a text's tags from its rows of taggings, its
-# licenses from the column of its current revision that lists them (a JSON array)
-LISTINGS = {TAG: ("text_tags", "tag"), LICENSE: ("text_licenses", "license")}
+# the stored listings (LISTINGS): for each facet listed, its table and its columns, the first two its key (a name and
+# the text's key, ids.order_sql), and the rows of the listing of the texts of a table of ids `{chosen}` now (_LISTED),
+# with those columns: a text's tags from its rows of taggings, its licenses from the column of its current revision
+# that lists them (a JSON array), its scores, each with its value, from the column of its current revision that
+# lists them
+LISTINGS = {TAG: ("text_tags", ("tag", "key")), LICENSE: ("text_licenses", ("license", "key")),
+            SCORE: ("text_scores", ("name", "key", "value"))}
 # the index of the current texts' titles (depot.titles), named among the facets of changing, enlist and unlist like
 # a listing, with no count; LISTED: every listing and the index, what a write that adds or removes texts names
 TITLE = "title"
 LISTED = (*LISTINGS, TITLE)
-_LISTED = {TAG: ("SELECT DISTINCT g.tag, " + order_sql("c.id") + " FROM {chosen} c CROSS JOIN taggings g "
-                 "ON g.text = c.id AND g.left_change IS NULL"),
-           LICENSE: ("SELECT DISTINCT j.value, " + order_sql("t.id") + " FROM {chosen} c CROSS JOIN texts_revisions t "
-                     "ON t.id = c.id AND t.latest, json_each(t.licenses) j")}
+_LISTED = {TAG: ("SELECT DISTINCT g.tag AS tag, " + order_sql("c.id") + " AS key FROM {chosen} c "
+                 "CROSS JOIN taggings g ON g.text = c.id AND g.left_change IS NULL"),
+           LICENSE: ("SELECT DISTINCT j.value AS license, " + order_sql("t.id") + " AS key FROM {chosen} c "
+                     "CROSS JOIN texts_revisions t ON t.id = c.id AND t.latest, json_each(t.licenses) j"),
+           SCORE: ("SELECT s.value ->> 'name' AS name, " + order_sql("t.id") + " AS key, s.value ->> 'value' AS value "
+                   "FROM {chosen} c CROSS JOIN texts_revisions t ON t.id = c.id AND t.latest, json_each(t.scores) s")}
 # the same over every current text, for recount
 _LISTED_WHOLE = {TAG: f"SELECT tag, {order_sql('text')} FROM taggings WHERE left_change IS NULL",
                  LICENSE: f"SELECT j.value, {order_sql('t.id')} FROM texts_revisions t, json_each(t.licenses) j "
-                          "WHERE t.latest"}
+                          "WHERE t.latest",
+                 SCORE: f"SELECT s.value ->> 'name', {order_sql('t.id')}, s.value ->> 'value' "
+                        "FROM texts_revisions t, json_each(t.scores) s WHERE t.latest"}
 
 
 def measure(con, chosen: str, facets: Iterable[str]) -> Counter:
@@ -266,6 +275,29 @@ def score_values(con, score: str) -> list[tuple[float, int]]:
     return sorted(found)
 
 
+def scored(con, score: str, low: float | None = None, high: float | None = None) -> int:
+    """How many current texts have the score name, from its row of SCORE,
+    or with a bound (low, high, each inclusive, None for none) at most how
+    many of them have a value within them: the texts of each of its rows of
+    SCORE_VALUE whose value, written to three significant digits
+    (VALUE_SQL), may stand for a value within them (_may_hold)."""
+    if low is None and high is None:
+        found = con.execute("SELECT texts FROM counts WHERE facet = ? AND name = ?", (SCORE, score)).fetchall()
+        return found[0][0] if found else 0
+    return sum(texts for value, texts in score_values(con, score) if _may_hold(value, low, high))
+
+
+def _may_hold(written: float, low: float | None, high: float | None) -> bool:
+    """Whether a value written to three significant digits as written may
+    be the rounding of a value within low and high (each inclusive, None
+    for none): written less or more half of its last digit's place, a
+    hundredth of its first digit's place, with room for the rounding of
+    floats."""
+    place = 10 ** (math.floor(math.log10(abs(written))) - 2) if written else 0.0
+    spread = 0.5 * place * (1 + 1e-9) + 1e-300
+    return (low is None or written + spread >= low) and (high is None or written - spread <= high)
+
+
 def of_kinds(con, statuses: Iterable[str], kinds: Iterable[str]) -> dict[str, int]:
     """{status: how many current texts of that status are of one of the
     kinds} for each status given, read from the rows of KIND by their keys
@@ -330,8 +362,8 @@ def enlist(con, chosen: str, facets: Iterable[str]):
         if facet == TITLE:
             titles.enlist(con, chosen)
         elif facet in LISTINGS:
-            table, name = LISTINGS[facet]
-            con.execute(f"INSERT OR IGNORE INTO {table} ({name}, key) " + _LISTED[facet].format(chosen=chosen))
+            table, columns = LISTINGS[facet]
+            con.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(columns)}) " + _LISTED[facet].format(chosen=chosen))
 
 
 def unlist(con, chosen: str, facets: Iterable[str]):
@@ -343,8 +375,10 @@ def unlist(con, chosen: str, facets: Iterable[str]):
         if facet == TITLE:
             titles.unlist(con, chosen)
         elif facet in LISTINGS:
-            table, name = LISTINGS[facet]
-            con.execute(f"DELETE FROM {table} WHERE ({name}, key) IN (" + _LISTED[facet].format(chosen=chosen) + ")")
+            table, columns = LISTINGS[facet]
+            key = ", ".join(columns[:2])
+            con.execute(f"DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM "
+                        f"({_LISTED[facet].format(chosen=chosen)}))")
 
 
 def recount(con):
@@ -363,9 +397,9 @@ def recount(con):
         else:
             con.execute(f"INSERT INTO counts (facet, name, texts) SELECT '{facet}', * FROM ({_WHOLE[facet]})")
     con.execute("DELETE FROM counts WHERE texts = 0")
-    for facet, (table, name) in LISTINGS.items():
+    for facet, (table, columns) in LISTINGS.items():
         con.execute(f"DELETE FROM {table}")
-        con.execute(f"INSERT OR IGNORE INTO {table} ({name}, key) {_LISTED_WHOLE[facet]}")
+        con.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(columns)}) {_LISTED_WHOLE[facet]}")
     titles.refill(con)
 
 

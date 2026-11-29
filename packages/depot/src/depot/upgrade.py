@@ -241,6 +241,14 @@ matches the new schema. It changes no layout: it is a change of the depot,
 kind 'upgrade', recorded in a change file, so the next backup sends that
 change file and no full copy, and a restore of the depot's timeline to a
 moment after it gives the depot at format 15 (depot.backup).
+The step to format 16 makes the table text_scores and fills it from the
+scores of every current text (FILL_SCORES_16), in one statement that reads
+every revision's row once and sorts the scores in SQLite's temporary
+folder, then builds the index text_scores_value over that table and the
+partial index texts_kind over the current texts' rows, each in one
+statement, between a first transaction that marks the depot half upgraded
+and a last one that drops the mark; run again after a stop, it fills the
+table again. It changes the layout, so the next backup sends a full copy.
 
 The check (check) opens the file read-only and writes nothing: for a depot
 of format 11 it checks what the step to format 12 checks before it ends,
@@ -2201,9 +2209,60 @@ def _to_15(db: Database, log):
     log(f"{db.path}: the depot is at format 15")
 
 
+# format 16: the listing of the current texts of each score, each row a score's name, its text's key (ORDER) and its
+# value, filled from the current revisions sorted by name and key, so its rows are written in the order of its key;
+# the index of its rows by name and value; the partial index of the current texts of every kind but plain
+SCORES_TABLE_16 = ("CREATE TABLE IF NOT EXISTS text_scores (name TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, "
+                   "PRIMARY KEY (name, key)) WITHOUT ROWID")
+FILL_SCORES_16 = ("INSERT OR IGNORE INTO text_scores (name, key, value) SELECT s.value ->> 'name', t.key, "
+                  f"s.value ->> 'value' FROM (SELECT {ORDER} AS key, scores FROM texts_revisions NOT INDEXED "
+                  "WHERE latest AND scores IS NOT NULL) t, json_each(t.scores) s ORDER BY 1, 2")
+SCORE_VALUE_16 = "CREATE INDEX IF NOT EXISTS text_scores_value ON text_scores (name, value)"
+KIND_16 = (f"CREATE INDEX IF NOT EXISTS texts_kind ON texts_revisions (content_kind, {ORDER}) "
+           "WHERE latest AND content_kind <> 'plain'")
+
+
+def _to_16(db: Database, log):
+    """Format 15 to 16, as the module says: the table text_scores filled,
+    then its index text_scores_value and the index texts_kind, while the
+    depot is marked half upgraded."""
+    from .depot import half_upgraded
+    if not half_upgraded(db.reader()):
+        with db.bulk() as con:
+            con.execute(f"CREATE TABLE {UNDER_WAY} (stage TEXT NOT NULL PRIMARY KEY, after INTEGER NOT NULL)")
+            con.execute(SCORES_TABLE_16)
+            _new_format(con, 16)
+    reader = db.reader()
+    scores = reader.execute("SELECT coalesce(sum(texts), 0) FROM counts WHERE facet = 'score'").fetchall()[0][0]
+    revisions = reader.execute("SELECT coalesce(max(rowid), 0) FROM texts_revisions").fetchall()[0][0]
+    log(f"{db.path}: listing the {scores:,} scores of its current texts in text_scores, in one statement that reads "
+        f"each of its {revisions:,} revisions once, sorts the scores in SQLite's temporary folder (SQLITE_TMPDIR, "
+        "else /var/tmp, /usr/tmp or /tmp) and writes them in the order of the table's key; run again after a stop, "
+        "it lists them again")
+    began = time.monotonic()
+    with db.bulk() as con:
+        con.execute("DELETE FROM text_scores")
+        con.execute(FILL_SCORES_16)
+    log(f"{db.path}: the scores are listed, in {time.monotonic() - began:.0f} seconds; building the index "
+        "text_scores_value of their values, in one statement that reads text_scores once and sorts in SQLite's "
+        "temporary folder")
+    began = time.monotonic()
+    with db.bulk() as con:
+        con.execute(SCORE_VALUE_16)
+    log(f"{db.path}: the index text_scores_value is built, in {time.monotonic() - began:.0f} seconds; building the "
+        "index texts_kind of the current texts of every kind but plain, in one statement that reads each current "
+        "text's row once")
+    began = time.monotonic()
+    with db.bulk() as con:
+        con.execute(KIND_16)
+        con.execute(f"DROP TABLE {UNDER_WAY}")
+    log(f"{db.path}: the index texts_kind is built, in {time.monotonic() - began:.0f} seconds; the depot is at "
+        "format 16")
+
+
 # each format of an SQLite file below the code's: the step that brings it to the next
 FILE_STEPS = {4: _to_5, 5: _to_6, 6: _to_7, 7: _to_8, 8: _to_9, 9: _to_10, 10: _to_11, 11: _to_12, 12: _to_13,
-              13: _to_14, 14: _to_15}
+              13: _to_14, 14: _to_15, 15: _to_16}
 # the formats whose step to the next changes no layout: it is written as a change of the depot, recorded in a change
 # file, and the file is not marked for a full copy
 RECORDED = {14}
@@ -2236,6 +2295,13 @@ RATE_14, LENGTH_ENTRY_14 = 200_000, 70
 # and the revisions a second its count of the scores' values reads (SCORE_VALUES_14: 11,247,035 in 12 seconds on
 # bench/large.py's depot, read from the disk, its texts holding 3 million scores; taken lower, for texts of more scores)
 RATE_14_SCORES = 400_000
+# the same for the step to format 16, measured on bench/filters.py's depot of 10,000,000 texts and 9,092,907 scores
+# (8.7 GB, read from the disk but held whole by the page cache once read: 30 seconds to list the scores, 15 to build
+# the index of their values, 8 to build texts_kind): revisions a second each of its two reads of texts_revisions goes
+# over (1,250,000 there; taken as the stage tables of the step to format 13 read a file far bigger than the memory),
+# scores a second it sorts and writes into text_scores and the index of their values (245,000 there), and the bytes of
+# the file a score takes there, table and index (1,241,690,112 for those scores), and an entry of texts_kind
+RATE_16_READ, RATE_16_SCORES, SCORE_ROW_16, KIND_ENTRY_16 = 250_000, 250_000, 137, 70
 REVISION_BYTES = 200  # bytes of the file a revision of a text takes, about: what the stage sizes rewrites of it
 SAMPLED = 2_000  # rows the check reads to measure what it does not read whole (content rows' size, tag sets)
 COUNT_ROW_BYTES = 64  # bytes a row of counts takes besides its name, about
@@ -2344,8 +2410,7 @@ def check(address: str, records: list[dict] | None = None, public: str | None = 
     runbook (RUNBOOK) and the command that runs it. A depot older than
     format 11 or a folder gets the steps alone: each stage of the step to
     format 13 checks its conversions itself and stops on a difference; a
-    depot of format 13 gets the cost of the steps to formats 14 and 15
-    alone, one of format 14 that of the step to format 15.
+    depot of format 13, 14 or 15 gets the cost of the steps left alone.
     It reads in one read transaction. A check saved beside the depot's file
     (saved_check_path) of the depot in the same state (_state_13) gives the
     measures it holds, and save writes what this one measured there, so a
@@ -2373,7 +2438,7 @@ def check(address: str, records: list[dict] | None = None, public: str | None = 
         lines = [f"{path}: format {start}" + (f", an upgrade to format {start + 1} not ended" if half else "")
                  + f"; the upgrade runs the steps {', '.join(f'{one} to {one + 1}' for one in range(start, FORMAT))}"]
         if start >= 13:
-            cost = _cost_14(con, path) if start == 13 else _cost_15(path)
+            cost = _cost_from(con, path, start)
             return Check(True, [*lines, *cost.pop("lines"), *RUNBOOK, f"Run: {command}"], cost=cost)
         if start < 11:
             lines.append("The libraries and datasets are converted by the step to format 13, after the steps before it: "
@@ -2513,15 +2578,17 @@ def _cost(con, path: Path, start: int, half: bool, measured: list, libraries: li
     snapshot_bytes = [conversion.set_bytes(one) + len(_json(one.summary).encode()) + 200 for one in converted]
     # the stages locked and datasets write what this check measured, when the upgrade runs right after it
     again = sum(one.seconds for one in converted)
+    listing = _step_16(con)
     seconds = {"11 to 12": contents / RATE_12 + (revisions / RATE_12_KINDS if start == 11 else 0),
                "12 to 13, tables": revisions / RATE_13_TABLES,
                "12 to 13, taggings": revisions / RATE_13_TAGGINGS, "12 to 13, sizes": revisions / RATE_13_SIZES,
                "12 to 13, locked and datasets": 0.0 if start == 12 else again, "12 to 13, counts and views": 0.0,
-               "13 to 14": current / RATE_14 + revisions / RATE_14_SCORES, "14 to 15": 0.0}
-    temporary = max(_sorted_bytes(con), revisions * TAGGINGS_SORTED_13)
+               "13 to 14": current / RATE_14 + revisions / RATE_14_SCORES, "14 to 15": 0.0,
+               "15 to 16": listing["seconds"]}
+    temporary = max(_sorted_bytes(con), revisions * TAGGINGS_SORTED_13, listing["temporary"])
     added = (current * LENGTH_ENTRY_14 + contents * KIND_BYTES + sum(snapshot_bytes) + 50 * len(datasets)
              + COUNT_ROW_BYTES * (tagsets + 50) + tagging_bytes + revisions * SIZE_BYTES
-             + current * COPY_BYTES + tagged * COPY_TAG_BYTES)
+             + current * COPY_BYTES + tagged * COPY_TAG_BYTES + listing["added"])
     wal = max([int(min(contents, BATCH) * row_bytes * 1.1), *(int(one * 1.1) for one in snapshot_bytes),
                COUNT_ROW_BYTES * (tagsets + 50) * 2, int(min(revisions, BATCH) * 3 * tagging_bytes / max(1, taggings) * 1.1),
                int(min(revisions, BATCH) * REVISION_BYTES * 1.1), 1 << 20])
@@ -2544,7 +2611,8 @@ def _cost(con, path: Path, start: int, half: bool, measured: list, libraries: li
                f"taggings, about {taggings:,} rows, one for each tag a text has and one more for each tag an older "
                f"revision held (from the revisions of a sample of texts), {_size(revisions * SIZE_BYTES)} of the kind, length and bytes kept on "
                f"{revisions:,} revisions, {_size(current * COPY_BYTES + tagged * COPY_TAG_BYTES)} of the copy of "
-               f"each current text's tags, {_size(current * LENGTH_ENTRY_14)} of the index texts_length"
+               f"each current text's tags, {_size(current * LENGTH_ENTRY_14)} of the index texts_length, "
+               f"{_size(listing['added'])} of the listing of the scores and the index of kinds"
              + "); the tables of libraries and datasets stay, nothing is freed",
              f"  WAL at its largest: about {_size(wal)}, cut back to {_size(JOURNAL_LIMIT)} after each "
              "transaction",
@@ -2554,6 +2622,57 @@ def _cost(con, path: Path, start: int, half: bool, measured: list, libraries: li
              "holds)"]
     return {"seconds": seconds, "again": again, "added": added, "wal": wal, "backup": size + added,
             "tagsets": tagsets, "temporary": temporary, "lines": lines}
+
+
+def _step_16(con) -> dict:
+    """What the step to format 16 costs, from the counts and the highest
+    rowid of texts_revisions: {seconds, added: the bytes of the file it adds,
+    temporary: the bytes SQLite's sort of the scores takes, scores: how
+    many it lists, items: how many current texts of a kind other than plain
+    the index of kinds holds, revisions: how many rows it reads}."""
+    scores = con.execute("SELECT coalesce(sum(texts), 0) FROM counts WHERE facet = 'score'").fetchall()[0][0]
+    revisions = con.execute("SELECT coalesce(max(rowid), 0) FROM texts_revisions").fetchall()[0][0]
+    items = con.execute("SELECT coalesce(sum(texts), 0) FROM counts WHERE facet = 'kind' "
+                        "AND substr(name, instr(name, ' ') + 1) <> 'plain'").fetchall()[0][0]
+    seconds = 2 * revisions / RATE_16_READ + scores / RATE_16_SCORES
+    return {"seconds": seconds, "added": scores * SCORE_ROW_16 + items * KIND_ENTRY_16,
+            "temporary": scores * SCORE_ROW_16, "scores": scores, "items": items, "revisions": revisions}
+
+
+def _cost_16(con, path: Path) -> dict:
+    """The cost of the step to format 16 alone (Check.cost) and its lines."""
+    step = _step_16(con)
+    added, seconds = step["added"], step["seconds"]
+    size = path.stat().st_size
+    lines = ["Cost of the step 15 to 16:",
+             f"  listing the {step['scores']:,} scores of the current texts in text_scores, with the index of their "
+             f"values, and building the index texts_kind of the {step['items']:,} current texts of a kind other "
+             f"than plain, each reading the {step['revisions']:,} revisions once: about {seconds:,.0f} seconds "
+             f"({seconds / 60:,.1f} minutes)",
+             f"  temporary folder: SQLite sorts the scores and the index's entries in it (SQLITE_TMPDIR, else "
+             f"/var/tmp, /usr/tmp or /tmp), about {_size(step['temporary'])} of free disk",
+             f"  disk added: about {_size(added)}, the table and the two indexes",
+             f"  WAL at its largest: about {_size(step['scores'] * SCORE_ROW_16)}, the pages of the table or of "
+             f"the index of values, cut back to {_size(JOURNAL_LIMIT)} after each statement",
+             f"  backup: the next `depot backup` sends a full copy of the file, about {_size(size + added)}, "
+             "onto the dock (the step marks the file for a full copy, since change files record no layout)"]
+    return {"seconds": {"15 to 16": seconds}, "again": 0.0, "added": added, "wal": step["scores"] * SCORE_ROW_16,
+            "backup": size + added, "temporary": step["temporary"], "lines": lines}
+
+
+def _cost_from(con, path: Path, start: int) -> dict:
+    """The cost of the steps from format 13, 14 or 15 to the code's
+    (Check.cost) and its lines: the step to format 16 marks the file for
+    a full copy, so the next backup sends one whatever the steps before."""
+    last = _cost_16(con, path)
+    if start == 15:
+        return last
+    first = _cost_14(con, path) if start == 13 else _cost_15(path)
+    added = first["added"] + last["added"]
+    return {"seconds": {**first["seconds"], **last["seconds"]}, "again": 0.0, "added": added,
+            "wal": max(first["wal"], last["wal"]), "backup": path.stat().st_size + added,
+            "temporary": max(first["temporary"], last["temporary"]),
+            "lines": [one for one in first["lines"] if not one.startswith("  backup:")] + last["lines"]}
 
 
 def _cost_15(path: Path) -> dict:

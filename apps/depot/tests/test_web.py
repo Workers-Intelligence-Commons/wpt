@@ -10,6 +10,7 @@ import time
 import pytest
 
 from depot import About, Declaration, Depot, NewText, clone
+from depot.filters import LISTED, SCANNED
 from depot.schema import FORMAT
 from dock import api as dock_api
 from wic_utils.lines import bare
@@ -695,6 +696,29 @@ def test_one_score_set_on_a_selection_from_the_pages_is_one_decision_and_its_nam
     for wrong in ({"value": 1, "remove": True}, {}, {"remove": False}):
         assert request("POST", "/api/texts/score", {"selection": selection, "name": "rank", **wrong,
                                                     "declaration": ME})[0] == 400
+
+
+def test_a_filter_of_the_pages_takes_scores_within_bounds_and_each_of_its_parts_is_one_the_depot_lists_or_scans(web):
+    # depot.filters.LISTED and SCANNED say how a page finds the texts of each part of a filter: a part the pages
+    # offer that is neither would read every text
+    request, depot = web
+    for words, value in (("one", 2), ("two", 5), ("three", 8)):
+        request("POST", "/api/texts", {"text": words, "licenses": ["CC0-1.0"], "declaration": ME})
+    request("POST", "/api/texts/scores", {"texts": [{"id": f"test-depot-{n}", "scores": [
+        {"name": "rank", "value": value, "content_version": 1}]} for n, value in ((1, 2), (2, 5), (3, 8))],
+        "declaration": ME})
+
+    def found(scores):
+        status, page = request("POST", "/api/texts/search", {"filter": {"scores": scores}})
+        return status, [one["id"] for one in page["rows"]] if status == 200 else page
+
+    assert found([{"name": "rank", "low": 3, "high": 8}]) == (200, ["test-depot-2", "test-depot-3"])
+    assert found([{"name": "rank", "high": 2}]) == (200, ["test-depot-1"])
+    assert found([{"name": "rank"}, {"name": "other"}]) == (200, [])
+    assert found([{"low": 3}])[0] == 400
+    paths = request("GET", "/api/openapi.json")[1]["paths"]
+    offered = paths["/api/texts/search"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert set(offered["properties"]["filter"]["properties"]) <= set(LISTED + SCANNED)
 
 
 def test_a_refusal_made_from_the_pages_takes_its_reason_afterwards_from_its_maker_only(web):

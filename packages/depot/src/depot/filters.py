@@ -52,6 +52,7 @@ one JSON string, which SQLite reads as one value whatever its length.
 """
 
 import json
+import math
 from dataclasses import dataclass
 
 from . import ids
@@ -68,6 +69,15 @@ KEY_INDEXES = {TEXTS_KEY: "texts_revisions"}
 
 
 @dataclass(frozen=True)
+class Score:
+    """A score a text has: its name, with a value from low to high, each
+    inclusive (None: no bound)."""
+    name: str
+    low: float | None = None
+    high: float | None = None
+
+
+@dataclass(frozen=True)
 class Filter:
     ids: tuple[str, ...] | None = None  # None: any text; empty: no text
     tags: tuple[str, ...] = ()
@@ -81,6 +91,22 @@ class Filter:
     in_text: bool = False  # the search reads the text itself too
     whole_words: bool = False  # each word of the search matches only as a whole word
     kinds: tuple[str, ...] = ()  # the kinds the text's current content version may be of
+    scores: tuple[Score, ...] = ()  # the text has every one
+
+
+# How a page finds the texts each part of a filter matches (Depot._plan). A part of LISTED has a listing: its texts
+# in the numeric order of ids from an index or a table, and how many they are, which the depot's counts give (the
+# ids named and a plain search count them themselves), so a page reads that listing when it is the smallest, and
+# several of them together by seeking in each in turn. A part of SCANNED has none, by its nature: it is tested on
+# each text another part's listing gives, or on every text when it is alone. Every field of Filter is in one of them.
+LISTED = ("ids", "tags", "licenses", "statuses", "decision", "search", "kinds", "scores")
+SCANNED = (
+    "where",  # a person's own SQL condition
+    "in_text",  # the search's words looked for in the texts themselves
+    "whole_words",  # how the search's words match, tested on what the search reads
+    "unticked",  # texts left out by hand, few
+    "change",  # what changed since the page was read, tested on the texts of a write
+)
 
 
 def condition(found: Filter, latest: int | None = None, decision_rows: bool = True) -> str:
@@ -113,6 +139,8 @@ def condition(found: Filter, latest: int | None = None, decision_rows: bool = Tr
             parts.append(f"id IN (SELECT l.text FROM text_decisions l WHERE l.decision = {decision})")
         else:
             parts.append(f"EXISTS (SELECT 1 FROM text_decisions l WHERE l.text = texts.id AND l.decision = {decision})")
+    for score in found.scores:
+        parts.append(score_condition(score))
     for word in words(found.search):
         parts.append(_word(word, found.in_text, found.whole_words))
     if found.where is not None and found.where.strip():
@@ -122,6 +150,27 @@ def condition(found: Filter, latest: int | None = None, decision_rows: bool = Tr
     if found.change is not None and (latest is None or found.change < latest):
         parts.append(f"NOT {changed_since(found.change)}")
     return " AND ".join(parts) or "true"
+
+
+def score_condition(score: Score) -> str:
+    """Whether a text has the score, as an SQL condition over the texts
+    view: a score of its list (its current revision's) of that name, its
+    value within the bounds. Refused for an empty name or a bound that is
+    not a finite number."""
+    if not isinstance(score.name, str) or not score.name.strip():
+        raise Refused("a score filter names a score")
+    tests = [f"s.value ->> 'name' = {literal(score.name.strip())}"]
+    for bound, compare in ((score.low, ">="), (score.high, "<=")):
+        if bound is not None:
+            tests.append(f"s.value ->> 'value' {compare} {number(bound)}")
+    return f"EXISTS (SELECT 1 FROM json_each(texts.scores) s WHERE {' AND '.join(tests)})"
+
+
+def number(value) -> str:
+    """value, a finite number, as an SQL literal; Refused for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise Refused(f"a score's bound is a finite number, not {value!r}")
+    return repr(float(value))
 
 
 def changed_since(change: int) -> str:
