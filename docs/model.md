@@ -137,15 +137,21 @@ sparse layers that read one exact layer's choice), then sums each row's
 gradients over its list, one program per row. Triton also has a second
 path for the sparse layer, by tiles: it computes every pair of a query and
 a row it may see on the matrix units, as the exact layer does, and masks
-the pairs it does not read with a bit mask of each query's chosen rows,
-with no atomic additions. Its cost grows with the square of the window
-and the first path's with the window times 1,024, so the tiles are
-faster at short windows (3.4 times in the backward pass at 4,096 tokens on
-an RTX 5080 laptop GPU) and slower at long ones (about half as fast at
-32,768). Each pass, forward and backward, times both paths the first time
+the pairs it does not read with a bit mask of each query's chosen rows.
+Its backward pass is one kernel, as the exact layer's: each block of rows
+writes its key and value gradients and adds its share of the queries'
+gradients by FP32 atomic additions. A tile whose pairs are all masked is
+computed all the same, since a test for it cost more than it saved. The
+tiles' cost grows with the square of the window and the first path's
+with the window times 1,024, so the tiles are faster at short windows and
+slower at long ones. On an RTX 5080 laptop GPU at 4 heads, the backward
+pass by tiles took 6.1 ms against 32.6 ms by rows over 8 windows of 4,096
+tokens, 22.6 against 35.2 ms over 2 windows of 16,384 and 46 against
+39 ms over one of 32,768; the forward pass by tiles is faster up to 8,192
+tokens. Each pass, forward and backward, times both paths the first time
 a process meets its shape and keeps the faster, so each GPU takes its
-own. An AMD GPU always takes the first path: the tiles' backward kernels
-abort the process there. Both the atomic additions
+own. An AMD GPU always takes the first path, since the tiles' backward
+kernels aborted the process there. Both the atomic additions
 and the order in which they fill the lists vary, and both forms' exact
 layers add their query gradients with FP32 atomic additions, so the
 gradients can differ in the last bits from run to run; where both paths
