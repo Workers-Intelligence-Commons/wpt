@@ -123,7 +123,7 @@ it closes (about 64 million by default). Its unit is tokens, and it
 prepares conversations, plain texts and tasks.
 
 - A plain text or a piece becomes its tokens followed by END, encoded a
-  block at a time; a conversation goes through the chat template
+  block at a time; a conversation goes through the chat format
   (`wpt_corpus.encoding`). Each goes into a token file of its kind
   (`plain-NNNNN.parquet`, `conversation-NNNNN.parquet`; the format:
   `wpt_corpus.shards`), one row per item: its `source` the item's depot,

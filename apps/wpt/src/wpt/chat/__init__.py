@@ -28,9 +28,11 @@ model loads.
 --chat talks to a model trained on conversations (the answer-as-assistant
 step, docs/training.md; docs/chat-format.md):
 each line you type is a user message, the conversation so far goes through
-the chat template, and the model writes the assistant's message until
-<|im_end|>. Its thinking and tool calls are shown with their tags; tool
-calls are not run.
+the chat format (wpt_formats.render), and the model writes the assistant's
+message until <|end|>, at the reasoning level --effort names (a number from 0
+to 100, rounded to a step of 5; default 50), which each of its messages
+keeps. Its thinking and tool calls are shown with their tags; tool calls are
+not run.
 
 --about prints the model folder's NOTICE: the licenses of the weights and of
 generated text, and the texts the model learned from.
@@ -48,7 +50,8 @@ from wpt_model.kernels import FORMS, KernelUnavailable, kernels, named_form
 from wpt_model.notice import LICENSE, NOTICE_NAME, OUTPUT_LICENSE, REPOSITORY
 from dock import api as dock_api
 from dock.api import DockError
-from wpt_tokenizer import Tokenizer, chat
+from wpt_formats import DEFAULT_EFFORT, level, read, show
+from wpt_tokenizer import Tokenizer
 from wpt_utils.device import describe, select_device
 from wic_utils.lines import say
 
@@ -68,13 +71,14 @@ def continue_text(model, tokenizer, text, max_new_tokens=MAX_NEW_TOKENS, drafter
     return tokenizer.decode(generated).decode("utf-8", errors="replace")
 
 
-def answer(model, tokenizer, conversation, max_new_tokens=MAX_NEW_TOKENS, drafter=None,
-           costs=None) -> tuple[list[dict], str]:
-    """The assistant's next message: its blocks, and its text with tags
-    shown; drafter and costs as continue_text's."""
-    generated = next_message(model, tokenizer, conversation, max_new_tokens=max_new_tokens, drafter=drafter,
-                             costs=costs)
-    return chat.reply(tokenizer, generated), chat.show(tokenizer, generated)
+def answer(model, tokenizer, conversation, max_new_tokens=MAX_NEW_TOKENS, drafter=None, costs=None,
+           effort=DEFAULT_EFFORT) -> tuple[list[dict], str]:
+    """The assistant's next message, written at the reasoning level effort:
+    its blocks, and its text with tags shown; drafter and costs as
+    continue_text's."""
+    generated = next_message(model, tokenizer, conversation, max_new_tokens=max_new_tokens, effort=effort,
+                             drafter=drafter, costs=costs)
+    return read(tokenizer, generated, conversation.get("tools"))["content"], show(tokenizer, generated)
 
 
 def ask(prompt: str) -> str:
@@ -112,6 +116,8 @@ def main(argv=None):
     parser.add_argument("model", nargs="?", default="runs/default", help="model folder (default: runs/default)")
     parser.add_argument("--max-new-tokens", type=int, default=MAX_NEW_TOKENS, help="length limit of each continuation")
     parser.add_argument("--chat", action="store_true", help="chat with a model trained on conversations (roles and history)")
+    parser.add_argument("--effort", type=float, default=DEFAULT_EFFORT,
+                        help=f"with --chat: the reasoning level of each answer, 0 to 100 (default {DEFAULT_EFFORT})")
     parser.add_argument("--about", action="store_true", help="print the model's licenses and the texts it learned from, then quit")
     parser.add_argument("--scheduler-costs", metavar="RECORD_FOLDER",
                         help="read the drafter scheduler's pass times that a run recorded on the same setup: the name "
@@ -170,10 +176,11 @@ def main(argv=None):
         if not text:
             return
         conversation["messages"].append({"role": "user", "content": [{"type": "text", "text": text}]})
-        blocks, shown = answer(model, tokenizer, conversation, args.max_new_tokens, drafter, costs)
+        effort = level(args.effort)
+        blocks, shown = answer(model, tokenizer, conversation, args.max_new_tokens, drafter, costs, effort)
         print(f"wpt> {shown}")
         if blocks:
-            conversation["messages"].append({"role": "assistant", "content": blocks})
+            conversation["messages"].append({"role": "assistant", "effort": effort, "content": blocks})
     while True:
         text = ask("> ")
         if not text:

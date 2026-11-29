@@ -1,10 +1,10 @@
 //! Byte-level BPE: training, encoding and decoding.
 //!
 //! Token ids: 0..=255 are the bytes themselves, 256 is the end-of-document
-//! token, 257..=512 are reserved for special tokens (the chat template's
-//! tags, named in Python), and every learned merge adds the next id from 513
-//! on. Every byte has a token, so encoding never drops anything; encoding
-//! never produces END or a special token, and decoding gives them no bytes.
+//! token, 257..=512 are reserved for the formats that use the tokenizer to
+//! name, and every learned merge adds the next id from 513 on. Every byte has
+//! a token, so encoding never drops anything; encoding never produces END or a
+//! reserved id, and decoding gives them no bytes.
 //!
 //! Text is first cut into chunks so merges never cross a word boundary: a
 //! chunk is an optional single leading space followed by bytes that are not
@@ -456,7 +456,7 @@ thread_local! {
 #[pyclass(frozen)]
 struct Codec {
     ranks: HashMap<Pair, u32>,
-    pieces: Vec<Vec<u8>>, // id -> bytes (END and the special tokens decode to nothing)
+    pieces: Vec<Vec<u8>>, // id -> bytes (END and the reserved ids decode to nothing)
     // each living thread's cache (a thread's end removes its own, see Leaving); the map is locked only to
     // find a thread's own, and that cache's lock is never waited for, since only its thread takes it
     caches: Arc<Caches>,
@@ -565,7 +565,7 @@ impl Codec {
     #[new]
     fn new(merges: Vec<Pair>) -> PyResult<Self> {
         let mut pieces: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
-        pieces.extend((END..=LAST_SPECIAL).map(|_| Vec::new())); // END and the special tokens
+        pieces.extend((END..=LAST_SPECIAL).map(|_| Vec::new())); // END and the reserved ids
         let mut ranks = HashMap::new();
         for (rank, &(a, b)) in merges.iter().enumerate() {
             let id = FIRST_MERGE as usize + rank;

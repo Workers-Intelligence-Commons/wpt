@@ -245,6 +245,8 @@ delivery is never made stale by an erasure: the erasure goes into its note.
 carries `license`, `output_license`, `notice`, `tokenizer` and
 `tokenizer_sha256`), `tokenizer.json` (loaded only through
 `wpt_model.load_tokenizer`, which checks it against those headers),
+`chat_template.jinja` and `tokenizer_config.json` (the chat format for tools
+outside WPT, from `wpt_formats.export`; docs/chat-format.md, "Outside WPT"),
 `provenance.json` (what produced it: `data`, the order's data section
 with the depot, the snapshot, its change and digest; `deliveries`, the
 key, id and preparation of the vocabulary's and the corpus's deliveries,

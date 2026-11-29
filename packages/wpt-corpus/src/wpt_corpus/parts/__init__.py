@@ -15,7 +15,7 @@ code of this package, sent as its files, which the freight runs sandboxed.
 
 The code sent holds the modules of wpt_corpus a selection or preparation
 imports, found by reading their import statements; any other module (the
-standard library, numpy, wpt_tokenizer, pyarrow) is the freight's own.
+standard library, numpy, wpt_tokenizer, wpt_formats, pyarrow) is the freight's own.
 """
 
 import ast

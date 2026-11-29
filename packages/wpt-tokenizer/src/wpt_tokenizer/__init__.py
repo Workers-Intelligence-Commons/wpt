@@ -1,9 +1,10 @@
 """Byte-level BPE tokenizer: every byte has a token, so nothing is ever dropped.
 
 Ids 0-255 are the bytes, END (256) marks the end of a document, 257-512 are
-reserved for special tokens (SPECIAL names those in use; see chat.py), and
-each learned merge adds the next id from 513 on. Encoding never produces END
-or a special token, and decoding gives them no bytes. The hot loops live in
+reserved (FIRST_RESERVED to LAST_RESERVED): the formats that turn records into
+tokens give them their meaning (wpt_formats), and the tokenizer knows none.
+Each learned merge adds the next id from 513 on. Encoding never produces END
+or a reserved id, and decoding gives them no bytes. The hot loops live in
 Rust (_native).
 
 A vocabulary file is canonical JSON, so the same merges always give the same
@@ -25,12 +26,8 @@ from ._native import END, FIRST_MERGE, RUSTC_VERSION, SLOTS, VERSION, Codec, Tra
 __version__ = VERSION
 FORMAT = "wpt-bpe"
 BASE_SIZE = FIRST_MERGE  # 256 bytes, END and the 256 reserved ids
+FIRST_RESERVED, LAST_RESERVED = END + 1, FIRST_MERGE - 1  # ids encoding never produces, for the formats to name
 WATCH_SECONDS = 5  # how often train tells its watcher how many merges it learned
-# The special tokens in use, with their fixed ids; an id once given never
-# changes, and a new one takes the next free id up to 512.
-SPECIAL = {name: END + 1 + i for i, name in enumerate([
-    "<|im_start|>", "<|im_end|>", "<think>", "</think>", "<tools>", "</tools>",
-    "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>", "<json>", "</json>"])}
 
 
 class Tokenizer:
@@ -83,7 +80,7 @@ class Tokenizer:
         return self._codec.encode(data)
 
     def decode(self, ids) -> bytes:
-        """Bytes of the tokens; END and the special tokens decode to nothing."""
+        """Bytes of the tokens; END and the reserved ids decode to nothing."""
         return self._codec.decode(list(ids))
 
     def to_bytes(self) -> bytes:

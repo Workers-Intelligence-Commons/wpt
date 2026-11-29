@@ -39,20 +39,26 @@ max_turns.
 Each assistant message records how its turn ended (`end`): `stop` when
 the model closed it with no tool call, `tool_calls` when it closed it
 holding calls, whether they ran or not, and `limit` when a limit cut it
-before the model closed it.
+before the model closed it. It also records the reasoning level its turn
+was written at (`effort`): every turn of an attempt is asked for at the
+level the caller names (wpt_formats.level), the default one when it names
+none. A call the model wrote that does not follow the call form (one kept
+`raw`) does not run: its result says so.
 
 The tokens are kept exactly as the model sampled them, next to the
 conversation (docs/chat-format.md) they read as: a learner needs the
-tokens the model chose, which encoding the conversation again would not
+tokens the model chose, which rendering the conversation again would not
 always give back. Everything around the model's turns (the opening, each
-tool turn, the start of each assistant turn) comes from the chat template.
+tool turn, the start of each assistant turn) comes from the chat format
+(wpt_formats.render).
 """
 
 import os
 import re
 from dataclasses import dataclass
 
-from wpt_tokenizer import END, chat
+from wpt_formats import TURN_END, level, read, render
+from wpt_tokenizer import END
 
 from .files import glob_match_any
 from .sandbox import SandboxError, SandboxFull
@@ -71,6 +77,8 @@ FULL = "full"  # the model's processes or files filled its container: no command
 CONFIDENCE = ("How sure are you that you did what was asked, and did it right? Reply with a number from 0 to 100 "
               "and nothing else.")
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")  # a number as the reply to CONFIDENCE writes it
+UNREAD = ("The call could not be read: write <tool_call>, then <function=NAME>, then one <parameter=KEY> for each "
+          "argument.")  # the result of a call kept raw
 
 
 @dataclass
@@ -102,7 +110,7 @@ def opening(task, offer=None, terse=False) -> dict:
 
 
 def attempts(task, sandboxes, tokenizer, start, *, result_bytes: int, context: int | None = None,
-             offers: list | None = None, terse: bool = False) -> list:
+             offers: list | None = None, terse: bool = False, effort=None) -> list:
     """One attempt at the task in each sandbox, written together, each
     offered its tools (offers, one per sandbox; by default plain(task)),
     each opening with the task's instructions, or with terse its one-line
@@ -113,14 +121,17 @@ def attempts(task, sandboxes, tokenizer, start, *, result_bytes: int, context: i
     (wpt_inference.Writer). context, when given, is the most tokens an
     attempt may hold; without it an attempt ends only at the task's limits.
     A tool result longer than result_bytes keeps its start and end
-    (tools.py). Returns, for each sandbox, its Attempt, or the SandboxError
-    that ended it (Docker failed, which is not the model's doing)."""
+    (tools.py). Every turn is asked for at the reasoning level effort
+    (wpt_formats.level). Returns, for each sandbox, its Attempt, or the
+    SandboxError that ended it (Docker failed, which is not the model's
+    doing)."""
     offers = offers or [plain(task)] * len(sandboxes)
-    prompts = [chat.prompt(tokenizer, opening(task, offer, terse)) for offer in offers]
+    asked = level(effort)
+    prompts = [render(tokenizer, opening(task, offer, terse), prompt=True, effort=asked).ids for offer in offers]
     shared = len(os.path.commonprefix(prompts))  # the tokens every opening starts with
-    writer = start(prompts[0][:shared], len(sandboxes), (chat.IM_END, END))
-    runs = {row: _attempt(task, sandbox, tokenizer, prompts[row], shared, offers[row], result_bytes, context, terse)
-            for row, sandbox in enumerate(sandboxes)}
+    writer = start(prompts[0][:shared], len(sandboxes), (TURN_END, END))
+    runs = {row: _attempt(task, sandbox, tokenizer, prompts[row], shared, offers[row], result_bytes, context, terse,
+                          asked) for row, sandbox in enumerate(sandboxes)}
     done, asks = {}, {}
 
     def advance(row, written):  # runs the row until it asks for tokens again, or ends
@@ -143,17 +154,17 @@ def attempts(task, sandboxes, tokenizer, start, *, result_bytes: int, context: i
 
 
 def attempt(task, sandbox, tokenizer, start, *, result_bytes: int, context: int | None = None,
-            offer=None, terse: bool = False) -> Attempt:
+            offer=None, terse: bool = False, effort=None) -> Attempt:
     """One attempt at the task in the sandbox (attempts, for one); raises
     SandboxError when Docker failed."""
     [done] = attempts(task, [sandbox], tokenizer, start, result_bytes=result_bytes, context=context,
-                      offers=[offer] if offer else None, terse=terse)
+                      offers=[offer] if offer else None, terse=terse, effort=effort)
     if isinstance(done, SandboxError):
         raise done
     return done
 
 
-def _attempt(task, sandbox, tokenizer, prompt, shared, offer, result_bytes, context, terse):
+def _attempt(task, sandbox, tokenizer, prompt, shared, offer, result_bytes, context, terse, effort):
     """One attempt, as a generator: it yields (tokens the model reads next,
     the most tokens it may write now) and is sent what the model wrote;
     it returns the Attempt. The writer has read prompt[:shared]."""
@@ -168,16 +179,16 @@ def _attempt(task, sandbox, tokenizer, prompt, shared, offer, result_bytes, cont
         if room <= 0:
             return _ended(conversation, ids, learn, TOKENS if written >= task.max_tokens else CONTEXT)
         reply = []
-        while not reply or (reply[-1] not in (chat.IM_END, END) and len(reply) < room):
+        while not reply or (reply[-1] not in (TURN_END, END) and len(reply) < room):
             reply += yield following, room - len(reply)
             following = []
         ids, learn, written = ids + reply, learn + [True] * len(reply), written + len(reply)
         turns += final is None  # the reply to CONFIDENCE is not one of the task's turns
-        closed, finished = reply[-1] == chat.IM_END, reply[-1] == END
-        blocks = chat.reply(tokenizer, reply[:-1] if closed or finished else reply)
+        closed, finished = reply[-1] == TURN_END, reply[-1] == END
+        blocks = read(tokenizer, reply[:-1] if closed or finished else reply, offer.tools)["content"]
         calls = [block for block in blocks if block["type"] == "tool_call"]
         end = "limit" if not (closed or finished) else "tool_calls" if calls else "stop"
-        conversation["messages"].append({"role": "assistant", "content": blocks, "end": end})
+        conversation["messages"].append({"role": "assistant", "effort": effort, "content": blocks, "end": end})
         if not (closed or finished):  # cut by a limit before the turn closed: its calls do not run
             return _ended(conversation, ids, learn, TOKENS if written >= task.max_tokens else CONTEXT)
         if final is not None:
@@ -192,6 +203,10 @@ def _attempt(task, sandbox, tokenizer, prompt, shared, offer, result_bytes, cont
         else:
             results = []
             for block in calls:
+                if "arguments" not in block:  # kept raw: it never runs
+                    results.append({"type": "tool_result", "call": block["id"], "error": True,
+                                    "content": [{"type": "text", "text": UNREAD}]})
+                    continue
                 try:
                     found, failed = call(sandbox, block["name"], block["arguments"], task.command_seconds,
                                          result_bytes, offer, task.replies)
@@ -203,7 +218,7 @@ def _attempt(task, sandbox, tokenizer, prompt, shared, offer, result_bytes, cont
         conversation["messages"].append(message)
         if final is None and turns >= task.max_turns:
             return _ended(conversation, ids, learn, TURNS)
-        following = _after_turn(tokenizer, message)
+        following = _after_turn(tokenizer, conversation, effort)
         if context is not None and len(ids) + len(following) >= context:  # no room left for the model's next token
             return _ended(conversation, ids, learn, CONTEXT)
         ids, learn = ids + following, learn + [False] * len(following)
@@ -233,10 +248,11 @@ def confidence(blocks) -> float | None:
     return float(written) / 100
 
 
-def _after_turn(tokenizer, message) -> list[int]:
-    """The template's tokens after an assistant turn's <|im_end|>: the line
-    break that ends the turn, the tool turn, and the start of the next
-    assistant turn."""
-    closed = chat.encode(tokenizer, {"messages": [{"role": "assistant", "content": []}]})[0]
-    line_break = closed[closed.index(chat.IM_END) + 1:]
-    return line_break + chat.prompt(tokenizer, {"messages": [message]})[1:]  # [1:]: without the opening END
+def _after_turn(tokenizer, conversation, effort) -> list[int]:
+    """The tokens after the last assistant turn's <|end|>: the turns of the
+    conversation's last message, and the start of the next assistant turn
+    at the level effort. Rendering is append-only, so they follow the
+    tokens of the conversation before that message, whatever the model's
+    own tokens of its turns."""
+    before = render(tokenizer, {**conversation, "messages": conversation["messages"][:-1]}).ids
+    return render(tokenizer, conversation, prompt=True, effort=effort).ids[len(before):]

@@ -1299,7 +1299,7 @@ never a shard past it, so the drafter fetches nothing the model never
 trained on (a step that reads every training token, or a run with no such
 step, leaves every shard). The model alone writes the answers, each
 up to the end of a document and, when a step trained on conversations or
-tasks, `<|im_end|>`, the end of a turn: no text people wrote as an answer,
+tasks, `<|end|>`, the end of a turn: no text people wrote as an answer,
 and no conversation of a step, reaches it. A drafter
 that cannot be trained (too few prompts, a loss that is not finite, no
 draft verified) refuses the run (exit code 2) and writes no model folder;
@@ -1420,9 +1420,10 @@ in, quits, and a byte order mark that starts the input is dropped. Its start lin
 is; `wpt chat <model folder> --about` prints the folder's `NOTICE`. A model
 trained on text only continues text. `wpt chat <model folder> --chat`
 talks to a model trained on conversations: it keeps the history, writes it
-with the chat template ([chat-format.md](chat-format.md)), and shows the
-model's thinking and tool calls with their tags, without running the
-calls. It measures the drafter scheduler's pass times when it loads the
+in the chat format ([chat-format.md](chat-format.md)), asks for each answer
+at the reasoning level `--effort` names (50 by default) and keeps it on the
+message, and shows the model's thinking and tool calls with their tags,
+without running the calls. It measures the drafter scheduler's pass times when it loads the
 model; `--scheduler-costs FOLDER` reads instead those a run recorded in its
 record folder `FOLDER` of the dock, refused when they were measured on
 another setup ([model.md](model.md), "The drafter"). A folder saved with
@@ -1545,7 +1546,7 @@ credit, notice and decisions. Conversations are items of kind
 tasks for agentic training are items of kind `task` ("Tasks", below); the
 depot checks each against its kind's JSON Schema when it is added. Neither
 is ever a plain text that `read-text` reads. A corpus keeps the
-conversations it takes from its snapshot as tokens of the chat template, in token
+conversations it takes from its snapshot as tokens of the chat format, in token
 files of their own, and its tasks as lines of `tasks.jsonl`, and the steps
 read them from there ([data-selection.md](data-selection.md), "Corpora").
 
@@ -1559,7 +1560,7 @@ read them from there ([data-selection.md](data-selection.md), "Corpora").
 
 The shape of recorded demonstrations and environment recordings is not
 settled yet. The code reads two kinds of records: conversations, turned
-into tokens by a template before training
+into tokens by the chat format before training
 ([chat-format.md](chat-format.md)), and tasks ("Tasks", below). Whatever
 the shape, a record's license, credit and decisions are its item's.
 
@@ -1568,10 +1569,10 @@ the shape, a record's license, credit and decisions are its item's.
 The `answer-as-assistant` step learns to write the assistant's turns of
 the corpus's conversations tagged `tag` (the step's setting, by default
 `answer-as-assistant`; a conversation's tags are in the corpus's `texts`
-table). Each conversation becomes tokens with the
-chat template ([chat-format.md](chat-format.md)), and the loss
+table). Each conversation becomes tokens in the
+chat format ([chat-format.md](chat-format.md)), and the loss
 (`assistant-tokens`) is the next-token loss of the tokens the assistant
-wrote only (thinking, text, tool calls and the closing `<|im_end|>`),
+wrote only (thinking, text, tool calls and the closing `<|end|>`),
 averaged over every such token of the update's conversations: the other
 turns are context the model reads and does not learn to write. The multi-token prediction block is not
 used, so it does not change, and the routers' balancing biases are locked.
@@ -1581,12 +1582,19 @@ drawn from the order's `seed` and the step's number in the order, `batch` conver
 update of an epoch may hold fewer). Conversation `j` of an update goes to
 process `j` modulo the number of processes, and a process left with fewer
 passes than the others makes passes that learn nothing, so that every
-process makes as many. A corpus that holds no conversation with the tag refuses the
+process makes as many. Every assistant turn opens with its reasoning level, the
+one its message stores or 50; each time a conversation goes into an update,
+with the probability `default_levels` (0.5), drawn from the step's seed,
+every turn of it takes 50 instead, so the model learns to answer both when a
+harness names each turn's level and when it names none
+([chat-format.md](chat-format.md), "Reasoning levels"). A conversation
+stored with no level reads the same either way. A corpus that holds no
+conversation with the tag refuses the
 run before any step trains. The step fails when a
 conversation does not fit the model's context (cutting it would drop the
 answers it holds), when one has no assistant message, and when the loss
 is not finite. It needs a vocabulary
-of tokenizer 0.3.0 or later, which reserves the chat template's ids. Talk
+of tokenizer 0.3.0 or later, which reserves the chat format's ids. Talk
 to the result with `uv run wpt chat FOLDER --chat`.
 
 ## The answer-as-assistant-dft step

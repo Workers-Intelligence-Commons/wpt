@@ -84,7 +84,7 @@ part's code the policy.
 | Change | Goes in |
 | --- | --- |
 | which texts a part takes, how many, balancing by tag | that part's code (`wpt_corpus.parts`) |
-| the form a part is written in (tokens, chat template, task lines) | that part's preparation (`wpt_corpus.programs`) |
+| the form a part is written in (tokens, chat format, task lines) | that part's preparation (`wpt_corpus.programs`) |
 | a new part (held-out rule, safety, ...) | new part code, its name in `wpt_corpus.roles` and in the `roles` of the order schema (packages/wpt-orders), `PART` in the steps that read it |
 | reading the depot, the sandbox, the dock, resumes, erasures, keys | the freight |
 

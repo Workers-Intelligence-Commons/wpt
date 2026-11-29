@@ -28,12 +28,13 @@ def quiet(final):
 
 
 def examples():
-    """6 conversations of 12 to 22 tokens, the assistant's tokens marked in the second half of each."""
+    """6 conversations of 12 to 22 tokens, the assistant's tokens marked in the second half of each, the
+    same at the default levels."""
     generator = torch.Generator().manual_seed(7)
     found = []
     for length in (12, 16, 20, 14, 22, 18):
         ids = torch.randint(50, (length,), generator=generator).tolist()
-        found.append((ids, [index >= length // 2 for index in range(length)]))
+        found.append((ids, [index >= length // 2 for index in range(length)], ids))
     return {"examples": found, "learned": {"conversation": len(found)}}
 
 
@@ -75,7 +76,8 @@ def test_the_step_loads_with_its_method_the_conversations_and_answer_as_assistan
     assert step.kinds == ("conversation",) and step.locked == ("balancing",)
     assert step.optimizer_settings == plain.optimizer_settings
     assert step.method_settings == {"rounds": 5, "alpha": 0.5, "space": "logits"}
-    assert step.environment_settings == {"tag": "answer-as-assistant", "epochs": 30, "batch": 8}
+    assert step.environment_settings == {"tag": "answer-as-assistant", "epochs": 30, "batch": 8,
+                                        "default_levels": 0.5}
 
 
 @pytest.mark.parametrize("settings, why", [

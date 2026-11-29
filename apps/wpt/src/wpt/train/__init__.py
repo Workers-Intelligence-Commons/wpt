@@ -177,7 +177,7 @@ order's `drafter` section (wpt_inference.drafting; docs/model.md, "The
 drafter"): its prompts are the beginnings of the plain texts the steps
 read, and the model alone writes the answers, which stop at the end
 of a text and, when a step trained on conversations or tasks, at
-<|im_end|>, the end of a turn (the manager sends both tokens' ids). A
+<|end|>, the end of a turn (the manager sends both tokens' ids). A
 drafter that cannot be trained refuses the run (code 2) and writes nothing;
 every step's result is kept, so the same command trains the drafter again
 without training. --no-drafter (WPT_DRAFTER=0) saves the model without a
@@ -208,7 +208,9 @@ starts the step over; the results of the steps before it stay on the
 dock.
 
 The model folder gets config.json, the weights (their headers name the
-licenses), tokenizer.json (the corpus's vocabulary, for wpt chat), the
+licenses), tokenizer.json (the corpus's vocabulary, for wpt chat),
+chat_template.jinja and tokenizer_config.json (the chat format for tools
+outside WPT, wpt_formats.export), the
 drafter unless --no-drafter (drafter/: config.json, model.safetensors, and
 provenance.json, which names the sha256 of the weights it was trained
 against),
@@ -258,7 +260,9 @@ from dock.api import DockError, DockSettingError
 from wic_utils.env import read_env_file
 from wpt.models import checkpoint_key, state_key
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry, file_hashes, set_result, short
-from wpt_tokenizer import RUSTC_VERSION, Tokenizer, chat
+from wpt_formats import TURN_END
+from wpt_formats import export as export_formats
+from wpt_tokenizer import RUSTC_VERSION, Tokenizer
 from wpt_training import (WINDOWS, Checkpoint, FolderCheckpoint, PluginError, check_continuations, load_state,
                           load_step, save_state, strategy_plugin, weights)
 from wpt_training.launch import REFUSED, STOPPED
@@ -1294,7 +1298,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     spec = {"task": "wpt-train", "files": files, "steps": order["steps"], "record": record,
             "model": asdict(model_config), "seed": order["seed"], "drafter": order["drafter"],
             "canonical": canonical_ids(tokenizer.decode, tokenizer.vocab_size).tolist(),
-            "tokens": {"end": Tokenizer.END, "im_end": chat.IM_END}, "checkpoints": mode,
+            "tokens": {"end": Tokenizer.END, "turn_end": TURN_END}, "checkpoints": mode,
             "checkpoint": str(checkpoint), "join": telemetry.child_environment(live=False),
             "options": {"strategy": args.strategy, "processes": args.processes, "max_restarts": args.max_restarts,
                         "micro_batch": args.micro_batch, "checkpoint_every": args.checkpoint_every,
@@ -1405,6 +1409,7 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                                                     if named.get("recipe_version") is not None else "")
                 save_model(model, staging, vocabulary, tokenizer_name, max_shard_bytes=args.max_shard_size,
                            metadata=WEIGHT_METADATA)
+                export_formats(staging)  # the chat template and the tokens of an export (wpt_formats.export)
                 if drafter is not None:
                     save_drafter(drafter, staging, tokenizer_name, hashlib.sha256(vocabulary).hexdigest(),
                                  metadata=WEIGHT_METADATA,

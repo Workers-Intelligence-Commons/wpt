@@ -52,7 +52,7 @@ it kept), what a drafter's calibration learns from (wpt_inference.drafting).
 The writer has no idea what the tokens mean; the caller says which tokens
 end a turn (stops) and how many tokens each row may write. next_message
 is the one exception, shared by wpt chat --chat and the text measures: the
-tokens of the assistant's next message, through the chat template.
+tokens of the assistant's next message, through the chat format (wpt_formats).
 """
 
 import json
@@ -354,20 +354,22 @@ def _cut(tokens, stops, limit):
     return tokens[:limit]
 
 
-def next_message(model, tokenizer, conversation, *, max_new_tokens, temperature=TEMPERATURE, top_k=TOP_K,
-                 generator=None, drafter=None, costs=None) -> list[int]:
+def next_message(model, tokenizer, conversation, *, max_new_tokens, effort=None, temperature=TEMPERATURE,
+                 top_k=TOP_K, generator=None, drafter=None, costs=None) -> list[int]:
     """The tokens the model writes for the assistant's next message after
-    conversation (docs/chat-format.md), read through the chat template
-    (wpt_tokenizer.chat.prompt): up to <|im_end|> or the end of a document,
-    which are left out, or max_new_tokens; the sampling as sample_tokens.
-    chat.reply(tokenizer, tokens) gives its blocks."""
-    from wpt_tokenizer import END, chat  # here only: a gpu worker, which has no tokenizer, imports this module
+    conversation (docs/chat-format.md), its prompt rendered at the reasoning
+    level effort (wpt_formats.render; None: the default level): up to <|end|>
+    or the end of a document, which are left out, or max_new_tokens; the
+    sampling as sample_tokens. wpt_formats.read(tokenizer, tokens) gives its
+    message."""
+    from wpt_formats import TURN_END, render  # here only: a gpu worker, which has no tokenizer, imports this module
+    from wpt_tokenizer import END
 
     written = []
-    for token in sample_tokens(model, chat.prompt(tokenizer, conversation), max_new_tokens=max_new_tokens,
-                               temperature=temperature, top_k=top_k, generator=generator, drafter=drafter,
-                               costs=costs):
-        if token in (chat.IM_END, END):
+    for token in sample_tokens(model, render(tokenizer, conversation, prompt=True, effort=effort).ids,
+                               max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
+                               generator=generator, drafter=drafter, costs=costs):
+        if token in (TURN_END, END):
             break
         written.append(token)
     return written

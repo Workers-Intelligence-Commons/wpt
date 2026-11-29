@@ -15,7 +15,8 @@ from wpt_agent.tools import ASK, NOT_KNOWN, OTHER_NAMES, TOOLS, call
 from wpt_agent.files import EXECUTABLE, FILE, SYMLINK
 from wpt_agent.tasks import Task, Variant
 from wpt_orders import ASK as ASK_NAME, BUILT_IN_TOOLS
-from wpt_tokenizer import Tokenizer, chat
+from wpt_formats import TURN_END, render, show
+from wpt_tokenizer import Tokenizer
 
 TOKENIZER = Tokenizer([])  # bytes only: any text encodes
 LIMITS = Limits(memory=256, disk=16, processes=64, cpus=1.0)
@@ -36,10 +37,13 @@ def task(**limits):
 
 def turn(*blocks) -> list[int]:
     """The tokens a model writes for an assistant message: its content and
-    the closing <|im_end|>."""
-    ids = chat.encode(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]})[0]
-    start = ids.index(chat.IM_START) + len(TOKENIZER.encode(b"assistant\n")) + 1
-    return ids[start:ids.index(chat.IM_END) + 1]
+    the closing <|end|>, after <|assistant|> and the turn's level."""
+    return render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]}).ids[3:]
+
+
+def prompt(conversation) -> list[int]:
+    """The tokens a model reads before it answers conversation."""
+    return render(TOKENIZER, conversation, prompt=True).ids
 
 
 def bash(command, n=1):
@@ -98,9 +102,9 @@ def test_tool_calls_run_in_the_container_and_the_check_scores_what_they_left(ima
     assert done.ended == ANSWERED
     assert results(done) == ["start\n", "edited out.txt", "wrote 1 bytes to deep/er/new.txt", "hello\n"]
     assert [i for i, learned in zip(done.ids, done.learn) if learned] == [i for t in [*turns, turn(SURE)] for i in t]
-    assert done.ids[:len(chat.prompt(TOKENIZER, opening(task())))] == chat.prompt(TOKENIZER, opening(task()))
-    shown = chat.show(TOKENIZER, done.ids)
-    assert shown.count("<|im_start|>assistant\n") == 5 and "<tool_response>\nhello\n\n</tool_response>" in shown
+    assert done.ids[:len(prompt(opening(task())))] == prompt(opening(task()))
+    shown = show(TOKENIZER, done.ids)
+    assert shown.count("<|assistant|><|effort_50|>") == 5 and "<|tool|>read\nhello\n<|end|>" in shown
 
 
 def test_limits_stop_a_command_cut_a_long_result_and_end_the_attempt(image):
@@ -326,12 +330,12 @@ def test_an_attempt_ends_at_its_token_limit_and_at_the_models_context():
     # no call runs once a limit cuts a turn, and the attempt never holds
     # more tokens than the model can read
     endless = Scripted(lambda count: [ord("a")] * count)
-    start = len(chat.prompt(TOKENIZER, opening(task())))
+    start = len(prompt(opening(task())))
     done = attempt(task(max_tokens=7), None, TOKENIZER, endless, result_bytes=10)
     assert (done.ended, sum(done.learn), len(done.ids)) == (TOKENS, 7, start + 7)
     done = attempt(task(), None, TOKENIZER, endless, context=start + 5, result_bytes=10)
     assert (done.ended, len(done.ids)) == (CONTEXT, start + 5)
-    assert done.conversation["messages"][-1] == {"role": "assistant", "content": [{"type": "text", "text": "aaaaa"}],
+    assert done.conversation["messages"][-1] == {"role": "assistant", "effort": 50, "content": [{"type": "text", "text": "aaaaa"}],
                                                  "end": "limit"}
 
 
@@ -339,14 +343,14 @@ def test_attempts_written_together_read_the_opening_once_and_end_apart():
     # one row answers in two short pieces, the other writes without end
     # until the task's max_tokens: each ends on its own, and the model read
     # the task's opening once, for both
-    pieces = [[ord("o"), ord("k")], [chat.IM_END], [ord("7"), chat.IM_END]]
+    pieces = [[ord("o"), ord("k")], [TURN_END], [ord("7"), TURN_END]]
     model = Scripted(lambda count: pieces.pop(0)[:count], lambda count: [ord("a")] * min(count, 3))
     answered, cut = attempts(task(max_tokens=10), [None, None], TOKENIZER, model, result_bytes=10)
-    prompt = chat.prompt(TOKENIZER, opening(task()))
-    assert model.read == [(prompt, 2)]
-    assert answered.ended == ANSWERED and answered.ids[:len(prompt) + 3] == prompt + [ord("o"), ord("k"), chat.IM_END]
+    opened = prompt(opening(task()))
+    assert model.read == [(opened, 2)]
+    assert answered.ended == ANSWERED and answered.ids[:len(opened) + 3] == opened + [ord("o"), ord("k"), TURN_END]
     assert answered.conversation["metadata"]["answer"] == {"answer": "ok", "confidence": 0.07}
-    assert cut.ended == TOKENS and cut.ids == prompt + [ord("a")] * 10 and sum(cut.learn) == 10
+    assert cut.ended == TOKENS and cut.ids == opened + [ord("a")] * 10 and sum(cut.learn) == 10
 
 
 def test_an_attempt_opens_with_the_full_request_or_with_its_one_line_form():
@@ -358,8 +362,7 @@ def test_an_attempt_opens_with_the_full_request_or_with_its_one_line_form():
                              result_bytes=10, terse=form) for form in (False, True)]
     assert [done.conversation["messages"][0]["content"][0]["text"] for done in (full, terse)] == [
         "Say hello in out.txt.", "Say hello."]
-    assert terse.ids[:len(chat.prompt(TOKENIZER, opening(both, terse=True)))] == chat.prompt(
-        TOKENIZER, opening(both, terse=True))
+    assert terse.ids[:len(prompt(opening(both, terse=True)))] == prompt(opening(both, terse=True))
     with pytest.raises(ValueError, match="no one-line form"):
         opening(task(), terse=True)
 
@@ -424,8 +427,8 @@ def test_the_final_reply_is_the_answer_and_the_confidence_comes_from_the_questio
     messages = done.conversation["messages"]
     assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
     assert messages[2]["content"] == [{"type": "text", "text": CONFIDENCE}]
-    assert chat.show(TOKENIZER, done.ids).endswith(
-        f"<|im_start|>user\n{CONFIDENCE}<|im_end|>\n<|im_start|>assistant\n" + chat.show(TOKENIZER, turn(*reply)))
+    assert show(TOKENIZER, done.ids).endswith(
+        f"<|user|>{CONFIDENCE}<|end|><|assistant|><|effort_50|>" + show(TOKENIZER, turn(*reply)))
     learned = [i for i, kept in zip(done.ids, done.learn) if kept]
     assert learned == final + turn(*reply)  # the question is read, never learned
 
@@ -442,7 +445,7 @@ def test_an_attempt_without_a_final_reply_or_a_whole_confidence_has_no_answer():
     sure = turn({"type": "text", "text": "90"})
     done = attempt(task(max_tokens=len(final) + 1), None, TOKENIZER, scripted(final, sure), result_bytes=10)
     assert done.ended == TOKENS and done.conversation["metadata"]["answer"] is None
-    assert done.conversation["messages"][-1] == {"role": "assistant", "content": [{"type": "text", "text": "9"}],
+    assert done.conversation["messages"][-1] == {"role": "assistant", "effort": 50, "content": [{"type": "text", "text": "9"}],
                                                  "end": "limit"}
 
 
@@ -571,13 +574,13 @@ def test_attempts_offered_other_tools_share_the_start_of_their_openings():
     # of its own, so every attempt holds exactly its own opening
     offers = [offer(task(), [], random.Random(seed)) for seed in (1, 2)]
     assert offers[0].names != offers[1].names
-    model = Scripted(lambda count: [chat.IM_END], lambda count: [chat.IM_END])
+    model = Scripted(lambda count: [TURN_END], lambda count: [TURN_END])
     done = attempts(task(), [None, None], TOKENIZER, model, result_bytes=10, offers=offers)
-    prompts = [chat.prompt(TOKENIZER, opening(task(), chosen)) for chosen in offers]
+    prompts = [prompt(opening(task(), chosen)) for chosen in offers]
     [(shared, rows)] = model.read
     assert rows == 2 and all(prompt[:len(shared)] == shared for prompt in prompts) and prompts[0] != prompts[1]
     assert [one.ids[:len(prompt) + 1] for one, prompt in zip(done, prompts)] == [
-        prompt + [chat.IM_END] for prompt in prompts]
+        prompt + [TURN_END] for prompt in prompts]
     assert [one.conversation["metadata"]["tools"] for one in done] == [chosen.names for chosen in offers]
 
 

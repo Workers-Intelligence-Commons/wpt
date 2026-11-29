@@ -117,7 +117,7 @@ snapshot's mix of items and plain text:
   text before anything is tokenized. A share no text has counts for
   nothing there. Before the build writes anything, the items are counted in
   order and fill that part, as one pool (_limit_items). A conversation
-  counts the tokens of its chat template; a task, kept as a line of
+  counts the tokens of its chat format; a task, kept as a line of
   tasks.jsonl and never tokenized, counts the tokens of its content as the
   JSON text of that line (task_text);
 - each share (or, without shares, every plain text) fills its proportion
@@ -144,7 +144,7 @@ place where the tokenizer's chunks always break, so its tokens are those
 of the whole text; only its tokens are held whole. A piece is read from its
 own characters alone (depot.pieces.read) and encoded as a text of its
 own. A plain text or a piece becomes tokens followed by END; a
-conversation becomes the tokens of the chat template (wpt_tokenizer.chat),
+conversation becomes the tokens of the chat format (wpt_formats.render),
 which start with END and mark nothing: what the assistant wrote is told by
 the template's special tokens, and each excerpt is written as the passage
 it quotes. Both go into token files in WPT's shard format (wpt_corpus.shards), kept by
@@ -264,7 +264,8 @@ from wpt_corpus.corpora import fresh
 from wic_utils.lines import say
 from wic_utils.parallel import Sizing, in_order, process_pool
 from wpt_corpus.shards import write_shard
-from wpt_tokenizer import END, Tokenizer, chat
+from wpt_formats import render, show
+from wpt_tokenizer import END, Tokenizer
 
 SHARD_TOKENS = 1 << 26  # about 64M tokens (256 MB of uint32) per token file
 WHITESPACE = b" \t\n\r\x0b\x0c"  # the bytes the tokenizer's chunks treat as whitespace (wpt_tokenizer)
@@ -613,7 +614,7 @@ def _tokenized(batch: list[tuple]) -> list[tuple]:
             encoder.feed(value)
             data = np.concatenate([encoder.finish(), np.array([END], np.uint32)])
         elif kind == "conversation":
-            data = np.asarray(chat.encode(tokenizer, json.loads(value))[0], np.uint32)
+            data = np.asarray(render(tokenizer, json.loads(value)).ids, np.uint32)
         else:
             data = value
         found.append((row, data))
@@ -633,12 +634,12 @@ def _read(asked: list[tuple]) -> Iterator[tuple[dict, bytes]]:
 
 def _conversations(batch: list[tuple]) -> list[tuple]:
     """For each (its depot's address, id, revision) of a conversation of batch:
-    (its credits row, its tokens of the chat template, its excerpts as
+    (its credits row, its tokens of the chat format, its excerpts as
     (the quoted text's id, the selector), in order), in order."""
     found = []
     for row, value in _read([(address, text, revision, None) for address, text, revision in batch]):
         conversation = json.loads(value)
-        data = np.asarray(chat.encode(_HELD["tokenizer"], conversation)[0], np.uint32)
+        data = np.asarray(render(_HELD["tokenizer"], conversation).ids, np.uint32)
         found.append((row, data, [(block["source"], block["selector"]) for block in quotes.excerpts(conversation)]))
     return found
 
@@ -664,14 +665,14 @@ def _plain_counted(batch: list[tuple]) -> list[int]:
 def _counted(batch: list[tuple]) -> list[int]:
     """For each (its depot's address, id, revision, kind) of an item of batch: the
     tokens it takes in the corpus, in order: a conversation's tokens of the
-    chat template, a task's tokens of its content as JSON text (task_text)."""
+    chat format, a task's tokens of its content as JSON text (task_text)."""
     tokenizer = _HELD["tokenizer"]
     found = []
     for (*_, kind), (_, value) in zip(batch, _read([(address, text, revision, None)
                                                      for address, text, revision, _ in batch])):
         content = json.loads(value)
         if kind == "conversation":
-            found.append(len(chat.encode(tokenizer, content)[0]))
+            found.append(len(render(tokenizer, content).ids))
         else:
             found.append(task_tokens(tokenizer, content))
     return found

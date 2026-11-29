@@ -29,6 +29,7 @@ members = [
     "wpt",
     "wpt-agent",
     "wpt-corpus",
+    "wpt-formats",
     "wpt-inference",
     "wpt-model",
     "wpt-orders",
@@ -2321,6 +2322,7 @@ dependencies = [
     { name = "wic-utils" },
     { name = "wpt-agent" },
     { name = "wpt-corpus" },
+    { name = "wpt-formats" },
     { name = "wpt-inference" },
     { name = "wpt-model" },
     { name = "wpt-orders" },
@@ -2339,6 +2341,7 @@ requires-dist = [
     { name = "wic-utils", editable = "packages/wic-utils" },
     { name = "wpt-agent", editable = "packages/wpt-agent" },
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
+    { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-inference", editable = "packages/wpt-inference" },
     { name = "wpt-model", editable = "packages/wpt-model" },
     { name = "wpt-orders", editable = "packages/wpt-orders" },
@@ -2355,17 +2358,17 @@ version = "0.1.0"
 source = { editable = "packages/wpt-agent" }
 dependencies = [
     { name = "wic-utils" },
+    { name = "wpt-formats" },
     { name = "wpt-inference" },
     { name = "wpt-orders" },
-    { name = "wpt-tokenizer" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "wic-utils", editable = "packages/wic-utils" },
+    { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-inference", editable = "packages/wpt-inference" },
     { name = "wpt-orders", editable = "packages/wpt-orders" },
-    { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
 ]
 
 [[package]]
@@ -2377,6 +2380,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pyarrow" },
     { name = "wic-utils" },
+    { name = "wpt-formats" },
     { name = "wpt-tokenizer" },
 ]
 
@@ -2386,6 +2390,22 @@ requires-dist = [
     { name = "numpy", specifier = ">=2" },
     { name = "pyarrow", specifier = ">=21" },
     { name = "wic-utils", editable = "packages/wic-utils" },
+    { name = "wpt-formats", editable = "packages/wpt-formats" },
+    { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
+]
+
+[[package]]
+name = "wpt-formats"
+version = "0.1.0"
+source = { editable = "packages/wpt-formats" }
+dependencies = [
+    { name = "numpy" },
+    { name = "wpt-tokenizer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
 ]
 
@@ -2394,15 +2414,15 @@ name = "wpt-inference"
 version = "0.1.0"
 source = { editable = "packages/wpt-inference" }
 dependencies = [
+    { name = "wpt-formats" },
     { name = "wpt-model" },
-    { name = "wpt-tokenizer" },
     { name = "wpt-utils" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-model", editable = "packages/wpt-model" },
-    { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },
 ]
 
@@ -2473,6 +2493,7 @@ dependencies = [
     { name = "wic-utils" },
     { name = "wpt-agent" },
     { name = "wpt-corpus" },
+    { name = "wpt-formats" },
     { name = "wpt-model" },
     { name = "wpt-telemetry" },
     { name = "wpt-tokenizer" },
@@ -2486,6 +2507,7 @@ requires-dist = [
     { name = "wic-utils", editable = "packages/wic-utils" },
     { name = "wpt-agent", editable = "packages/wpt-agent" },
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
+    { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-model", editable = "packages/wpt-model" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
@@ -2556,6 +2578,7 @@ dev = [
     { name = "depot-app" },
     { name = "dock-app" },
     { name = "freight-app" },
+    { name = "jinja2" },
     { name = "moto", extra = ["s3"] },
     { name = "pytest" },
     { name = "pytest-testmon" },
@@ -2585,6 +2608,7 @@ dev = [
     { name = "depot-app", editable = "apps/depot" },
     { name = "dock-app", editable = "apps/dock" },
     { name = "freight-app", editable = "apps/freight" },
+    { name = "jinja2", specifier = ">=3.1.6" },
     { name = "moto", extras = ["s3"], specifier = ">=5" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-testmon", specifier = "==2.3.0" },

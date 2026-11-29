@@ -3,7 +3,7 @@
 
 Each conversation is read whole, and the loss is the next-token loss of
 the tokens the assistant wrote only (thinking, text, tool calls and the
-closing <|im_end|>): the other turns are context the model reads and does
+closing <|end|>): the other turns are context the model reads and does
 not learn to write. The loss of an update is the mean over every such
 token of its conversations, on every process. The multi-token prediction block is not used, so it does not change.
 

@@ -2,12 +2,16 @@
 
 WPT has its own byte-level BPE tokenizer (`packages/wpt-tokenizer`), with its
 hot loops in Rust (PyO3, built by maturin when the workspace is installed).
+It turns bytes into token ids and back, and knows no format: what a
+conversation or a document becomes in tokens is `wpt_formats`'s
+([chat-format.md](chat-format.md)).
 
 - **Every byte has a token** (ids 0-255), so encoding never drops anything.
 - Id 256 is the end-of-document token.
-- Ids 257 to 512 are reserved for special tokens, such as the chat
-  template's tags ([chat-format.md](chat-format.md)). Encoding text never
-  produces them, and decoding gives them no bytes.
+- Ids 257 to 512 are reserved. Encoding text never produces them, and
+  decoding gives them no bytes. The tokenizer gives them no meaning: the
+  model's formats name the ones they use (`wpt_formats`;
+  [chat-format.md](chat-format.md), "Tokens").
 - Each learned merge adds the next id from 513 on.
 - Text is first cut into chunks by ASCII whitespace only (a chunk is a word
   with at most one leading space, or a run of whitespace), so results never

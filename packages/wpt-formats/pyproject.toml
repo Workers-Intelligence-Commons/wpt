@@ -1,0 +1,12 @@
+[project]
+name = "wpt-formats"
+version = "0.1.0"
+description = "The model's side of WPT's formats: an element as tokens (render), a reply as a message (read), the check, and the chat template for tools outside WPT"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.14"
+# wpt-tokenizer: bytes to token ids; numpy: a plain text's tokens, a block at a time
+dependencies = ["wpt-tokenizer", "numpy>=2"]
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"

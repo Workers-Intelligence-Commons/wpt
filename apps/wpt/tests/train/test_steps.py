@@ -21,7 +21,7 @@ from depot import NewText
 from wpt_corpus import corpora
 from wpt_model import PARTS
 from wpt_telemetry import RECORD_FAILED, Telemetry
-from wpt_tokenizer import chat
+from wpt_formats import TURN_END
 from wpt_training import Context, Data, Strategy, in_process, load_step, step_seed
 from wpt_training import agentic
 from wpt.train import main as train
@@ -99,7 +99,7 @@ def test_answer_as_assistant_learns_from_the_corpus_s_conversations_and_credits_
     train([order, dataset, "--out", "model"])
     [drafter] = [event for event in built.records("wpt train")[-1].events
                  if event["kind"] == "span_start" and event["name"] == "drafter"]
-    assert drafter["attributes"]["stops"] == [wpt.train.Tokenizer.END, chat.IM_END]
+    assert drafter["attributes"]["stops"] == [wpt.train.Tokenizer.END, TURN_END]
     assert "step 1 read-text: reused" in capsys.readouterr().out
     base, tuned = load_file(tmp_path / "base" / "model.safetensors"), load_file(tmp_path / "model" / "model.safetensors")
     assert any(not torch.equal(base[name], tuned[name]) for name in base)

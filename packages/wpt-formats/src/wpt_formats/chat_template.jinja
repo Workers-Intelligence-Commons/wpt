@@ -1,0 +1,128 @@
+{#- The WPT chat format (docs/chat-format.md). Messages are WPT conversation
+    records (content as a list of blocks) or OpenAI chat messages (content as a
+    string or a list of text parts, reasoning_content, tool_calls, tool messages
+    with tool_call_id). The reasoning level of the turn to generate is `effort`
+    (a number, rounded to the nearest step of 5) or `reasoning_effort` (a word),
+    50 when neither is given; an earlier assistant turn keeps its own `effort`,
+    else 50, so the text of earlier turns never depends on the request. -#}
+{%- set default_effort = 50 -%}
+{%- set words = {'none': 0, 'minimal': 10, 'low': 25, 'medium': 50, 'high': 75, 'xhigh': 90, 'max': 100} -%}
+{%- macro level(value) -%}
+    {%- set stepped = (((value + 2.5) / 5) | int) * 5 -%}
+    {{- '<|effort_' ~ ([0, [stepped, 100] | min] | max) ~ '|>' -}}
+{%- endmacro -%}
+{%- macro tool_json(tool) -%}
+    {%- if tool.function is defined and tool.function is mapping -%}{{- tool.function | tojson -}}
+    {%- else -%}{{- tool | tojson -}}{%- endif -%}
+{%- endmacro -%}
+{%- macro listing(tools) -%}
+    {{- '<tools>\n' -}}
+    {%- for tool in tools -%}{%- if not loop.first -%}{{- '\n' -}}{%- endif -%}{{- tool_json(tool) -}}{%- endfor -%}
+    {{- '\n</tools>' -}}
+{%- endmacro -%}
+{%- macro inputs(content) -%}
+    {%- if content is string -%}{{- content -}}
+    {%- elif content is iterable and content is not mapping -%}
+        {%- for block in content if block.type in ['text', 'excerpt', 'json', 'tools'] -%}
+            {%- if not loop.first -%}{{- '\n' -}}{%- endif -%}
+            {%- if block.type == 'text' and block.by is defined and block.by == 'harness' -%}
+                {{- '<|harness|>' ~ block.text ~ '<|/harness|>' -}}
+            {%- elif block.type == 'text' -%}{{- block.text -}}
+            {%- elif block.type == 'excerpt' -%}{{- block.selector.exact -}}
+            {%- elif block.type == 'json' -%}{{- '<json>\n' ~ (block.value | tojson) ~ '\n</json>' -}}
+            {%- else -%}{{- listing(block.tools) -}}{%- endif -%}
+        {%- endfor -%}
+    {%- endif -%}
+{%- endmacro -%}
+{%- macro call(block) -%}
+    {%- if block.name is not defined or block.name is none -%}
+        {{- '<tool_call>\n' ~ block.raw ~ '\n</tool_call>' -}}
+    {%- elif block.raw is defined -%}
+        {{- '<tool_call>\n<function=' ~ block.name ~ '>\n' ~ block.raw ~ '\n</function>\n</tool_call>' -}}
+    {%- elif block.arguments is string -%}
+        {{- '<tool_call>\n<function=' ~ block.name ~ '>\n' ~ block.arguments ~ '\n</function>\n</tool_call>' -}}
+    {%- else -%}
+        {{- '<tool_call>\n<function=' ~ block.name ~ '>\n' -}}
+        {%- for key, value in (block.arguments or {}) | items -%}
+            {{- '<parameter=' ~ key ~ '>\n' ~ (value if value is string else (value | tojson)) ~ '\n</parameter>\n' -}}
+        {%- endfor -%}
+        {{- '</function>\n</tool_call>' -}}
+    {%- endif -%}
+{%- endmacro -%}
+{%- macro called(messages, before, id) -%}
+    {%- set found = namespace(name='') -%}
+    {%- for message in messages[:before] if message.role == 'assistant' -%}
+        {%- if message.content is iterable and message.content is not string and message.content is not mapping -%}
+            {%- for block in message.content if block.type == 'tool_call' and block.id == id -%}
+                {%- set found.name = block.name if block.name is defined and block.name is not none else '' -%}
+            {%- endfor -%}
+        {%- endif -%}
+        {%- for tool_call in message.tool_calls or [] if tool_call.id == id -%}
+            {%- set found.name = tool_call.function.name if tool_call.function is defined else tool_call.name -%}
+        {%- endfor -%}
+    {%- endfor -%}
+    {{- found.name -}}
+{%- endmacro -%}
+{%- set tools = tools if tools is defined and tools else [] -%}
+{{- '<|endoftext|>' -}}
+{%- if tools and (not messages or messages[0].role not in ['system', 'developer']) -%}
+    {{- '<|system|>' ~ listing(tools) ~ '<|end|>' -}}
+{%- endif -%}
+{%- for message in messages -%}
+    {%- set role = 'system' if message.role == 'developer' else message.role -%}
+    {%- if role == 'system' or role == 'user' -%}
+        {%- set body = inputs(message.content) -%}
+        {{- '<|' ~ role ~ '|>' ~ body -}}
+        {%- if loop.first and role == 'system' and tools -%}{{- ('\n\n' if body else '') ~ listing(tools) -}}{%- endif -%}
+        {{- '<|end|>' -}}
+    {%- elif role == 'assistant' -%}
+        {%- set reply = namespace(blocks=[], before='') -%}
+        {%- if message.reasoning_content is defined and message.reasoning_content is string -%}
+            {%- set reply.blocks = [{'type': 'thinking', 'text': message.reasoning_content}] -%}
+        {%- elif message.reasoning is defined and message.reasoning is string -%}
+            {%- set reply.blocks = [{'type': 'thinking', 'text': message.reasoning}] -%}
+        {%- endif -%}
+        {%- if message.content is string -%}
+            {%- if message.content -%}{%- set reply.blocks = reply.blocks + [{'type': 'text', 'text': message.content}] -%}{%- endif -%}
+        {%- elif message.content is iterable and message.content is not mapping -%}
+            {%- set reply.blocks = reply.blocks + (message.content | list) -%}
+        {%- endif -%}
+        {%- for tool_call in message.tool_calls or [] -%}
+            {%- set function = tool_call.function if tool_call.function is defined else tool_call -%}
+            {%- set reply.blocks = reply.blocks + [{'type': 'tool_call', 'name': function.name, 'arguments': function.arguments}] -%}
+        {%- endfor -%}
+        {{- '<|assistant|>' ~ level(message.effort if message.effort is defined and message.effort is not none else default_effort) -}}
+        {%- for block in reply.blocks if block.type in ['text', 'thinking', 'tool_call'] -%}
+            {%- if not loop.first and reply.before != 'thinking' -%}
+                {{- '\n\n' if block.type == 'tool_call' and reply.before == 'text' else '\n' -}}
+            {%- endif -%}
+            {%- if block.type == 'thinking' -%}{{- '<think>\n' ~ block.text ~ '\n</think>\n\n' -}}
+            {%- elif block.type == 'text' -%}{{- block.text -}}
+            {%- else -%}{{- call(block) -}}{%- endif -%}
+            {%- set reply.before = block.type -%}
+        {%- endfor -%}
+        {{- '<|end|>' -}}
+    {%- elif role == 'tool' -%}
+        {%- if message.content is iterable and message.content is not string and message.content is not mapping
+              and message.content | length > 0 and message.content[0].type == 'tool_result' -%}
+            {%- set before = loop.index0 -%}
+            {%- for result in message.content -%}
+                {{- '<|tool|>' ~ called(messages, before, result.call) ~ '\n' ~ inputs(result.content) ~ '<|end|>' -}}
+            {%- endfor -%}
+        {%- else -%}
+            {%- set name = message.name if message.name is defined and message.name else called(messages, loop.index0, message.tool_call_id) -%}
+            {{- '<|tool|>' ~ name ~ '\n' ~ inputs(message.content) ~ '<|end|>' -}}
+        {%- endif -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt is defined and add_generation_prompt -%}
+    {%- if effort is defined and effort is not none -%}
+        {%- set requested = effort -%}
+    {%- elif reasoning_effort is defined and reasoning_effort is not none -%}
+        {%- if reasoning_effort not in words -%}{{- raise_exception('reasoning_effort is one of ' ~ (words | list | join(', '))) -}}{%- endif -%}
+        {%- set requested = words[reasoning_effort] -%}
+    {%- else -%}
+        {%- set requested = default_effort -%}
+    {%- endif -%}
+    {{- '<|assistant|>' ~ level(requested) -}}
+{%- endif -%}

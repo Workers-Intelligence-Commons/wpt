@@ -760,7 +760,7 @@ the share they hold of the UTF-8 bytes of the corpus without a size
 shares keep, see "Shares"), rounded down to a whole token, so every size
 has the mix of the corpus of every token. The items fill that share in
 the snapshot's order (see "Filling a part"). A conversation weighs the
-tokens of its chat template. A task is kept as a JSON line and never
+tokens of its chat format. A task is kept as a JSON line and never
 tokenized, so it weighs the tokens of its content written as the JSON text
 of that line. Each share then fills its proportion of what the items
 left, or, without shares, the plain texts fill all of it, in the
@@ -776,7 +776,7 @@ WPT's rule chooses nothing by score. `wpt-tokens` keeps:
   its number (`depot-12#3`);
 - every conversation whose quoted texts its part took (see
   "Conversations that quote texts" below), as the tokens of the chat
-  template ([chat-format.md](chat-format.md), "The template"), in the
+  format ([chat-format.md](chat-format.md), "The chat format"), in the
   token files of kind `conversation`;
 - every task, as one line of `tasks.jsonl`.
 

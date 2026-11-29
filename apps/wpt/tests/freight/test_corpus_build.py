@@ -8,7 +8,8 @@ import pytest
 from dock import api as dock_api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import read_verified
-from wpt_tokenizer import END, Tokenizer, chat
+from wpt_formats import render, show
+from wpt_tokenizer import END, Tokenizer
 from depot import About, Depot, NewText, clone, ids, pull, snapshots
 from depot import order, pieces
 from freight import corpora
@@ -112,7 +113,7 @@ def test_a_corpus_holds_its_snapshot_s_texts_tokenized_with_their_credits_and_a_
     assert set(found) == {("depot", first), ("depot", twin), ("depot", french)}  # duplicates kept
     assert found[("depot", french)] == ([*TOKENIZER.encode("le renard".encode()), END], "")
     [conversation] = [row for shard in record["shards"]["conversation"] for row in read_verified(reader(dock), shard)]
-    assert list(conversation[0]) == chat.encode(TOKENIZER, CONVERSATION)[0]
+    assert list(conversation[0]) == render(TOKENIZER, CONVERSATION).ids
     [kept_task] = dock_files.fetch(dock, record["tasks"]["file"]).decode("utf-8").splitlines()
     assert json.loads(kept_task) == {"depot": "depot", "id": task, "content": TASK}
     assert record["left_out"] == {"no share": 0, "trimmed": 0, "trimmed items": 0,
@@ -190,7 +191,7 @@ def test_a_conversation_comes_with_the_passages_it_quotes_and_only_when_the_corp
     [row] = [row for shard in record["shards"]["conversation"] for row in read_verified(reader(dock), shard)]
     typed = json.loads(depot.content(kept))
     typed["messages"][0]["content"][1] = {"type": "text", "text": "brown fox"}
-    assert (row[2], list(row[0])) == (kept, chat.encode(TOKENIZER, typed)[0])  # the passage in the block's place
+    assert (row[2], list(row[0])) == (kept, render(TOKENIZER, typed).ids)  # the passage in the block's place
     assert record["conversations"] == 1
     assert record["left_out"] == {"no share": 0, "trimmed": 0, "trimmed items": 0, "kinds not taken": {},
                                   "quoted text left out": 1, "quote unmatched": 1}
@@ -211,7 +212,7 @@ def test_a_conversation_comes_with_the_passages_it_quotes_and_only_when_the_corp
     assert again["folder"] == record["folder"] and again["id"] != record["id"] and fresh(again)
     assert again["erasures"] == [erased]
     [row] = [row for shard in again["shards"]["conversation"] for row in read_verified(reader(dock), shard)]
-    assert "brown" not in chat.show(TOKENIZER, list(row[0])) and " fox" in chat.show(TOKENIZER, list(row[0]))
+    assert "brown" not in show(TOKENIZER, list(row[0])) and " fox" in show(TOKENIZER, list(row[0]))
     # the files of the record it replaced that it does not name are gone
     named = {one["key"] for one in corpora.files(again)}
     assert all(dock_files.has(dock, one) == (one["key"] in named) for one in corpora.files(record))
@@ -529,7 +530,7 @@ def items_depot(make_depot, me, plain: int):
               + [item("conversation", CONVERSATION, "en"), item("conversation", CONVERSATION, "en"),
                  item("task", TASK, "en")], me)
     depot.decide("admitted", "true", me)
-    conversation = len(chat.encode(TOKENIZER, CONVERSATION)[0])
+    conversation = len(render(TOKENIZER, CONVERSATION).ids)
     task = len(TOKENIZER.encode(task_text(TASK).encode("utf-8")))
     return depot, conversation, task
 
@@ -578,7 +579,7 @@ def test_with_shares_the_items_have_their_share_of_the_corpus_of_every_token(mak
               + [item("conversation", CONVERSATION, "en") for _ in range(6)], me)
     depot.decide("admitted", "true", me)
     shares = [("en", 0.5), ("fr", 0.5)]
-    conversation = len(chat.encode(TOKENIZER, CONVERSATION)[0])
+    conversation = len(render(TOKENIZER, CONVERSATION).ids)
     items = 6 * len(json.dumps(CONVERSATION).encode("utf-8"))
     dock = (tmp_path / "dock").as_uri()
     every = make(depot, dock, shares=shares)
@@ -613,7 +614,7 @@ def test_conversations_and_tasks_are_one_share_where_an_item_that_does_not_fit_l
               + [item("conversation", CONVERSATION, "en") for _ in range(5)] + [item("task", TASK, "en"),
                                                                                 item("task", TASK, "en")], me)
     depot.decide("admitted", "true", me)
-    conversation = len(chat.encode(TOKENIZER, CONVERSATION)[0])
+    conversation = len(render(TOKENIZER, CONVERSATION).ids)
     task = len(TOKENIZER.encode(task_text(TASK).encode("utf-8")))
     dock = (tmp_path / "dock").as_uri()
     every = make(depot, dock)
@@ -790,7 +791,7 @@ def test_a_cap_weighs_only_the_items_the_size_keeps(make_depot, me, tmp_path):
     depot.add([NewText(text="the dog", licenses=("CC0-1.0",), tags=("en",)) for _ in range(20)]
               + [item("conversation", CONVERSATION, "en") for _ in range(200)], me)
     depot.decide("admitted", "true", me)
-    conversation = len(chat.encode(TOKENIZER, CONVERSATION)[0])
+    conversation = len(render(TOKENIZER, CONVERSATION).ids)
     limit = 2 * conversation + conversation // 2  # the conversations' part holds two of them
     alone = make(depot, (tmp_path / "alone").as_uri(), total_tokens=limit, shard_tokens=6)
     size = sum(one["bytes"] for one in corpora.files(alone))

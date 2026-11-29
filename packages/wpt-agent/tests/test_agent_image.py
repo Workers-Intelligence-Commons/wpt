@@ -23,7 +23,8 @@ from wpt_agent import AGENT, Limits, Sandbox, attempt, images, offer, score
 from wpt_agent.files import FILE
 from wpt_agent.tasks import Task, Variant, looks
 from wpt_orders import Orders
-from wpt_tokenizer import Tokenizer, chat
+from wpt_formats import render
+from wpt_tokenizer import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[3]
 FOLDER = ROOT / "data" / "images" / "agent"
@@ -60,10 +61,8 @@ def load(name):
 
 
 def turn(*blocks) -> list[int]:
-    """The tokens a model writes for an assistant message, <|im_end|> included."""
-    ids = chat.encode(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]})[0]
-    start = ids.index(chat.IM_START) + len(TOKENIZER.encode(b"assistant\n")) + 1
-    return ids[start:ids.index(chat.IM_END) + 1]
+    """The tokens a model writes for an assistant message, <|end|> included."""
+    return render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]}).ids[3:]
 
 
 class Scripted:
