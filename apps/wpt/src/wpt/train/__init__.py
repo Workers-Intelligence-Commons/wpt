@@ -394,6 +394,12 @@ def parse_args(argv=None, environ=None):
                              "wherever they can (a CUDA device with Triton and a C++ compiler) and run uncompiled "
                              "elsewhere, which the log says; --compile stops the run where they cannot, "
                              "--no-compile runs them uncompiled (WPT_COMPILE=1 or 0)")
+    parser.add_argument("--compile-cache", action=argparse.BooleanOptionalAction,
+                        default=switch(parser, environ, "WPT_COMPILE_CACHE") is not False,
+                        help="the gpu worker starts from the kernels the dock keeps for its machine and sends it "
+                             "those it compiles (the default; docs/machines.md, \"The compile cache\"); "
+                             "--no-compile-cache compiles everything and sends nothing, the same training "
+                             "(WPT_COMPILE_CACHE=1 or 0)")
     parser.add_argument("--drafter", action=argparse.BooleanOptionalAction,
                         default=switch(parser, environ, "WPT_DRAFTER") is not False,
                         help="end the run by training the model's drafter for speculative decoding (the default); "
@@ -1292,7 +1298,8 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
                         "micro_batch": args.micro_batch, "checkpoint_every": args.checkpoint_every,
                         "segment": args.segment, "stream": args.stream, "stream_shards": args.stream_shards,
                         "recompute": args.recompute, "recompute_from": args.recompute_from,
-                        "compile": args.compile, "resume": args.resume, "drafter": args.drafter,
+                        "compile": args.compile, "compile_cache": args.compile_cache, "resume": args.resume,
+                        "drafter": args.drafter,
                         "scheduler_costs": args.scheduler_costs, "kernels": args.kernels,
                         "stop_after_minutes": args.stop_after_minutes,
                         "stop_after_updates": args.stop_after_updates, "profile_update": args.profile_update}}

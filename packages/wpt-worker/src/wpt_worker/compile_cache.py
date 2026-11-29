@@ -8,15 +8,20 @@ torch.compile's graphs, kernels and tuned configs) at the folders triton/
 and inductor/ of the worker's own compile-cache/ folder, whatever its
 environment held. Before its first kernel, the job's first process
 on the machine asks the manager for what the dock keeps under the key of
-this machine (compile.fetch) and adds every file it lacks; when the job
-ends, it sends the files it added (compile.keep), as one tar archive. The
-worker never reaches the dock itself.
+this machine (compile.fetch) and adds every file it lacks. A thread then
+sends the files added (compile.keep), as one tar archive, each time none
+was added for QUIET seconds (once a stage's first passes have compiled),
+while the GPU trains on; when the job ends, it sends what is
+left. The worker never reaches the dock itself. WPT_COMPILE_CACHE=0
+(wpt train --no-compile-cache) keeps the folders and asks nothing of the
+dock.
 
     describe(device)   what a cache made on device depends on: the GPU and its compute capability, the
                        versions of torch, its CUDA or ROCm, Triton and Python, the system and the processor
     key(about)         the name of the dock's folder for a description: the GPU's name and a hash of it all
     Cache.start()      the job's side, before the first kernel: the folders set, the dock's files added
-    Cache.send()       when the job ends: the files it added, to the manager
+    Cache.watch()      the files added sent at each quiet moment, on a thread of its own
+    Cache.send()       when the job ends: the watch stopped, and what it has not sent, to the manager
 
 A cache that is absent, partial or damaged never stops a run: every
 failure is one warning, and the job compiles what it lacks. Triton and
@@ -35,11 +40,15 @@ import re
 import shutil
 import sys
 import tarfile
+import threading
+import time
 from pathlib import Path
 
 from wic_utils.lines import WARNING
 
 TRITON, INDUCTOR = "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR"
+QUIET = 30.0  # seconds with no file added after which the files added are sent while the job goes on
+LOOK = 10.0  # seconds between two looks at the folders
 FOLDERS = {"triton": TRITON, "inductor": INDUCTOR}  # an archive's first folder: the setting naming it here
 FOLDER = "compile-cache"  # under the worker's folder
 
@@ -148,16 +157,23 @@ class Cache:
         os.environ[TRITON] = str(self.folder / "triton")
         os.environ[INDUCTOR] = str(self.folder / "inductor")
         self.folders = {top: Path(os.environ[setting]) for top, setting in FOLDERS.items()}
-        self.key, self.whole, self.before = None, False, set()
+        self.key, self.whole = None, False
+        self.sent = set()  # the files the dock holds: those found at the start, then those sent
+        self.sending = threading.Lock()  # one archive at a time: the watch's, or the job's last one
+        self.watching = self.stopping = None
 
     @classmethod
-    def start(cls, link, folder: Path, device, log) -> "Cache":
+    def start(cls, link, folder: Path, device, log, on=True) -> "Cache":
         """The folders set for every process of the job, and the files the
         dock keeps for this machine added; a failure is a warning, and the
-        job compiles what it lacks."""
+        job compiles what it lacks. on=False (WPT_COMPILE_CACHE=0): the
+        folders alone, nothing asked of the dock nor sent to it."""
         from .job import call, download
 
         cache = cls(link, folder, log)
+        if not on:
+            log("compile cache: off (WPT_COMPILE_CACHE=0); every kernel compiles here, and nothing goes to the dock")
+            return cache
         try:
             about = describe(device)
             if about is None:
@@ -185,30 +201,65 @@ class Cache:
         except Exception as error:
             log(f"compile cache: none from the dock ({type(error).__name__}: {error}); every kernel compiles here",
                 WARNING)
-        cache.before = set(_files(cache.folders))
+        cache.sent = set(_files(cache.folders))
+        cache.watch()
         return cache
 
+    def watch(self, quiet=QUIET, look=LOOK):
+        """Send the files added so far on a thread of its own, each time
+        none was added for quiet seconds (looking every look seconds): once
+        a stage's first pass has compiled, while the GPU trains on."""
+        if self.key is None:
+            return
+        self.stopping = threading.Event()
+        self.watching = threading.Thread(target=self._watch, args=(quiet, look), name="wpt-compile-cache",
+                                         daemon=True)
+        self.watching.start()
+
+    def _watch(self, quiet, look):
+        seen, since = set(), time.monotonic()
+        while not self.stopping.wait(look):
+            try:
+                new = set(_files(self.folders)) - self.sent
+            except OSError:  # a folder changing under the walk: looked at again next time
+                continue
+            if new != seen:
+                seen, since = new, time.monotonic()
+            elif new and time.monotonic() - since >= quiet:
+                self._send()
+                seen = set()
+
     def send(self):
-        """The files the job added since start(), or every file when the
-        manager asked for the whole cache, to the manager; a failure is a
-        warning."""
+        """When the job ends: the watch stopped, then what it has not sent."""
+        if self.watching is not None:
+            self.stopping.set()
+            self.watching.join()
+        self._send()
+
+    def _send(self):
+        """The files added and not sent yet, or every file the first time
+        when the manager asked for the whole cache, to the manager; a
+        failure is a warning, and they are sent again at the next try."""
         from .job import call, upload
 
         if self.key is None:
             return
-        target = self.folder / ".outgoing.tar"
-        try:
-            files = _files(self.folders)
-            added = {name: path for name, path in files.items() if name not in self.before}
-            if not added:
-                return
-            sent = files if self.whole else added
-            pack(sent, target)
-            call(self.link, "compile.keep", key=self.key, whole=self.whole, upload=upload(self.link, target))
-            self.log(f"compile cache: {len(added):,} new files sent to the dock's {self.key}"
-                     + (f", with the {len(sent) - len(added):,} it held, as one archive" if self.whole else ""))
-        except Exception as error:
-            self.log(f"compile cache: what this run compiled was not kept ({type(error).__name__}: {error})",
-                     WARNING)
-        finally:
-            target.unlink(missing_ok=True)
+        with self.sending:
+            target = self.folder / ".outgoing.tar"
+            try:
+                files = _files(self.folders)
+                added = {name: path for name, path in files.items() if name not in self.sent}
+                if not added:
+                    return
+                sent = files if self.whole else added
+                pack(sent, target)
+                call(self.link, "compile.keep", key=self.key, whole=self.whole, upload=upload(self.link, target))
+                self.log(f"compile cache: {len(added):,} new files sent to the dock's {self.key}"
+                         + (f", with the {len(sent) - len(added):,} it held, as one archive" if self.whole else ""))
+                self.sent |= set(sent)
+                self.whole = False
+            except Exception as error:
+                self.log(f"compile cache: what this run compiled was not kept yet ({type(error).__name__}: "
+                         f"{error})", WARNING)
+            finally:
+                target.unlink(missing_ok=True)

@@ -2,6 +2,8 @@
 (wpt_worker.compile_cache) and the manager (wpt.train.compile_cache), over
 a link that calls the manager's answers directly and a local dock."""
 
+import time
+
 import pytest
 
 from dock import api as dock_api
@@ -10,6 +12,7 @@ from wpt_worker import compile_cache
 from wpt_worker.compile_cache import INDUCTOR, TRITON, Cache, key, pack, unpack
 from wpt_worker.manager import Files
 
+WATCH = Cache.watch
 ABOUT = {"gpu": "NVIDIA GeForce RTX 5080 Laptop GPU", "capability": "12.0", "arch": None, "torch": "2.14.1+cu130",
          "cuda": "13.0", "hip": None, "triton": "3.8.0", "python": "3.14.0", "implementation": "cpython",
          "system": "Windows", "machine": "AMD64"}
@@ -30,7 +33,10 @@ class Run:
     """One run of a job on its own gpu worker folder: the manager's answers
     and the job's cache."""
 
-    def __init__(self, dock, folder, monkeypatch, lines, about=ABOUT):
+    def __init__(self, dock, folder, monkeypatch, lines, about=ABOUT, on=True, watch=None):
+        # the watch's sends at each quiet moment: none unless the test gives its (quiet, look)
+        original = WATCH
+        monkeypatch.setattr(Cache, "watch", (lambda cache: original(cache, *watch)) if watch else lambda cache: None)
         for setting in (TRITON, INDUCTOR):  # the job's own folders, the environment given back after the test
             monkeypatch.setenv(setting, "unset")
             monkeypatch.delenv(setting)
@@ -40,7 +46,7 @@ class Run:
                                                   lambda text, level=None: lines.append(text))
         link = Link({**self.manager.handlers(), **files.handlers()})
         self.cache = Cache.start(link, folder / "worker" / "compile-cache", None,
-                                 lambda text, level=None: lines.append(text))
+                                 lambda text, level=None: lines.append(text), on=on)
 
     def compile(self, files: dict):
         """Files the job writes, as Triton and inductor would: {"triton/a": bytes}."""
@@ -201,3 +207,64 @@ def test_an_archive_depends_on_its_files_alone_and_gives_nothing_outside_the_cac
     assert unpack(hostile, folders) == 1
     assert (tmp_path / "t" / "ok").read_bytes() == b"xx"
     assert not (tmp_path / "escaped").exists() and not (tmp_path / "i").exists()
+
+
+def wait_for(found, seconds=60):
+    """found(), waited for while it is falsy, at most seconds."""
+    end = time.monotonic() + seconds
+    while not found():
+        assert time.monotonic() < end, "never happened"
+        time.sleep(0.05)
+    return found()
+
+
+def test_what_a_run_compiled_goes_to_the_dock_at_each_quiet_moment_while_it_runs(dock, tmp_path, monkeypatch):
+    # a machine lost in the middle of the run keeps what it compiled up to its last quiet moment, as once each
+    # stage's first passes have compiled
+    lines = []
+    run = Run(dock, tmp_path / "a", monkeypatch, lines, watch=(0.3, 0.05))
+    run.compile({"triton/check/kernel.cubin": b"check"})
+    wait_for(lambda: len(archives(dock)) == 1)
+    run.compile({"triton/stage1/kernel.cubin": b"one", "inductor/fxgraph/g/entry": b"graph"})
+    wait_for(lambda: len(archives(dock)) == 2)
+    run.cache.send()  # the job's end: nothing is left to send
+    assert len(archives(dock)) == 2
+    after = Run(dock, tmp_path / "b", monkeypatch, lines)
+    assert set(held(after.cache)) == {"triton/check/kernel.cubin", "triton/stage1/kernel.cubin",
+                                      "inductor/fxgraph/g/entry"}
+
+
+def test_the_whole_cache_goes_once_then_what_is_added(dock, tmp_path, monkeypatch):
+    monkeypatch.setattr(manager_side, "MOST", 1)
+    lines = []
+    first = Run(dock, tmp_path / "a", monkeypatch, lines)
+    first.compile({"triton/k0/kernel.cubin": b"zero"})
+    first.cache.send()
+    second = Run(dock, tmp_path / "b", monkeypatch, lines)
+    assert second.cache.whole
+    second.compile({"triton/k1/kernel.cubin": b"one"})
+    second.cache._send()  # a quiet moment: the whole cache, which replaces what the dock held
+    assert len(archives(dock)) == 1 and not second.cache.whole
+    second.compile({"triton/k2/kernel.cubin": b"two"})
+    second.cache.send()
+    assert len(archives(dock)) == 2
+    third = Run(dock, tmp_path / "c", monkeypatch, lines)
+    assert set(held(third.cache)) == {"triton/k0/kernel.cubin", "triton/k1/kernel.cubin", "triton/k2/kernel.cubin"}
+
+
+def test_wpt_compile_cache_0_reads_and_sends_nothing(dock, tmp_path, monkeypatch):
+    from wpt.train import parse_args
+
+    assert [parse_args(["r", *given], environ=environ).compile_cache for given, environ in (
+        ([], {}), (["--no-compile-cache"], {}), ([], {"WPT_COMPILE_CACHE": "0"}),
+        (["--compile-cache"], {"WPT_COMPILE_CACHE": "0"}))] == [True, False, False, True]
+    lines = []
+    first = Run(dock, tmp_path / "a", monkeypatch, lines)
+    first.compile({"triton/k0/kernel.cubin": b"zero"})
+    first.cache.send()
+    off = Run(dock, tmp_path / "off", monkeypatch, lines, on=False)
+    assert "off (WPT_COMPILE_CACHE=0)" in lines[-1]
+    assert held(off.cache) == {}
+    off.compile({"triton/k1/kernel.cubin": b"one"})
+    off.cache.send()
+    assert len(archives(dock)) == 1

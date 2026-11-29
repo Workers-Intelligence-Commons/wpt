@@ -164,10 +164,17 @@ its first process on the
 machine describes the machine and asks the manager for what the dock keeps
 under that description's key. The manager offers the archives it finds
 under `cache/compile/<key>/`, and the job adds each file it lacks to its
-folders, each written whole before it takes its name. When the job ends,
-however it ends, it sends the files it added as one tar archive, and the
-manager keeps it there as `<its sha256>.tar`. The worker never reaches the
-dock itself. The local worker's folder is temporary unless
+folders, each written whole before it takes its name. From then on, a
+thread of that process looks at the folders every 10 seconds: once files
+were added and none was added for 30 seconds, as once the first passes
+of a stage have compiled, it sends them as one tar archive while the GPU
+trains on, and the manager keeps it there as `<its sha256>.tar`. When the
+job ends, however it ends, it sends what is left. A machine lost in the
+middle of a run has thus kept what it compiled up to its last quiet
+moment. On the RTX 5080 laptop GPU, the short run below sent three
+archives, during its first and second stages and at its end, in the same
+time as one archive at its end. The worker never reaches the dock itself.
+The local worker's folder is temporary unless
 `WPT_WORKER_FOLDER` names one, so a run on the manager's own machine also
 starts from what the dock keeps.
 
@@ -204,7 +211,7 @@ What the dock holds stays bounded:
 
 - one key's folder holds its archives and `about.json` (the
   description, and when a run last read it);
-- once a key holds 8 archives, the next run sends its whole cache as one
+- once a key holds 32 archives, the next run sends its whole cache as one
   archive, which replaces those it read;
 - a key whose archives take more than 2 GiB on the dock is emptied by the
   next run that reads it, which compiles everything and keeps what it
@@ -213,7 +220,11 @@ What the dock holds stays bounded:
   another key.
 
 `cache/compile/` can also be removed by hand at any time: the next run of
-each machine compiles again and fills it.
+each machine compiles again and fills it. `wpt train --no-compile-cache`
+(`WPT_COMPILE_CACHE=0`, in the environment or `.env`, which `wpt manager`
+passes on) turns the cache off for a run: the job compiles everything in its
+own folders, as it would with an empty dock, and sends nothing. The
+training is the same.
 
 ## Checkpoints
 
@@ -559,6 +570,7 @@ wins (`DOCK`, the manager's folders, `HOME`, `DOCKER_HOST`).
 | `DOCK_FOLDER` | a folder of the machine, mounted at the same path in the container in place of the volume `wpt-store`; set `DOCK` to `file://` and that path |
 | `DOCK_ACCESS_KEY_ID`, `DOCK_SECRET_ACCESS_KEY`, `DOCK_SESSION_TOKEN`, `DOCK_ENDPOINT_URL`, `DOCK_REGION` | an S3 dock's keys and place; the dock reads no `AWS_*` setting |
 | `WPT_KERNELS` | `tilelang`, `triton` or `pytorch`: what computes the attention; unset, rented workers get `triton` for the training and the evaluation |
+| `WPT_COMPILE_CACHE` | `0`: the gpu workers compile everything and send nothing to the dock ("The compile cache"); unset or `1`, they start from what the dock keeps |
 | `WPT_GPU_WORKERS` | the gpu workers' keys, or how many to rent; unset, a local worker in the container |
 | `WPT_RENTAL_PROVIDER` | who rents the gpu workers; default `skypilot` |
 | `WPT_RENTAL_KIND` | `on-demand` (the default) or `interruptible` |

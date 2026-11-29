@@ -150,7 +150,8 @@ def run(spec, link, work: Path) -> int:
                         "which wpt manager resumes from the checkpoint", WARNING)
                     restarts = 0
                 # the processes it starts inherit the cache's folders, filled before they compile anything
-                cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), log)
+                cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), log,
+                                    on=options["compile_cache"])
                 try:
                     return launch(options["processes"], ["-m", "wpt_worker.job"], max_restarts=restarts, log=log,
                                   environ={**telemetry.child_environment(), **placed["environ"]},
@@ -162,7 +163,8 @@ def run(spec, link, work: Path) -> int:
         with (Telemetry.join(dock, "wpt train", environ, live=False) if main else Telemetry.off()) as telemetry:
             if "LOCAL_RANK" in os.environ:  # a process the launcher started: the launcher holds the cache
                 return _run(spec, link, dock, work, telemetry)
-            cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), telemetry.log)
+            cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), telemetry.log,
+                                on=options["compile_cache"])
             try:
                 return _run(spec, link, dock, work, telemetry)
             finally:

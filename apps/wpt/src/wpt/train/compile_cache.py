@@ -29,7 +29,9 @@ from wpt_worker.compile_cache import key as cache_key
 PREFIX = "cache/compile/"
 ABOUT = "about.json"
 SUFFIX = ".tar"
-MOST = 8  # archives under one key, then the next run sends its whole cache as one
+# archives under one key, then the next run sends its whole cache as one; a run sends one at each quiet moment,
+# about one per stage
+MOST = 32
 CAP = 2 << 30  # bytes the archives of one key may take on the dock, then the key starts over
 STALE = 30 * 24 * 3600  # seconds a key may go unread, then it is removed
 
