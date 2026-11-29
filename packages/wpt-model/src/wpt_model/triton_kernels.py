@@ -98,9 +98,11 @@ cost about 6 ms more per sparse layer at 32K tokens on an RTX 5080 laptop
 GPU, against about 2 ms for the atomic lists; that trade is open to review.
 
 Tile sizes are chosen by Triton's autotuner, per head count and head width
-(and, for the exact passes, per power of 2 of the queries, for the sparse passes per number of chosen rows), from configs
-that fit both an H100 (sm_90) and an RTX 5080 laptop GPU (sm_120, about
-100 KB of shared memory per block), plus, for the exact forward and
+(and, for the exact passes, per power of 2 of the queries; for the sparse
+forward pass, per power of 2 of a query's chosen rows, which in generation
+grow by one with each token read; for its backward pass, per number of
+them), from configs that fit both an H100 (sm_90) and an RTX 5080 laptop
+GPU (sm_120, about 100 KB of shared memory per block), plus, for the exact forward and
 backward passes, tiles of 128 queries' heads by 128 keys, the size
 FlashAttention-2 and -3 use on an H100 (the backward one fits only an
 H100's shared memory, about 227 KB per block); a config that does not fit
@@ -172,6 +174,14 @@ _WINDOW_QUERIES = _configs([(128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2), (6
 def _size_class(T):
     """The autotuner's key for the number of queries: its power of 2, up to 8,192."""
     return min(triton.next_power_of_2(max(T, 1)), 8192)
+
+
+def _rows_class(K):
+    """The sparse forward pass's autotuner key for the chosen rows per
+    query: 0, or their power of 2. In generation the chosen rows grow by one
+    with each token read until they reach top_k; keyed on the count itself,
+    every new count would time every config again."""
+    return triton.next_power_of_2(K) if K else 0
 
 
 def _heads(H, c, least=1):
@@ -593,7 +603,7 @@ class _Sparse(torch.autograd.Function):
         lse = torch.empty(B, T, H, dtype=torch.float32, device=q.device)
         _sparse_forward_kernel[(B * T,)](q, k, v, sink.contiguous(), idx, positions, out, lse, scale * LOG2E.value, T,
                                          k.shape[1], idx.shape[-1], window, k.stride(0), k.stride(1), v.stride(0),
-                                         v.stride(1), **_heads(H, c, 8))
+                                         v.stride(1), _rows_class(idx.shape[-1]), **_heads(H, c, 8))
         ctx.save_for_backward(q, k, v, sink, idx, positions, out, lse)
         ctx.scale, ctx.window = scale, window
         return out
@@ -684,10 +694,10 @@ def _query_columns(ptr, row, H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr,
                    other=0.0)
 
 
-@triton.autotune(configs=_SPARSE, key=["H", "C", "K"], cache_results=True)
-@triton.jit
+@triton.autotune(configs=_SPARSE, key=["H", "C", "rows"], cache_results=True)
+@triton.jit(do_not_specialize=["rows"])
 def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, idx_ptr, pos_ptr, out_ptr, lse_ptr, qk_scale, T, N, K,
-                           window, stride_kb, stride_kn, stride_vb, stride_vn, H: tl.constexpr, HP: tl.constexpr,
+                           window, stride_kb, stride_kn, stride_vb, stride_vn, rows, H: tl.constexpr, HP: tl.constexpr,
                            C: tl.constexpr, CP: tl.constexpr, BLOCK: tl.constexpr):
     """One query: its tiles are (rows, heads) and its sums (CP, HP), the
     heads as the matrix products' last dimension, where the matrix units'

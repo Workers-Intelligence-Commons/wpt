@@ -118,3 +118,13 @@ def test_rows_of_equal_scores_are_chosen_as_many_as_wanted(monkeypatch, candidat
     for row in chosen[0]:
         kept = row[row >= 0]
         assert len(set(kept.tolist())) == len(kept)
+
+
+@needs_triton
+def test_a_generation_times_the_sparse_forward_pass_once_per_power_of_2_of_its_chosen_rows():
+    # in generation a query's chosen rows grow by one with each token read
+    # until they reach top_k; keyed on the count itself, the autotuner timed
+    # every config again at each token, minutes on a fresh machine
+    assert KERNELS._sparse_forward_kernel.keys == ["H", "C", "rows"]
+    classes = {KERNELS._rows_class(K) for K in range(0, 257)}
+    assert classes == {0, 1, 2, 4, 8, 16, 32, 64, 128, 256}
