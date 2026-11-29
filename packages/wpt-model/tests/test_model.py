@@ -512,3 +512,17 @@ def test_the_passes_compile_only_where_a_cuda_device_triton_and_a_c_compiler_are
     assert compile_failure(torch.device("cuda")).endswith("none works here (RuntimeError: no g++)")
     monkeypatch.setattr(builder, "get_cpp_compiler", lambda: "g++")
     assert compile_failure(torch.device("cuda")) is None
+
+
+def test_a_replayed_pass_hands_no_gradient_to_a_parameter_it_did_not_reach():
+    # a recorded pass in which no token chose an expert gives that
+    # expert's weights no gradient: the hook that copies the replayed
+    # gradients passes the missing one on instead of failing
+    from wpt_model.model import _kept
+
+    model = types.SimpleNamespace(replayed=True)
+    parameter = torch.nn.Parameter(torch.zeros(2))
+    assert _kept(model, parameter, None) is None
+    grad = torch.ones(2)
+    copied = _kept(model, parameter, grad)
+    assert torch.equal(copied, grad) and copied is not grad

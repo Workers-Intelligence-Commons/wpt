@@ -260,8 +260,10 @@ def _kept(model, parameter, grad):
     none yet, which it would otherwise keep as it is. The gradient is then
     an output of a recorded graph, whose memory the graph's next replay
     writes over, while the parameter adds the later windows' gradients of
-    the update to it. Any other pass's gradient is the parameter's own."""
-    return grad.clone() if model.replayed and parameter.grad is None else grad
+    the update to it. Any other pass's gradient is the parameter's own. A
+    parameter the pass did not reach, such as an expert no token chose,
+    may be handed none."""
+    return grad.clone() if grad is not None and model.replayed and parameter.grad is None else grad
 
 
 class MultiTokenPrediction(nn.Module):
