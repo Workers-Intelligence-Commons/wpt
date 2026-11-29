@@ -77,22 +77,23 @@ def chosen_columns(top_k, window, N):
     return max(0, min(top_k, N - window))
 
 
-_INVERSES = WeakIdKeyDictionary()  # each choice of rows still alive -> (its version and settings, its inverse)
+_INVERSES = WeakIdKeyDictionary()  # each choice of rows still alive -> (its version, {settings: its inverse})
 
 
 def inverse(idx, settings, make):
     """The GPU kernels' inverse of a choice of rows idx (for each row, the
-    queries that chose it), as make() gives it, made once while the tensor
-    idx lives and keeps its version: the sparse layers that read one exact
-    layer's choice share it in their backward passes. settings: what else
-    the inverse depends on (the table's rows, the window). The positions
+    queries that chose it, or each query's rows as a bit mask), as make()
+    gives it, made once while the tensor idx lives and keeps its version:
+    the sparse layers that read one exact layer's choice share it in their
+    passes. settings: which inverse, and what else it depends on (the
+    table's rows, the window); one choice keeps one of each. The positions
     are not compared: a choice is read at the positions it was made for."""
     held = _INVERSES.get(idx)
-    key = (idx._version, settings)
-    if held is None or held[0] != key:
-        held = (key, make())
-        _INVERSES[idx] = held
-    return held[1]
+    if held is None or held[0] != idx._version:
+        held = _INVERSES[idx] = (idx._version, {})
+    if settings not in held[1]:
+        held[1][settings] = make()
+    return held[1][settings]
 
 
 class _Exact(torch.autograd.Function):
