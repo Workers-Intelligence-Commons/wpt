@@ -62,6 +62,7 @@ from .experts import Experts
 from .layers import EPS
 from .notice import DRAFTER_NAME
 from .optimizer import roles
+from .read_graphs import Calls
 from .residuals import Residuals
 
 BLOCK = 5            # the most drafts per round: DSpark-5, the production drafter
@@ -175,6 +176,7 @@ class Drafter(nn.Module):
         self.confidence = nn.Linear(D + config.markov_rank, 1)
         self.register_buffer("temperatures", torch.ones(config.block))  # STS's, one per position; 1 before calibrate
         self.provenance = {}  # what made it (provenance.json), filled by whoever trains or loads it
+        self.graphs = Calls()  # draft's backbone recorded as CUDA graphs (read_graphs.Calls); None: none
 
     def backbone(self, model, context, lengths, anchors, count, collect=False):
         """(h (R, count, D), U (R, count, vocab)) for R blocks of count
@@ -221,7 +223,11 @@ class Drafter(nn.Module):
         their distributions (R, count, vocab), confidences (R, count))."""
         features, lengths = context
         anchors = torch.tensor([history[-1] for history in histories], dtype=torch.long, device=lengths.device)
-        h, U = self.backbone(model, features, lengths, anchors, count)
+        if anchors.is_cuda and self.graphs is not None:  # recorded once per shape, with the weights where they are
+            key = (count, *(t.data_ptr() for t in self.parameters()), *(t.data_ptr() for t in model.parameters()))
+            h, U = self.graphs(lambda *inputs: self.backbone(model, *inputs, count), key, features, lengths, anchors)
+        else:
+            h, U = self.backbone(model, features, lengths, anchors, count)
         tokens, distributions, confidences = [], [], []
         previous = anchors
         for k in range(count):

@@ -93,13 +93,14 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from .attention import WINDOW, ExactAttention, SparseAttention, WindowAttention
-from .cache import Cache, Recorder
+from .cache import Cache, Recorder, reading_precision
 from .config import EXACT, SPARSE, ModelConfig
 from .engram import Engram
 from .experts import SHARED_EXPERTS, Experts, Routes
 from .graphs import WindowGraphs
 from .layers import EPS, FeedForward, compute_dtype
 from .optimizer import roles
+from .read_graphs import ReadGraphs
 from .residuals import Residuals, group_ends
 from .sequence import WHOLE, Carried, Split
 from .ttt import changes
@@ -339,6 +340,14 @@ class WPT(nn.Module):
         self._graph_hooks = []  # compile_training's hooks on the parameters' gradients (_kept)
         self.graphs = None  # compile_training's recorded passes over whole windows (graphs.py)
         self.replayed = False  # whether the last forward pass replayed the recorded graphs (_kept)
+        self.read_graphs = ReadGraphs()  # extend's readings recorded as CUDA graphs (read_graphs.py); None: none
+
+    def train(self, mode=True):
+        """nn.Module's; going back to training drops extend's recordings
+        and the memory they hold, which training then has."""
+        if mode and self.read_graphs is not None and self.read_graphs.plans:
+            self.read_graphs = ReadGraphs()
+        return super().train(mode)
 
     def compile_training(self, on=True):
         """Whether training passes over whole windows run through
@@ -594,12 +603,20 @@ class WPT(nn.Module):
         hidden states as forward gives them. With undoable, undo can then
         take back the last tokens of this call."""
         counts = _counts(ids, counts)
+        if self.read_graphs is not None and self.read_graphs.takes(self, ids, cache):
+            return self.read_graphs.extend(self, ids, cache, counts, undoable, tuple(features))
         reading = cache.text.reading(counts, undoable)
         record = Recorder(cache.routes, counts.tolist()) if cache.routes is not None else None
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=ids.is_cuda):
+        found = self._read(ids, reading, record, features)
+        reading.finish()
+        return found
+
+    def _read(self, ids, reading, record, features):
+        """extend's pass through reading (cache.Reading), before it records
+        the tokens read."""
+        with reading_precision(ids):
             hidden, found, _ = self._hidden(ids, record, None, reading, features)
             scores = self.head(self.final_norm(hidden)).float()
-        reading.finish()
         return (scores, hidden, found) if features else (scores, hidden)
 
     @torch.no_grad()

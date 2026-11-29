@@ -646,6 +646,29 @@ time through the cache.
 **Kernels.** The exact and sparse layers' attention runs through the same
 form as training ("Attention"); the window layers' runs in PyTorch.
 
+**CUDA graphs.** A pass of one token per row costs the GPU a few
+milliseconds and the CPU ten times that, launching its many small kernels.
+On a CUDA device, `extend` therefore replays its passes as CUDA graphs
+(`read_graphs.py`), recorded the second time the same call comes: the same
+rows, tokens per row, undoable or not, features, cached values and
+weights. The work whose shapes follow the tokens read so far runs between
+the graphs, as it comes, every time: an exact layer's entries and the
+attention over them, a sparse layer's attention, In-Place TTT's chunks
+(`sequence.Place.outside`). Every kernel thus runs on the shapes of a pass
+that is not recorded and gives the same numbers, bit for bit: the tokens
+written, the drafts kept and the drafter's calibration are those of passes
+run as they come. A replay copies what it leaves (the tails, what undo
+needs, the scores) out of the graphs' memory. The drafter's backbone is
+recorded the same way, once per number of drafts (`read_graphs.Calls`); its
+sampling runs as it comes. Readings that record routes, a model in training
+mode and other devices read as they come; `model.read_graphs = None` and
+`drafter.graphs = None` turn the recordings off. Each recording keeps one
+pass's memory until the model goes back to training mode.
+
+On an RTX 5080 Laptop GPU, a random pocket:256 model reads one token for 32
+rows in 13.5 ms instead of 41 ms, and writes a drafted round of one row in
+12 to 15 ms instead of 50.
+
 `wpt_inference.Writer` writes through the cache (`sample_tokens` for one
 text); `wpt chat`, the sample `wpt train` prints, the drafter's training
 and the attempts of the `finish-tasks` and `finish-tasks-with-less-writing`

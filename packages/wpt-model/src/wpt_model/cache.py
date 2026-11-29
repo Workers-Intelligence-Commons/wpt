@@ -78,6 +78,11 @@ class Rows:
         self.lengths, self.pending = lengths + kept, None
 
 
+def reading_precision(ids):
+    """The autocast extend reads in: BF16 on a CUDA device."""
+    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=ids.is_cuda)
+
+
 class Reading(Place):
     """The place of new tokens read through rows (Rows): row b's first
     counts[b] tokens follow its lengths[b] tokens, the rest are padding.
