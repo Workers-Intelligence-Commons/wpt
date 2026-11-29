@@ -742,6 +742,8 @@ def _faster(paths, q, k, idx, inputs):
     B, T, H, c = q.shape
     if idx.shape[-1] == 0:  # a window layer's, with no chosen rows: the tiles would compute every pair for its window
         return paths[0]
+    if torch.version.hip:  # the tiles' backward kernels abort the process on an AMD GPU
+        return paths[0]
     key = (paths, q.device, H, c, _size_class(B * T), _size_class(k.shape[1]), _rows_class(idx.shape[-1]))
     path = _CHOSEN.get(key)
     if path is None:

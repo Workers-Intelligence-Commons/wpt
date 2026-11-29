@@ -27,6 +27,7 @@ def triton_kernels():
 
 KERNELS = triton_kernels()
 needs_triton = pytest.mark.skipif(KERNELS is None, reason="needs a GPU where Triton runs")
+needs_tiles = pytest.mark.skipif(bool(torch.version.hip), reason="the sparse attention runs by rows alone on an AMD GPU")
 
 
 def relative_error(got, expected):
@@ -156,7 +157,7 @@ def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator):
 
 
 @needs_triton
-@pytest.mark.parametrize("path", ["rows", "tiles"])
+@pytest.mark.parametrize("path", ["rows", pytest.param("tiles", marks=needs_tiles)])
 @pytest.mark.parametrize("B, T, N, H, top_k, window", [(2, 300, 300, 4, 16, 32), (2, 700, 700, 2, 64, 128),
                                                        (1, 900, 900, 3, 1024, 128), (2, 200, 450, 4, 64, 16)])
 def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window):
@@ -178,6 +179,7 @@ def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H
 
 
 @needs_triton
+@needs_tiles
 def test_a_generation_pass_gets_the_pytorch_result_through_the_tiles(monkeypatch):
     # rows of a cache at different places, the last one's queries past the table: the tiles' masks and their
     # window reach only the rows each query reads
@@ -196,6 +198,7 @@ def test_a_generation_pass_gets_the_pytorch_result_through_the_tiles(monkeypatch
 
 
 @needs_triton
+@needs_tiles
 def test_a_sparse_pass_times_its_two_paths_once_per_shape_and_keeps_the_faster(monkeypatch):
     # the first backward pass of a shape runs each path, one untimed pass and TIMED_PASSES timed ones, keeps
     # the faster and runs it for its gradients; a later pass of that shape runs it alone, and another shape

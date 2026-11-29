@@ -60,8 +60,8 @@ class ReadGraphs:
 
     def takes(self, model, ids, cache):
         """Whether extend's reading of ids through cache goes through here."""
-        return (ids.is_cuda and not model.training and cache.routes is None and bool(cache.text.values)
-                and cache.text.pending is None)
+        return (ids.is_cuda and torch.version.hip is None and not model.training and cache.routes is None
+                and bool(cache.text.values) and cache.text.pending is None)
 
     def extend(self, model, ids, cache, counts, undoable, features):
         """WPT.extend's result, through a recording of its key, recorded
@@ -99,6 +99,8 @@ class Calls:
     def __call__(self, function, key, *inputs):
         """function(*inputs), a tuple of tensors, through the recording of
         key and the inputs' shapes."""
+        if torch.version.hip:  # recording aborts the process on an AMD GPU
+            return function(*inputs)
         key = (key, tuple((t.shape, t.dtype, t.device) for t in inputs))
         found = self.graphs.get(key)
         if found is None:

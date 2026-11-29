@@ -142,7 +142,8 @@ faster at short windows (3.4 times in the backward pass at 4,096 tokens on
 an RTX 5080 laptop GPU) and slower at long ones (about half as fast at
 32,768). Each pass, forward and backward, times both paths the first time
 a process meets its shape and keeps the faster, so each GPU takes its
-own. Both the atomic additions
+own. An AMD GPU always takes the first path: the tiles' backward kernels
+abort the process there. Both the atomic additions
 and the order in which they fill the lists vary, and both forms' exact
 layers add their query gradients with FP32 atomic additions, so the
 gradients can differ in the last bits from run to run; where both paths
@@ -660,7 +661,7 @@ form as training ("Attention"); the window layers' runs in PyTorch.
 
 **CUDA graphs.** A pass of one token per row costs the GPU a few
 milliseconds and the CPU ten times that, launching its many small kernels.
-On a CUDA device, `extend` therefore replays its passes as CUDA graphs
+On an NVIDIA GPU, `extend` therefore replays its passes as CUDA graphs
 (`read_graphs.py`), recorded the second time the same call comes: the same
 rows, tokens per row, undoable or not, features, cached values and
 weights. The work whose shapes follow the tokens read so far runs between

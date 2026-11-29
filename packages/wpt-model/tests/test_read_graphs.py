@@ -17,7 +17,8 @@ CONFIG = ModelConfig(vocab_size=300, block_size=16, window_layers=1, sparse_grou
                      shared_width=16, engram_layers=[2], engram_order=3, engram_heads=2, engram_dim=4,
                      engram_table_size=31, residual_groups=3)
 
-pytestmark = pytest.mark.skipif(select_device().type != "cuda", reason="CUDA graphs need a CUDA GPU")
+pytestmark = pytest.mark.skipif(select_device().type != "cuda" or bool(torch.version.hip),
+                                reason="readings are recorded on an NVIDIA GPU only")
 
 
 def read(wpt, texts):
