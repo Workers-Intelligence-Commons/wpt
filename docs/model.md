@@ -1147,13 +1147,13 @@ which holds:
 - the data: a depot (`depot`, its
   public address, [data-selection.md](data-selection.md)), the name of one of
   its snapshots (`snapshot`) with the change number it reads (`change`) and
-  its digest (`digest`), the roles of the portions its corpus is cut into
+  its digest (`digest`), the roles of the parts its corpus is made of
   (`roles`: `held_out`, `pretrain`, `finetune`; `pretrain` always;
   `held_out` only with a `total_tokens` large enough for it; left out:
   `held_out` and `pretrain`; [data-selection.md](data-selection.md), "The
-  portions of a corpus"), the share of the plain text each tag takes
+  parts of a corpus"), the share of the plain text each tag takes
   (`shares`, in order, a tag once, summing to at most 1; left out: the
-  snapshot's own proportions), the size of the pretraining portion in
+  snapshot's own proportions), the size of the pretraining part in
   tokens (`total_tokens`), the size of the fine-tuning one
   (`finetune_tokens`; left out: every conversation and task left; only with
   `finetune`) and the vocabulary (`vocabulary`: its
@@ -1231,8 +1231,8 @@ wrong:
   whose `first_drop` is not 0.8 (below).
 
 `wpt_orders.Orders.check` then applies the rules of a model order to
-every resolved size (shares, empty data fields, the fine-tuning portion,
-the held-out portion), naming the file and the size.
+every resolved size (shares, empty data fields, the fine-tuning part,
+the held-out part), naming the file and the size.
 
 **Tokens and corpora.** A size's `data.total_tokens` is the tokens it
 reads. Sizes whose data parts are the same but for `total_tokens` share
@@ -1326,7 +1326,7 @@ their text once through nine stages of windows of 128, 256, 512, 1,024,
 the tokens, in updates of 131,072 tokens, with `mtp_switch` 0.8 and a
 warm-up of 4%.
 
-- `pocket`: sizes to compare on bits per byte of one held-out portion,
+- `pocket`: sizes to compare on bits per byte of one held-out part,
   11 layers laid out `(2, 1, 5)`, heads of 128, 32 experts with top 4,
   no Engram layer, one vocabulary table of 16,384 tokens learned on
   10^10 bytes of its snapshot, a learning rate of 0.004. Its sizes are

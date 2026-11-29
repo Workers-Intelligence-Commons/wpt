@@ -32,7 +32,7 @@ says how far it holds.
   of it, with the same stages.
 - **The same seed.** Both then draw the same training windows.
 - **The same validation windows.** A stage's validation windows depend
-  only on the corpus's held-out portion, the window length, the batch and
+  only on the corpus's held-out part, the window length, the batch and
   `eval_batches` ([training.md](training.md), "The read-text step"), so
   two runs of one size are measured on the same windows, and so are the
   sizes of a family that share a corpus and `tokens_per_update`. A change

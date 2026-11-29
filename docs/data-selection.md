@@ -454,7 +454,7 @@ then. A snapshot the upgrade to format 13 made from a dataset has one part
 for each library the dataset read, in its order, and a text several parts
 hold is read in the first of them. Its summary says what it holds by kind,
 by tag, by plain tag set, by license and by depot, in texts, characters
-and bytes, so the freight's plan reads the summary and never counts the
+and bytes, so a part's code reads the summary and never counts the
 texts again.
 
 A snapshot is never changed, renamed nor removed. An erasure cuts its
@@ -497,10 +497,10 @@ each process.
 A model order's data section, written in a model family for its sizes
 ([model.md](model.md), "Model families"),
 says what its corpus takes: the depot by its public address, the snapshot
-by its name with the change and digest it reads, the roles of the portions
-its corpus is cut into (`roles`, see "The portions of a corpus"), its
-shares, the size of its pretraining portion (`total_tokens`), the size of
-its fine-tuning portion (`finetune_tokens`) and its vocabulary:
+by its name with the change and digest it reads, the parts its corpus is
+made of (`roles`, see "The parts of a corpus"), its shares, the size of
+its pretraining part (`total_tokens`), the size of its fine-tuning part
+(`finetune_tokens`) and its vocabulary:
 `{"sha256", "size"}`, one the dock holds, or `{"size", "sample_bytes"}`,
 one learned for the section from that many bytes of the plain texts of its
 snapshot, chosen with its shares ([tokenizer.md](tokenizer.md), "A
@@ -508,7 +508,8 @@ vocabulary in an order"). It never picks single texts: a hand-picked
 selection is a tag, which a share names.
 
 `wpt build-resources ORDER` asks the freight for the section's vocabulary
-and corpus, which the freight chooses by the rules below
+and corpus, each part of them chosen by the rules below, which are WPT's
+code (`wpt_corpus.parts`) sent in the request and run by the freight
 ([api/freight.md](api/freight.md)), and `wpt train ORDER` finds both on
 the dock.
 
@@ -534,7 +535,7 @@ included: the rule reads the texts' tags and nothing else. A share whose
 texts make a single group fills in the snapshot's order (see "Filling a
 part"), and so does the share a delivery keeps whole without a size.
 
-The freight brings the shares to their proportions, and each share's groups
+WPT's rule (`wpt_corpus.parts.shares`) brings the shares to their proportions, and each share's groups
 to their parts of it, without repeating a text.
 Without a size (`total_tokens`), it finds the share with the fewest bytes relative to
 its proportion and keeps every text of that share; each other share fills
@@ -545,25 +546,21 @@ the snapshot's summary, as the items' share does (see "Corpora"). With a size, e
 its part of it. A text enters a corpus once at most, whole or as some of
 its pieces. The order depends on
 the texts' ids alone, so the same snapshot gives the same corpus, and a
-change of the size keeps its order. The
-delivery note keeps how much each share holds (`shares`),
-with each of its groups, and how many texts the freight left out (`left_out`: texts no share took, texts
-of which a share took nothing, items the size left out, conversations
-whose quoted texts it left out or whose quotes are unmatched, and the items
-of each kind that is no training data, by kind: `kinds not taken`).
+change of the size keeps its order. What a part's selection answers, in
+the delivery note, counts the texts it took and the conversations it left
+out for their quotes (`left_out`).
 
-A share with no text refuses the request. Shares apply to plain texts only:
+A share with no text fails the part. Shares apply to plain texts only:
 only a size trims conversations and tasks, to their natural share of it.
 
 ### Filling a part
 
-Every part of a corpus fills the same way: the items' share, each share
-of the plain texts, and a vocabulary's sample, in each portion of a
-delivery cut into portions (see "Portions"). The texts
+Every pool of a part fills the same way: the items' share, each share of
+the plain texts, and a vocabulary's sample. The texts
 come in the snapshot's order. A text that fits what is left of its part is
 taken. A text that would pass it is left out, and the next text is tried.
 A part closes once what is left of it is at most a thousandth of it, or
-once a thousand of its texts in a row did not fit. The freight stops reading
+once a thousand of its texts in a row did not fit. The part stops reading
 once every part is closed, so a nearly full corpus never reads the rest of
 the snapshot for its last tokens. A smaller size takes the same texts as a
 larger one up to the first text it leaves out; past it, it takes only what
@@ -582,14 +579,14 @@ share closes once what is left of it is at most a thousandth of it, or
 once every group dropped out. So a group with few texts gives all it has,
 and the other groups share what it leaves.
 
-To choose so, the freight first walks the whole order, reading each text's
-tags and size but not its content, and keeps what the choice needs in
-compact arrays. With a size in the preparation's unit, it chooses on the
-weights the preparation gives (`weigh`), in tokens for a corpus. With a
-size in bytes, or without a size, it chooses on bytes. The freight keeps
-the list of the texts chosen in its job's work folder, so a job cut short
-takes the same texts when it goes on, and chooses them again, the same,
-when the list is lost. A smaller size takes about the same share of each group as a larger
+To choose so, the part's code first walks the whole order, reading each
+text's tags and size but not its content, and keeps what the choice needs
+in compact arrays. With a size in the preparation's unit, it chooses on
+the weights the preparation gives (`weigh`, asked through the freight), in
+tokens for a corpus. With a size in bytes, or without a size, it chooses
+on bytes. The freight keeps the items a part's code chose in its job's
+work folder, so a job cut short takes the same texts when it goes on, and
+fails when the code, run again, chooses others. A smaller size takes about the same share of each group as a larger
 one, but not the start of the larger one's texts.
 
 ### Long texts
@@ -606,123 +603,110 @@ text spreads through the corpus, and a corpus of any size takes about its
 share of it. Each piece waits in the groups of its text's tags as a text of
 its own. An item is never cut.
 
-### Portions
+### Parts
 
-A request to the freight can cut its delivery into named portions, in
-order, each with its own kinds, shares and size, the size in bytes or in
-the preparation's unit ([api/freight.md](api/freight.md), "A request").
-The freight knows a portion only by its name, kinds, shares and size, and
-never what it is for: what a portion means is the business of whoever
-asks.
+A request to the freight makes a delivery of one or more named parts, in
+order, each with the code that chooses its texts and the code that writes
+them ([api/freight.md](api/freight.md), "A request"). The freight knows a
+part only by its name and its code, and never what it is for: what a part
+means, and every rule it follows, is the business of its code.
 
-The freight fills the portions one after the other, in the order given,
-each by the rules above (shares and their groups, "Filling a part", long
-texts, the items' natural share of its size, conversations), as a
-delivery of its own would, with two differences:
+The freight runs the parts one after the other, in the order given. It
+tells each part which texts the parts before it took: each row it hands
+out names the earlier part that took its text, and the part can ask what
+they took in all, by kind and by plain tag set, to measure what is left
+without reading every row. Whether a part leaves those texts out is its
+code's choice. WPT's parts all leave them out, whole or as some of their
+pieces: once one piece of a long text is in a part, no later part takes
+any piece of it, and what a part may take is the snapshot's summary less
+what the parts before it took.
 
-- A portion leaves out every text a portion before it took, whole or as
-  some of its pieces: once one piece of a long text is in a portion, no
-  later portion takes any piece of it. So a text lies in one portion at
-  most, as a delivery takes a text once at most.
-- What a portion may take comes from the snapshot's summary less the texts
-  the portions before it took, read from the snapshot's listing, so its
-  shares and the items' share of its size are measured on what is left.
+A conversation is taken in one of WPT's parts only with every passage its
+excerpts quote in that same part (see "Conversations that quote texts"):
+one that quotes a text an earlier part took is left out of the later ones
+(`quoted text left out`), so no passage of a text reaches a second part
+through a conversation.
 
-A conversation is taken in a portion only with every passage its excerpts
-quote in that same portion (see "Conversations that quote texts"): one
-that quotes a text an earlier portion took is left out of the later ones
-(`quoted text left out`), so no passage of a text reaches a second
-portion through a conversation.
-
-The first portion reads nothing of the ones after it. When its size is in
-bytes and it names its kinds, it is chosen on the bytes the depot's
-listing gives each text and nothing is weighed, so it takes the same texts
-whatever the preparation (as long as it prepares those kinds), its
-settings and the sizes of the later portions: the same texts as a
-delivery without portions that asks for what that portion asks for. Two
-deliveries of one snapshot whose first portions are the same share those
-texts exactly.
-
-The delivery note counts each portion apart (`portions`: its texts,
-weight, bytes, shares with their groups, and what it left out, the texts
-an earlier portion took counted as `earlier portion`), and each row of
-its items table names its portion. A delivery without portions names
-none: its note has no `portions`, its items rows no `portion`, and its key
-covers no portion.
+The delivery note counts each part apart (`parts`: what its selection
+answered, its items, weight and bytes, what its preparation answered),
+and each row of its items table names its part. The key covers each part's
+name, code and settings, so a change to the code of a part makes another
+delivery.
 
 The rule reads texts by their id: two editions of one work held as two
-texts of the depot can fall in two portions.
+texts of the depot can fall in two parts.
 
-### The portions of a corpus
+### The parts of a corpus
 
-WPT cuts the corpus of an order into portions (see "Portions"), each named
-after its role, and gives each role its rules in its code
-(`wpt_corpus.roles`), never in an order. An order's data section only says
-which roles its corpus has (`roles`; left out: `held_out` and `pretrain`)
-and the sizes the rules leave to it. The freight fills them in this order:
+WPT makes the corpus of an order of parts (see "Parts"), each with its
+rules in its code (`wpt_corpus.roles`, `wpt_corpus.parts`), never in an
+order. An order's data section only says which parts its corpus has
+(`roles`; left out: `held_out` and `pretrain`) and the sizes the rules
+leave to it. The parts run in this order:
 
-| Role | What it holds | Its shares | Its size |
+| Part | What it holds | Its shares | Its size |
 | --- | --- | --- | --- |
-| `held_out` | plain texts that no training reads, to measure a model on | the section's | `HELD_OUT_BYTES`, 64 MiB of the bytes the depot's listing gives its texts, the same for every corpus |
+| `held_out` | plain texts that no training reads, to measure a model on | the section's | `HELD_OUT_BYTES`, 64 MiB of the bytes the snapshot's rows give its texts, the same for every corpus |
 | `pretrain` | plain texts, what the steps that read text windows learn from | the section's | `total_tokens`, in tokens |
 | `finetune` | conversations and tasks, what the steps that read them learn from | none | `finetune_tokens`, in tokens; left out: every conversation and task left |
 
-`pretrain` is always one of the roles, so `total_tokens` keeps meaning the
+`pretrain` is always one of the parts, so `total_tokens` keeps meaning the
 plain text the model reads; `finetune_tokens` without `finetune` is
 refused.
 
-A corpus with a held-out portion asks for a `total_tokens` of at least
+A corpus with a held-out part asks for a `total_tokens` of at least
 `HELD_OUT_MIN_TOKENS`, which is `HELD_OUT_BYTES` as a count of tokens,
-some 67 million. The pretraining portion then holds at least as many
-tokens as the held-out portion holds bytes, and a token of text stands for
-at least one byte, so the held-out portion is never the larger part of the
-plain text; at about four bytes a token, it is at most a fifth of it. An
-order that asks for fewer tokens names its roles without `held_out`
+some 67 million. The pretraining part then holds at least as many tokens
+as the held-out part holds bytes, and a token of text stands for at least
+one byte, so the held-out part is never the larger part of the plain
+text; at about four bytes a token, it is at most a fifth of it. An order
+that asks for fewer tokens names its parts without `held_out`
 (`["pretrain"]`), as the small test orders do, and its models are measured
 on nothing held out. The check of the orders (`ci/data.py`) and
-`wpt build-resources` refuse a held-out portion in a smaller corpus, the
+`wpt build-resources` refuse a held-out part in a smaller corpus, the
 second before it asks the freight for anything.
 
-The held-out portion comes first, is sized in bytes and names its kinds,
-so it reads nothing of the vocabulary, the sizes or the portions after it:
-two corpora of one snapshot and one set of shares hold exactly the same
-held-out texts, whatever their vocabulary and their sizes, and a model is
-measured on texts it never read. Bits per byte measured on 2 MiB is
-known to about 1.7 percent, too coarse beside the gaps between the
-variants it compares; its error shrinks as the square root of the text
-measured, so 64 MiB, 32 times as much, brings it to about 0.3 percent.
-64 MiB is some 16 million tokens at about four bytes a token, about a
-seventieth of the text of an order of a billion tokens.
+The held-out part comes first and is sized in bytes, so it reads nothing
+of the vocabulary, the sizes or the parts after it: two corpora of one
+snapshot and one set of shares hold exactly the same held-out texts,
+whatever their vocabulary and their sizes, and a model is measured on
+texts it never read. Bits per byte measured on 2 MiB is known to about 1.7
+percent, too coarse beside the gaps between the variants it compares; its
+error shrinks as the square root of the text measured, so 64 MiB, 32 times
+as much, brings it to about 0.3 percent. 64 MiB is some 16 million tokens
+at about four bytes a token, about a seventieth of the text of an order of
+a billion tokens.
 
-Training reads only its portions ([training.md](training.md), "Steps"):
-the steps that read text windows the pretraining portion, as they read the
-start of the corpus (each size of a model family reads its first part),
-the steps that read conversations and tasks the fine-tuning one. Of the
-held-out portion, the record training is given names the token files of
+A training step reads the part it names (`PART` in its file;
+[training.md](training.md), "Steps"): the steps that read text windows the
+pretraining part, as they read the start of the corpus (each size of a
+model family reads its first part of it), the steps that read
+conversations and tasks the fine-tuning one. A step never finds a part by
+the kind of its texts, so two parts may hold conversations. Of the
+held-out part, the record training is given names the token files of
 plain text alone, which the steps that read text windows measure their
-validation loss on and never train on, and the texts a model learned from (`CREDITS`, `provenance.json`) never name one of
-its texts. A corpus made without portions, a delivery made without them or
-one of the corpora the depot built under `corpora/`, is all of it its
-pretraining portion, read as a whole, every step reading its kinds there,
-and has no held-out portion.
+validation loss on and never train on, and the texts a model learned from
+(`CREDITS`, `provenance.json`) never name one of its texts. One of the
+corpora the depot built under `corpora/` is all of it its pretraining
+part, read as a whole, every step reading its kinds there, and has no
+held-out part.
 
-A conversation is taken in a portion only with every passage it quotes in
-the same portion (see "Portions"). The fine-tuning portion holds no plain
-text, so a conversation that quotes a text is left out of it
-(`quoted text left out`): only conversations that quote nothing reach it.
+The fine-tuning part holds no plain text, so a conversation that quotes a
+text is left out of it (`quoted text left out`): only conversations that
+quote nothing reach it.
 
 The rule reads texts by their id: two editions of one work held as two
-texts of the depot can fall in two portions, one held out and one trained
+texts of the depot can fall in two parts, one held out and one trained
 on.
 
-A vocabulary an order learns is asked for apart, from `sample_bytes`
-bytes of the plain texts of the snapshot with the section's shares (see
-"The data section of a model order"). Its sample is chosen as the
-held-out portion is, so it begins with the held-out texts: a learned
-vocabulary has read them, though the model's weights have not. A
-vocabulary named by its sha256 was learned elsewhere.
+A vocabulary an order learns is asked for apart, a delivery of one part,
+`vocabulary`, from `sample_bytes` bytes of the plain texts of the snapshot
+with the section's shares (see "The data section of a model order"). Its
+sample is chosen as the held-out part is, so it begins with the held-out
+texts: a learned vocabulary has read them, though the model's weights have
+not. A vocabulary named by its sha256 was learned elsewhere.
 
-`wpt eval`'s test `bits_per_byte` measures a model on the held-out portion
+`wpt eval`'s test `bits_per_byte` measures a model on the held-out part
 of its corpus ([evaluation.md](evaluation.md)).
 
 ### Choosing in a snapshot again
@@ -736,7 +720,7 @@ cut in every revision ([erasure.md](erasure.md)).
 ## Corpora
 
 `wpt build-resources FAMILY:SIZE` asks the freight for the corpus of a
-size of a model family: a request whose preparation is
+size of a model family: a request whose parts are written by
 `wpt-tokens`, which the freight delivers on the dock (`DOCK`), what
 training reads ([api/freight.md](api/freight.md),
 [api/preparation.md](api/preparation.md)). The depot builds no corpus. The
@@ -744,24 +728,22 @@ order names this depot, or the upstream it follows, by its public address,
 and a snapshot of it by name. A rented GPU machine only reads the corpus
 and trains ([machines.md](machines.md)). The request carries the order's
 data section: the snapshot (its name, and the change number and digest it
-reads, which the freight checks), the portions of the section's roles in
-order, each with its kinds, shares and size (see "The portions of a
-corpus"), and the vocabulary, the delivery the request names as its input.
-What follows describes how the freight fills one portion, or a delivery
-made without portions. A snapshot
+reads, which the freight checks), the parts of the section in order, each
+with its code and settings (see "The parts of a corpus"), and the
+vocabulary, the delivery each part's preparation names as its input. What
+follows describes how one part is chosen and written. A snapshot
 whose change number or digest is not the request's refuses the request
 and names both: "snapshot S of depot D reads change N with digest H; the
 request says M, G".
 
-The freight reads the snapshot as a stream. It first puts every text of
-the snapshot in the snapshot's order (see "The order" below), from the
-depot's listing. It then reads the texts in that order, each at its
-revision as of the change number its part of the snapshot reads, so it
-reads only the texts it reaches. A request with shares walks the order
-once whole before the stream, to choose each share's texts by group (see
-"Filling a part"), which reads every text's row but only the contents of
-the texts whose weights the choice needs. The program writes its token
-files as the items come; the freight uploads each to the dock as soon as
+The freight hands a part's selection the snapshot's rows in the
+snapshot's order (see "The order" below), from the depot's listing, and
+reads a text, at its revision as of the change number its part of the
+snapshot reads, only when the code asks for it or chose it. WPT's rule
+with shares walks the order once whole before choosing, to choose each
+share's texts by group (see "Filling a part"), which reads every text's
+row but only the contents of the texts whose weights the choice needs. The
+preparation writes its token files as the items come; the freight uploads each to the dock as soon as
 the program says it is complete, with the part of the items table that
 lists its texts, and deletes the local copy, so the local disk a job takes
 stays bounded whatever the snapshot's size. A job cut short goes on from
@@ -786,25 +768,22 @@ snapshot's order. Without a size, every conversation and task is taken.
 The program's result gives the tokens the conversations and tasks hold
 (`items_tokens`).
 
-The freight chooses nothing by score. `wpt-tokens` keeps:
+WPT's rule chooses nothing by score. `wpt-tokens` keeps:
 
 - every plain text (kind `plain`), as its tokens followed by the
   end-of-document token, in the token files of kind `plain`; a long text
   as its pieces, each a row of its own, named by its text's id, `#` and
   its number (`depot-12#3`);
-- every conversation whose quoted texts the freight took (see
+- every conversation whose quoted texts its part took (see
   "Conversations that quote texts" below), as the tokens of the chat
   template ([chat-format.md](chat-format.md), "The template"), in the
   token files of kind `conversation`;
 - every task, as one line of `tasks.jsonl`.
 
 Its result lists the token files by kind (`shards`, `{"plain": [...],
-"conversation": [...]}`), and for a delivery cut into portions by portion
-first (`portions`, `{"pretrain": {"shards": {"plain": [...]}, ...}, ...}`),
-each portion's files under the folder of its name, so a reader finds the
-files of one portion and one kind and nothing else. Items of other kinds, and of the kinds a portion (or a
-selection without portions) leaves out, are not taken: the delivery note
-counts them by kind (`left_out`, `kinds not taken`).
+"conversation": [...]}`), and the freight puts each part's files under the
+folder of its name, so a reader finds the files of one part and one kind
+and nothing else. Items of the kinds a part does not take are not taken.
 
 ### The order
 
@@ -851,16 +830,11 @@ changes or vanishes. Beside its token files and `tasks.jsonl`, under
 Everything goes under `deliveries/<delivery key>/` on the dock, with the
 delivery note, `delivery.json`, written last, so a job that fails leaves
 no delivery ([api/freight.md](api/freight.md), "A delivery on the dock").
-The delivery key covers the snapshot's digest and change, the selection
-(each portion's name, kinds, shares and size), the program's name, version and settings, the
-vocabulary's delivery key and the version of the selection rules, never
-the address the request came from, so a clone and the server key the same
-corpus, and another vocabulary or size goes into another folder. Each
-share of the note's `shares` lists its groups (see "Shares"), each with
-its tag, null for the texts that carry no other tag, how many texts it
-holds and their tokens; a text counts for each of its groups, so the
-groups' tokens add up to more than the share's when texts carry several
-tags. The delivery id covers the key, every file's content and every row of
+The delivery key covers the snapshot's digest and change, and each part's
+name, the code of its selection and preparation and their settings, the
+vocabulary's delivery key among them, never the address the request came
+from, so a clone and the server key the same corpus, and another
+vocabulary, size or code goes into another folder. The delivery id covers the key, every file's content and every row of
 its tables, so the same request is answered with the delivery the dock
 holds and writes nothing. When an erasure reached the snapshot, the same
 request makes the delivery again into the same folder, with a new id, and
@@ -878,8 +852,8 @@ order names on the dock, and without one the latest corpus under the
 dock's `corpora/` made for the order's snapshot, shares and size,
 which the depot built before the freight; with neither it refuses and says
 to run `wpt build-resources` ([training.md](training.md), "Training").
-A corpus without portions, delivered without them or under `corpora/`, is
-all of it its pretraining portion and has no held-out one.
+A corpus under `corpora/` is all of it its pretraining part and has no
+held-out one.
 Training never builds or queues anything. A corpus is a cache: the same
 request on the same snapshot gives it again, so a model's reproducibility
 rests on the depot's address, the snapshot and the order, never on a kept
@@ -889,7 +863,7 @@ corpus.
 
 A conversation depends on every text its excerpts quote
 ([chat-format.md](chat-format.md), "Excerpts"), which nobody declares: the
-freight reads them from its excerpts. The corpus takes a conversation only
+part's code reads them from its excerpts. WPT's parts take a conversation only
 when, for each excerpt:
 
 - it takes the quoted text, from the conversation's own depot; of a text
@@ -900,13 +874,15 @@ when, for each excerpt:
 Otherwise the conversation is left out, whatever left the quoted text out:
 the size, the shares, the snapshot, the kinds or an erasure. The rule reads
 the depot alone, with no model, so the same depot gives the same corpus.
-The freight takes the plain texts first, in the snapshot's order, keeping
-in its job's work folder which ones it took, and then the conversations,
-in their own order; in a delivery cut into portions, it does so in each
-portion, and a conversation counts only the texts its own portion took. A conversation left out still counted for the items'
-part of the size, so a corpus with a size holds fewer tokens of items by as
-many. The delivery note counts these conversations in `left_out`: `quoted
-text left out` and `quote unmatched`.
+A part chooses its plain texts first, in the snapshot's order, keeping
+which ones it took, and then the conversations, in their own order, each
+counting only the texts its own part took. A conversation left out still
+counted for the items' part of the size, so a part with a size holds fewer
+tokens of items by as many. What the part's selection answers counts these
+conversations in `left_out`: `quoted text left out` and `quote unmatched`.
+The freight asks the depot where a selector matches (`depot.api.matched`)
+when the code asks, and records in a conversation's row the texts it
+quotes (`quotes`), whatever the code made of them.
 
 ## Languages and translation
 

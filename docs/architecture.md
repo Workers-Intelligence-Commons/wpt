@@ -17,19 +17,19 @@ depots, and everything built or trained lives in a dock.
   dock: the token files, the conversations and tasks, and copies of every
   text's credits, licenses and notices, so it says everything about what it
   holds even once the depots it read change or vanish (the freight's
-  delivery, [api/freight.md](api/freight.md)). It is cut into portions,
-  each named after its role, which WPT gives it: the held-out portion,
-  filled first, that no training reads; the pretraining one; the
-  fine-tuning one ([data-selection.md](data-selection.md), "The portions of
-  a corpus").
+  delivery, [api/freight.md](api/freight.md)). It is made of named parts,
+  each chosen and written by code WPT sends the freight: the held-out
+  part, chosen first, that no training reads; the pretraining one; the
+  fine-tuning one ([data-selection.md](data-selection.md), "The parts of
+  a corpus"). A training step reads the part it names.
   A corpus is a cache: the same build gives it again, so nothing keeps one
   for reproducibility.
 - A model family names a depot by its public address, a snapshot of it (with the change
-  and digest it reads), the roles of its corpus's portions, its shares, sizes and vocabulary;
+  and digest it reads), the parts of its corpus, its shares, sizes and vocabulary;
   training reads the corpus of that request's delivery key from the dock, and the sizes of a
   family whose data differ only in their tokens read the same corpus, of the most tokens any
-  of them reads, each size the first part of its pretraining portion;
-  `total_tokens` is the size the pretraining portion is made at and a ceiling on what training
+  of them reads, each size the first part of its pretraining part;
+  `total_tokens` is the size the pretraining part is made at and a ceiling on what training
   reads, and training reads what a corpus made at that size holds.
 
 ## The parts
@@ -285,15 +285,15 @@ those texts from the index `content_lists_long` of long content versions,
 so finding them grows with the depot's long contents, not with the
 snapshot's texts. A walk reads each text at its revision as of its part's
 bound, a page at a time, and only the texts it reaches, so a delivery at a
-small size starts at once whatever the snapshot's size. A request with
+small size starts at once whatever the snapshot's size. WPT's rule with
 shares is the exception: each share splits its part over the tags of its
-texts ([data-selection.md](data-selection.md), "Filling a part"), so the
-freight's first walk reads every entry of the listing, keeping numpy arrays
-and no object per text (`freight/groups.py`), before the stream takes the
-texts it chose. What a delivery needs of the whole snapshot (the bytes of
-each share and of the conversations and tasks) comes from the snapshot's
-summary, never from a recount, so the freight plans the same after an
-erasure.
+texts ([data-selection.md](data-selection.md), "Filling a part"), so a
+part's code first walks every row the freight hands it, keeping numpy
+arrays and no object per text (`wpt_corpus/parts/groups.py`), before it
+chooses. What a part needs of the whole snapshot (the bytes of each share
+and of the conversations and tasks) comes from the snapshot's summary,
+which the freight hands every part's code, never from a recount, so a part
+chooses the same after an erasure.
 
 **Contents.** A content version, a plain text or an item's JSON, is the
 ordered list of its parts, and its row of `content_lists` holds that list,
@@ -782,11 +782,13 @@ backups/<depot name>/              the depot's backups
 models.
 
 A delivery lies under its delivery key: a hash of the request (the
-snapshot's change and digest, the selection, the preparation and its
-inputs, the selection rules), so the same request always lands in the same
-folder, on a server and on its clones alike. A selection can cut its
-delivery into named portions, filled in the order given, a text in one
-portion at most ([data-selection.md](data-selection.md), "Portions"). The freight writes and finds
+snapshot's change and digest, and each part's name, code and settings, its
+inputs among them), so the same request always lands in the same folder,
+on a server and on its clones alike. A delivery is made of named parts, run
+in the order given, each told which texts the parts before it took
+([data-selection.md](data-selection.md), "Parts"). The freight runs the
+code of each part sandboxed ([api/freight.md](api/freight.md), "The
+sandbox"), holds no rule of its own on what a part takes, and writes and finds
 them, and marks them stale after an erasure ([api/freight.md](api/freight.md),
 "A delivery on the dock"). A delivery whose files a cap deleted keeps its
 note, marked deleted. The corpora under `corpora/` stay readable by WPT

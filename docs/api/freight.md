@@ -1,12 +1,17 @@
 # The freight's api
 
-The freight reads a request, chooses items in a depot's snapshot, runs one
-preparation on what it chose, and leaves the result on the dock with a
-delivery note. It finds a delivery again by its key, and marks stale what
-an erasure reached. It reads the depot only through `depot.api`
-([depot.md](depot.md)) and knows nothing of what its preparations make: a
-preparation is a program it starts and talks to
-([preparation.md](preparation.md)).
+The freight is an executor tied to a depot. It reads a request, runs the
+code each part of the request sends on a snapshot of the depot, in a
+sandbox, and leaves what that code writes on the dock with a delivery
+note. It finds a delivery again by its key, and marks stale what an
+erasure reached. It reads the depot only through `depot.api`
+([depot.md](depot.md)).
+
+The freight holds no rule on what a corpus takes. Which texts a part
+takes, how many, in which order and the form they are written in are the
+business of the part's code: its selection, which this document describes,
+and its preparation ([preparation.md](preparation.md)). The freight gives
+the mechanism, such as which texts earlier parts took, never the policy.
 
 `freight.api` is what code outside the freight asks of it, and the only
 module of the package `freight` that code outside it imports. The command
@@ -27,6 +32,8 @@ working folder:
 | `DEPOT` (`depot`) | the depot it reads, by its address |
 | `DOCK` (`dock`) | the dock it delivers on, by its URL |
 | `FREIGHT_CAP` (`cap`) | the bytes its deliveries may take on the dock together; none by default |
+| `FREIGHT_SANDBOX` | the sandbox the code of a request runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
+| `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds a program of a request may take; three quarters of the machine's memory and no limit by default |
 
 ## Rules of every call
 
@@ -41,91 +48,149 @@ can become a route without its callers changing.
 {
   "depot": "<the depot's public address>",
   "snapshot": {"name": "<name>", "change": 32118, "digest": "<sha256>"},
-  "selection": {
-    "kinds": ["conversation", "plain", "task"],
-    "shares": [{"tag": "research-paper", "share": 0.35}, {"tag": "books", "share": 0.65}],
-    "size": {"unit": "tokens", "amount": 1179648000}
-  },
-  "preparation": {
-    "name": "wpt-tokens",
-    "settings": {},
-    "inputs": {"vocabulary": "<delivery key>"}
-  }
+  "parts": [
+    {
+      "name": "pretrain",
+      "selection": {"code": {"files": {"wpt_corpus/parts/entries.py": "..."},
+                             "entry": "wpt_corpus.parts.entries:pretrain"},
+                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "tokens": 1179648000}},
+      "preparation": {"code": {"files": {"...": "..."}, "entry": "wpt_corpus.programs:wpt_tokens"},
+                      "settings": {},
+                      "inputs": {"vocabulary": {"delivery": "<delivery key>", "part": "vocabulary"}}}
+    }
+  ]
 }
 ```
 
 - `snapshot`: the snapshot to choose in, its change number and digest
   checked against the depot's; `owner`, the depot that made it, when it
   is the upstream's (the depot asked by default).
-- `selection.kinds`: the kinds to take, `[]` or absent for every kind the
-  preparation prepares. `shares`: the share of each tag, absent for every
-  text. `size`: `null` for everything the rules take, an amount of
-  `bytes`, which the freight measures itself whatever the preparation, or
-  an amount in the preparation's unit (`tokens` for `wpt-tokens`), which
-  only a preparation that weighs can meet.
-- `selection.portions`, instead of `kinds`, `shares` and `size`: the
-  delivery cut into named portions, in order, each
-  `{"name", "kinds", "shares", "size"}` with the meaning above and its
-  own size, in bytes or in the preparation's unit. A name is 1 to 64
-  letters, digits, `_` or `-`, each name once; kinds, shares or a size
-  beside `portions` refuse the request, and `[]` or absent is a selection
-  without portions. The freight fills the portions in that order, and a
-  text one portion takes no later one takes (below).
-- `preparation.inputs` names earlier deliveries by their delivery key. The
-  freight fetches their files from the dock and hands the program a
-  folder for each.
-- A request names exactly one preparation.
+- `parts`: the parts of the delivery, in the order they run, at least one.
+  A part's name is 1 to 64 letters, digits, `_` or `-`, each name once; its
+  files go under the folder of its name.
+- A part's `selection` is the code that chooses its items and the settings
+  that code reads; its `preparation` is the code that writes them, its
+  settings, and its `inputs`, each an earlier delivery by its key and one
+  of its parts by name (`null` for the whole delivery). The freight fetches
+  each input's files from the dock and hands the preparation a folder for
+  each, read only.
+- Code is `{"files": {path: text}, "entry": "module:function"}`: Python
+  files, each path relative and made of plain names, at most 8 MiB in all,
+  and the function the program runs, which takes no argument. The code
+  imports any module of the freight's own Python environment; the files it
+  sends come first.
 
-The freight chooses by the selection rules
-([data-selection.md](../data-selection.md), "Shares", "Filling a part",
-"Long texts", "Corpora", "Conversations that quote texts";
-`freight.selection`, `freight.groups`, `freight.fill`): the first share
-whose tag a plain text has, the groups of a share weighed by the square
-root of their bytes, a part closed at a thousandth or after a thousand
-texts that do not fit, the items' natural share of a size, a conversation
-only with every passage it quotes, a text once at most. With a size in the
-preparation's unit, a text is weighed (`weigh`) before it is taken. A size
-in bytes, such as a vocabulary's sample, follows the same rules on the
-bytes the depot's listing gives each text (a piece's: its share of its
-text's bytes, split evenly among its pieces), and nothing is weighed: each
-share fills its proportion of the size, by group, as a delivery without a
-size chooses on bytes.
+Two parts may hold texts of the same kind; nothing in the freight ties a
+kind to a part. A part learns which texts earlier parts took, and leaves
+them out only when its code says so.
 
-A selection with portions runs those rules once for each portion, in the
-order given ([data-selection.md](../data-selection.md), "Portions"): each
-portion chooses among the texts no portion before it took, so a text lies
-in one portion at most, whole or as some of its pieces, and a conversation
-is taken only with every passage it quotes in its own portion. The freight
-knows a portion only by its name, kinds, shares and size, never what a
-portion is for. A first portion whose size is in bytes and whose kinds are
-named takes the same texts whatever the preparation (one that prepares
-those kinds), its settings and the portions after it.
+## A part's selection
+
+The freight runs a part's selection as a program in the sandbox and talks
+to it on its standard input and output, one line of JSON a message
+([preparation.md](preparation.md), "The format"). The program asks; the
+freight answers each question in order. The freight starts the part's
+preparation first, so a selection may ask for weights.
+
+The freight's first message:
+
+```json
+{"type": "start", "part": "pretrain", "parts": ["held_out", "pretrain", "finetune"],
+ "earlier": ["held_out"], "settings": {},
+ "snapshot": {"name": "...", "owner": "...", "at_change": 32118, "digest": "...", "summary": {}},
+ "preparation": {"unit": "tokens", "weighs": true, "kinds": ["plain", "conversation", "task"]}}
+```
+
+`summary` is the snapshot's summary as the depot gives it, the kinds and
+the plain tag sets with their texts, characters and bytes, so code reads
+what a snapshot holds without walking its rows. `preparation` is the
+preparation's answer to its own start.
+
+| The program asks | The freight answers |
+| --- | --- |
+| `{"type": "rows", "after", "limit", "kinds"}` | `{"type": "rows", "rows", "next", "more"}`: the next rows of the snapshot in the depot's order, after the place `after` (`null` for the first), of the kinds named (`null` for every kind), at most `limit`; each row `{key, owner, number, id, piece, name, revision, kind, tags, bytes, earlier}`, `earlier` the earlier part that took its text or `null`; `next` the place to ask after |
+| `{"type": "earlier"}` | `{"type": "earlier", "kinds", "plain_tagsets"}`: what earlier parts took, by kind and by plain tag set (sorted and joined by NUL), each `{texts, bytes}`, every row of a text one took counted |
+| `{"type": "contents", "items"}` | `{"type": "contents", "sizes", "bytes"}` followed by the contents of the items, in order, `sizes` the length of each |
+| `{"type": "weigh", "items"}` | `{"type": "weights", "weights"}`: the weight of each item in the preparation's unit, which the freight asks of the preparation and keeps for the item's take |
+| `{"type": "match", "id", "selectors", "pieced"}` | `{"type": "matched", "places"}`: where each quote selector matches in the text at the snapshot's revision (`depot.api.matched`) |
+| `{"type": "choose", "items"}` | nothing: the items, each `{id, piece, pool}`, join the part after those chosen before |
+| `{"type": "log", "level", "text"}` | nothing: a line of the job's log |
+| `{"type": "done", "result"}` | the end: `result` goes into the note |
+
+An item is `{id, piece}`, as a row names it (`piece` `null` for a whole
+text); `pool` is a label the preparation gets with the item. A question
+names at most 4,096 items, and a page at most 65,536 rows. The freight
+refuses an item that is not a row it handed out, so no text outside the
+snapshot, and no other revision, reaches a delivery. `failed` with a
+`reason`, or an exit before `done`, fails the job.
+
+A job that goes on after a stop takes exactly the items the selection
+chose before: the chosen items are kept in the part's work folder with
+their SHA-256, and a selection that must run again and chooses other items
+fails the job. A selection's code therefore chooses the same items from
+the same snapshot and settings.
+
+## The sandbox
+
+Each program of a request, selection or preparation, runs in a sandbox the
+setting `FREIGHT_SANDBOX` names (`freight.sandbox`):
+
+- `bwrap`, the default: bubblewrap, in new namespaces of every kind (no
+  network at all), with an empty environment, every capability dropped,
+  the machine's system folders and the freight's own Python environment
+  read only, its code and its inputs read only, the one folder it writes
+  (a preparation's output) writable, a private `/tmp` and nothing else of
+  the machine. It dies with the freight.
+- `none`: the program runs as the freight's user with no confinement, its
+  environment emptied but for the search path. For a machine without
+  bubblewrap only, by choice.
+
+Either way the program's address space, processor time, file sizes and open
+files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). `sandbox()`,
+or `freight sandbox`, runs a probe in the configured sandbox and says
+whether it is confined: no network, no file of the machine it was not
+handed. A job whose sandbox cannot run fails.
+
+On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor profile
+`bwrap-userns-restrict` lets it make the user namespaces Ubuntu restricts
+for unprivileged programs.
+
+## Who may send a request
+
+A request makes the freight run its code, so only the freight's own user
+sends one. The freight answers no route: a request reaches it only through
+`freight.api` or the command, run as its user, which write the queue's file
+in the freight's home. The queue makes that home readable and writable by
+its user alone, and refuses (`Unsafe`) a home or a queue file another user
+owns or may write. A route that takes requests from elsewhere will need its
+own authentication before it queues anything.
 
 ## The delivery key
 
-`key(request, version)` gives the delivery key of a request whose
-program answers `version`: the SHA-256 of the canonical JSON of the
-snapshot's change and digest, the selection in canonical form (kinds
-sorted, shares in order, size with its unit; with portions, each portion
-so, with its name, in order), the preparation's name,
-version, settings and input keys, and the version of the selection rules
-(`freight.selection.RULES`). It never covers the depot's address, the
-snapshot's name, the code's commit or the machine: the same request lands
-in the same folder wherever it runs, and a caller works the key out with
-no depot and no freight at hand. `canonical(selection)` gives a
-selection in that canonical form, so a caller compares two selections as
-the key does.
+`key(request)` gives the delivery key of a request: the SHA-256 of the
+canonical JSON of the snapshot's change and digest, each part in order
+(its name, the SHA-256 of its selection's code and its settings, the
+SHA-256 of its preparation's code, its settings and its inputs) and the
+version of what the freight makes of what the code writes
+(`freight.requests.FORMAT`). A code's SHA-256 covers its entry and every
+file, path and text, so any change to the code is another delivery. The key
+never covers the depot's address, the snapshot's name, the commit of the
+freight's code or the machine: the same request lands in the same folder
+wherever it runs, and a caller works the key out with no depot and no
+freight at hand. `canonical(request)` gives the request in the form the key
+covers, its code checked.
 
 ## The calls
 
 `request(request, home=, depot=, dock=, cap=)` queues a request and gives
 its job's state. It first marks what the erasures carried out since the
-last check did ([Erasures](#erasures)), then checks the request against the
-depot (its snapshot, change and digest), the dock (its inputs) and the
-program (it starts it once to read its version). A request whose delivery the dock
-holds, fresh, is a job done at once, its answer that delivery's note.
-`Refused` for a request that cannot be met; `Busy` when a job of the same
-key is queued or running, which `jobs()` lists by its `key`.
+last check did ([Erasures](#erasures)), then checks the request (its code)
+and checks it against the depot (its snapshot, change and digest) and the
+dock (its inputs). A request whose delivery the dock holds, fresh, is a job
+done at once, its answer that delivery's note. `Refused` for a request that
+cannot be met; `Busy` when a job of the same key is queued or running,
+which `jobs()` lists by its `key`; `Unsafe` as [Who may send a
+request](#who-may-send-a-request) says.
 
 `wait(job, home=, seconds=)` gives the job's state once it ended, or after
 `seconds`. While no other process runs the queue, this one runs it, the
@@ -138,7 +203,8 @@ queue runs again. `False` when another process runs the queue.
 `job(job)`, `jobs(limit=)` and `cancel(job)` give a job's state, every
 job queued or running followed by the latest that ended, and cancel one.
 A job's state is `{id, key, request, state, stages, progress, answer,
-problem, created, started, ended, restarts}`.
+problem, created, started, ended, restarts}`, its request with each code
+named by its SHA-256.
 
 `delivery(key, dock=)` gives the note of the delivery of that key, `null`
 when the dock holds none; `deliveries_on(dock=)` every note, the last made
@@ -149,6 +215,10 @@ the last check did ([Erasures](#erasures)): `{mark, erasures, stale,
 noted, corpora}`, the depot's mark now, the erasures' ids, the keys of the
 deliveries marked stale and of those whose note took an erasure in, and
 the ids of the corpora under `corpora/` marked stale.
+
+`sandbox()` runs the probe of [The sandbox](#the-sandbox): what it said,
+`confined` when it is. `SandboxUnavailable` when the sandbox cannot run a
+program or does not confine it.
 
 `adopt(key, files, result, about, on_erasure=, items=, dock=)` puts files
 made elsewhere on the dock as the delivery of `key`, which starts with
@@ -169,8 +239,8 @@ the tests, nothing in the repository calls `adopt`.
 and the dock's URL, each the one given, else `FREIGHT_HOME` or `DOCK` from
 the settings.
 
-The module names what its calls refuse: `Refused`, `Busy`, and
-`SettingMissing` for a setting named nowhere.
+The module names what its calls refuse: `Refused`, `Busy`, `Unsafe`,
+`SandboxUnavailable`, and `SettingMissing` for a setting named nowhere.
 
 ## The queue
 
@@ -184,18 +254,20 @@ delivery key has at most one job queued or running. A job cut short goes
 on from its checkpoint when the queue runs again, at most three times. A
 cancelled job never runs; a running one's process is stopped.
 
+
 ## A delivery on the dock
 
 ```
 deliveries/<delivery key>/
     delivery.json              the delivery note, written last
+    code/<sha256>.json         each code the request sent
     items/part-NNNNN.parquet   the items taken, in order, with their credits
     licenses.parquet, notices.parquet
-    files/...                  what the preparation wrote
+    files/<part>/...           what each part's preparation wrote
 ```
 
-A failed job leaves no delivery note. A job uploads the program's files as
-it says them, with the items rows taken so far, and keeps a checkpoint;
+A failed job leaves no delivery note. A job uploads a preparation's files
+as it says them, with the items rows taken so far, and keeps a checkpoint;
 run again, it goes on from there.
 
 The delivery note holds:
@@ -204,31 +276,27 @@ The delivery note holds:
 | --- | --- |
 | `key` | the delivery key |
 | `id` | covers the key, the content hash of every file, the items rows, the licenses and the notices |
-| `depot`, `request` | the request as given |
+| `depot`, `request` | the request, each code named by its SHA-256 and entry |
+| `code` | each code the request sent, a file on the dock |
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
-| `preparation` | its `name`, `version`, `unit`, `settings` and `inputs` (by delivery key) |
-| `result` | the JSON the preparation answered with `done` |
-| `files` | each file the program said: `path` (under `files/`), its `key`, `sha256` and `bytes` on the dock, and `said`, its `file` message as the program sent it |
+| `parts` | for each part, in order: its `name`; its `selection` (`code`, `settings`, and `result`, what the code answered with `done`); its `preparation` (`code`, `settings`, `inputs`, and the `version`, `unit` and `on_erasure` its `ready` gave); `result`, what the preparation answered with `done`; `items` (`texts`, `pieces`, the items taken by kind); `weight` in the preparation's unit (`null` for one with none) and `bytes` |
+| `files` | each file a preparation said: `part`, `path` (under `files/<part>/`), its `key`, `sha256` and `bytes` on the dock, and `said`, its `file` message as the program sent it |
 | `tables` | the items parts (`rows`, `text_bytes`, `fingerprint` each), `licenses`, `notices` |
-| `items` | `texts`, `pieces`, and the items taken by kind |
-| `shares` | for each share, its `tag`, its `weight` in the preparation's unit (`null` for a preparation with none), its `bytes` (what the listing gives the texts taken, which a size in bytes counts) and its groups (`tag`, `texts`, `weight`, `bytes`); `null` without shares, and with portions |
-| `left_out` | what was left out and why, as a corpus record counts it; `null` with portions |
-| `portions` | only with portions: for each, in order, its `name`, its `items` (`texts`, `pieces`, the items taken by kind), its `weight` in the preparation's unit (`null` for a preparation with none), its `bytes`, its `shares` as above and its `left_out`, which counts as `earlier portion` the texts a portion before it took |
+| `items` | `texts`, `pieces`, and the items taken by kind, over every part |
 | `erasures` | the erasures that had reached the snapshot |
-| `on_erasure` | what an erasure that reaches one of its items does: `stale`, or `note` (the program's `ready` says which) |
+| `on_erasure` | what an erasure that reaches one of its items does: `note` when every part's preparation says `note`, else `stale` |
 | `erasures_since` | with `on_erasure` `note`, the erasures that reached one of its items since it was made |
-| `made_at`, `code_commit`, `rules` | when, from which code, under which selection rules |
+| `made_at`, `code_commit`, `format` | when, from which code of the freight, under which `FORMAT` |
 | `stale`, `deleted` | once an erasure reached it, or once its files are deleted |
 
 The items tables are the texts table of a corpus (`depot`, `id`,
 `revision`, `kind`, `title`, `authors`, `address`, `licenses`, `tags`,
 `notice`, `scores`, `piece`, `quotes`), then `bytes`, what the listing
-gives the item and a size in bytes counts, `portion`, its portion's name
-(a delivery with portions only), the fields of its `at`, and its
+gives the item, `part`, its part's name, the fields of its `at`, and its
 `weight` in the preparation's unit (`null` for a preparation with none).
 They are how an erasure finds the deliveries that hold a text. A job holds
-a bounded number of the rows of the part it is making in memory and the
-others in local files of its work folder until it writes the part
+a bounded number of the rows of the table part it is making in memory and
+the others in local files of its work folder until it writes it
 (`freight.job.SPILL_ROWS`), so a job whose preparation says its files late
 does not hold every row in memory.
 

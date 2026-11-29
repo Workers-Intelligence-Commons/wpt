@@ -5,7 +5,7 @@ a depot (`depot`).
 
 - `orders/<name>.json`: model families, each everything that changes the
   models of its sizes: the depot and the snapshot they train on, with the
-  roles of the corpus's portions, the shares, tokens and vocabulary they
+  roles of the corpus's parts, the shares, tokens and vocabulary they
   take, their architecture and training steps, written once, then a table
   of what varies between sizes. `FAMILY:SIZE` names one size.
   See [docs/model.md](../docs/model.md), "Model families".

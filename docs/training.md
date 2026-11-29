@@ -38,8 +38,8 @@ that queue itself while no other process does
 ([api/freight.md](api/freight.md)). Without an id,
 `wpt train` reads the corpus delivery whose key the order gives: the key
 of the request its data part makes (the snapshot's change and digest, the
-portions of its roles with their kinds, shares and sizes, `data.total_tokens`
-the pretraining portion's in tokens, the most that any size of the family
+code and settings of each of its parts, `data.total_tokens`
+the pretraining part's in tokens, the most that any size of the family
 sharing the corpus reads, and the key of its vocabulary's delivery), worked out from
 the order alone (`wpt.resources`). It reads no
 depot. Without that delivery, an order that names its vocabulary by its
@@ -50,8 +50,8 @@ shares (taking plain texts) and vocabulary, at its size, under the selection rul
 to run `wpt build-resources`, and nothing is built or queued. A corpus
 given by its id (`WPT_CORPUS` or the corpus option), of a delivery or of
 the dock's `corpora/`, must be made from the order's snapshot (its name,
-change and digest) with the order's portions, shares and vocabulary, at
-any size; a corpus without portions needs the order's shares and plain
+change and digest) with the order's parts, shares and vocabulary, at
+any size; a corpus without parts (one of `corpora/`) needs the order's shares and plain
 texts; any other is refused.
 
 An order that names a dataset instead of a snapshot is refused, and so is
@@ -70,25 +70,24 @@ record, or its delivery's result, gives a fingerprint (a sha256) of what it hold
 `plain`, `conversation` and `task`, which the steps' fingerprints read
 ("Step results and reuse", below).
 
-A corpus cut into the portions of its order's roles
-([data-selection.md](data-selection.md), "The portions of a corpus") gives
-training its portions of the roles training reads alone
-(`wpt.resources.corpus_record`): the token files, tasks and fingerprint of
-each kind are those of the portion whose role holds that kind, plain
-texts the pretraining portion's, conversations and tasks the fine-tuning
-one's, so a step that reads text windows reads the pretraining portion and
-a step that reads conversations or tasks the fine-tuning one. The record
-names of the held-out portion its token files of plain text alone
+A corpus made of the parts of its order
+([data-selection.md](data-selection.md), "The parts of a corpus") gives
+training the parts training reads, each by its name
+(`wpt.resources.corpus_record`, its `parts`). A step reads the part its
+file names (`PART`; `wpt_training.plugins.part_view`): the token files,
+tasks, fingerprints and rows of that part alone, so a step that reads text
+windows reads the pretraining part and a step that reads conversations or
+tasks the fine-tuning one, and two parts may hold texts of the same kind.
+The step's record, and so its fingerprint, names its part. The record
+names of the held-out part its token files of plain text alone
 (`held_out`), which the steps that read text windows measure their
 validation loss on and never train on ("The read-text step", below); the
 rows of the items tables it reads (the texts a step picks by tag, the
-model's `CREDITS`) are those of its portions alone (`trains_on`), and no
-step trains on the held-out portion
-(`apps/wpt/tests/train/test_portions.py`). A step whose role's
-portion the corpus does not hold finds nothing to read and refuses the
-run. A corpus without portions, delivered without them or one of the
-corpora under `corpora/`, is all of it its pretraining portion, each step
-reading its kinds there as a whole. A
+model's `CREDITS`) are those of the parts training reads alone
+(`trains_on`), and no step trains on the held-out part
+(`apps/wpt/tests/train/test_parts_read.py`). A step whose part the corpus
+does not hold refuses the run. One of the corpora under `corpora/` is all
+of it its pretraining part, each step reading its kinds there as a whole. A
 text added to the depot after the snapshot reaches training only through a
 later snapshot and the corpus made from it.
 
@@ -483,14 +482,14 @@ decided by the seed, the step's number in the order and the pass
 ("Readings", below): a second `read-text` step reads other windows than
 the first. Dropout reads the seed, the step's number and the update.
 
-Validation reads windows of the corpus's held-out portion, which no step
+Validation reads windows of the corpus's held-out part, which no step
 trains on: every `eval_tokens` tokens trained (rounded to whole updates)
 and at each stage's last update, `eval_batches` batches of the stage's batch size
 and window length, drawn at random places of the held-out tokens, read
 whole even with `--stream`. They depend only on the held-out tokens, the
 window length, the batch size and `eval_batches`: the same at every
 evaluation, for every run, seed and step. A corpus without a held-out
-portion (one without portions, or an order whose roles leave it out) is
+part (one of `corpora/`, or an order whose roles leave it out) is
 validated on windows of the training tokens drawn the same way, and the
 run's record, `provenance.json` (each step's `validation`, `held_out` or
 `training`) and the model card say so: its validation loss is measured
@@ -553,8 +552,8 @@ during the next update, which the run then finishes and saves.
 ### Prefix
 
 `prefix_tokens`, above 0, makes the step's training tokens the first
-`prefix_tokens` of the corpus's (of its pretraining portion, in a corpus
-cut into portions), in the shards' order, and nothing after them: the
+`prefix_tokens` of the corpus's (of its pretraining part, in a corpus
+made of parts), in the shards' order, and nothing after them: the
 tokens of one reading. Only the shards that hold them are copied to the
 gpu worker (or streamed; the wpt manager copies one more from the dock,
 the shard after the last), the windows are drawn from them alone, and the step learned
@@ -565,11 +564,11 @@ step reads the size's `data.total_tokens`, its start of the corpus the
 family's sizes share (model.md, "Model families"). The setting is part of
 the step's fingerprint.
 
-The order's `total_tokens` is the size of the pretraining portion the
+The order's `total_tokens` is the size of the pretraining part the
 order asks for and a ceiling on what it reads. A corpus built at that size
 (its `max_tokens`) never passes it, and may hold fewer tokens of plain text
-than `total_tokens`: the pretraining portion holds what the snapshot leaves
-it after the held-out portion, and a corpus without portions counts its
+than `total_tokens`: the pretraining part holds what the snapshot leaves
+it after the held-out part, and a corpus without parts counts its
 conversations and tasks in that size.
 Training reads what such a corpus holds: each step that reads text windows
 reads the smaller of its prefix and the corpus's tokens of plain text, from
@@ -630,7 +629,7 @@ times stray from the readings by more than 1%. A step ended by
 update it ends, and is no warning.
 
 The validation windows are the same whatever the readings. Drawn from
-the held-out portion, they hold no text the step trains on; drawn from
+the held-out part, they hold no text the step trains on; drawn from
 the training tokens, for a corpus without one, a step of N readings
 trains on them N times.
 

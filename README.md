@@ -27,7 +27,7 @@ the human decisions that admit or refuse it, and its snapshots, each a
 change number, named by the UTC time it was made, and the texts admitted
 then (`depot`). A model family names a depot by its public address, a
 snapshot of it with the change and digest it reads, the roles of the
-portions its corpus is cut into (a held-out portion no training reads, the
+parts its corpus is made of (a held-out part no training reads, the
 pretraining one, the fine-tuning one), the shares by tag it takes, its
 sizes and its vocabulary. `wpt build-resources
 FAMILY:SIZE` asks the freight to learn that vocabulary and prepare the corpus of that size,
