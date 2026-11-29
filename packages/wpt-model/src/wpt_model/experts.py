@@ -181,9 +181,15 @@ class Experts(nn.Module):
         else:  # the two down projections as one matrix, which In-Place TTT changes
             z = torch.cat([situ_glu(expert.gate(flat), expert.up(flat)) for expert in self.shared], -1)
             y = F.linear(z, torch.cat([expert.down.weight for expert in self.shared], 1))
-            y = y + self.ttt(z.view(B, T, -1), embedding, ids, sequence).reshape(-1, D).to(y.dtype)
+            change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
+            y = y + change.reshape(-1, D).to(y.dtype)
         u = self._routed(flat, self.down(flat), ids.reshape(-1), collect, record, replay, loop)
         return (y + self.up(self.latent_norm(u))).view(B, T, D)
+
+    def _changed(self, sequence, z, embedding, ids):
+        """(In-Place TTT's change, nothing): its chunks follow the tokens
+        read so far (sequence.Place.outside)."""
+        return self.ttt(z, embedding, ids, sequence), None
 
     @torch.compiler.disable
     def _routed(self, x, z, ids, collect, record, replay, loop):

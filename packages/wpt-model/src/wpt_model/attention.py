@@ -198,10 +198,17 @@ class ExactAttention(nn.Module):
         positions = sequence.positions(T, x.device)
         q = self.q_norm(self.q(x).view(B, T, H, c))
         new = torch.cat([self.k_norm(self.k(source)), self.v(source)], -1)
+        o, handoff = sequence.outside(self._attend, q, new, positions)
+        return self.out(o.flatten(2)), handoff
+
+    def _attend(self, sequence, q, new, positions):
+        """(the attention's output, what the sparse layers read): the work
+        whose shapes follow the number of tokens read so far."""
+        c = self.head_dim
         table = sequence.everything(self, "entries", new)
         keys, values = table[..., :c], table[..., c:]
         o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, TOP_K if self.chooses else 0, WINDOW)
-        return self.out(o.flatten(2)), (keys, values, chosen)
+        return o, (keys, values, chosen)
 
 
 class SparseAttention(nn.Module):
@@ -225,8 +232,13 @@ class SparseAttention(nn.Module):
         (ExactAttention.forward) -> (B, T, D)."""
         B, T, _ = x.shape
         H, c = self.heads, self.head_dim
-        keys, values, chosen = handoff
         positions = sequence.positions(T, x.device)
         q = self.q_norm(self.q(x).view(B, T, H, c))
-        o = sparse_attention(q, keys, values, self.sink, chosen, positions, c ** -0.5, WINDOW)
+        o, _ = sequence.outside(self._attend, q, handoff, positions)
         return self.out((o * torch.sigmoid(self.gate(x)).view(B, T, H, c)).flatten(2))
+
+    def _attend(self, sequence, q, handoff, positions):
+        """(the attention's output, nothing): the work whose shapes follow
+        the number of tokens read so far."""
+        keys, values, chosen = handoff
+        return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW), None

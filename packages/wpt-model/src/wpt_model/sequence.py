@@ -9,6 +9,11 @@ for what came before its first token:
     everything(module, name, new)    an Entries': every entry so far, the
                                      pass's own after the earlier ones, so
                                      that token p's entry sits at row p
+    outside(work, *inputs)           runs work whose shapes follow the
+                                     tokens read so far (an exact layer's
+                                     entries and the attention over them,
+                                     a sparse layer's, In-Place TTT's
+                                     chunks), apart from the rest
 
 A place also gives the pass's positions (positions) and whether training
 statistics are recorded (collect). A model that loops (docs/model.md,
@@ -70,6 +75,15 @@ class Place:
         """The pass's T positions: (T,), or (B, T) for rows at different places."""
         steps = torch.arange(T, device=device)
         return self.start + steps if isinstance(self.start, int) else self.start[:, None] + steps
+
+    def outside(self, work, *inputs):
+        """work(self, *inputs) -> (a tensor the pass goes on with, what a
+        later call of outside reads): work whose shapes follow the number of
+        tokens read so far (an exact layer's entries and the attention over
+        them, a sparse layer's attention, In-Place TTT's chunks). Every
+        place runs it as it comes; a reading recorded as CUDA graphs
+        (read_graphs.py) runs it between them."""
+        return work(self, *inputs)
 
 
 class Whole(Place):
