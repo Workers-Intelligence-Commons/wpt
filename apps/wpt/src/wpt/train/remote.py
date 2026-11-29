@@ -21,6 +21,7 @@ answers are the same for every worker, and only the run's main process
                       job sent with it, whose local copy stays in run.files until the next
                       step's end, for the model folder), the checkpoint removed
     finished          the drafter (none with --no-drafter) and the sample's token ids, once every step is done
+    compile.*         the compile cache the dock keeps for the gpu worker's machine (compile_cache.py)
     file.range, upload.*   the files offered and sent (wpt_worker.manager.Files)
 
 wpt_worker.writing.RemoteWriter is the writer an environment's manager
@@ -33,12 +34,15 @@ import functools
 import json
 import threading
 from dataclasses import asdict
+from pathlib import Path
 
 from wpt_inference import replayed_costs
 from dock import api as dock_api
 from wpt_training import Context
 from wic_utils.programs import code
 from wpt_worker.writing import RemoteWriter
+
+from .compile_cache import CompileCaches
 
 def _reference(value: dict) -> dict:
     return {"key": value["key"], "sha256": value["sha256"]}
@@ -96,6 +100,7 @@ class Training:
         self.shards = shard_files(run.record)  # what the machine's file cache keeps (DockFiles.path, keep)
         self.ahead = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-ahead")
         self.started = set()  # sha256 of the files whose copy is started (or done)
+        self.compiled = CompileCaches(run.dock, files, Path(files.folder) / "compile-cache", run.log)
 
     def handlers(self, worker) -> dict:
         """The answers to worker's job."""
@@ -104,7 +109,7 @@ class Training:
                 "checkpoint.exists": self._exists,
                 "checkpoint.load": self._load, "checkpoint.save": self._save, "checkpoint.remove": self._remove,
                 "env.call": functools.partial(self._environment, worker), "step.done": self._step_done,
-                "finished": self._finished, **self.files.handlers()}
+                "finished": self._finished, **self.compiled.handlers(), **self.files.handlers()}
 
     def close(self):
         self.ahead.shutdown(wait=True, cancel_futures=True)  # a copy under way ends before its file is released

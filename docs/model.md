@@ -139,7 +139,9 @@ gradients can differ in the last bits from run to run. The Triton
 kernels' tile sizes are Triton's autotuner's choice, which it keeps in
 Triton's cache on disk: a later process on the same machine reads it
 instead of timing every config again at its start, and gets the same
-tiles.
+tiles. A training run's gpu worker keeps that cache on the dock, for the
+next machine of the same kind ([machines.md](machines.md), "The compile
+cache").
 
 Which form runs is decided once, before the first use (`wpt train` decides
 it before training and logs it). `wpt train`, `wpt eval` and `wpt chat`

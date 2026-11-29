@@ -907,7 +907,10 @@ run's log says which the run does.
 
 The first update takes longer, and so does the first update at a new window
 length. `--stop-after-updates` with and without `--no-compile` compares the
-speeds, since what it measures leaves the first update out.
+speeds, since what it measures leaves the first update out. What
+`torch.compile` and Triton made is kept on the dock for the next run on a
+machine of the same kind, which reads it instead of compiling again
+([machines.md](machines.md), "The compile cache").
 
 The weights keep their names, so a checkpoint resumes compiled or not.
 

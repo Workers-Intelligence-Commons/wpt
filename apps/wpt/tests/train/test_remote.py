@@ -27,9 +27,10 @@ def test_a_shard_offered_starts_copying_the_shard_after_it_which_is_then_copied_
             local.write_bytes(file["sha256"].encode())
         return local
 
-    run = SimpleNamespace(record=record, done=[], files=SimpleNamespace(path=path, release=released.append))
+    run = SimpleNamespace(record=record, done=[], files=SimpleNamespace(path=path, release=released.append),
+                          dock=None, log=print)
     offers = SimpleNamespace(offer=lambda local, sha: {"sha": sha, "bytes": local.read_bytes()},
-                             handlers=dict, close=lambda: None)
+                             handlers=dict, close=lambda: None, folder=tmp_path / "link")
     training = Training(run, [], offers, RuntimeError)
     for file in plain + held + [record["state"]]:
         assert training._file({"sha": file["sha256"]}, b"")[0] == {"sha": file["sha256"],

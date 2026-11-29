@@ -144,6 +144,66 @@ An environment that needs the manager, such as `agent-tasks`, which plays
 attempts in sandboxes, has a part on the manager that the job calls; that
 part asks the model on the worker to write tokens.
 
+## The compile cache
+
+Before training, a job compiles: Triton compiles the attention's kernels
+and times their tile sizes (its autotuner), and `torch.compile` turns
+each pass over whole windows into kernels of its own and tunes some of
+them ([training.md](training.md), "Compiling the passes"). Both keep what
+they made in a cache on disk, which a later process reads instead of
+compiling and timing again. The dock keeps those caches from one run to
+the next, so a newly rented machine starts with them
+(`wpt_worker.compile_cache` on the worker, `wpt.train.compile_cache` on
+the manager).
+
+A training job points Triton's cache (`TRITON_CACHE_DIR`) and inductor's
+(`TORCHINDUCTOR_CACHE_DIR`) at `compile-cache/triton` and
+`compile-cache/inductor` in the worker's folder, unless its environment
+names other folders. Before its first kernel, its first process on the
+machine describes the machine and asks the manager for what the dock keeps
+under that description's key. The manager offers the archives it finds
+under `cache/compile/<key>/`, and the job adds each file it lacks to its
+folders, each written whole before it takes its name. When the job ends,
+however it ends, it sends the files it added as one tar archive, and the
+manager keeps it there as `<its sha256>.tar`. The worker never reaches the
+dock itself. The local worker's folder is temporary unless
+`WPT_WORKER_FOLDER` names one, so a run on the manager's own machine also
+starts from what the dock keeps.
+
+The key is the GPU's name followed by the first 16 characters of the
+sha256 of everything a cache depends on: the GPU's name, its compute
+capability (and its architecture's name on AMD), the versions of
+PyTorch, of its CUDA or ROCm, of Triton and of Python, the Python
+implementation, the system and the processor. Triton and inductor name
+every file of their caches by what made it (the kernel's source, the
+compiler and library versions, the device, the tuning's key), so a
+file is only ever read where it is right. The key keeps one folder's
+files to the machines that can use them. A run that reads the cache
+runs the kernels and tile sizes the run that wrote it chose. Those are
+the ones a start without the cache would choose, except where timing
+the configs on this machine would rank them otherwise, which changes
+only the rounding.
+
+A cache that is missing, partial or damaged never stops a run. A failure
+of the link, of the dock or of an archive is one warning in the log, and
+the job compiles what it lacks. An archive whose bytes do not match its
+name is removed from the dock.
+
+What the dock holds stays bounded:
+
+- one key's folder holds its archives and `about.json` (the
+  description, and when a run last read it);
+- once a key holds 8 archives, the next run sends its whole cache as one
+  archive, which replaces those it read;
+- a key whose archives take more than 2 GiB on the dock is emptied by the
+  next run that reads it, which compiles everything and keeps what it
+  made;
+- a key no run read for 30 days is removed by the next run that reads
+  another key.
+
+`cache/compile/` can also be removed by hand at any time: the next run of
+each machine compiles again and fills it.
+
 ## Checkpoints
 
 The job writes every checkpoint on the worker's disk, where a restart of

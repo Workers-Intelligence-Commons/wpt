@@ -37,7 +37,12 @@ them, or the first process alone otherwise:
 The manager writes the model folder from what it kept and received. The
 job deals only in token ids: the stop tokens it needs come in the spec.
 
-On several gpu workers (spec["machines"]: this worker's number, how many
+Before any of it, the job's first process on the machine (the launcher,
+when there is one) fills the compile cache the processes share from what
+the dock keeps for this machine, and sends what they added when the job
+ends (compile_cache.py).
+
+On several gpu workers (spec["machines"]:this worker's number, how many
 there are, and how they exchange gradients; placement()), each worker's
 processes are ranks number * --processes onward of every worker's
 processes together. In one place (transport nccl), they all meet at gpu
@@ -90,6 +95,8 @@ from wpt_utils import build_tools
 from wpt_utils.device import describe, train_in_tf32
 from wic_utils.lines import ERROR, WARNING, say
 
+from .compile_cache import FOLDER as CACHE_FOLDER
+from .compile_cache import Cache
 from .job import LinkDock, call, download, remote, upload
 from .link import RemoteError, addresses, is_private
 from .peers import HUB, MACHINE, MACHINES
@@ -142,16 +149,33 @@ def run(spec, link, work: Path) -> int:
                         "with no restart here (restarts stay on one machine); wpt train then exits with code 5, "
                         "which wpt manager resumes from the checkpoint", WARNING)
                     restarts = 0
-                return launch(options["processes"], ["-m", "wpt_worker.job"], max_restarts=restarts, log=log,
-                              environ={**telemetry.child_environment(), **placed["environ"]},
-                              first_rank=placed["first_rank"], world_size=placed["world_size"],
-                              master=placed["master"])
+                # the processes it starts inherit the cache's folders, filled before they compile anything
+                cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), log)
+                try:
+                    return launch(options["processes"], ["-m", "wpt_worker.job"], max_restarts=restarts, log=log,
+                                  environ={**telemetry.child_environment(), **placed["environ"]},
+                                  first_rank=placed["first_rank"], world_size=placed["world_size"],
+                                  master=placed["master"])
+                finally:
+                    cache.send()
         main = os.environ.get("RANK", "0") == "0"
         with (Telemetry.join(dock, "wpt train", environ, live=False) if main else Telemetry.off()) as telemetry:
-            return _run(spec, link, dock, work, telemetry)
+            if "LOCAL_RANK" in os.environ:  # a process the launcher started: the launcher holds the cache
+                return _run(spec, link, dock, work, telemetry)
+            cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), telemetry.log)
+            try:
+                return _run(spec, link, dock, work, telemetry)
+            finally:
+                cache.send()
     except RecordError as error:
         say(f"RecordError: {error}; stopped, nothing more was recorded", ERROR)
         return RECORD_FAILED
+
+
+def _first_device() -> torch.device:
+    """The machine's first GPU, which describes the compile cache, else
+    the CPU, for which nothing is cached."""
+    return torch.device("cuda", 0) if torch.cuda.is_available() else torch.device("cpu")
 
 
 def placement(machines, options) -> dict:
