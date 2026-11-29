@@ -185,6 +185,16 @@ the ones a start without the cache would choose, except where timing
 the configs on this machine would rank them otherwise, which changes
 only the rounding.
 
+On an RTX 5080 laptop GPU, a short run of pocket:256 through windows of
+128, 512 and 1,024 tokens took 422 seconds with no cache and 209 to 239
+with the dock's: the kernels' check went from 49 to 10 seconds, the first
+updates of the stages of 512 tokens from 102 to about 38 seconds, and
+fetching and unpacking the cache took about 16 seconds. Its key then held
+one archive of 49 MB on the dock (7,422 files). Two runs from the same
+cache are not the same to the bit on that GPU, as two runs without it are
+not (the FP32 atomic additions of [model.md](model.md), "Attention"), and
+their losses differ as much as those of a run without the cache.
+
 A cache that is missing, partial or damaged never stops a run. A failure
 of the link, of the dock or of an archive is one warning in the log, and
 the job compiles what it lacks. An archive whose bytes do not match its
