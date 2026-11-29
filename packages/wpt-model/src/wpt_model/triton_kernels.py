@@ -730,7 +730,7 @@ def _by_tiles(q, k, v, d_out, idx, positions, lse, delta, scale, window):
 
 _FORWARD_PATHS = (_forward_by_rows, _forward_by_tiles)
 _BACKWARD_PATHS = (_by_rows, _by_tiles)
-_CHOSEN = {}  # (paths, device, heads, head width, size classes of the queries and rows, chosen columns) -> the faster
+_CHOSEN = {}  # (paths, device, heads, head width, powers of 2 of the queries, rows and chosen columns) -> the faster
 TIMED_PASSES = 3  # timed passes of each path, after one untimed, the first time a shape meets them
 
 
@@ -748,7 +748,8 @@ def _faster(paths, q, k, idx, inputs):
         return paths[0]
     if torch.version.hip:  # the tiles' backward kernels aborted the process on an AMD GPU
         return paths[0]
-    key = (paths, q.device, H, c, _size_class(B * T), _size_class(k.shape[1]), _rows_class(idx.shape[-1]))
+    # the powers of 2 themselves: the autotuner's size classes stop at 8,192, and the faster path changes past it
+    key = (paths, q.device, H, c, _rows_class(B * T), _rows_class(k.shape[1]), _rows_class(idx.shape[-1]))
     path = _CHOSEN.get(key)
     if path is None:
         if torch.cuda.is_current_stream_capturing():

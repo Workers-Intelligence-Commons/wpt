@@ -224,3 +224,29 @@ def test_a_sparse_pass_times_its_two_paths_once_per_shape_and_keeps_the_faster(m
         KERNELS.sparse_attention(q, k, k, torch.zeros(4, device=device), idx,
                                  torch.arange(T, device=device)[None], 128 ** -0.5, 16).sum().backward()
     assert calls == ["rows"] * 3 + ["tiles"] * 4 + ["tiles"] + ["rows"] * 3 + ["tiles"] * 4
+
+
+@needs_triton
+@needs_tiles
+def test_each_power_of_2_of_a_long_window_times_the_two_paths_again(monkeypatch):
+    # the autotuner's size classes stop at 8,192 tokens, and the tiles that win at 8,192 lose at 32,768: a
+    # window of 16,384 tokens after one of 8,192 is timed again, not handed the path the shorter one chose
+    device = select_device()
+    calls = []
+
+    def path(name):
+        def run(q, k, *rest):
+            calls.append(name)
+            return torch.zeros_like(q), torch.zeros_like(k), torch.zeros_like(k)
+        return run
+
+    only(monkeypatch, "rows")
+    monkeypatch.setattr(KERNELS, "_BACKWARD_PATHS", (path("rows"), path("tiles")))
+    monkeypatch.setattr(KERNELS, "TIMED_PASSES", 1)
+    for T in (8192, 16384):
+        q = torch.randn(1, T, 1, 16, device=device, dtype=torch.bfloat16, requires_grad=True)
+        k = torch.randn(1, T, 16, device=device, dtype=torch.bfloat16, requires_grad=True)
+        idx = torch.full((1, T, 8), -1, device=device)
+        KERNELS.sparse_attention(q, k, k, torch.zeros(1, device=device), idx,
+                                 torch.arange(T, device=device)[None], 16 ** -0.5, 16).sum().backward()
+    assert len(calls) == 2 * (2 * 2 + 1)

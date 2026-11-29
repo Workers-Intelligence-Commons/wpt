@@ -149,8 +149,10 @@ pass by tiles took 6.1 ms against 32.6 ms by rows over 8 windows of 4,096
 tokens, 22.6 against 35.2 ms over 2 windows of 16,384 and 46 against
 39 ms over one of 32,768; the forward pass by tiles is faster up to 8,192
 tokens. Each pass, forward and backward, times both paths the first time
-a process meets its shape and keeps the faster, so each GPU takes its
-own. An AMD GPU always takes the first path, since the tiles' backward
+a process meets its shape (the powers of 2 of its queries, of the rows
+it may read and of its chosen rows) and keeps the faster, so each GPU
+takes its own, and each stage of a training run whose windows reach
+another power of 2 times them again. An AMD GPU always takes the first path, since the tiles' backward
 kernels aborted the process there. Both the atomic additions
 and the order in which they fill the lists vary, and both forms' exact
 layers add their query gradients with FP32 atomic additions, so the
