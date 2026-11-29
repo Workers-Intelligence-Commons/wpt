@@ -3,6 +3,7 @@ loss and gradients of the whole window at once: in segments on one
 process, and split across processes."""
 
 import contextlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,9 +44,13 @@ def few_chosen(monkeypatch):
 # and 7.6e-6 at the last.
 
 
-def model_and_window(T):
+LOOP_KV = {"loop_kv": True, "loop_losses": [1, 2]}  # docs/model.md, "Loop KV"
+
+
+def model_and_window(T, rules=None):
+    """rules: other numbers of the model (LOOP_KV), MODEL's alone when None."""
     torch.manual_seed(0)
-    model = WPT(ModelConfig(**{**MODEL, "block_size": T})).train()
+    model = WPT(ModelConfig(**{**MODEL, "block_size": T, **(rules or {})})).train()
     generator = torch.Generator().manual_seed(1)
     tokens = torch.randint(50, (2, T + 1), generator=generator)
     tokens[0, 150::200] = END_OF_DOCUMENT
@@ -90,8 +95,8 @@ def results(model, loss, kept=None, rows=2):
     return float(loss), [p.grad.clone() for p in model.parameters()], routed
 
 
-def whole_window(T):
-    model, x, y = model_and_window(T)
+def whole_window(T, rules=None):
+    model, x, y = model_and_window(T, rules)
     with counted_scores() as kept:
         loss = TextMethod().loss(model, x, y)
         loss.backward()
@@ -234,13 +239,15 @@ RECOMPUTE = pytest.mark.parametrize("recompute", [False, True], ids=["kept", "re
 
 
 @RECOMPUTE
-def test_a_window_in_segments_trains_as_the_whole_window(recompute, routing):
+@pytest.mark.parametrize("rules", [None, LOOP_KV], ids=["loop", "loop-kv"])
+def test_a_window_in_segments_trains_as_the_whole_window(recompute, routing, rules):
     # 448 tokens in segments of 128, 128, 128 and 64: convolution tails,
     # windows, Engram's earlier ids and the exact layers' keys and values
-    # cross three boundaries, and every gradient flows back across them,
-    # with each layer's activations kept or recomputed in the backward pass
-    expected = whole_window(448)
-    model, x, y = model_and_window(448)
+    # (for loop KV, also those made of the pass before's output) cross three
+    # boundaries, and every gradient flows back across them, with each
+    # layer's activations kept or recomputed in the backward pass
+    expected = whole_window(448, rules)
+    model, x, y = model_and_window(448, rules)
     model.recompute = recompute
     with counted_scores() as kept:
         loss = parts.learn(TextMethod(), model, model, x, y, 1.0, Strategy(torch.device("cpu")), 128,
@@ -327,7 +334,7 @@ from wpt_model import attention, ttt
 from wpt_training import TextMethod, load_strategy, parts
 attention.TOP_K, ttt.CHUNK = TOP_K, CHUNK
 _, strategy = load_strategy("split")
-model, x, y = model_and_window(int(sys.argv[3]))
+model, x, y = model_and_window(int(sys.argv[3]), json.loads(sys.argv[6]))
 segment, model.recompute = int(sys.argv[4]), sys.argv[5] == "1"
 with counted_scores() as kept:
     loss = parts.learn(TextMethod(), model, strategy.wrap(model), x, y, 1.0, strategy, segment,
@@ -382,16 +389,16 @@ def assert_counts_add_up(found, model, routed, processes, T, segment, routing):
     assert_routed_alike(added, routed, routing)
 
 
-def split_runs(tmp_path, recompute, runs, routing):
+def split_runs(tmp_path, recompute, runs, routing, rules=None):
     """Each run (processes, window length, segment) on CPU processes (gloo:
     the caller takes the on_the_cpu fixture) gives the whole window's losses
     and gradients, the gradients summed over the processes, its validation
     loss, and, for each process, the scores and balancing counts of its slice
-    of the window."""
+    of the window. rules: as model_and_window's."""
     script = tmp_path / "worker.py"
     script.write_text(WORKER, encoding="utf-8", newline="\n")
     for processes, T, segment in runs:
-        model, x, y = model_and_window(T)
+        model, x, y = model_and_window(T, rules)
         with counted_scores() as kept:
             loss = TextMethod().loss(model, x, y)
             loss.backward()
@@ -402,7 +409,7 @@ def split_runs(tmp_path, recompute, runs, routing):
             validation = float(TextMethod().validation_loss(model, x, y))
         out = tmp_path / f"{processes}-{T}-{segment}.pt"
         assert launch(processes, [str(script), str(out), str(Path(__file__).parent), str(T), str(segment),
-                                  "1" if recompute else "0"]) == 0
+                                  "1" if recompute else "0", json.dumps(rules)]) == 0
         (got_loss, got_grads), got_validation = torch.load(out)
         assert_same((got_loss, got_grads, []), (loss, grads, []), routing)
         found = [torch.load(f"{out}.{rank}") for rank in range(processes)]
@@ -427,3 +434,9 @@ def test_a_window_split_across_processes_in_segments_trains_as_the_whole_window(
     # tokens, each split in two, so every process trains its slice as three
     # segments and the parts hand on what they pass on, gradients included
     split_runs(tmp_path, recompute, [(2, 768, 128)], routing)
+
+
+def test_a_loop_kv_window_split_across_processes_trains_as_the_whole_window(tmp_path, on_the_cpu, routing):
+    # the keys and values made of the pass before's output cross the slices as their pass's own do: the window
+    # layers' last ones handed on, the exact layers' gathered; whole slices, and slices in segments
+    split_runs(tmp_path, False, [(2, 512, 0), (2, 768, 128)], routing, LOOP_KV)

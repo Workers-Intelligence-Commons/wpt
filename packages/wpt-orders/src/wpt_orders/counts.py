@@ -19,7 +19,8 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   time the output head reads a token (every pass the loss
                   weighs, and the multi-token prediction block), plus the
                   layers after a loop that run again for each earlier pass
-                  the loss weighs
+                  the loss weighs; a loop KV model's Memories run in the
+                  passes after the first only
 """
 
 import math
@@ -112,6 +113,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     layers = []
     for number, kind in enumerate(layer_kinds(model), start=1):
         count = attention[kind] + experts(number <= HASH_LAYERS) + 2 * norm + 2 * mix
+        count += memory(model) if kind != "sparse" else 0
         count += engram() if number in model["engram_layers"] else 0
         count += ttt if _changes(number) else 0
         layers.append(count)
@@ -120,6 +122,14 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # the first sublayer reads the embedding without a sum, and the output head reads one: 2 sums per layer (with
     # loop_layers, the loop's output and the coda's first sublayer stand for them)
     return layers, norm + multi_token  # the final norm, the multi-token prediction block
+
+
+def memory(model: dict) -> int:
+    """The parameters of one window or exact layer's Memory in a loop KV
+    model (`loop_kv`): its key and value projections of the pass before's
+    output, and its key's norm; 0 without loop KV."""
+    c = model["attention_head_dim"]
+    return 2 * model["d_model"] * c + c if model.get("loop_kv") else 0
 
 
 def _changes(number: int) -> bool:
@@ -155,7 +165,11 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
 
     every = range(1, len(layers) + 1)
     looped = model.get("loop_layers")
-    if looped is None:
+    if model.get("loop_kv"):  # each Memory runs in the passes after the first, on the pass before's output
+        memories = memory(model) * sum(kind != "sparse" for kind in layer_kinds(model))
+        body = ((model["loops"] + 1) * work(every, sum(layers) - memories)
+                + model["loops"] * FLOPS_PER_PARAMETER * memories)
+    elif looped is None:
         body = (model["loops"] + 1) * work(every, sum(layers))
     else:
         coda = range(looped + 1, len(layers) + 1)

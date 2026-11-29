@@ -54,6 +54,11 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             coda = WPT(ModelConfig(vocab_size=32768, block_size=32768, **looping))
         assert sum(p.numel() for p in coda.parameters()) == everything, size
         assert counts.parameters(looping, 32768) == (everything - tables, everything), size
+        # loop KV: each window and exact layer's Memory
+        recalling = {**model, "loops": 1, "loop_kv": True}
+        with torch.device("meta"):
+            kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())
+        assert kv > everything and counts.parameters(recalling, 32768) == (kv - tables, kv), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():

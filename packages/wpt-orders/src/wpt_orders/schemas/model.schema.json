@@ -107,6 +107,8 @@
                         "description": "each pass's weight in the next-token loss, one per pass (loops + 1), the last above 0, divided by their sum; each pass read through the output head (docs/model.md, \"Loops\"); left out: the last pass alone"},
         "loop_layers": {"type": "integer", "minimum": 1,
                         "description": "the leading layers the loop runs on every pass, fewer than the model's layers and not ending just before a sparse layer; the others run once after the last pass (docs/model.md, \"Loops\"); left out: every layer"},
+        "loop_kv": {"type": "boolean",
+                    "description": "Mixture-of-Loops' loop KV: every pass starts from the embedding, and the passes after the first read the earlier tokens through keys and values made of the pass before's output; not with loop_decay or loop_layers; generation then reads one pass per token (docs/model.md, \"Loop KV\"); left out or false: the plain loop"},
         "tied_tables": {"type": "boolean",
                         "description": "one vocabulary table: the embedding reads the output head's rows, times a fixed scale (docs/model.md, \"One vocabulary table\"); absent or false: two tables"}
       }

@@ -13,7 +13,8 @@ from .attention import ROPE_DIMS
 
 WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
 # the rules of how a loop's passes follow each other, each with its value when it is off: today's loop
-LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None, "loop_layers": None}
+LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None, "loop_layers": None,
+              "loop_kv": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -57,6 +58,8 @@ class ModelConfig:
                                       # None: the last pass's alone
     loop_layers: int | None = None  # the leading layers the loop runs on every pass, the rest once after the
                                     # last (looped_layers); None: every layer
+    loop_kv: bool = False  # each pass after the first starts from the embedding, and its attention layers read the
+                           # earlier tokens through keys and values made of the pass before's output (Loop KV)
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -113,6 +116,14 @@ class ModelConfig:
                 problems.append(f"loop_layers {looped} would run sparse layer {looped + 1} once after the loop, "
                                 f"while exact layer {exact}, whose keys, values and choice of tokens it reads, "
                                 "runs on every pass: end the loop before an exact layer or a window layer")
+        if self.loop_kv and self.loops:
+            if self.loop_decay is not None:
+                problems.append("loop_kv starts every pass from the embedding, so no pass starts from a decayed "
+                                "change: leave loop_decay out")
+            if self.loop_layers is not None:
+                problems.append("loop_kv loops every layer: the layers after a loop of the first ones would read "
+                                "their own pass of the earlier tokens, not Mixture-of-Loops' decoder (docs/model.md, "
+                                "\"Loop KV\")")
         return problems
 
     @property

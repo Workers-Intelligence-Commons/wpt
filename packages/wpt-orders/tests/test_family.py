@@ -212,6 +212,11 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     coda = counts.compute_per_token({**first, "loop_losses": [1, 1]}, vocab, window) \
         - counts.compute_per_token(first, vocab, window) - head
     assert 0 < coda < layers
+    # loop KV: the second pass also runs each window and exact layer's Memory, a key and a value projection of
+    # width x head width, forward and backward; the first pass does not
+    kv = counts.compute_per_token({**model, "loops": 1, "loop_kv": True}, vocab, window) - (one + layers)
+    windows_and_exacts = 2 * model["window_layers"] + 1 + model["sparse_groups"]
+    assert kv == 6 * windows_and_exacts * (2 * 256 * model["attention_head_dim"] + model["attention_head_dim"])
     # the head, read for the next token and by the multi-token prediction block, is 2 x 6 x vocab x width of it
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 

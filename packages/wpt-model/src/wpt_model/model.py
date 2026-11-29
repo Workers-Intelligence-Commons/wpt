@@ -44,6 +44,17 @@ their own sums (coda_residuals) whose first source is what follows that
 pass; once more for each other pass the loss weighs.
 Open to review: no exit gate learns when to stop (Ouro's).
 
+Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5;
+docs/model.md, "Loop KV"): with config.loop_kv, every pass starts from the
+embedding, and in each pass after the first the window and exact layers
+read the earlier tokens through the keys and values their Memory makes of
+z, the pass before's output through the final norm, and their own at the
+token itself (attention.py). Generation then reads each token with one
+pass (_traverse), whose output the Memories turn into what the later
+tokens read: token t gets what at least t + 1 loops give (the paper's
+Appendix B), and the cache holds one pass's values. Its passes are not
+recorded as CUDA graphs, in training or in generation.
+
 With recompute set, training keeps only the input of each window layer's
 attention and of each experts sublayer, and runs the sublayer again during
 the backward pass, instead of keeping everything it computed: the same
@@ -94,6 +105,7 @@ from torch.utils.checkpoint import checkpoint
 
 from .attention import WINDOW, ExactAttention, SparseAttention, WindowAttention
 from .cache import Cache, Recorder, reading_precision
+from .carry import Fold
 from .config import EXACT, SPARSE, ModelConfig
 from .engram import Engram
 from .experts import SHARED_EXPERTS, Experts, Routes
@@ -154,14 +166,17 @@ class Layer(nn.Module):
         self.engram = Engram(config) if number in config.engram_layers else None
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
 
-    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None):
+    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None):
         """The attention sublayer: its input h -> (its output, what an exact
         layer hands the sparse layers after it, None from another kind).
         sequence: where these tokens sit in the window. bridge: what a
         second-half exact layer makes its keys and values from (its own
         input when None). handoff: what a sparse layer reads, the exact
-        layer's. Engram's Y is added to h before the attention reads it,
-        and is part of the output, as a residual sum would hold it."""
+        layer's. memory: in a pass after the first of a loop KV model, the
+        pass before's output, which a window or exact layer reads the
+        earlier tokens through (attention.py). Engram's Y is added to h
+        before the attention reads it, and is part of the output, as a
+        residual sum would hold it."""
         added = None
         if self.engram is not None:
             added = self.engram(h, canonical, sequence)
@@ -169,11 +184,11 @@ class Layer(nn.Module):
         x = self.attention_norm(h)
         given = None
         if self.kind == EXACT:
-            out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence)
+            out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory)
         elif self.kind == SPARSE:
             out = self.attention(x, handoff, sequence)
         else:
-            out = self.attention(x, sequence)
+            out = self.attention(x, sequence, memory)
         return (out if added is None else out + added), given
 
     def feed(self, h, ids, embedding, sequence=WHOLE, collect=True, record=None, replay=None, loop=0):
@@ -279,7 +294,7 @@ class MultiTokenPrediction(nn.Module):
         D = config.d_model
         self.hidden_norm, self.embedding_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
         self.join = nn.Linear(2 * D, D, bias=False)
-        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config)
+        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
         self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
         self.final_norm = nn.RMSNorm(D, eps=EPS)
@@ -420,7 +435,7 @@ class WPT(nn.Module):
             raise ValueError("targets after next need next_tokens")
         self.replayed = (targets is not None and len(targets) > 1 and self.graphs is not None and idx.is_cuda
                          and self._whole(sequence) and record is None and replay is None and not features
-                         and not self.recompute)
+                         and not self.recompute and not self.config.loop_kv)
         if self.replayed:
             return self.graphs.losses(idx, next_tokens, targets, by_pass)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
@@ -453,8 +468,8 @@ class WPT(nn.Module):
         if exited is None:
             each = [self._summed(self.final_norm(hidden), targets[0])]
             found = [each[0]]
-        else:
-            each = [self._summed(self.final_norm(exit), targets[0]) for exit in exited]
+        else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
+            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0]) for exit in exited]
             weights = [weight for weight in self.config.pass_weights if weight > 0]
             found = [sum(weight * one for weight, one in zip(weights, each))]
         if len(targets) > 1:
@@ -501,6 +516,8 @@ class WPT(nn.Module):
         weight in the next-token loss (ModelConfig.pass_weights): what the
         output head would read after each pass that has one, in order, the
         last pass's the final hidden states; None otherwise."""
+        if self.config.loop_kv:
+            return self._recalled(idx, record, replay, sequence, features, exits)
         canonical = self.canonical[idx]
         embedding = self.embedding(idx)
         weights = self.config.pass_weights
@@ -525,6 +542,61 @@ class WPT(nn.Module):
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
 
+    def _recalled(self, idx, record, replay, sequence, features, exits):
+        """_hidden, for a loop KV model (docs/model.md, "Loop KV"): every
+        pass starts from the embedding, and each pass after the first reads
+        the earlier tokens through the keys and values its window and exact
+        layers make of z, the pass before's output through the final norm
+        (what the output head reads). The exits are z of each weighed pass,
+        through the final norm already: each is computed once, for the head
+        and for the next pass; the last pass's z feeds no pass."""
+        canonical = self.canonical[idx]
+        embedding = self.embedding(idx)
+        weights, last = self.config.pass_weights, self.config.loops
+        exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
+        memory = None
+        for loop in range(last + 1):
+            hidden, found, _ = self._pass(embedding, idx, canonical, embedding, record, replay, sequence.at(loop),
+                                          loop, features if loop == last else (), memory=memory)
+            weighed = exited is not None and weights[loop] > 0
+            if loop < last or weighed:
+                memory = self.final_norm(hidden)
+            if weighed:
+                exited.append(memory)
+        if len(self.layers) in features:
+            found[len(self.layers)] = hidden.float()
+        return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
+
+    def _traverse(self, ids, place, features):
+        """One pass of a loop KV model over ids at place, as generation reads
+        each token (docs/model.md, "Loop KV"): from the embedding, its layers
+        reading the earlier tokens through the keys and values the cache
+        holds and their own at each token; then what each layer's Memory
+        makes of the pass's output goes into the cache for the later tokens.
+        Returns (the final hidden states, them through the final norm, the
+        features' hidden states side by side or None)."""
+        canonical, embedding = self.canonical[ids], self.embedding(ids)
+        # these tokens' own rows of the keys and values made of the pass before are never read: zeros stand for them
+        # until the pass's own output is remembered in their place
+        hidden, found, _ = self._pass(embedding, ids, canonical, embedding, None, None, place, place.loop, features,
+                                      memory=torch.zeros_like(embedding))
+        z = self.final_norm(hidden)
+        self._remember(z, place)
+        if len(self.layers) in features:
+            found[len(self.layers)] = hidden.float()
+        return hidden, z, torch.cat([found[number] for number in features], -1) if features else None
+
+    def _remember(self, z, place):
+        """Puts what each window and exact layer's Memory makes of z (B, n,
+        D), a pass's output through the final norm, into place, at its
+        tokens: what the later tokens read of them."""
+        positions = place.positions(z.shape[1], z.device)
+        for layer in self.layers:
+            if layer.kind == EXACT:
+                place.everything(layer.attention, "memory", layer.attention.memory(z))
+            elif layer.kind != SPARSE:
+                place.before(layer.attention, "memory", layer.attention.memory(z, positions))
+
     def _decayed(self, out, start):
         """What follows a pass whose output is out, start the first pass's
         first source: out, or with loop_decay (Loopback's decay-only rule,
@@ -533,13 +605,14 @@ class WPT(nn.Module):
         return out if decay is None else torch.lerp(start.float(), out.float(), decay).to(out.dtype)
 
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
-              coda=False):
+              coda=False, memory=None):
         """One pass through the layers the loop runs (every layer, without
         loop_layers), or with coda through the layers after them, from its
         first source: (its output, {layer number: its hidden state} for the
         features among its layers, the first half's output as the second
         half's exact layers read it, or the bridge given while the first
-        half is not done)."""
+        half is not done). memory: what a pass after the first of a loop KV
+        model reads the earlier tokens through (Layer.attend)."""
         K = self.config.looped_layers
         residuals, numbers = ((self.coda_residuals, range(K + 1, len(self.layers) + 1)) if coda
                               else (self.residuals, range(1, K + 1)))
@@ -556,7 +629,7 @@ class WPT(nn.Module):
                 found[number - 1] = h.float()
             if number == self.config.first_half + 1:
                 bridge = h  # the first half's output, as Attention Residuals gives it to the second half
-            args = (h, canonical, sequence, bridge, handoff)
+            args = (h, canonical, sequence, bridge, handoff) + (() if memory is None else (memory,))
             if recompute and layer.kind not in (EXACT, SPARSE):
                 out, given = checkpoint(attend, *args, use_reentrant=False)
             else:  # an exact or sparse layer's kernels keep little for their backward pass: it runs once
@@ -589,11 +662,16 @@ class WPT(nn.Module):
 
     def new_cache(self, rows, routes=False) -> Cache:
         """An empty cache of `rows` rows (cache.py); with routes, it records
-        each row's routed experts (R3) as its tokens are read."""
+        each row's routed experts (R3) as its tokens are read, which a loop
+        KV model refuses: training's passes would replay routes of a pass
+        per token that training never runs."""
+        if routes and self.config.loop_kv:
+            raise ValueError("a loop KV model writes one pass per token, which no training pass runs: its routes "
+                             "cannot be replayed in training (R3)")
         return Cache(self, rows, routes)
 
     @torch.no_grad()
-    def extend(self, ids, cache, counts=None, undoable=False, features=()):
+    def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False):
         """Reads ids (B, n), the next tokens of the cache's B rows: the
         first counts[b] of row b (all n by default), the rest padding.
         Returns (B, n, vocab_size) next-token scores, the same as forward's
@@ -601,8 +679,21 @@ class WPT(nn.Module):
         meaningless), and the (B, n, D) final hidden states, which
         extend_mtp reads; with features (layer numbers), also those layers'
         hidden states as forward gives them. With undoable, undo can then
-        take back the last tokens of this call."""
+        take back the last tokens of this call.
+
+        A loop KV model reads each token with one pass, in order, its
+        layers reading the earlier tokens through the keys and values made
+        of each one's pass (docs/model.md, "Loop KV"): token t gets what
+        forward gives it with at least t + 1 loops, in any number of calls.
+        With every_pass, on an empty cache, it reads ids instead with every
+        pass of its loop at once, as forward does, and keeps what the last
+        pass leaves: the later tokens then read the prompt as the trained
+        passes made it (Mixture-of-Loops' MoL-Hybrid decoding)."""
         counts = _counts(ids, counts)
+        if every_pass:
+            return self._read_every_pass(ids, cache, counts, features)
+        if self.config.loop_kv:
+            return self._read_one_by_one(ids, cache, counts, undoable, tuple(features))
         if self.read_graphs is not None and self.read_graphs.takes(self, ids, cache):
             return self.read_graphs.extend(self, ids, cache, counts, undoable, tuple(features))
         reading = cache.text.reading(counts, undoable)
@@ -617,6 +708,49 @@ class WPT(nn.Module):
         with reading_precision(ids):
             hidden, found, _ = self._hidden(ids, record, None, reading, features)
             scores = self.head(self.final_norm(hidden)).float()
+        return (scores, hidden, found) if features else (scores, hidden)
+
+    def _read_one_by_one(self, ids, cache, counts, undoable, features):
+        """extend for a loop KV model: each of the call's tokens in turn, one
+        pass each (_traverse); with undoable, what undo needs to go back to
+        any number of each row's tokens."""
+        text, last = cache.text, self.config.loops
+        began, kept, found = text.lengths, {}, []
+        for i in range(ids.shape[1]):
+            reading = text.reading((counts > i).long(), undoable)
+            with reading_precision(ids):
+                hidden, z, features_found = self._traverse(ids[:, i:i + 1], reading.at(last), features)
+                found.append((self.head(z).float(), hidden, features_found))
+            reading.finish()
+            for key, (item, before, new) in (reading.saved or {}).items():  # this token's steps, after the earlier
+                if isinstance(item, Fold):  # its change's token, counted from the call's first
+                    new = torch.cat([new[..., :1] + i, new[..., 1:]], -1)
+                if key in kept:
+                    before, new = kept[key][1], torch.cat([kept[key][2], new], 1)
+                kept[key] = (item, before, new)
+        text.pending = (began, kept) if undoable else None
+        scores, hidden, features_found = (torch.cat(each, 1) if each[0] is not None else None for each in zip(*found))
+        return (scores, hidden, features_found) if features else (scores, hidden)
+
+    def _read_every_pass(self, ids, cache, counts, features):
+        """extend's every_pass: a loop KV model reads ids, on an empty cache,
+        with every pass of its loop at once, then keeps of them only what
+        its pass per token reads: what each layer's Memory makes of the last
+        pass's output, and the last pass's own values of the layers that
+        read the earlier tokens otherwise (Engram, In-Place TTT)."""
+        if not self.config.loop_kv:
+            raise ValueError("every_pass reads a prompt with every pass of a loop KV model: this model is not one")
+        if bool((cache.lengths > 0).any()):
+            raise ValueError("every_pass reads a prompt into an empty cache: this one holds tokens already")
+        last = self.config.loops
+        reading = cache.text.reading(counts, False)
+        with reading_precision(ids):
+            hidden, found, _ = self._hidden(ids, None, None, reading, features)
+            z = self.final_norm(hidden)
+            self._remember(z, reading.at(last))
+            scores = self.head(z).float()
+        reading.finish()
+        cache.text.values = {key: value for key, value in cache.text.values.items() if key[2] == last}
         return (scores, hidden, found) if features else (scores, hidden)
 
     @torch.no_grad()

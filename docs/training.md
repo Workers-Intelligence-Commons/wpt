@@ -1019,7 +1019,12 @@ pass. Its cost per token is `loops + 1` times one pass's, and so is its
 memory of activations, with `--recompute` too; with `loop_layers`, the
 passes after the first cost what the looped layers cost. Segments and slices hand
 on each pass's values apart. R3 records and replays each pass's routed
-experts apart.
+experts apart. A loop KV model (model.md, "Loop KV") costs the same
+passes, plus its Memories in the passes after the first, and its passes
+after the first run their attention in the PyTorch form, slower on a
+GPU; it writes one pass per token, which training never runs, so no
+route of its writing can be replayed, and the steps that need R3 refuse
+it.
 
 The next-token loss reads the last pass, or with `loop_losses` the
 weighted sum of the passes it weighs. Each weighed pass besides the last

@@ -25,6 +25,11 @@ CUDA compiler, no GPU, an import that fails, a kernel that does not compile
 or run on this GPU) is KernelUnavailable, which stops the run. A failure
 inside a later call is an error like any other, never a switch to another
 form. Off a GPU, PyTorch runs.
+
+A loop KV model's passes after the first read, in place of each query's
+own row, its layer's own key and value at its token (exact_attention_own,
+sparse_attention_own; docs/model.md, "Loop KV"): only the PyTorch form
+computes those, on every device, whatever form is decided.
 """
 
 import argparse
@@ -170,6 +175,30 @@ def exact_attention(q, k, v, positions, scale, top_k, window):
     with torch.autocast(q.device.type, enabled=False):
         return form.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]), scale,
                                     top_k, window)
+
+
+@torch.compiler.disable
+def exact_attention_own(q, k, v, own, positions, scale, top_k, window):
+    """exact_attention, each query reading the rows before its own and own
+    (B, T, 2c), its layer's key and value at its own token, in place of its
+    own row: a pass after the first of a loop KV model (docs/model.md,
+    "Loop KV"). Only the PyTorch form computes it, on every device."""
+    dtype, c = compute_dtype(q), q.shape[-1]
+    with torch.autocast(q.device.type, enabled=False):
+        return pytorch_kernels.exact_attention_own(q.to(dtype), k.to(dtype), v.to(dtype), own[..., :c].to(dtype),
+                                                   own[..., c:].to(dtype), _positions(positions, q.shape[0]), scale,
+                                                   top_k, window)
+
+
+@torch.compiler.disable
+def sparse_attention_own(q, k, v, sink, own, idx, positions, scale, window):
+    """sparse_attention, each query reading the window - 1 tokens before it
+    and own (B, T, 2c) in place of its own row (exact_attention_own)."""
+    dtype, c = compute_dtype(q), q.shape[-1]
+    with torch.autocast(q.device.type, enabled=False):
+        return pytorch_kernels.sparse_attention_own(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(),
+                                                    own[..., :c].to(dtype), own[..., c:].to(dtype), idx,
+                                                    _positions(positions, q.shape[0]), scale, window)
 
 
 @torch.compiler.disable

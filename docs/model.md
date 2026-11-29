@@ -32,7 +32,9 @@ token ids
          earlier sublayers' outputs (Attention Residuals)
   -> `loops` more times through layers 1 .. L (or the first `loop_layers`,
      the others then once after the last pass), each pass starting from
-     the one before's output, or from the decayed change it made (Loops)
+     the one before's output, or from the decayed change it made (Loops),
+     or from the embedding, reading the earlier tokens through keys and
+     values made of the pass before's output (Loop KV)
   -> one more such sum, RMSNorm, output head        (next-token scores)
   -> one multi-token prediction block, window attention (the token after next)
 ```
@@ -162,7 +164,8 @@ each take `--kernels` (or `WPT_KERNELS`) to name it: `triton`, `tilelang`
 or `pytorch`. Unnamed, Triton runs where it is installed, since it is the
 faster of the two (1.45 to 1.64 times on an RTX 4090 at width 512),
 else TileLang where it is installed on an NVIDIA GPU under Linux, else the
-PyTorch form. The
+PyTorch form. The attention of a loop KV model's passes after the first
+runs in the PyTorch form whatever the form decided ("Loop KV"). The
 training and the evaluation `wpt manager` runs on rented machines name
 `triton` unless its settings name the form. A form named after the decision
 must be the one decided. A kernel form that cannot work stops the run with
@@ -256,7 +259,10 @@ need nothing, and a fold keeps the changes at the tokens kept.
 
 A model that loops ("Loops", below) reads a window once per pass, and
 training's segments and slices carry each pass's values apart, so they
-still give the whole window's results.
+still give the whole window's results. In a loop KV model ("Loop KV",
+below), a window or exact layer also passes on, in each pass after the
+first, the keys and values its Memory made of the pass before's output:
+a window layer the last 127, an exact layer every one.
 
 ## Experts
 
@@ -468,9 +474,110 @@ loop runs every layer.
 
 With `decay_last_pass`, this is Loopback's shape without a prefix: the
 loop, the decay after every pass, then layers that run once. It is not
-Mixture-of-Loops' U-MoLT, whose second half reads earlier tokens through
-keys and values made from the looped half's output: the layers after a
-WPT loop are ordinary layers.
+Mixture-of-Loops' U-MoLT, which needs two things WPT does not have: a
+loop KV first half ("Loop KV", below, which loops every layer and is
+refused with `loop_layers`), whose later passes restart from the
+embedding and read the earlier tokens through keys and values made of
+the pass before's output; and a second half whose attention reads, at
+every token up to its own, keys and values each of its layers projects
+from the first half's normalized output, never its own hidden states
+(the paper's "re-proj." decoder, its Eq. 6), and that no later pass
+reads. The layers after a WPT loop are ordinary layers, each reading its
+own keys and values of the earlier tokens: the paper's "self" decoder,
+0.014 to 0.021 worse than "re-proj." in its Table 2.
+
+## Loop KV
+
+An order setting, `loop_kv`, with `loops` of at least 1, changes how the
+passes after the first read the earlier tokens, as
+[Mixture-of-Loops][mol]'s MoLT-KV (its Section 3.1, Eqs. 2 to 5). Left
+out, the loop is the one above.
+
+- **The first pass** is the model without loop: every layer reads its
+  own keys and values of the earlier tokens and of the token itself.
+- **Each pass after the first starts again from the embedding**: its
+  first source of Attention Residuals is the embedding, as the first
+  pass's, not the pass before's output.
+- **Its window and exact layers read the earlier tokens through memory**:
+  at each earlier token, the key and value that layer's own projections
+  (`memory`, a key projection with its own RMSNorm, and a value
+  projection) make of `z`, the pass before's output through the final
+  norm, what the output head reads. At the token itself, they read their
+  own key and value, made of their input as the first pass makes them;
+  the paper finds that without it loop KV gains nothing (3.310 and 3.322
+  against 3.318 for the model without loop, at 113M). One softmax reads
+  both. A window layer reads the memory of its 127 tokens before, rotated
+  at their positions; an exact layer of every token before, and chooses
+  its 1,024 tokens among them as before. A second-half exact layer's own
+  key and value come from the first half's output, as without loop KV;
+  its memory, like every layer's, from `z`.
+- **A sparse layer** reads, as it does without loop KV, its exact layer's
+  keys and values: the memory at its chosen tokens and its window's
+  tokens before, and the exact layer's own key and value at the token
+  itself. It has no projection of its own to make memory with.
+- **Engram, In-Place TTT and the experts** read the earlier tokens of
+  their own pass, as without loop KV: the paper's rule for the layers
+  that read no memory (its "sparse placement", Section 4.4).
+- `loop_decay` and `loop_layers` are refused with it: no pass starts
+  from the pass before's output, and the loop runs every layer.
+  `loop_losses` goes with it; the paper's loop KV models all train with a
+  loss on every pass (its loop forcing, Eq. 8), and its proof of writing
+  one pass per token assumes it.
+
+Each Memory adds `2 x d_model x head width + head width` parameters to
+each window and exact layer, in the part `attention`. The paper's
+single-traversal writing (below) holds for its model with own keys and
+values and the earlier layers' keys and values at the token left out
+(its "cur. layer", Table 2): 3.296 to 3.308 against 3.299 for a plain
+loop at 113M, one run each; adding the earlier layers' keys and values of
+the current pass at the token (3.291 to 3.302) is not built.
+
+**One pass per token while writing.** A text read through the cache
+(`WPT.extend`, "Generation") costs one pass per token, in order: each
+token's pass starts from its embedding, reads the memory the cache holds
+of the tokens before, made of each one's own pass, and its own key and
+value; then what each Memory makes of its output goes into the cache.
+Since no pass reads the token itself from the pass before, token `t`
+then gets exactly what the forward pass gives it with at least `t + 1`
+loops (`t + 2` passes): the paper's Appendix B, Corollary 1, which needs
+no assumption that the passes' values are alike. How far that is from
+the trained passes is measured, not proved: 0.0002 to 0.0014 nats at
+113M in the paper (its Table 6). The cache holds one pass's values, as
+many as the model without loop: each window layer's last 127 keys and
+values of memory in place of its own, each exact layer's memory of every
+token, and Engram's and In-Place TTT's tails of that one pass.
+
+`WPT.extend(..., every_pass=True)` reads a prompt into an empty cache
+with every pass at once, as the forward pass reads it, its scores the
+trained passes', and keeps only what the pass per token reads: the
+memory made of the last pass's output, and the last pass's tails (the
+paper's MoL-Hybrid decoding, Corollary 2). The tokens after it cost one
+pass each; they then read a prompt that did not stabilize, so their
+scores depend on where the prompt ended. Nothing in `wpt_inference`
+asks for it: `wpt chat`, the drafter and the task steps read their
+prompts one pass per token.
+
+What this costs and leaves out, open to review:
+
+- The attention of the passes after the first, which reads the own key
+  and value as one more column of its softmax, runs in the PyTorch form
+  on every device (`pytorch_kernels.exact_attention_own` and
+  `sparse_attention_own`, the window layers through `window_attention`):
+  the GPU kernels do not compute it. Training's recorded CUDA graphs
+  and generation's (`read_graphs.py`) are off for a loop KV model.
+- Within one call of several tokens the passes run one after the other:
+  a draft verified by the model costs one pass per drafted token, so
+  speculative decoding saves no pass. The drafter is trained on the
+  model's forward features (its last trained pass), which a pass per
+  token gives only once the text has stabilized.
+- A cache that records routes is refused: R3 would replay in training's
+  passes the routes of a pass per token that training never runs, so the
+  task steps that replay them cannot train a loop KV model.
+- The paper's models are dense, without Attention Residuals, HySparse2,
+  Engram or In-Place TTT; the rules above for those (`z` as the head's
+  input, the sparse layers through their exact layer, the second half's
+  own keys and values from the first half's output, Engram and In-Place
+  TTT on their own pass) are WPT's own.
 
 ## One vocabulary table
 
@@ -618,7 +725,10 @@ cache instead of from a segment before.
 A model that loops keeps each pass's values apart: each call runs every
 pass over its new tokens, and every pass reads its own values of the
 earlier tokens, as in training, so a text read in any number of calls
-gives what reading it whole gives. Ouro shares one pass's keys and values
+gives what reading it whole gives. A loop KV model is the exception: it
+reads each token with one pass and keeps one pass's values ("Loop KV",
+above), and a text read in any number of calls gives what reading it
+token by token gives. Ouro shares one pass's keys and values
 with the others and measured 78.85 against 78.92 on GSM8K; WPT shares
 nothing: a model trained here writes no coherent text through the last
 pass's values alone. Every pass reads the prompt through every
@@ -915,7 +1025,7 @@ and every parameter belongs to exactly one of them (`WPT.parts`):
 - `embedding`: the token embedding (nothing with `tied_tables`, "One
   vocabulary table");
 - `attention`: every layer's attention (window, exact or sparse, with its
-  norm);
+  norm, and in a loop KV model its Memory, "Loop KV");
 - `routers`: the routers of the experts layers;
 - `balancing`: the routers' balancing biases, which no gradient trains:
   Quantile Balancing sets them after each update, unless a step locks
@@ -1051,7 +1161,8 @@ which holds:
   Residuals (`residual_groups`), the extra passes of the loop (`loops`,
   "Loops"), optionally the rules of how the passes
   follow each other, are trained and which layers they run (`loop_decay`,
-  `decay_last_pass`, `loop_losses`, `loop_layers`, "Loops"), and
+  `decay_last_pass`, `loop_losses`, `loop_layers`, "Loops"; `loop_kv`,
+  "Loop KV"), and
   optionally one vocabulary table in place of two
   (`tied_tables`, "One vocabulary table");
 - the `seed`;
@@ -1184,7 +1295,9 @@ parameters one token uses in the layers and `L` the layers) plus
 In-Place TTT's update and change, `6 x 2 x d_model x 2 shared_width`
 in each layer that has it. With `loop_layers`, the passes after the
 first count the looped layers alone, and the layers after the loop run
-again for each earlier pass the loss weighs (`loop_losses`). The output
+again for each earlier pass the loss weighs (`loop_losses`). With
+`loop_kv`, each window and exact layer's Memory counts `6` times its
+parameters in each pass after the first, and in no first pass. The output
 head adds `6 x vocabulary x d_model` each time it reads a token: once
 for each pass the loss weighs, and once for the multi-token prediction
 block. The attention term is the paper's: the window and sparse layers

@@ -41,7 +41,10 @@ pass, and the cache keeps each pass's values apart, by (module, name, loop),
 as training's places do (sequence.py): every pass reads its own values of
 the earlier tokens, so a text read in any number of calls gives what the
 model's forward pass gives. The exact layers so keep one key and one value
-per token and pass.
+per token and pass. A loop KV model reads each token with one pass, under
+its last pass's key, and keeps one pass's values: the keys and values its
+layers' Memories made of each token's pass in place of their own
+(docs/model.md, "Loop KV").
 """
 
 import torch
