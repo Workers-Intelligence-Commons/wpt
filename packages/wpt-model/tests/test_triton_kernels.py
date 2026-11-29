@@ -128,3 +128,96 @@ def test_a_generation_times_the_sparse_forward_pass_once_per_power_of_2_of_its_c
     assert KERNELS._sparse_forward_kernel.keys == ["H", "C", "rows"]
     classes = {KERNELS._rows_class(K) for K in range(0, 257)}
     assert classes == {0, 1, 2, 4, 8, 16, 32, 64, 128, 256}
+
+
+def only(monkeypatch, path):
+    """The sparse forward and backward passes made to take one path, "rows" or "tiles", with no choice kept."""
+    forward, backward = {"rows": (KERNELS._forward_by_rows, KERNELS._by_rows),
+                         "tiles": (KERNELS._forward_by_tiles, KERNELS._by_tiles)}[path]
+    monkeypatch.setattr(KERNELS, "_FORWARD_PATHS", (forward,))
+    monkeypatch.setattr(KERNELS, "_BACKWARD_PATHS", (backward,))
+    monkeypatch.setattr(KERNELS, "_CHOSEN", {})
+
+
+def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator):
+    """The Triton sparse attention's output and gradients within 1e-2 of the PyTorch form's, over the rows
+    the PyTorch exact layer chooses; the sink's within 3e-2, a sum over every query of a product read from
+    the BF16 output, which both paths compute alike."""
+    c = q.shape[-1]
+    with torch.no_grad():
+        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window)
+    weights = torch.randn(q.shape, generator=generator).to(q.device)
+    results = []
+    for form in (KERNELS, pytorch_kernels):
+        out = form.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window)
+        results.append((out, *torch.autograd.grad((out.float() * weights).sum(), (q, k, v, sink))))
+    errors = [relative_error(a, b) for a, b in zip(*results)]
+    assert max(errors[:4]) < 1e-2 and errors[4] < 3e-2, errors
+
+
+@needs_triton
+@pytest.mark.parametrize("path", ["rows", "tiles"])
+@pytest.mark.parametrize("B, T, N, H, top_k, window", [(2, 300, 300, 4, 16, 32), (2, 700, 700, 2, 64, 128),
+                                                       (1, 900, 900, 3, 1024, 128), (2, 200, 450, 4, 64, 16)])
+def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window):
+    # both paths the forward and backward passes choose between, each made the only one: by rows, where each
+    # query reads its chosen rows, and by tiles, every pair it may see masked by the rows it chose; a pass of
+    # the table's last queries too (N > T), as a segment of a window reads
+    device = select_device()
+    only(monkeypatch, path)
+    generator = torch.Generator().manual_seed(4)
+    c = 128
+
+    def rand(*shape):
+        return torch.randn(*shape, generator=generator).to(device, torch.bfloat16).requires_grad_()
+
+    q, k, v = rand(B, T, H, c), rand(B, N, c), rand(B, N, c)
+    sink = torch.randn(H, generator=generator).to(device).requires_grad_()
+    positions = (N - T + torch.arange(T, device=device)).expand(B, T)
+    assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator)
+
+
+@needs_triton
+def test_a_generation_pass_gets_the_pytorch_result_through_the_tiles(monkeypatch):
+    # rows of a cache at different places, the last one's queries past the table: the tiles' masks and their
+    # window reach only the rows each query reads
+    device = select_device()
+    only(monkeypatch, "tiles")
+    generator = torch.Generator().manual_seed(5)
+    B, T, H, c, N = 3, 4, 4, 128, 400
+
+    def rand(*shape):
+        return torch.randn(*shape, generator=generator).to(device, torch.bfloat16).requires_grad_()
+
+    q, k, v = rand(B, T, H, c), rand(B, N, c), rand(B, N, c)
+    sink = torch.randn(H, generator=generator).to(device).requires_grad_()
+    positions = torch.tensor([[396, 397, 398, 399], [100, 101, 102, 103], [398, 399, 400, 401]], device=device)
+    assert_sparse_alike(q, k, v, sink, positions, 64, 16, generator)
+
+
+@needs_triton
+def test_a_sparse_pass_times_its_two_paths_once_per_shape_and_keeps_the_faster(monkeypatch):
+    # the first backward pass of a shape runs each path, one untimed pass and TIMED_PASSES timed ones, keeps
+    # the faster and runs it for its gradients; a later pass of that shape runs it alone, and another shape
+    # is timed again
+    device = select_device()
+    calls = []
+
+    def path(name, slow):
+        def run(q, k, *rest):
+            calls.append(name)
+            if slow:
+                torch.cuda._sleep(10_000_000)  # some milliseconds of GPU time
+            return torch.zeros_like(q), torch.zeros_like(k), torch.zeros_like(k)
+        return run
+
+    only(monkeypatch, "rows")
+    monkeypatch.setattr(KERNELS, "_BACKWARD_PATHS", (path("rows", True), path("tiles", False)))
+    monkeypatch.setattr(KERNELS, "TIMED_PASSES", 2)
+    for T in (64, 64, 300):
+        q = torch.randn(1, T, 4, 128, device=device, dtype=torch.bfloat16, requires_grad=True)
+        k = torch.randn(1, T, 128, device=device, dtype=torch.bfloat16, requires_grad=True)
+        idx = torch.full((1, T, 8), -1, device=device)
+        KERNELS.sparse_attention(q, k, k, torch.zeros(4, device=device), idx,
+                                 torch.arange(T, device=device)[None], 128 ** -0.5, 16).sum().backward()
+    assert calls == ["rows"] * 3 + ["tiles"] * 4 + ["tiles"] + ["rows"] * 3 + ["tiles"] * 4

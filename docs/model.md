@@ -132,10 +132,22 @@ With more than 2 heads, each query's program also adds its share to its
 rows' gradients by FP32 atomic additions. With 2 heads or fewer, it first
 lists, for each table row, the queries that read it (once for all the
 sparse layers that read one exact layer's choice), then sums each row's
-gradients over its list, one program per row. Both the atomic additions
+gradients over its list, one program per row. Triton also has a second
+path for the sparse layer, by tiles: it computes every pair of a query and
+a row it may see on the matrix units, as the exact layer does, and masks
+the pairs it does not read with a bit mask of each query's chosen rows,
+with no atomic additions. Its cost grows with the square of the window
+and the first path's with the window times 1,024, so the tiles are
+faster at short windows (3.4 times in the backward pass at 4,096 tokens on
+an RTX 5080 laptop GPU) and slower at long ones (about half as fast at
+32,768). Each pass, forward and backward, times both paths the first time
+a process meets its shape and keeps the faster, so each GPU takes its
+own. Both the atomic additions
 and the order in which they fill the lists vary, and both forms' exact
 layers add their query gradients with FP32 atomic additions, so the
-gradients can differ in the last bits from run to run. The Triton
+gradients can differ in the last bits from run to run; where both paths
+take about as long, another process may pick the other one, which changes
+only that rounding. The Triton
 kernels' tile sizes are Triton's autotuner's choice, which it keeps in
 Triton's cache on disk: a later process on the same machine reads it
 instead of timing every config again at its start, and gets the same
