@@ -2633,7 +2633,7 @@ def _step_16(con) -> dict:
     scores = con.execute("SELECT coalesce(sum(texts), 0) FROM counts WHERE facet = 'score'").fetchall()[0][0]
     revisions = con.execute("SELECT coalesce(max(rowid), 0) FROM texts_revisions").fetchall()[0][0]
     items = con.execute("SELECT coalesce(sum(texts), 0) FROM counts WHERE facet = 'kind' "
-                        "AND substr(name, instr(name, ' ') + 1) <> 'plain'").fetchall()[0][0]
+                        "AND name NOT LIKE '% plain'").fetchall()[0][0]  # a name is the status, a space, the kind
     seconds = 2 * revisions / RATE_16_READ + scores / RATE_16_SCORES
     return {"seconds": seconds, "added": scores * SCORE_ROW_16 + items * KIND_ENTRY_16,
             "temporary": scores * SCORE_ROW_16, "scores": scores, "items": items, "revisions": revisions}
