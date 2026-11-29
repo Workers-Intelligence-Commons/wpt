@@ -11,7 +11,10 @@ manager resumes the run from its checkpoint, wpt.train.CRASHED); each of
 them, or the first process alone otherwise:
 
     1. loads the strategy and the order's steps (the files outside the
-       repository from what the manager sent: wpt_training.SENT)
+       repository from what the manager sent: wpt_training.SENT), and
+       starts preparing what the first step reads from the dock on a
+       thread (Step.prepare: for text windows, its token files copied and
+       built), while it checks its kernels and starts the model
     2. tells the manager it is ready (ready: its device, its Python and
        libraries' versions for the provenance, the setup the scheduler's pass times are measured on) and gets the
        plan back: each step's fingerprint, how many steps are reused, the
@@ -63,6 +66,7 @@ import os
 import platform
 import shutil
 import tempfile
+import threading
 from dataclasses import asdict
 from pathlib import Path
 
@@ -313,6 +317,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
     except PluginError as error:
         raise Refused(f"PluginError: {error}") from None
     draws = draw_numbers(steps)
+    if strategy.is_local_main and not options["stream"] and steps:
+        _prepare(steps[0], spec["record"], dock)
     other = next((step for step in steps if step.reads != WINDOWS), None)
     if strategy.splits_windows and other is not None:
         raise Refused(f"InputError: --strategy split splits text windows only, and the step {other.name} reads "
@@ -459,6 +465,19 @@ def _train(spec, link, dock, work, strategy, telemetry):
     if strategy.is_main:
         _finish(spec, link, dock, work, model, model_config, drafter_config, drafting, setup, plan, steps,
                 strategy, telemetry)
+
+
+def _prepare(step, record, dock):
+    """step.prepare(record, dock) on a thread of its own, which the job does
+    not wait for. A step reused from an earlier run (known once the manager
+    answers ready) needed none of it."""
+    def run():
+        try:
+            step.prepare(record, dock)
+        except Exception:  # the step meets the same failure when it reads the files, and says why
+            pass
+
+    threading.Thread(target=run, name="wpt-prepare", daemon=True).start()
 
 
 def _measured(limit, steps, number, update, telemetry):

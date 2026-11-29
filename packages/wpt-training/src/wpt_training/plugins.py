@@ -22,8 +22,10 @@ Each is a Python file, a built-in by its name or any path:
                        check(settings), context(settings): the window length it trains at,
                        which a model's context comes from, check_corpus(settings, record,
                        dock, kinds): ValueError when the corpus holds nothing for it, before
-                       any step runs, and manager(settings, context) -> its part on the wpt
-                       manager (below)
+                       any step runs, prepare(settings, record, dock, kinds): what it reads
+                       from the dock made ready ahead, on a thread of the gpu worker from
+                       the job's start (a failure there is left for start to meet), and
+                       manager(settings, context) -> its part on the wpt manager (below)
     step file:         METHOD, ENVIRONMENT, KINDS = ("<kind of texts>", ...),
                        OPTIMIZER = {"name": ..., "settings": {...}}, LOCKED = (...),
                        SETTINGS = {...} (defaults of its method's and environment's
@@ -635,6 +637,13 @@ class Step:
         file's check_corpus(settings, record, dock, kinds); nothing when it
         has none."""
         getattr(self.environment.module, "check_corpus", lambda settings, record, dock, kinds: None)(
+            self.environment_settings, record, dock, self.kinds)
+
+    def prepare(self, record: dict, dock):
+        """What the step's environment reads from the corpus (its record, and
+        its files, dock) made ready ahead, by its environment file's
+        prepare(settings, record, dock, kinds); nothing when it has none."""
+        getattr(self.environment.module, "prepare", lambda settings, record, dock, kinds: None)(
             self.environment_settings, record, dock, self.kinds)
 
     def start_method(self) -> Method:

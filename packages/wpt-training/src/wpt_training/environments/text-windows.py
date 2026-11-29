@@ -380,6 +380,7 @@ class TextWindows(Environment):
     def __init__(self, settings, data):
         self.settings, self.data, strategy = settings, data, data.strategy
         self.drawer, self.drawing = None, None  # the thread that draws the next update's batch, and that draw
+        self.builder = None  # the thread that builds the token files (_later)
         self.pinned = strategy.device.type == "cuda"  # batches in page-locked memory, copied without waiting
         self.readings = settings["readings"]
         self.stage_list = tuple(Stage(stage["steps"], stage["batch_size"], stage["block_size"])
@@ -390,7 +391,7 @@ class TextWindows(Environment):
         self.batches = batching(self.stage_list, data.micro_batch, self.sharing)
         self.prefix = settings["prefix_tokens"]
         self.train_tokens = _token_array(data.dock, shards(data.record, data.kinds), strategy, data.stream_shards,
-                                         self.prefix)
+                                         self.prefix, later=self._later())
         # the slots of the whole schedule's longest windows, so a step cut by last_update walks as the one it is a
         # part of
         longest = max(stage["block_size"] for stage in settings["stages"])
@@ -411,7 +412,8 @@ class TextWindows(Environment):
             raise ValueError(f"no token file holds one window of {longest} tokens, so none can be streamed whole")
         self.walk, self.stage_places = walk(settings, segments, (data.seed, data.number))
         held = data.record.get("held_out")
-        self.held_out = None if held is None else _token_array(data.dock, held["shards"], strategy)
+        self.held_out = None if held is None else _token_array(data.dock, held["shards"], strategy,
+                                                               later=self._later())
         if self.held_out is not None and len(self.held_out) <= longest + 1:
             self.close()
             raise ValueError(f"the held-out portion has {len(self.held_out):,} tokens, fewer than one window of "
@@ -421,6 +423,16 @@ class TextWindows(Environment):
                  "no step trains on" if self.held_out is not None else
                  f"{data.step}: validation on windows of the training tokens, as the corpus has no held-out portion: "
                  "the validation loss is measured on text the step trains on")
+
+    def _later(self):
+        """The thread that builds the token files while the step starts
+        (_Later), or None to build them before it: with several processes,
+        whose barrier waits for the one that builds them."""
+        if self.data.strategy.world_size > 1:
+            return None
+        if self.builder is None:
+            self.builder = ThreadPoolExecutor(1, thread_name_prefix="wpt-token-files")
+        return self.builder
 
     @property
     def learned(self):
@@ -552,24 +564,66 @@ class TextWindows(Environment):
         if self.drawer is not None:
             self.drawer.shutdown(cancel_futures=True)
             self.drawer, self.drawing = None, None
+        if self.builder is not None:  # a build under way goes on alone: the job ends, or a later step reuses it
+            self.builder.shutdown(wait=False, cancel_futures=True)
+            self.builder = None
         if isinstance(self.train_tokens, ShardStream):
             self.train_tokens.close()
 
 
-def _token_array(dock, files, strategy, stream_shards=None, prefix=None):
+def _token_array(dock, files, strategy, stream_shards=None, prefix=None, later=None):
     """The training tokens of the token files files as an array read from
     disk on demand. One process per machine builds the file, checking every
     token file. With stream_shards, a ShardStream that keeps only that many
     token files on disk at once. With a prefix, the first prefix tokens,
-    from the token files that hold them alone."""
+    from the token files that hold them alone. With later, a thread pool,
+    a _Later whose file that thread builds."""
     held = prefix_shards(files, prefix)
     if stream_shards:
         return ShardStream(dock, files, stream_shards, prefix)
+    if later is not None:
+        length = sum(one["tokens"] for one in held)
+        return _Later(min(length, prefix) if prefix else length,
+                      later.submit(lambda: _token_array(dock, files, strategy, prefix=prefix)))
     if strategy.is_local_main:
         token_file(dock, held)
     strategy.barrier()
     training = (np.memmap(token_file(dock, held), dtype="<u4", mode="r") if held else np.zeros(0, dtype="<u4"))
     return training[:prefix]
+
+
+class _Later:
+    """A token array whose file a thread builds: its length, from the
+    corpus's record, known at once, so the step starts (its memory probes)
+    while the file is copied and built; its tokens, read from the first
+    window drawn on, which waits for the file. A file of another length than
+    the record says is a ValueError then."""
+
+    def __init__(self, length, building):
+        self.length, self.building, self.array = length, building, None
+
+    def __len__(self):
+        return self.length
+
+    def __getitem__(self, key):
+        if self.array is None:
+            found = self.building.result()
+            if len(found) != self.length:
+                raise ValueError(f"the token files hold {len(found):,} tokens, and the corpus's record says "
+                                 f"{self.length:,}")
+            self.array = found
+        return self.array[key]
+
+
+def prepare(settings, record, dock, kinds):
+    """Build the token files the step reads (the training tokens', then the
+    held-out portion's), so that the step finds them built: the gpu worker
+    calls it on a thread from the job's start, while it checks its kernels
+    and starts the model."""
+    token_file(dock, prefix_shards(shards(record, kinds), settings["prefix_tokens"]))
+    held = record.get("held_out")
+    if held is not None:
+        token_file(dock, held["shards"])
 
 
 def start(settings, data):

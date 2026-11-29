@@ -112,7 +112,12 @@ gets the manager's environment without `DOCK` and the dock's keys
 the job reads, the manager sends:
 
 - the files of the run's corpus and of the states it starts from,
-  checked against their sha256 when they arrive, and no other file;
+  checked against their sha256 when they arrive, and no other file. The
+  job asks for those of its first step from its start, on a thread of its
+  own, while it checks its kernels, starts the model and probes the GPU's
+  memory (`Step.prepare`): for text windows, it copies the token files
+  and builds the step's file of their tokens, which the step's first
+  windows wait for;
 - the files of the order's steps and strategy that live outside the
   repository.
 

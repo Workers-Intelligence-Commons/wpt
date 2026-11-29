@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import struct
+import threading
 
 from pathlib import Path
 
@@ -129,6 +130,9 @@ def documents(files, shards, passes=None):
                 yield document, source, tokens
 
 
+_BUILDING, _BUILDING_LOCK = {}, threading.Lock()  # a token file's name: held while a thread builds or checks it
+
+
 def token_file(files, shards) -> Path:
     """A local file holding the tokens of these shards' rows, in order, as
     little-endian uint32, for reading from disk on demand (np.memmap).
@@ -138,9 +142,18 @@ def token_file(files, shards) -> Path:
     reuses it while its size and modification time are those recorded when
     it was built, without reading it; when they differ, only if it still
     matches the sha256 recorded then (and the size and time are recorded
-    again); otherwise it is built again. Raises CorruptFile (leaving no
-    file) when a shard's rows do not match their token hash."""
+    again); otherwise it is built again. A call while another thread of the
+    process builds the same file waits for it, then reuses it. Raises
+    CorruptFile (leaving no file) when a shard's rows do not match their
+    token hash."""
     key = hashlib.sha256(json.dumps([[s["sha256"], s["token_sha256"]] for s in shards]).encode()).hexdigest()
+    with _BUILDING_LOCK:
+        building = _BUILDING.setdefault(key, threading.Lock())
+    with building:
+        return _token_file(files, shards, key)
+
+
+def _token_file(files, shards, key) -> Path:
     folder = files.scratch / "tokens"
     path, mark = folder / f"{key}.u32", folder / f"{key}.sha256"
     if path.is_file() and mark.is_file():

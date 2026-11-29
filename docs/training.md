@@ -1125,7 +1125,9 @@ library (gloo), so several GPUs gain less than on Linux.
 `single` refuses to start among several processes, since each would train
 alone and write the same folder. One process per
 machine prepares the token files; only the main process logs and writes
-the model folder.
+the model folder. With one process, the step starts while they are still
+copied and built, from the corpus's record, which gives their length:
+its memory probes run meanwhile, and its first windows wait for them.
 
 A strategy file defines `start()`, which returns a `wpt_training.Strategy`:
 the device, which process this is among how many, how the model is

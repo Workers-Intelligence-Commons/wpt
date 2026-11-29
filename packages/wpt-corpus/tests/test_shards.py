@@ -40,6 +40,47 @@ def test_a_token_file_holds_the_shards_tokens_and_is_rebuilt_when_changed(tmp_pa
     assert np.fromfile(token_file(files, shards), dtype="<u4").tolist() == list(range(1, 10))
 
 
+def test_two_threads_asking_for_one_token_file_build_it_once(tmp_path, monkeypatch):
+    # the gpu worker builds a step's token file on a thread from the job's
+    # start while the step may ask for it too: the second asker waits and
+    # reuses it, and no two builds write the same partial file
+    import threading
+
+    import numpy as np
+
+    from wpt_corpus import shards as shards_module
+    from wpt_corpus.shards import token_file, write_shard
+
+    dock = (tmp_path / "dock").as_uri()
+    token_sha256 = write_shard(tmp_path / "0.parquet", [([1, 2, 3], "s", "s/a", "p", 0)])
+    file = api.put_from(dock, "corpora/d/0.parquet", tmp_path / "0.parquet")
+    shards = [{"key": file["key"], "sha256": file["sha256"], "token_sha256": token_sha256}]
+    files = DockFiles(dock, tmp_path / "reader")
+    reading, inside = threading.Event(), threading.Event()
+    builds, read = [], shards_module.read_shard
+
+    def slow(path):
+        builds.append(path)
+        inside.set()
+        reading.wait(5)
+        return read(path)
+
+    monkeypatch.setattr(shards_module, "read_shard", slow)
+    found = []
+    first = threading.Thread(target=lambda: found.append(token_file(files, shards)))
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=lambda: found.append(token_file(files, shards)))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive()  # waits for the first build
+    reading.set()
+    first.join(5)
+    second.join(5)
+    assert len(builds) == 1 and found[0] == found[1]
+    assert np.fromfile(found[0], dtype="<u4").tolist() == [1, 2, 3]
+
+
 def test_a_shard_stream_keeps_only_the_shards_in_use_on_disk(tmp_path, monkeypatch):
     # a machine whose disk is smaller than the dataset trains from a remote
     # dock: each step reads the shards in use at its place in the dataset,
