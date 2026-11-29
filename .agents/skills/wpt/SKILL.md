@@ -118,6 +118,7 @@ docs/training.md, "Steps"), and `continues: true` when it goes on from the
 whole state the step before it left (docs/training.md, "Continued
 steps"). The built-in steps are `read-text`,
 `answer-as-assistant`, `answer-as-assistant-dft`, `answer-as-assistant-neftune`,
+`answer-as-assistant-anchored`,
 `finish-tasks` and `finish-tasks-with-less-writing`.
 The `read-text` step's `stages` list the window lengths in order, each
 with its `share` of the tokens; `tokens_per_update` is global (over every

@@ -2,14 +2,16 @@
 
 A step is what is done to the model (steps/: `read-text`,
 `answer-as-assistant`, `answer-as-assistant-dft`,
-`answer-as-assistant-neftune`, `finish-tasks`,
+`answer-as-assistant-neftune`, `answer-as-assistant-anchored`,
+`finish-tasks`,
 `finish-tasks-with-less-writing`). It
 chooses one of each of these roles, its settings, and the parts of the
 model it locks (wpt_model.PARTS):
 
     a method       how a loss is made from a batch of examples (methods/:
                    `next-token`, `assistant-tokens`, `assistant-tokens-dft`,
-                   `assistant-tokens-neftune`, `grpo`)
+                   `assistant-tokens-neftune`, `assistant-tokens-anchored`,
+                   `grpo`)
     an optimizer   how the weights move, with its schedule and its verdict on
                    each evaluation (optimizers/: `by-part`); an order may give
                    a step another one, so any loss runs with any optimizer

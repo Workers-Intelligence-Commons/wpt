@@ -327,7 +327,7 @@ added. A new depot starts with five kinds:
 | Kind | What it is | Who reads it |
 | --- | --- | --- |
 | `plain` | a text read as it is | the `read-text` step, as text windows |
-| `conversation` | a conversation in the chat format ([chat-format.md](chat-format.md)) | the `answer-as-assistant`, `answer-as-assistant-dft` and `answer-as-assistant-neftune` steps |
+| `conversation` | a conversation in the chat format ([chat-format.md](chat-format.md)) | the `answer-as-assistant`, `answer-as-assistant-dft`, `answer-as-assistant-neftune` and `answer-as-assistant-anchored` steps |
 | `task` | a task for agentic training: what it asks, its starting files and its check ([training.md](training.md), "Tasks") | the `finish-tasks` and `finish-tasks-with-less-writing` steps |
 | `rating` | a person's pass or fail on one attempt of a `wpt eval` run | no step: a measure only |
 | `probe` | a question to ask a model and the patterns that flag a reply as alarming | no step: a measure only |

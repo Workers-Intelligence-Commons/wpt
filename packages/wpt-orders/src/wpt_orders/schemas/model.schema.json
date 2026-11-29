@@ -120,7 +120,7 @@
         "additionalProperties": false,
         "required": ["step"],
         "properties": {
-          "step": {"type": "string", "minLength": 1, "description": "a built-in step of wpt_training (read-text, answer-as-assistant, answer-as-assistant-dft: each assistant token's loss weighed by its probability, answer-as-assistant-neftune: noise on the input embeddings in training passes, its setting alpha, finish-tasks, finish-tasks-with-less-writing) or a .py file"},
+          "step": {"type": "string", "minLength": 1, "description": "a built-in step of wpt_training (read-text, answer-as-assistant, answer-as-assistant-dft: each assistant token's loss weighed by its probability, answer-as-assistant-neftune: noise on the input embeddings in training passes, its setting alpha, answer-as-assistant-anchored: Anchored Learning, the plain loss then rounds that distill toward a mix of its result and the model, its settings rounds, alpha and space, finish-tasks, finish-tasks-with-less-writing) or a .py file"},
           "optimizer": {
             "type": "object", "additionalProperties": false, "required": ["name"],
             "description": "the optimizer the step's loss moves the weights with; left out, the step's own",

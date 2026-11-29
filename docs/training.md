@@ -142,8 +142,8 @@ A step is made of four roles, each a Python file of
 - the **step** file (`steps/`) names its method, environment and
   optimizer with that optimizer's settings, the kinds of texts it reads
   (`read-text` reads `plain`, `answer-as-assistant`,
-  `answer-as-assistant-dft` and `answer-as-assistant-neftune` read
-  `conversation`, `finish-tasks` and `finish-tasks-with-less-writing` read `task`;
+  `answer-as-assistant-dft`, `answer-as-assistant-neftune` and
+  `answer-as-assistant-anchored` read `conversation`, `finish-tasks` and `finish-tasks-with-less-writing` read `task`;
   [data-selection.md](data-selection.md), "Kinds and items"), the parts of
   the model it locks, and its own defaults for its method's and
   environment's settings.
@@ -183,6 +183,7 @@ The built-in steps:
 | `answer-as-assistant` | `assistant-tokens` | `conversations` | `by-part`, lr 1e-4, no weight decay, constant schedule, early stop on (no evaluations, so it never fires), no average | `balancing` |
 | `answer-as-assistant-dft` | `assistant-tokens-dft` | `conversations` | as `answer-as-assistant` | `balancing` |
 | `answer-as-assistant-neftune` | `assistant-tokens-neftune` | `conversations` | as `answer-as-assistant` | `balancing` |
+| `answer-as-assistant-anchored` | `assistant-tokens-anchored` | `conversations` | as `answer-as-assistant` | `balancing` |
 | `finish-tasks` | `grpo` | `agent-tasks` | `by-part`, lr 1e-6, no weight decay, constant schedule, early stop on (no evaluations, so it never fires), no average | `routers`, `balancing` |
 | `finish-tasks-with-less-writing` | `grpo` | `agent-tasks` | `by-part`, lr 1e-6, no weight decay, constant schedule, early stop on (no evaluations, so it never fires), no average | `routers`, `balancing` |
 
@@ -291,6 +292,11 @@ reaches.
   `assistant-tokens`, with noise on the input embeddings in its training
   passes ("The answer-as-assistant-neftune step", below). Setting:
   `alpha` 5.
+- `assistant-tokens-anchored` (reads `conversations`): Anchored Learning,
+  the loss of `assistant-tokens` in a first part, then rounds that distill
+  toward a mix of that part's result and the model ("The
+  answer-as-assistant-anchored step", below). Settings: `rounds` 5,
+  `alpha` 0.5, `space` `logits`.
 - `grpo` (reads `attempts`): group relative policy optimization on scored
   attempts ("The finish-tasks step", below).
 
@@ -1609,6 +1615,59 @@ width. `alpha` is the step's setting, 5 by default, 0 or more (0: no
 noise). The noise is drawn from PyTorch's generator of the device, which
 the runner seeds for each pass, as dropout. Evaluation and generation
 never see noise: it exists only inside the step's training passes.
+
+## The answer-as-assistant-anchored step
+
+The `answer-as-assistant-anchored` step is the answer-as-assistant step
+trained by Anchored Learning (Wang et al., "Stabilizing LLM Supervised
+Fine-Tuning via Explicit Distributional Control", arXiv 2605.04468), method
+`assistant-tokens-anchored`. It reads the same conversations with the same
+optimizer and locked parts, and learns at the same tokens, those the
+assistant wrote. It aims to keep what the model knew before the step
+better than the plain loss does.
+
+Its updates fall into `rounds` + 1 parts of equal length, so its `epochs`
+(30 by default) must be a multiple of `rounds` + 1 (5 by default): each
+part reads the conversations `epochs` / (`rounds` + 1) times, in the
+orders the conversations environment draws.
+
+- The first part trains with the loss of `assistant-tokens`. It reads the
+  conversations in the order `answer-as-assistant` of the same seed, step
+  number and epochs reads them, so it ends on the weights that step gives.
+  Those weights become the reference, a frozen copy of the model.
+- The weights then go back to those the step started from.
+- Before each round, the model as it is then becomes the round's frozen
+  copy. At each token the assistant wrote, the anchor mixes the two frozen
+  copies' predictions, with weight `alpha` on the reference: with `space`
+  `logits`, the softmax of `(1 - alpha)` times the round's copy's scores
+  plus `alpha` times the reference's; with `probabilities`, `(1 - alpha)`
+  times the round's copy's probabilities plus `alpha` times the
+  reference's. The round's loss at that token is KL(anchor ‖ model). The
+  anchor takes no gradient. The update's loss is the sum over every such
+  token of its conversations, on every process, divided by their number,
+  as in `assistant-tokens`.
+
+The step's optimizer and its state run on through every part: the weights
+go back to the step's start, the optimizer's state does not. The default
+settings are the paper's: 5 rounds of 5 epochs, `alpha` 0.5, `logits`. The
+paper does not give the epochs or the learning rate of the first part; the
+step takes 5 epochs and `answer-as-assistant`'s rate for it.
+
+Cost. A round's update runs both frozen copies forward, without gradients,
+before its training pass: about 5/3 of a plain update's compute, the
+forward pass costing about a third of a forward and backward pass. The two
+copies stay on the model's device from the first round on, each as large
+as the weights (FP32), with no gradient and no optimizer state. The weights the step started from wait in the host's
+memory during the first part. With its defaults, the step reads the
+conversations 30 times, 25 of them in rounds: about 15 times the compute of
+`answer-as-assistant` with its 3 epochs.
+
+Each part's state is part of the method's: the first part's checkpoints
+hold the weights the step started from, a round's hold the reference and
+the round's frozen copy. A step stopped in any part resumes there and ends
+on the weights the whole step would have given. The step fails when its
+loss is not finite. Settings: `rounds` (at least 1), `alpha` (between 0
+and 1, both left out), `space` (`logits` or `probabilities`).
 
 ## The finish-tasks step
 
