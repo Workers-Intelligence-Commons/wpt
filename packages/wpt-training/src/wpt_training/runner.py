@@ -266,6 +266,7 @@ def train(model, strategy, step, method, environment, seed: int, number: int, op
         raise ValueError(f"{step.name} continues a step that made {state['next_step'] - 1:,} updates, and it has "
                          f"{updates:,}: no update is left to it")
     frozen = _freeze(model, (*step.locked, *method.unreached))
+    recomputes = getattr(model, "recompute", False)  # as asked; options.recompute_from narrows it by stage
     try:
         trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
         if not trainable:
@@ -275,7 +276,6 @@ def train(model, strategy, step, method, environment, seed: int, number: int, op
         optimizer = step.start_optimizer(model, run)
         method.begin(model, environment, run, options.segment, strategy)
         wrapped = strategy.wrap(model)
-        recomputes = getattr(model, "recompute", False)  # as asked; options.recompute_from narrows it by stage
         return _loop(model, strategy, step, method, environment, optimizer, wrapped, (seed, number), options,
                      checkpoint, state, signature, log, record, save_last, stages, updates,
                      BALANCING not in step.locked, start if continued else None, limit, signals, recomputes)
