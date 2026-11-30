@@ -320,6 +320,13 @@ start's `CREDITS` as it is, under the line "Texts the start model M
 counts each text once across both. `NOTICE` and the model card name the
 start and what it was trained on.
 
+The corpus of an order with a start needs no held-out part: `wpt eval`'s
+`bits_per_byte` measures a model whose corpus has none on the held-out
+part of its start's corpus, the nearest along the chain of starts that has
+one ([evaluation.md](evaluation.md), "Writing a test"), texts the start
+never read. A held-out part drawn from another snapshot could hold texts
+the start learned.
+
 ### Methods
 
 A method file defines `READS`, the kind of examples it learns from,

@@ -46,7 +46,7 @@ from pathlib import Path
 from wic_utils.programs import code_name
 
 from .config import layer_kinds
-from .provenance import corpus_id, corpus_label, deliveries, on_snapshot, order_name
+from .provenance import corpus_id, corpus_label, deliveries, lineage, on_snapshot, order_name
 
 LICENSE = "AGPL-3.0-or-later"
 OUTPUT_LICENSE = "CC0-1.0"
@@ -194,13 +194,6 @@ def _drafter(drafter, provenance):
 TEXT = "windows"  # what a step that reads text reads, as provenance.json's steps say (`reads`)
 
 
-def _chain(provenance):
-    """The provenance of the model and of each start model before it, the model's first."""
-    while provenance:
-        yield provenance
-        provenance = (provenance.get("start") or {}).get("provenance")
-
-
 def _started(provenance):
     """A sentence naming the model's start model and what it was trained on; none for a model trained from
     scratch."""
@@ -213,7 +206,7 @@ def _started(provenance):
 
 
 def _model_kind(provenance):
-    if all(step["reads"] == TEXT for one in _chain(provenance) for step in one["steps"]):
+    if all(step["reads"] == TEXT for _, one in lineage(provenance) for step in one["steps"]):
         return ["A WPT mixture-of-experts model (window, exact and sparse attention,",
                 "Attention Residuals, Engram memory). It is trained on text only: it continues",
                 "text and follows no instructions.", ""]

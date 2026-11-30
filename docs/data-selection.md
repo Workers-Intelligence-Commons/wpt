@@ -670,7 +670,9 @@ the bytes of the held-out part, so the held-out part is at most a fifth of
 the plain text when the snapshot holds enough. An order
 that asks for fewer tokens names its parts without `held_out`
 (`["pretrain"]`), as the small test orders do, and its models are measured
-on nothing held out. The check of the orders (`ci/data.py`) and
+on nothing held out, unless they start from a model whose corpus has a
+held-out part, which measures them ([evaluation.md](evaluation.md),
+"Writing a test"). The check of the orders (`ci/data.py`) and
 `wpt build-resources` refuse a held-out part in a smaller corpus, the
 second before it asks the freight for anything.
 

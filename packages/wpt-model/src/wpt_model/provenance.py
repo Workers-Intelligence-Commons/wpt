@@ -14,7 +14,9 @@ depot built from a snapshot names the same `data`, and in `corpus` the
 corpus's id, build key and rules. A model trained before snapshots names,
 in `corpus`, the corpus's id, its depot and the name of its dataset.
 A folder written before the keys `order_name` and `order` names them
-`recipe_name` and `recipe`, which every reader here takes as well.
+`recipe_name` and `recipe`, which every reader here takes as well. A model
+trained from another names it in `start`: its name, the sha256 of its
+weights and its whole provenance, so a chain of starts nests.
 
     corpus_id(provenance)      what names the corpus: its id, or its build key when the folder names no id
     corpus_label(provenance)   one sentence of what the model learned from, in any shape
@@ -23,6 +25,7 @@ A folder written before the keys `order_name` and `order` names them
     order_name(named)          the order's name a provenance, or a drafter's trained_by, gives, under either key
     trained_by(provenance)     the family and size the model was trained by, or its order's name, for people
     order(provenance)          the order the model was trained by, under either key; {} without one
+    lineage(provenance)        (start, provenance) of the model, then of each start model before it
 """
 
 
@@ -91,3 +94,14 @@ def deliveries(provenance: dict) -> dict:
     where it comes from); {} for a folder trained on a corpus the depot
     built, or before snapshots."""
     return provenance.get("deliveries") or {}
+
+
+def lineage(provenance: dict):
+    """(start, provenance) of the model, then of each model it started
+    from, nearest first: start is None for the model itself, else the
+    `start` that names that model ({"model", "sha256", "provenance"})."""
+    start = None
+    while provenance:
+        yield start, provenance
+        start = provenance.get("start")
+        provenance = (start or {}).get("provenance")

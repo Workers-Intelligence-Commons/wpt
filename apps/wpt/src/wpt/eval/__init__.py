@@ -72,9 +72,9 @@ class EvalError(Exception):
 
 class NotMeasured(EvalError):
     """A test that cannot measure this model (a bits-per-byte test on a model
-    whose corpus has no held-out part): the reason, about the model and
-    not the machine, as the result of a run of every built-in test shows
-    it."""
+    with no held-out part along its chain of starts): the reason, about the
+    model and not the machine, as the result of a run of every built-in test
+    shows it."""
 
 
 @dataclass(frozen=True)

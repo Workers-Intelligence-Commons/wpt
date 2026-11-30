@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import threading
@@ -11,6 +12,7 @@ from wpt_model import load_tokenizer
 from wpt_tokenizer import Tokenizer
 from wpt.eval import BUILT_IN, main
 from dock import api as dock_api
+from freight import deliveries
 from wpt_telemetry import FLUSH_THREAD
 from wic_utils.lines import bare
 
@@ -225,11 +227,29 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(tra
         trained.folder / "README.md").read_text()
 
 
+def without_held_out(provenance, notes):
+    """A corpus delivery without a held-out part: the vocabulary's stands for one here."""
+    provenance["deliveries"]["corpus"].update(key=notes["vocabulary"]["key"])
+
+
+def started(provenance, start, name="base"):
+    """provenance, now of a model trained from the model of the provenance start, named name."""
+    provenance["start"] = {"model": name, "sha256": name[0] * 64, "provenance": start}
+
+
+def chain_without_held_out(provenance, notes):
+    """A fine-tuning without a held-out part, of a start whose corpus has none either."""
+    start = copy.deepcopy(provenance)
+    without_held_out(start, notes)
+    without_held_out(provenance, notes)
+    started(provenance, start)
+
+
 NO_HELD_OUT = [
     (lambda provenance, notes: provenance.pop("deliveries"), "a corpus the freight did not deliver"),
-    # a delivery without a held-out part: the vocabulary's stands for one here
-    (lambda provenance, notes: provenance["deliveries"]["corpus"].update(key=notes["vocabulary"]["key"]),
-     "has no held-out part"),
+    (without_held_out, "has no held-out part"),
+    (chain_without_held_out, "the model's corpus delivery .* has no held-out part .*; its start model base's corpus "
+                             "delivery .* has no held-out part"),
 ]
 
 
@@ -239,6 +259,49 @@ def changed(trained, change):
     provenance = json.loads(path.read_text())
     change(provenance, trained.notes)
     path.write_text(json.dumps(provenance))
+
+
+def fine_tuning(provenance, notes):
+    """The model as a fine-tuning without a held-out part of a start, base, whose corpus no freight delivered,
+    itself trained from the model as it was, pocket, whose corpus has one."""
+    pocket = copy.deepcopy(provenance)
+    base = copy.deepcopy(provenance)
+    base.pop("deliveries")
+    started(base, pocket, "pocket")
+    without_held_out(provenance, notes)
+    started(provenance, base)
+
+
+def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_the_nearest_start_with_one(trained):
+    # the held-out part of a fine-tuning's own corpus, of another snapshot, could hold texts its start read: the
+    # model is measured on its start's, along the chain of starts, the same figure as the start's weights give there
+    main([str(trained.folder), "bits_per_byte"])
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
+    assert own["start"] is None and own["delivery"] == trained.notes["corpus"]["key"]
+    changed(trained, fine_tuning)
+    main([str(trained.folder), "bits_per_byte"])
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+    pocket = {"model": "pocket", "sha256": "p" * 64}
+    assert record["data"] == {**own, "start": pocket}
+    said = f"held-out texts of corpus delivery {own['delivery']}, the corpus of the start model pocket (weights sha256 "
+    assert said in record["text"] and said in (trained.folder / "README.md").read_text()
+
+
+def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(trained):
+    # checked as the model's own held-out part is: its texts are not to be read again
+    def tuned(provenance, notes):
+        pocket = copy.deepcopy(provenance)
+        without_held_out(provenance, notes)
+        started(provenance, pocket, "pocket")
+
+    changed(trained, tuned)
+    note = trained.notes["corpus"]
+    dock_api.put_json(dock_api.url(), f"{deliveries.folder_of(note['key'])}/{deliveries.NOTE}",
+                      deliveries.reached(note, ["erasure-1"]))
+    with pytest.raises(SystemExit, match=f"EvalError: .*the corpus delivery {note['key']}, the one its start model "
+                                         "pocket learned from, is stale"):
+        main([str(trained.folder), "bits_per_byte"])
+    assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
 
 
 @pytest.mark.parametrize("change, refused", [
@@ -254,7 +317,7 @@ def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(t
 
 # one case of NO_HELD_OUT: each reason comes from the check the refusal test above runs for both, and a whole run
 # of every test is a minute on the CPU
-@pytest.mark.parametrize("change, reason", NO_HELD_OUT[1:])
+@pytest.mark.parametrize("change, reason", NO_HELD_OUT[1:2])
 def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_which_is_not_measured(
         trained, change, reason):
     changed(trained, change)
