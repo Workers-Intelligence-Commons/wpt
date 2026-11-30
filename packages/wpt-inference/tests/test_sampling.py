@@ -166,9 +166,13 @@ def test_speculative_decoding_keeps_the_model_s_own_distribution():
     with torch.no_grad():
         expected = model(torch.tensor([prompt]))[0, -1].softmax(-1)
     assert (counts / rows - expected).abs().sum() / 2 < 0.05  # total variation distance
-    for _ in range(5):
-        writer.write({}, {row: 5 for row in range(3)})
-    for row in range(3):
+    # the cache, on 3 rows of their own: every pass reads every row of the cache, and 4000 rows take a minute
+    rows = 3
+    writer = Writer(model, prompt, rows, temperature=1.0, top_k=None, generator=torch.Generator().manual_seed(0),
+                    drafter=Uniform())
+    for _ in range(6):
+        writer.write({}, {row: 5 for row in range(rows)})
+    for row in range(rows):
         history = writer.histories[row]
         assert writer.cache.lengths[row] == len(history) - 1  # every token but the last written one is read
         with torch.no_grad():
