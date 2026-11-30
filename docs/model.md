@@ -1362,8 +1362,9 @@ warm-up of 4%.
 
 - `pocket`: sizes to compare on bits per byte of one held-out part,
   11 layers laid out `(2, 1, 5)`, heads of 128, 32 experts with top 4,
-  no Engram layer, one vocabulary table of 16,384 tokens learned on
-  10^10 bytes of its snapshot, a learning rate of 0.004. Its sizes are
+  no Engram layer, one vocabulary table of 16,384 tokens, the one learned
+  on 10^10 bytes of its snapshot, named by its sha256, a learning rate of
+  0.004. Its sizes are
   its widths; every size reads the start of one corpus of 1,179,648,000
   tokens, about 36.6 tokens per parameter, every parameter counted. The
   updates are whole groups of 16 (training.md, "Stages"):
