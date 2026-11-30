@@ -16,9 +16,12 @@ a training step or the model promises, through the code that keeps the
 promise. It never checks another program: that PyTorch computes a softmax,
 that apt honours a pin, that SQLite keeps a transaction, that Docker
 removes a container, that a library parses its format. When WPT depends on
-such a behaviour, a script under `scripts/` checks it by hand
-(`scripts/check-image-lock.py` is the model), run after a change of that
-program or of how WPT uses it; docs/architecture.md, "Checks", names it.
+such a behaviour, a by-hand check beside the tests, a file pytest does not
+collect (no `test_` prefix), checks it, run after a change of that program
+or of how WPT uses it: `packages/wpt-agent/tests/check_image_lock.py` is the
+model, and docs/architecture.md, "Checks", names it. It sits beside the
+tests rather than under `scripts/` when it builds a throwaway repository,
+since only the service layers and the tests may write under `data/`.
 
 A test asks whether the code works, never whether it works well: a trained
 part beating a simple one is a question for `wpt eval`.
