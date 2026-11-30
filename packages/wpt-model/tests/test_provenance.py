@@ -64,7 +64,7 @@ def test_a_provenance_of_deliveries_names_both_and_the_model_card_says_so():
                                            "wpt_corpus.vocabulary:wpt_vocabulary")]},
              "corpus": {"key": "03" * 32, "id": "04" * 32,
                         "parts": [made("pretrain", "wpt_corpus.parts.entries:pretrain",
-                                       "wpt_corpus.programs:wpt_tokens")]}}
+                                       "wpt_corpus.programs:wpt_texts")]}}
     request = {"selection": {"size": {"unit": "tokens", "amount": 1_000}}}
     provenance = {"data": data, "deliveries": named, "order_name": "small", "repository_commit": None,
                   "corpus": {"id": "04" * 32, "delivery": "03" * 32, "request": request}}

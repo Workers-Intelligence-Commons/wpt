@@ -9,7 +9,7 @@ dock: it reads what the freight sends, writes files into the local folder
 the freight names, and says what it wrote. The freight knows nothing of
 what a preparation makes, and puts its files under the folder of its part.
 
-WPT's preparations, `wpt-vocabulary`, `wpt-tokens` and `wpt-count`, are
+WPT's preparations, `wpt-vocabulary` and `wpt-texts`, are
 modules of the package `wpt-corpus` (`wpt_corpus.vocabulary`,
 `wpt_corpus.programs`), which WPT sends as code (`wpt_corpus.parts`). A
 change to these messages changes this document in the same commit.
@@ -41,7 +41,7 @@ written as the passage it quotes.
 
 | Message | Meaning |
 | --- | --- |
-| `{"type": "ready", "name": "...", "version": "...", "unit": "tokens", "kinds": [...], "weighs": true, "on_erasure": "stale"}` | the answer to `start`; `version` changes whenever the same messages give other files or weights, and the delivery note records it (the delivery key covers the code itself); `unit`: what its weights count, `null` for a program that gives none; `kinds`: the kinds it prepares; `weighs`: whether it answers `weigh`, which needs a unit; `on_erasure`, optional: what an erasure that reaches one of the delivery's items does, `stale` (the default) or `note` (the erasure written into the delivery note, which stays fresh; [freight.md](freight.md), "Erasures") |
+| `{"type": "ready", "name": "...", "version": "...", "unit": "bytes", "kinds": [...], "weighs": true, "on_erasure": "stale"}` | the answer to `start`; `version` changes whenever the same messages give other files or weights, and the delivery note records it (the delivery key covers the code itself); `unit`: what its weights count, `null` for a program that gives none; `kinds`: the kinds it prepares; `weighs`: whether it answers `weigh`, which needs a unit; `on_erasure`, optional: what an erasure that reaches one of the delivery's items does, `stale` (the default) or `note` (the erasure written into the delivery note, which stays fresh; [freight.md](freight.md), "Erasures") |
 | `{"type": "weight", "ref": R, "weight": N}` | the answer to `weigh` |
 | `{"type": "taken", "ref": R, "weight": N, "at": {...}}` | the answer to `take`, in the order of the `take` messages; `weight`: a whole number in its unit, absent or `null` for a program with no unit; `at`: where the item lies in the files, each field a whole number copied into its row of the items table, and named as none of the fields the freight gives that row (`depot`, `id`, `revision`, `kind`, `title`, `authors`, `address`, `licenses`, `tags`, `notice`, `scores`, `piece`, `quotes`, `bytes`, `part`, `weight`; [freight.md](freight.md), "A delivery on the dock"): such a name fails the job |
 | `{"type": "file", "path": "...", "items": N, "hash": "...", ...}` | a file under `out` is complete; `items`: the items it holds; `hash`, optional: the hash of its content the delivery id covers in place of the file's sha256, for a file whose bytes may differ where its content does not; any other field is the program's own. The delivery note keeps the whole message apart from the file's place on the dock, and the freight sends it back on a resume |
@@ -75,20 +75,12 @@ written as the passage it quotes.
 
 ## The cost of `weigh`
 
-A selection that sizes its part in tokens asks for the weight of every
-text it may take: the most talkative part of a job. Measured on the texts
-of the test depot (`apps/wpt/tests/conftest.py`, its stories and fables and
-a conversation), 4,600 items of 1.2 KB on average, `weigh` through the
-channel with every message of a batch sent before its answers are read
-takes 1.3 times the in-process count with one thread (59 against 47
-microseconds an item) and 1.6 times with four, the program's threads not
-helping texts this short. With texts a hundred times longer (92 items of
-119 KB), the channel takes 0.6 times the in-process count: the program
-encodes them on its threads while the freight reads the next. The cost of
-the channel is some 15 to 30 microseconds an item, small beside reading
-the texts from the depot, so the freight sends one `weigh` message an
-item, the items a selection names at once, and does not put several items
-in one message.
+A selection that sizes its part in the preparation's unit asks for the
+weight of every text it may take. WPT's parts size theirs in the bytes the
+snapshot's rows give each text, which the freight knows already, so they
+ask for no weight. The freight sends one `weigh` message an item, the
+items a selection names at once, and does not put several items in one
+message.
 
 ## wpt-vocabulary
 
@@ -114,46 +106,33 @@ carries no weight and no `at`.
   written into its delivery note, which stays fresh, and the merges
   learned from that text stay.
 
-## wpt-tokens
+## wpt-texts
 
-`wpt-tokens` writes a corpus. Its input `vocabulary` is a folder holding
-`vocabulary.json`, the canonical vocabulary file (`wpt_tokenizer`). Its
-one setting, `shard_tokens`, is how many tokens a token file holds before
-it closes (about 64 million by default). Its unit is tokens, and it
-prepares conversations, plain texts and tasks.
+`wpt-texts` writes a corpus as the texts its part's selection chose. It
+takes no input: a corpus depends on no vocabulary, and training turns its
+texts into tokens ([data-selection.md](../data-selection.md), "Tokens at
+training time"). Its one setting, `shard_bytes`, is how many bytes of
+content a text file holds before it closes (256 MiB by default). Its unit
+is bytes: an item weighs the bytes of its content. It prepares
+conversations, plain texts and tasks.
 
-- A plain text or a piece becomes its tokens followed by END, encoded a
-  block at a time; a conversation goes through the chat format
-  (`wpt_corpus.encoding`). Each goes into a token file of its kind
-  (`plain-NNNNN.parquet`, `conversation-NNNNN.parquet`; the format:
-  `wpt_corpus.shards`), one row per item: its `source` the item's depot,
-  its `document` the item's `name`, its `pool` the share's tag.
-- A task becomes one line of `tasks.jsonl`, `{"depot", "id", "content"}`.
-  It weighs the tokens of its content alone, written as JSON text with
-  its keys sorted (`wpt_corpus.encoding.task_text`), not those of the
-  whole line.
-- Once a token file holds `shard_tokens` tokens, the token file of each
-  kind closes, and each is said as it closes; `tasks.jsonl` is said at the
-  end. Its `file` messages carry `kind`, `tokens`, `token_sha256`, `rows`,
-  `sources`, `hash` (its `token_sha256`) and `so_far` (what was taken up
+- A plain text, a piece or a conversation goes as its content into a text
+  file of its kind (`plain-NNNNN.parquet`, `conversation-NNNNN.parquet`;
+  the format: `wpt_corpus.texts`), one row per item: its `content`, its
+  `source` the item's depot, its `document` the item's `name`, its `pool`
+  the share's tag.
+- A task becomes one line of `tasks.jsonl`, `{"content", "depot", "id"}`
+  as JSON text with its keys sorted.
+- Once a text file holds `shard_bytes` bytes, the text file of each kind
+  closes, and each is said as it closes; `tasks.jsonl` is said at the
+  end. Its `file` messages carry `kind`, `bytes`, `text_sha256`, `rows`,
+  `sources`, `hash` (its `text_sha256`) and `so_far` (what was taken up
   to then), which a resume reads back.
-- An item's `at` is `{"tokens": N}`: the position of its first token over
-  the token files of its kind in order, a task's line in `tasks.jsonl`.
-- Its result: `total_tokens` (plain text), `items_tokens` (conversations
-  and tasks), `shards` (by kind, each file's `path`, `token_sha256`,
-  `rows`, `tokens`, `sources`), `tasks` (`path`, `count`, or null),
-  `fingerprints` (by kind, as a training step reading that kind names it)
-  and `vocabulary` (`sha256`, `size`).
+- An item's `at` is `{"row": N}`: its row among the rows of its kind over
+  the text files in order, a task's line in `tasks.jsonl`.
+- Its result: `plain_bytes`, `items_bytes` (conversations and tasks),
+  `files` (by kind, each file's `path`, `text_sha256`, `rows`, `bytes`,
+  `sources`), `tasks` (`path`, `count`, or null) and `fingerprints` (by
+  kind, of the texts a training step reading that kind reads).
 - A `tasks.jsonl` file message carries `so_far` and `tasks_sha256` (the
   file's SHA-256), which a resume reads back.
-
-Its files and hashes are those the reference corpus build of the tests
-(`apps/wpt/tests/support/corpus_build.py`) writes for the same snapshot,
-data section and vocabulary, when the part's selection is WPT's rule on
-the same kinds, shares and size (`apps/wpt/tests/freight/test_requests.py`).
-
-## wpt-count
-
-`wpt-count` weighs as `wpt-tokens` does and writes nothing: no `at`, no
-file. Its result is `{"total", "plain", "items"}`, the tokens of what it
-took.

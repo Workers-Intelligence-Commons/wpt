@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 
@@ -5,6 +6,9 @@ import pytest
 
 import wpt_telemetry
 from wpt import resources
+from wpt_corpus import tokens as tokenized
+from wpt_model import load_tokenizer
+from wpt_tokenizer import Tokenizer
 from wpt.eval import BUILT_IN, main
 from dock import api as dock_api
 from wpt_telemetry import FLUSH_THREAD
@@ -205,7 +209,9 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(tra
     main([str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     data, note = record["data"], trained.notes["corpus"]
-    held = resources.held_out(note)
+    vocabulary = load_tokenizer(trained.folder)  # the tokens the test read, which it made into the dock's cache
+    held = resources.held_out(note, tokenized.tokenized(dock_api.url(), note, Tokenizer.from_bytes(vocabulary),
+                                                        hashlib.sha256(vocabulary).hexdigest(), ["held_out"])["held_out"])
     # every text of the held-out part, and its bytes as the depot's listing gives them
     assert data["delivery"] == note["key"] and (data["texts"], data["bytes"]) == (held["texts"], held["bytes"]) == (
         2, sum(one["bytes"] for one in note["parts"] if one["name"] == "held_out"))

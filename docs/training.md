@@ -64,11 +64,16 @@ from an environment variable (`WPT_` + the option name in capitals,
 `--micro-batch` -> `WPT_MICRO_BATCH`; the order and the corpus id from
 `WPT_ORDER` and `WPT_CORPUS`). `uv run wpt train --help` lists them.
 
-The corpus holds everything the steps read: the token files of its plain
-texts and of its conversations, each kind's apart, and its tasks. Its
-record, or its delivery's result, gives a fingerprint (a sha256) of what it holds of each kind,
-`plain`, `conversation` and `task`, which the steps' fingerprints read
-("Step results and reuse", below).
+The corpus holds everything the steps read: its plain texts and its
+conversations, each kind's apart, and its tasks. A corpus delivery holds
+them as texts, and `wpt train` makes their tokens with the order's
+vocabulary before any step runs, or reads them from the dock's cache
+where an earlier run made them, and says how long making them took
+([data-selection.md](data-selection.md), "Tokens at training time"). The
+steps read the token files. Its record gives a fingerprint (a sha256) of
+what it holds of each kind, `plain`, `conversation` and `task`, of the
+texts, the vocabulary and the formats (`wpt_formats.fingerprint`), which
+the steps' fingerprints read ("Step results and reuse", below).
 
 A corpus made of the parts of its order
 ([data-selection.md](data-selection.md), "The parts of a corpus") gives
@@ -1546,8 +1551,8 @@ credit, notice and decisions. Conversations are items of kind
 tasks for agentic training are items of kind `task` ("Tasks", below); the
 depot checks each against its kind's JSON Schema when it is added. Neither
 is ever a plain text that `read-text` reads. A corpus keeps the
-conversations it takes from its snapshot as tokens of the chat format, in token
-files of their own, and its tasks as lines of `tasks.jsonl`, and the steps
+conversations it takes from its snapshot as texts, in text files of their
+own, which training makes into tokens of the chat format, and its tasks as lines of `tasks.jsonl`, and the steps
 read them from there ([data-selection.md](data-selection.md), "Corpora").
 
 - A record holds only what a person made: commands typed, edits, messages

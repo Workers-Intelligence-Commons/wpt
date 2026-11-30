@@ -4,7 +4,7 @@ code of this package, sent as its files, which the freight runs sandboxed.
 
     code(entry)        {files, entry}: the files of wpt_corpus the module of entry imports, itself included
     selection(name)    the code of the selection of WPT's part name (entries), with its settings left to the caller
-    preparation(name)  the code of the preparation program name (wpt-tokens, wpt-count, wpt-vocabulary)
+    preparation(name)  the code of the preparation program name (wpt-texts, wpt-vocabulary)
     part(name, selection, settings, program, program_settings, inputs)   a part of a request of that code
 
     link       a selection's end of its exchange with the freight
@@ -15,7 +15,7 @@ code of this package, sent as its files, which the freight runs sandboxed.
 
 The code sent holds the modules of wpt_corpus a selection or preparation
 imports, found by reading their import statements; any other module (the
-standard library, numpy, wpt_tokenizer, wpt_formats, pyarrow) is the freight's own.
+standard library, numpy, wpt_tokenizer, pyarrow) is the freight's own.
 """
 
 import ast
@@ -23,7 +23,7 @@ from pathlib import Path
 
 PACKAGE = "wpt_corpus"
 ROOT = Path(__file__).resolve().parent.parent  # the folder of wpt_corpus
-PREPARATIONS = {"wpt-tokens": "wpt_corpus.programs:wpt_tokens", "wpt-count": "wpt_corpus.programs:wpt_count",
+PREPARATIONS = {"wpt-texts": "wpt_corpus.programs:wpt_texts",
                 "wpt-vocabulary": "wpt_corpus.vocabulary:wpt_vocabulary"}
 SELECTIONS = ("held_out", "pretrain", "finetune", "sample", "select")
 

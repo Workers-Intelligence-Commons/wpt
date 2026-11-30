@@ -53,10 +53,10 @@ can become a route without its callers changing.
       "name": "pretrain",
       "selection": {"code": {"files": {"wpt_corpus/parts/entries.py": "..."},
                              "entry": "wpt_corpus.parts.entries:pretrain"},
-                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "tokens": 1179648000}},
-      "preparation": {"code": {"files": {"...": "..."}, "entry": "wpt_corpus.programs:wpt_tokens"},
+                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "bytes": 4718592000}},
+      "preparation": {"code": {"files": {"...": "..."}, "entry": "wpt_corpus.programs:wpt_texts"},
                       "settings": {},
-                      "inputs": {"vocabulary": {"delivery": "<delivery key>", "part": "vocabulary"}}}
+                      "inputs": {}}
     }
   ]
 }
@@ -98,7 +98,7 @@ The freight's first message:
 {"type": "start", "part": "pretrain", "parts": ["held_out", "pretrain", "finetune"],
  "earlier": ["held_out"], "settings": {},
  "snapshot": {"name": "...", "owner": "...", "at_change": 32118, "digest": "...", "summary": {}},
- "preparation": {"unit": "tokens", "weighs": true, "kinds": ["plain", "conversation", "task"]}}
+ "preparation": {"unit": "bytes", "weighs": true, "kinds": ["plain", "conversation", "task"]}}
 ```
 
 `summary` is the snapshot's summary as the depot gives it, the kinds and

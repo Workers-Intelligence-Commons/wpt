@@ -87,13 +87,13 @@ order"):
 
 `wpt build-resources FAMILY:SIZE` sends the order of that size's
 requests to the freight in order: the vocabulary first when the order
-learns one, then the corpus, whose request names the vocabulary's delivery
-as its input. It waits for both jobs and prints both delivery notes
+learns one, then the corpus, which holds texts and names no vocabulary.
+It waits for both jobs and prints both delivery notes
 (`wpt.resources`). Run again after it was stopped, it waits for the job of
 the same delivery that is still queued or running, which goes on from its
-checkpoint. A vocabulary named by its sha256 makes no request: the
-corpus names the delivery of that vocabulary the dock holds, the adopted
-one (`adopted-<sha256>`) when there is one, else the vocabulary delivery of
+checkpoint. A vocabulary named by its sha256 makes no request: training
+reads the delivery of that vocabulary the dock holds, the adopted one
+(`adopted-<sha256>`) when there is one, else the vocabulary delivery of
 that sha256 whose key comes first. The key of each delivery comes from the
 order alone, with the version of the program `wpt-corpus` holds, so `wpt
 train ORDER` finds both on the dock with no depot and no freight at hand
@@ -152,11 +152,12 @@ mean other tokens.
   record its vocabulary's tokenizer recipe, version and sha256 and the
   vocabulary's file (`{"key", "sha256"}`, in the corpus's folder), and its
   id covers its sha256.
-- A corpus delivery names its vocabulary's delivery as its input, and its
-  result names the vocabulary's sha256 and size; the delivery key covers
-  the input's key.
-- Training reads the vocabulary from the corpus (a delivery's: the file of
-  the vocabulary delivery it names), checked against that sha256, and
+- A corpus delivery holds texts and names no vocabulary: training makes
+  its tokens with the order's vocabulary, kept in the dock's cache under a
+  key that covers the vocabulary's sha256 ([data-selection.md](data-selection.md),
+  "Tokens at training time").
+- Training reads the vocabulary of the order's vocabulary delivery (for a
+  corpus of `corpora/`, the corpus's own), checked against its sha256, and
   writes it into the model folder as `tokenizer.json`. Every weight file's
   header names it: `tokenizer` (such as `classics version 1`) and
   `tokenizer_sha256`.

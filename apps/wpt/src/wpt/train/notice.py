@@ -13,7 +13,10 @@ What a model learned from is what its training steps read (`learned`, each
 step's, added up, by kind of texts: wpt_training.Environment.learned): the
 plain texts and pieces whose first token lies in the first `plain` tokens
 of the plain texts' token files, and every text of another kind when a
-step read texts of that kind. Without `learned`, every text of the corpus.
+step read texts of that kind. A corpus delivery's row names its place
+among the rows of its kind (`row`), and the record the first token of
+each (`starts`, wpt_corpus.tokens); a corpus of the dock's corpora/ names
+its first token in its row (`tokens`). Without `learned`, every text of the corpus.
 Of a corpus made of parts, only the texts of the parts training reads
 count (wpt_corpus.corpora.rows): never one of the held-out part.
 A conversation learned from also credits every text it quotes (its row's
@@ -22,6 +25,7 @@ tokens), each under its own credits, licenses and notice.
 """
 
 from wpt_corpus import corpora
+from wpt_corpus import tokens as tokenized
 
 PLAIN = "plain"
 
@@ -31,6 +35,8 @@ def model_notice(dock, record: dict, learned: dict | None = None) -> str:
     learning what `learned` says ({"plain": tokens, "conversation": count,
     "task": count}, each part optional)."""
     rows = corpora.rows(dock, record, "texts")
+    if "starts" in record:
+        _place(dock, record, rows)
     quoted = {(one["depot"], text) for one in rows if one.get("quotes") and _learned(one, learned)
               for text in one["quotes"]}
     texts, seen = [], set()
@@ -49,6 +55,20 @@ def model_notice(dock, record: dict, learned: dict | None = None) -> str:
     if licenses:
         parts.append("Licenses\n\n" + "\n\n".join(f"{one['id']} ({one['name']})\n{one['text']}" for one in licenses))
     return "\n\n".join(parts) + "\n"
+
+
+def _place(dock, record: dict, rows: list[dict]):
+    """Give each plain row of a corpus delivery its first token over the plain token files training reads, the
+    parts in the order training reads them."""
+    first, at = {}, 0
+    for part in record["trains_on"]:
+        if PLAIN in record["starts"][part]:
+            first[part] = (at, tokenized.starts(dock, record["starts"][part][PLAIN]))
+        at += record["parts"][part]["total_tokens"]
+    for one in rows:
+        if one["kind"] == PLAIN:
+            offset, starts = first[one["part"]]
+            one["tokens"] = offset + int(starts[one["row"]])
 
 
 def _learned(text: dict, learned: dict | None) -> bool:

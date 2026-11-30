@@ -1,6 +1,6 @@
-"""The token shard format WPT's corpus is written in (the program wpt-tokens
-writes it, as the depot's build wrote the corpora under corpora/) and
-training reads.
+"""The token shard format training reads: wpt_corpus.tokens writes it from a
+corpus delivery's texts, as the depot's build wrote the corpora under
+corpora/.
 
 A shard is a Parquet file with one row per document pass:
 

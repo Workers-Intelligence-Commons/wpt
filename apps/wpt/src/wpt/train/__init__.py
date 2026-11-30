@@ -480,9 +480,12 @@ def find_corpus(dock, given, data) -> dict:
     """The record of the corpus given (an id or a start of it: a corpus of
     the dock's corpora/, else a corpus delivery of the dock, by its id or
     its key), or without one the corpus of the order's data part: the
-    corpus delivery whose key the data part gives (wpt.resources.corpus_key,
-    its vocabulary's delivery wpt.resources.vocabulary_key), as
-    wpt.resources.corpus_record gives it; without one, for a vocabulary
+    corpus delivery whose key the data part gives (wpt.resources.corpus_key),
+    as wpt.resources.corpus_record gives it, its texts made into tokens of
+    the vocabulary the data part names (its delivery
+    wpt.resources.vocabulary_key; wpt.resources.corpus_tokens, which
+    reads them from the dock's cache, or makes them there and says how
+    long it took); without one, for a vocabulary
     named by its sha256, the latest corpus of the dock's corpora/ built from
     that snapshot (name, change, digest), depot, shares (taking plain
     texts), vocabulary and size. No depot is read. InputError when neither
@@ -502,7 +505,7 @@ def _find_corpus(dock, given, data) -> dict:
     if given is None:
         return _snapshot_corpus(dock, data)
     try:
-        found = corpora.find(dock, given) or _delivered(dock, given)
+        found = corpora.find(dock, given) or _delivered(dock, given, data)
     except ValueError as error:
         raise InputError(str(error)) from None
     if found is None:
@@ -513,7 +516,7 @@ def _find_corpus(dock, given, data) -> dict:
     return found
 
 
-def _delivered(dock, given) -> dict | None:
+def _delivered(dock, given, data) -> dict | None:
     """The record of the corpus delivery of the dock whose id or key
     starts with given, None when none does. ValueError when several do."""
     found = [note for note in freight.deliveries_on(dock=dock)
@@ -521,26 +524,28 @@ def _delivered(dock, given) -> dict | None:
              and (note["id"].startswith(given) or note["key"].startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
-    return _record_of(dock, found[0]) if found else None
+    return _record_of(dock, found[0], data) if found else None
 
 
-def _record_of(dock, note) -> dict:
-    """A corpus delivery's note as training reads it, with the note of its vocabulary on the dock."""
-    named = note["parts"][0]["preparation"]["inputs"]["vocabulary"]["delivery"]
-    vocabulary = freight.delivery(named, dock=dock)
+def _record_of(dock, note, data) -> dict:
+    """A corpus delivery's note as training reads it, its texts made into tokens of the vocabulary the order's
+    data part names."""
+    named = resources.vocabulary_key(data, dock)
+    vocabulary = None if named is None else freight.delivery(named, dock=dock)
     if vocabulary is None:
-        raise InputError(f"corpus delivery {note['key']} names the vocabulary delivery {named}, which the dock does "
-                         f"not hold")
-    return resources.corpus_record(note, vocabulary)
+        said = (f"vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
+                else f"vocabulary delivery {named}")
+        raise InputError(f"the dock holds no {said} the order names, which corpus delivery {note['key']} is made "
+                         f"into tokens of: {BUILD}")
+    return resources.corpus_record(note, vocabulary, resources.corpus_tokens(dock, note, vocabulary, log=say))
 
 
 def _snapshot_corpus(dock, data) -> dict:
     """The record of the corpus an order's data part asks for (find_corpus)."""
-    vocabulary = resources.vocabulary_key(data, dock)
-    key = None if vocabulary is None else resources.corpus_key(data, vocabulary)
-    note = None if key is None else freight.delivery(key, dock=dock)
+    key = resources.corpus_key(data)
+    note = freight.delivery(key, dock=dock)
     if note is not None and "stale" not in note and "deleted" not in note:
-        return _record_of(dock, note)
+        return _record_of(dock, note, data)
     if note is not None:
         raise InputError(f"corpus delivery {note['key']} of the order is "
                          + (f"stale: the depot carried out the erasures {', '.join(note['stale']['erasures'])} on "
@@ -554,10 +559,12 @@ def _snapshot_corpus(dock, data) -> dict:
         return legacy
     vocabulary_said = (f"the vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
                        else f"its vocabulary learned on {data['vocabulary']['sample_bytes']:,} bytes")
-    missing = (f"the dock holds no vocabulary {data['vocabulary']['sha256']}" if vocabulary is None
-               else f"the dock holds no corpus delivery {key}")
+    missing = [f"no corpus delivery {key}"]
+    if resources.vocabulary_key(data, dock) is None:
+        missing.append(f"no vocabulary {data['vocabulary']['sha256']}")
     raise InputError(f"no fresh corpus of snapshot {data['snapshot']} of the depot {data['depot']} with "
-                     f"{vocabulary_said} at the size {data['total_tokens']:,} in {dock} ({missing}): {BUILD}")
+                     f"{vocabulary_said} at the size {data['total_tokens']:,} in {dock} (the dock holds "
+                     f"{' and '.join(missing)}): {BUILD}")
 
 
 def _built(dock, data) -> dict | None:
@@ -588,7 +595,7 @@ def _same_build(record, data) -> bool:
     corpus delivery's vocabulary is the delivery the data part names (its
     sha256, or the key of the vocabulary it learns). A delivery has the
     parts of the data part (wpt_corpus.roles.corpus_parts), in order, each
-    with the same selection settings, sizes in tokens aside (_cut). A corpus
+    with the same selection settings, sizes aside (_cut). A corpus
     the depot built onto corpora/ is all of it the pretraining part: it has
     the data part's shares and takes plain texts."""
     snapshot = record["snapshot"]
@@ -598,8 +605,7 @@ def _same_build(record, data) -> bool:
             same_selection = (theirs["shares"] == corpora.canonical({"shares": data.get("shares")})["shares"]
                               and (not theirs["kinds"] or PLAIN in theirs["kinds"]))
         else:
-            same_selection = (_cut(record["request"]["parts"])
-                              == _cut(roles.corpus_parts(data, {"delivery": "", "part": None})))
+            same_selection = _cut(record["request"]["parts"]) == _cut(roles.corpus_parts(data))
     except (freight.Refused, corpora.Refused, roles.Refused, KeyError):
         return False
     if "delivery" in record:
@@ -616,10 +622,10 @@ def _same_build(record, data) -> bool:
 
 def _cut(parts: list[dict]) -> list[dict]:
     """The names and selection settings of a request's parts, with the sizes training lets vary set aside (every
-    part's tokens; the held-out part's bytes are the same for every corpus). The code of the parts is left out:
-    a corpus made by an earlier version of the same part code is the same corpus for training."""
+    part's bytes; the held-out part's are the same for every corpus). The code of the parts is left out: a corpus
+    made by an earlier version of the same part code is the same corpus for training."""
     return [{"name": one["name"], "settings": {key: value for key, value in one["selection"]["settings"].items()
-                                               if key != "tokens"}} for one in parts]
+                                               if key not in ("bytes", "tokens")}} for one in parts]
 
 
 def load_corpus(dock, record, order):

@@ -4,8 +4,8 @@ reads its settings from the freight's start and chooses by the rule of
 wpt_corpus.parts.shares.
 
     held_out    plain texts no training reads: settings {shares, bytes}
-    pretrain    plain texts: settings {shares, tokens (None: no limit)}
-    finetune    conversations and tasks: settings {tokens (None: every one)}
+    pretrain    plain texts: settings {shares, bytes (None: no limit)}
+    finetune    conversations and tasks: settings {bytes (None: every one)}
     sample      the plain texts a vocabulary learns from: settings {shares, bytes}
     select      any choice the rule makes: settings {kinds, shares, tokens or bytes}
 
@@ -23,11 +23,12 @@ def held_out():
 
 
 def pretrain():
-    link.run(lambda found: shares.take(found, [PLAIN], found.settings.get("shares"), found.settings.get("tokens")))
+    link.run(lambda found: shares.take(found, [PLAIN], found.settings.get("shares"), found.settings.get("bytes"),
+                                       by_bytes=True))
 
 
 def finetune():
-    link.run(lambda found: shares.take(found, [CONVERSATION, TASK], None, found.settings.get("tokens")))
+    link.run(lambda found: shares.take(found, [CONVERSATION, TASK], None, found.settings.get("bytes"), by_bytes=True))
 
 
 def select():

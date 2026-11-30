@@ -300,9 +300,9 @@ conversation never depends on the sub-agent's conversation it names: a
 corpus takes each on its own, and nothing of one reaches the other.
 
 A conversation is never a plain text that the `read-text` step reads. A
-corpus keeps every conversation it takes from its snapshot as the tokens of the
-chat format below, in token files of their own, and the `answer-as-assistant`
-step reads them ([training.md](training.md), "The answer-as-assistant
+corpus keeps every conversation it takes from its snapshot as its JSON, in
+text files of their own; training makes their tokens in the chat format
+below, and the `answer-as-assistant` step reads them ([training.md](training.md), "The answer-as-assistant
 step").
 
 ## The chat format

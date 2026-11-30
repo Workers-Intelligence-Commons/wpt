@@ -3,8 +3,9 @@ held-out part of its corpus (docs/data-selection.md, "The parts of a
 corpus").
 
 The test finds on the dock the corpus delivery the folder's provenance.json
-names, and reads the token files of its held-out part
-(wpt.resources.held_out), each checked against its hashes. What it
+names, and reads the token files of its held-out part in the model's
+vocabulary (wpt.resources.held_out), from the dock's cache or made into it
+(wpt_corpus.tokens), each checked against its hashes. What it
 measures depends on nothing but those files and the model's context, its
 config's block_size B:
 
@@ -51,6 +52,7 @@ one an erasure reached (stale), whose texts are not to be read again, are
 refused (EvalError) either way.
 """
 
+import hashlib
 import math
 import tempfile
 
@@ -58,6 +60,7 @@ import numpy as np
 
 from freight import api as freight
 from wpt_corpus import roles
+from wpt_corpus import tokens as tokenized
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import read_verified, shard_file
 from wpt_model.provenance import corpus_label, deliveries
@@ -82,11 +85,12 @@ def held_out(context) -> tuple[str, dict]:
     for mark in ("stale", "deleted"):
         if mark in note:
             raise EvalError(f"{context.folder}: its corpus delivery {corpus['key']} is {mark}: {note[mark]}")
-    found = resources.held_out(note)
-    if found is None:
+    if not resources.has_held_out(note):
         raise NotMeasured(f"the model's corpus delivery {corpus['key']} has no held-out part (made for an "
                           "order whose roles leave it out): nothing to measure it on")
-    return corpus["key"], found
+    vocabulary = hashlib.sha256(context.tokenizer.to_bytes()).hexdigest()
+    made = tokenized.tokenized(context.dock, note, context.tokenizer, vocabulary, [roles.HELD_OUT])
+    return corpus["key"], resources.held_out(note, made[roles.HELD_OUT])
 
 
 def token_bytes(tokenizer, tokens: np.ndarray) -> np.ndarray:

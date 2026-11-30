@@ -49,8 +49,8 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
     vocabulary, corpus = trained.notes["vocabulary"], trained.notes["corpus"]
     # the keys come from the order alone (and, for a vocabulary named by its sha256, the dock's notes)
     assert vocabulary["key"] == resources.vocabulary_key(data)
-    assert corpus["key"] == resources.corpus_key(data, vocabulary["key"])
-    assert {one["preparation"]["inputs"]["vocabulary"]["delivery"] for one in corpus["parts"]} == {vocabulary["key"]}
+    assert corpus["key"] == resources.corpus_key(data)
+    assert {json.dumps(one["preparation"]["inputs"]) for one in corpus["parts"]} == {"{}"}  # no vocabulary
     rows = api.items(vocabulary["key"])
     if "sha256" in data["vocabulary"]:  # the depot's vocabulary, adopted, with the texts it read in order
         assert vocabulary["key"] == f"adopted-{trained.vocabulary}" and vocabulary["on_erasure"] == "note"
@@ -125,7 +125,7 @@ def test_an_order_naming_a_vocabulary_the_dock_does_not_hold_makes_no_request(bu
     with pytest.raises(SystemExit) as refused:  # the corpus the depot built of every token is not of its size
         train(["d:s", "--out", "model"])
     said = bare(capsys.readouterr().err)
-    assert refused.value.code == 2 and f"the dock holds no vocabulary {built.vocabulary}" in said
+    assert refused.value.code == 2 and f"no vocabulary {built.vocabulary}" in said
     assert "run `wpt build-resources FAMILY:SIZE`" in said
 
 
@@ -138,11 +138,11 @@ def test_wpt_train_given_a_corpus_delivery_by_its_id_or_key_trains_on_it_when_it
         train(["d:s", given, "--out", out])
         assert json.loads((tmp_path / out / "provenance.json").read_text())["corpus"]["id"] == corpus["id"]
     capsys.readouterr()
-    learn(tmp_path, sample_bytes=10**5)  # another vocabulary: the corpus is no longer the order's
+    learn(tmp_path, sample_bytes=10**5)  # another vocabulary, which the dock does not hold: no tokens to make
     with pytest.raises(SystemExit) as refused:
         train(["d:s", corpus["id"][:16], "--out", "other"])
     said = bare(capsys.readouterr().err)
-    assert refused.value.code == 2 and "with parts, shares or vocabulary other than the order's" in said
+    assert refused.value.code == 2 and "the dock holds no vocabulary delivery" in said
 
 
 def test_wpt_build_resources_run_again_waits_for_the_job_a_stopped_run_left(built, tmp_path, monkeypatch, capsys):
@@ -177,5 +177,4 @@ def test_a_vocabulary_a_depot_s_tokenizer_recipe_trained_is_found_by_its_sha256(
     assert resources.vocabulary_key(data) == key
     note = api.delivery(key)
     assert resources.label(note) == f"vocabulary {built.tokenizer.vocab_size:,} · adopted · tokenizer recipe t version 1"
-    assert {one["preparation"]["inputs"]["vocabulary"]["delivery"]
-            for one in resources.corpus_request(data, key)["parts"]} == {key}
+
