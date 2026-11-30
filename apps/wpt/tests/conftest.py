@@ -1,13 +1,18 @@
 """Shared setup for the app's tests: a corpus built from a snapshot of a
 depot of 16 plain texts, and a tiny model trained through wpt train on the
-corpus the freight delivers for the same order. Test files
+corpus the freight delivers for the same order, trained once per test
+process and copied for each test. Test files
 reach them as fixtures (they cannot import this file under
 --import-mode=importlib)."""
 
+import copy
 import hashlib
+import io
 import json
 import secrets
+import shutil
 import socket
+from contextlib import redirect_stdout
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -104,16 +109,27 @@ def built(tmp_path, monkeypatch):
     sizes wpt_corpus.roles sets for real corpora would hold every text of
     these small depots (the least total_tokens a held-out part needs has
     a test of its own)."""
+    return _built(tmp_path, monkeypatch)
+
+
+def _built(tmp_path, monkeypatch, kept=None):
+    """What built gives, in the folder tmp_path: made there or, with kept
+    (what this gave in another folder, whose files tmp_path now holds a
+    copy of), opened from that copy."""
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     monkeypatch.setattr(roles, "HELD_OUT_MIN_TOKENS", 0)
     dock = (tmp_path / "dock").as_uri()
-    depot = Depot.new(str(tmp_path / "depot"), About("fox", "Ada Writer", "ada@example.org"))
-    depot.add_license(*LICENSE)
     stories = [f"story {i}: the quick brown fox jumps over the lazy dog. " * 30 for i in range(16)]
-    tokenizer = Tokenizer.train([story.encode() for story in stories], vocab_size=VOCAB_SIZE)
+    if kept is None:
+        depot = Depot.new(str(tmp_path / "depot"), About("fox", "Ada Writer", "ada@example.org"))
+        depot.add_license(*LICENSE)
+        tokenizer = Tokenizer.train([story.encode() for story in stories], vocab_size=VOCAB_SIZE)
+    else:
+        depot, tokenizer = Depot.open(str(tmp_path / "depot")), kept.tokenizer
     vocabulary = {"sha256": hashlib.sha256(tokenizer.to_bytes()).hexdigest(), "size": tokenizer.vocab_size}
 
-    names = {}  # the name the depot gave each snapshot, by the label the test calls it
+    # the name the depot gave each snapshot, by the label the test calls it
+    names = {} if kept is None else dict(kept.names)
 
     def data_of(label, size):
         """The data section of an order of the snapshot label at that size."""
@@ -158,8 +174,11 @@ def built(tmp_path, monkeypatch):
                      "sizes": {"columns": ["size"], "rows": [[SIZE]]}})
         return f"{name}:{SIZE}"
 
-    corpus_id = snapshot("d", [NewText(text=story, notice=NOTICE) for story in stories])
-    order()
+    if kept is None:
+        corpus_id = snapshot("d", [NewText(text=story, notice=NOTICE) for story in stories])
+        order()
+    else:
+        corpus_id = kept.corpus_id
     monkeypatch.setenv("DOCK", dock)  # where each command run also writes its record
     monkeypatch.setenv("DEPOT", depot.address)  # the depot the orders name (by its name: it has no public address)
     monkeypatch.delenv("DEPOT_URL", raising=False)
@@ -210,8 +229,61 @@ LEARNED = {"size": VOCAB_SIZE, "sample_bytes": 10**6}  # every byte of the 16 st
 HELD_OUT = 3500  # the held-out part's bytes in the app's tests: two of the 16 stories
 
 
+@pytest.fixture(scope="session")
+def _trained_once(tmp_path_factory, freight_sandbox):
+    """made(form): (the folder that holds what trained gives, what built gave
+    there, the two delivery notes, the keys wpt train fetched) for that form
+    of the order's vocabulary, made the first time this test process asks
+    for it."""
+    made = {}
+
+    def make(form):
+        if form not in made:
+            root = tmp_path_factory.mktemp(f"trained-{form}")
+            with pytest.MonkeyPatch.context() as monkeypatch:
+                monkeypatch.setenv("FREIGHT_SANDBOX", freight_sandbox)
+                monkeypatch.setenv("FREIGHT_HOME", str(root / "freight"))
+                built = _built(root, monkeypatch)
+                made[form] = (root, built, *_train(built, root, monkeypatch, form))
+            dock_api._forget_opened()
+        return made[form]
+
+    return make
+
+
+def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
+    """(the delivery notes, the keys fetched): the model of the order "d:s"
+    trained into root/model as trained says, from built in root."""
+    if form == "named":
+        change = built.depot.snapshot(built.names["d"])["at_change"]
+        items = [{"depot": built.depot.name(), "id": row["id"], "change": change}
+                 for row in built.depot.sql("SELECT id FROM texts ORDER BY id")]
+        freight.adopt(f"{freight.ADOPTED}{built.vocabulary}", {"vocabulary.json": built.tokenizer.to_bytes()},
+                      {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size,
+                       "tokenizer_version": json.loads(built.tokenizer.to_bytes())["tokenizer_version"]},
+                      {"by": "the test", "recipe": TOKENIZER, "version": 1}, on_erasure="note", items=items)
+    else:
+        path = root / "data" / "orders" / "d.json"
+        order = json.loads(path.read_text())
+        order["data"]["vocabulary"] = LEARNED
+        path.write_text(json.dumps(order))
+    printed = io.StringIO()
+    with redirect_stdout(printed):
+        assert build_resources([f"d:{SIZE}"]) == 0
+    out = printed.getvalue()
+    notes = json.loads(out[out.index("\n{\n") + 1:])  # printed last, after the lines of the jobs
+    fetched = []
+    for name in ("fetch", "fetch_into", "fetch_range", "stream"):
+        def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
+            fetched.append(key)
+            return _read(dock, key, *args, **kwargs)
+        monkeypatch.setattr(dock_api, name, reading)
+    train([f"d:{SIZE}", "--out", "model"])
+    return notes, fetched
+
+
 @pytest.fixture(params=["named"])
-def trained(request, built, tmp_path, monkeypatch):
+def trained(request, tmp_path, monkeypatch, _trained_once):
     """tmp_path/model, trained by the order "d:s" on deliveries of the freight
     (its home FREIGHT_HOME, tmp_path/freight), as a person makes it:
     `wpt build-resources d:s`, then `wpt train d:s`. By default ("named") the
@@ -225,35 +297,16 @@ def trained(request, built, tmp_path, monkeypatch):
     notes (the delivery notes `wpt build-resources` printed: the
     vocabulary, the measure of a vocabulary named by its sha256, the corpus),
     corpus_id, the corpus delivery's id, and fetched, the keys of every
-    file `wpt train` fetched from the dock."""
+    file `wpt train` fetched from the dock. Each form is trained once per
+    test process, and each test gets a copy of everything it made (the
+    depot, the dock, the freight's home, the orders and the model), so a
+    test changes none of what another reads."""
+    root, kept, notes, fetched = _trained_once(request.param)
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*-shm"))
+    built = _built(tmp_path, monkeypatch, kept)
     monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
-    printed = request.getfixturevalue("capsys")
-    if request.param == "named":
-        change = built.depot.snapshot(built.names["d"])["at_change"]
-        items = [{"depot": built.depot.name(), "id": row["id"], "change": change}
-                 for row in built.depot.sql("SELECT id FROM texts ORDER BY id")]
-        freight.adopt(f"{freight.ADOPTED}{built.vocabulary}", {"vocabulary.json": built.tokenizer.to_bytes()},
-                      {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size,
-                       "tokenizer_version": json.loads(built.tokenizer.to_bytes())["tokenizer_version"]},
-                      {"by": "the test", "recipe": TOKENIZER, "version": 1}, on_erasure="note", items=items)
-    else:
-        path = tmp_path / "data" / "orders" / "d.json"
-        order = json.loads(path.read_text())
-        order["data"]["vocabulary"] = LEARNED
-        path.write_text(json.dumps(order))
-    assert build_resources([f"d:{SIZE}"]) == 0
-    out = printed.readouterr().out
-    notes = json.loads(out[out.index("\n{\n") + 1:])  # printed last, after the lines of the jobs
-    fetched = []
-    with monkeypatch.context() as watched:
-        for name in ("fetch", "fetch_into", "fetch_range", "stream"):
-            def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
-                fetched.append(key)
-                return _read(dock, key, *args, **kwargs)
-            watched.setattr(dock_api, name, reading)
-        train([f"d:{SIZE}", "--out", "model"])
     return SimpleNamespace(**{**vars(built), "corpus_id": notes["corpus"]["id"]}, folder=tmp_path / "model",
-                           notes=notes, fetched=fetched)
+                           notes=copy.deepcopy(notes), fetched=list(fetched))
 
 
 @pytest.fixture

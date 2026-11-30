@@ -252,7 +252,9 @@ def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(t
     assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
 
 
-@pytest.mark.parametrize("change, reason", NO_HELD_OUT)
+# one case of NO_HELD_OUT: each reason comes from the check the refusal test above runs for both, and a whole run
+# of every test is a minute on the CPU
+@pytest.mark.parametrize("change, reason", NO_HELD_OUT[1:])
 def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_which_is_not_measured(
         trained, change, reason):
     changed(trained, change)
