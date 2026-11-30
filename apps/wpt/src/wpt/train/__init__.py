@@ -313,7 +313,7 @@ def parse_size(text):
 OPTIONS = [
     ("out", str, "runs/default", "model folder to write"),
     ("micro-batch", int, None, "examples per pass in one process (default: its whole share of each batch, or for "
-                               "a stage of text windows left to choose, see --recompute, the windows that fit "
+                               "a stage of text windows, see --recompute, the windows that fit "
                                "the GPU's memory)"),
     ("checkpoint-every", int, 500, "write a checkpoint every N updates of a step (0: none during a step); each "
                                    "step's result is kept on the dock when it ends"),
@@ -396,9 +396,9 @@ def parse_args(argv=None, environ=None):
                              "every activation kept while a pass holds at least 16,384 tokens (without --micro-batch), "
                              "else the layers recomputed, then fewer windows per pass (without --micro-batch), then "
                              "one window in segments "
-                             "(without --segment), and the stage is refused when no pass fits; --recompute "
-                             "recomputes in every stage, --no-recompute in none, and neither measures "
-                             "(WPT_RECOMPUTE=1 or 0)")
+                             "(without --segment), the chosen pass tried once, and the stage is refused when no "
+                             "pass fits; --recompute recomputes in every stage, --no-recompute in none, and each "
+                             "stage still chooses its windows per pass and segments (WPT_RECOMPUTE=1 or 0)")
     parser.add_argument("--compile", action=argparse.BooleanOptionalAction,
                         default=switch(parser, environ, "WPT_COMPILE"),
                         help="the passes over whole text windows run through torch.compile: the same training "

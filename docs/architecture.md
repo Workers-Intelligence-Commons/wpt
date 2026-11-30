@@ -1367,6 +1367,12 @@ on apt and the archive, not on WPT's code, so no test checks them:
 `uv run packages/wpt-agent/tests/check_image_lock.py [BASE [OLD_BASE]]` does, by hand, after a change
 of base image, of apt or of the snapshot hosts.
 
+Whether PyTorch's allocator refuses an allocation past the cap a gpu
+worker's job sets ([machines.md](machines.md), "The GPU's own memory"),
+with no spill into the machine's memory, depends on PyTorch and the GPU's
+driver: `uv run packages/wpt-utils/tests/check_memory_cap.py` checks it,
+by hand, on a machine with a CUDA GPU, after a change of either.
+
 ### How the tests run
 
 None needs a server: the S3 test runs against moto, which answers S3 requests

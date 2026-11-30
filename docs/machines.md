@@ -144,6 +144,35 @@ An environment that needs the manager, such as `agent-tasks`, which plays
 attempts in sandboxes, has a part on the manager that the job calls; that
 part asks the model on the worker to write tokens.
 
+## The GPU's own memory
+
+A training or evaluation job on a CUDA device caps PyTorch's allocator
+at what the GPU has free when the job starts, plus what PyTorch already
+holds on it (`wpt_utils.device.keep_to_gpu_memory`), and logs the cap in
+one line that starts with `memory:`. An allocation past the cap raises an
+out-of-memory error. Without the cap, the NVIDIA driver on Windows (its
+"CUDA sysmem fallback") lets the allocation go on into the machine's
+memory, about 50 times slower, and raises nothing. The allocator checks
+the cap against what it holds before it asks the driver for more
+memory, so the driver's fallback never sees an allocation past it. Where
+the driver has no fallback, the cap stops what the driver would refuse
+anyway. What other processes and the CUDA context hold stays outside
+the cap. Memory taken outside PyTorch's allocator, by a library that asks
+the driver itself, is not capped.
+
+The measure each stage of text windows makes of the memory reads the cap
+as the limit ([training.md](training.md), "Recomputing layers"), and the
+pass it chooses is tried once, so a pass that does not fit gives way to a
+smaller one before the stage starts. A pass that still runs out of
+memory later, such as a compiled pass whose recorded CUDA graphs hold more
+than the uncompiled trial ([training.md](training.md), "Compiling the
+passes"), crashes the job's processes, which start again from the last
+checkpoint as after any crash.
+
+Whether the cap holds under a given PyTorch and driver depends on them,
+not on WPT's code: `uv run packages/wpt-utils/tests/check_memory_cap.py`
+checks it by hand on a machine with a CUDA GPU.
+
 ## The compile cache
 
 Before training, a job compiles: Triton compiles the attention's kernels

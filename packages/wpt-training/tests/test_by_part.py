@@ -178,15 +178,20 @@ GIB = 2 ** 30
 
 class FakeMemory:
     """A device's memory as wpt_training.memory reads it, its numbers given: nothing held, (free, reserved,
-    total) left, and every window of a probe pass at the peak given for its way, (every activation kept,
-    recomputed), whatever its tokens: a probe holds windows of a stage's length when it is short, so each
-    window of a pass is foreseen at that peak, and 5 % more."""
+    total) left, and every window of a pass at the peak given for its way, (every activation kept,
+    recomputed), times its tokens over those of the longest window this stage's passes held: a probe holds
+    windows of a stage's length when it is short, so each window of a pass is foreseen at that peak, and
+    5 % more, and a segment of half a window takes half of it."""
 
     def __init__(self, left, model=None, peaks=(0, 0)):
-        self.numbers, self.model, self.peaks = left, model, peaks
+        self.numbers, self.model, self.peaks, self.longest = left, model, peaks, 1
         if model is not None and not hasattr(model, "fake_windows"):  # the windows of the model's last pass
-            model.fake_windows = 1
-            model.register_forward_pre_hook(lambda module, args: setattr(module, "fake_windows", args[0].shape[0]))
+            model.fake_windows = model.fake_length = 1
+
+            def seen(module, args):
+                module.fake_windows, module.fake_length = args[0].shape
+
+            model.register_forward_pre_hook(seen)
 
     def allocated(self):
         return 0
@@ -195,7 +200,11 @@ class FakeMemory:
         pass
 
     def peak(self):
-        return self.peaks[self.model.recompute] * self.model.fake_windows if self.model is not None else 0
+        if self.model is None:
+            return 0
+        self.longest = max(self.longest, self.model.fake_length)
+        per_window = self.peaks[self.model.recompute] * self.model.fake_length // self.longest
+        return per_window * self.model.fake_windows
 
     def left(self):
         return self.numbers
@@ -292,10 +301,11 @@ def test_a_stage_whose_pass_does_not_fit_takes_fewer_windows_per_pass_and_trains
     stages = [(16, 4), (32, 2)]
     whole, _, _ = stages_run(dataset, monkeypatch, stages, usable, automatic=False)
     fewer, passes, said = stages_run(dataset, monkeypatch, stages, usable)
-    # each update's passes, beside the probes of 2,048 and 1,024 tokens in windows of the stage's length
+    # each update's passes and the trial of the chosen pass, beside the probes of 2,048 and 1,024 tokens in
+    # windows of the stage's length
     first, second = windows
-    assert passes.count((first, 16, True)) == 2 * 4 // first
-    assert passes.count((second, 32, True)) == 2 * 2 // second
+    assert passes.count((first, 16, True)) == 2 * 4 // first + 1
+    assert passes.count((second, 32, True)) == 2 * 2 // second + 1
     assert {one[0] for one in passes} == {*windows, 32, 64, 128}
     choices = [line for line in said if "foreseen" in line]
     assert f"stage 1: recompute the layers, {windows[0]} window{'s' if windows[0] > 1 else ''} per pass: " in choices[0]
@@ -309,7 +319,7 @@ def test_a_stage_whose_window_does_not_fit_runs_in_segments_and_one_no_segment_f
     _, passes, said = stages_run(dataset, monkeypatch, [(256, 1)], 1.5, block_size=256)
     assert {one for one in passes if one[1] not in (128, 256)} == set()
     assert (8, 256, True) in passes and (4, 256, True) in passes  # the probes, in windows of the stage's length
-    assert passes.count((1, 128, True)) == 2 * 2  # 2 segments in each of 2 updates
+    assert passes.count((1, 128, True)) == 2 * 2 + 1  # 2 segments in each of 2 updates, and the trial
     assert any("stage 1: recompute the layers, 1 window per pass in segments of 128 tokens: " in line for line in said)
     with pytest.raises(ValueError, match="stage 1: no pass fits the device's memory, down to 1 window per pass in "
                                          "segments of 128 tokens: a pass of 256 tokens .* nothing was started"):
@@ -362,6 +372,31 @@ def test_every_process_runs_a_stage_as_the_one_with_the_least_memory_left(monkey
     with pytest.raises(ValueError, match="stage 1: no pass fits the device's memory, down to 1 window per pass in "
                                          "segments of 128 tokens"):
         chosen(1, -1, -128, 1)
+
+
+@pytest.mark.parametrize("asked", [True, False], ids=["recompute", "no-recompute"])
+def test_a_way_the_run_asks_for_is_kept_while_the_stage_chooses_its_windows_per_pass(monkeypatch, asked):
+    # --recompute or --no-recompute: a batch of 8 windows of 256 tokens, each window foreseen at 4.2 GiB
+    # kept and 2.1 GiB recomputing, with 9 GiB left: recomputing, 4 windows per pass; every activation kept,
+    # 2; a stage of examples with no fixed length runs as asked, unmeasured
+    from types import SimpleNamespace
+
+    from wpt_training import Stage, memory, runner
+
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 256})).train()
+    monkeypatch.setattr(memory, "reader", lambda device: FakeMemory((9 * GIB, 0, 0), model, (4 * GIB, 2 * GIB)))
+
+    def chosen(stage):
+        return runner._automatic(model, read_text().start_method(), SimpleNamespace(per_pass=None),
+                                 SimpleNamespace(optimizer=torch.optim.AdamW(model.parameters())), stage, 0,
+                                 Options(automatic=True, recompute_asked=True), CPU,
+                                 runner._Unbroken(Telemetry.off()), asked)
+
+    recompute, windows, segment, said = chosen(Stage(1, 8, 256))
+    assert (recompute, windows, segment) == (asked, 4 if asked else 2, 0)
+    assert said.startswith(f"{'recompute the layers' if asked else 'every activation kept'}, {windows} windows ")
+    assert chosen(Stage(1, 8, None))[:3] == (asked, 0, 0)
 
 
 def test_fewer_windows_per_pass_add_up_to_the_gradient_of_the_whole_pass(dataset):

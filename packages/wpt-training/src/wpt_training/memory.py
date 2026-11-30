@@ -3,11 +3,9 @@ the runner (docs/training.md, "Recomputing layers"): every activation kept
 or the layers recomputed, how many windows in one pass, and whole windows
 or segments.
 
-The choice never tries the pass and catches an out-of-memory error: on
-Windows the NVIDIA driver does not raise one, it spills into the
-machine's memory, and the machine stops answering. It is made from a
-measure instead. Two probe passes, forward and backward without
-recomputation, of PROBE_TOKENS tokens and of half as many, in windows of
+The choice is made from a measure, then tried. Two probe passes, forward
+and backward without recomputation, of PROBE_TOKENS tokens and of half as
+many, in windows of
 the stage's length when it is shorter (more windows, never fewer tokens:
 below about a thousand tokens, a peak set by what does not grow with the
 tokens hides how much grows), each after an unmeasured pass of its shape
@@ -23,7 +21,15 @@ orders' shapes the extrapolation without recomputation alone stood 4 % to
 added while it does not exist yet (two FP32 numbers per trained weight, as
 AdamW keeps), and the whole compared with the memory the device has left,
 free or held by PyTorch, less HEADROOM of the device's whole memory (the
-CUDA context, fragments of the allocator).
+CUDA context, fragments of the allocator). A probe that runs out of
+memory leaves its way out. The pass chosen is then tried once, forward and
+backward: when it runs out of memory, or its peak with the optimizer's
+state to come passes what is usable (measured again once, since its first
+pass may tune a kernel), the rule chooses again among the passes foreseen
+smaller. An out-of-memory error comes only because the allocator's cap
+(wpt_utils.device.keep_to_gpu_memory) stops it at the GPU's own memory:
+without it, the NVIDIA driver on Windows spills into the machine's memory
+and raises nothing.
 
 The first of these that is foreseen to fit is chosen: the whole pass with
 every activation kept; fewer windows per pass with every activation kept,
@@ -37,9 +43,12 @@ runs the layers twice and, compiled, without the recorded CUDA graphs
 the GPU busy: fewer windows kept whole cost less time than more windows
 recomputed. The number
 of windows per pass and the segment's length are chosen only where the
-options name none. When nothing fits, the choice says so (Choice.fits) and
-the stage does not start. A segment is foreseen as a pass of its tokens:
-what the segments hand on, which grows with the window, is not counted.
+options name none, and the way only where the run asks for none (with
+--recompute, the ways that recompute; with --no-recompute, those that keep
+every activation, with fewer windows per pass down to one). When nothing
+fits, the choice says so (Choice.fits) and the stage does not start. A
+segment is foreseen as a pass of its tokens: what the segments hand on,
+which grows with the window, is not counted.
 
 A probe leaves the run as it was: it reads no weight's gradient into
 .grad, changes no weight and no optimizer state, collects no statistic
@@ -47,9 +56,11 @@ A probe leaves the run as it was: it reads no weight's gradient into
 recorded graphs), and puts back every random stream it may draw from.
 
 choose is the rule on numbers; measure gives it a device's. Off a CUDA
-device, nothing measures memory, and a stage keeps every activation.
+device, nothing measures memory, and a stage runs as the run asks, every
+activation kept when it asks nothing.
 """
 
+import math
 from dataclasses import dataclass, replace
 
 import torch
@@ -72,7 +83,9 @@ class Choice:
     recomputation then with it, the tokens of the pass the options ask for
     (the process's share of the batch, or the option's windows, each whole
     or a segment of the option's length), the tokens each of its windows
-    brings, and the memory a pass may reach."""
+    brings, the memory a pass may reach, and the passes tried before
+    this one that did not fit, each (its tokens, whether it recomputed,
+    its peak above what was held, None when it ran out of memory)."""
     recompute: bool
     windows: int
     segment: int
@@ -86,6 +99,7 @@ class Choice:
     tokens: int
     length: int
     usable: float
+    tried: tuple = ()
 
     def peak(self, recompute: bool, tokens: int) -> float:
         """The peak foreseen for a pass of `tokens` tokens."""
@@ -116,6 +130,10 @@ class Choice:
                 f"recomputing ({self.allocated / GIB:.1f} GiB held now, {self.state / GIB:.1f} GiB of optimizer "
                 f"state to come, {self.fixed / GIB:.2f} GiB plus {self.per_token / 2 ** 10:.0f} KiB per token "
                 f"measured, {MARGIN:.0%} more per token)")
+        if not math.isfinite(self.per_token):
+            text = (f"{way}: a pass of {self.tokens:,} tokens without recomputing, whose probes ran out of memory "
+                    f"({self.allocated / GIB:.1f} GiB held now, {self.state / GIB:.1f} GiB of optimizer state to "
+                    "come)")
         if self.recompute:
             text += (f" and at {self.peak(True, self.tokens) / GIB:.1f} GiB recomputing "
                      f"({self.recomputed_fixed / GIB:.2f} GiB plus {self.recomputed_per_token / 2 ** 10:.0f} KiB per "
@@ -125,16 +143,23 @@ class Choice:
             text += (f"; a pass of {self.pass_tokens:,} tokens foreseen at "
                      f"{self.peak(self.recompute, self.pass_tokens) / GIB:.1f} GiB "
                      + ("recomputing" if self.recompute else "with every activation kept"))
+        for tokens, recompute, found in self.tried:
+            text += (f"; tried before: a pass of {tokens:,} tokens "
+                     + ("recomputing" if recompute else "with every activation kept") + ", which "
+                     + ("ran out of memory" if found is None
+                        else f"reached {(self.allocated + self.state + found) / GIB:.1f} GiB with the optimizer's "
+                             "state"))
         return text
 
 
 def choose(allocated, state, kept, recomputed, share, length, free, reserved, total, windows=0, segment=0,
-           part=0) -> Choice:
+           part=0, recompute=None, ceiling=math.inf) -> Choice:
     """The choice for a stage whose batch gives this process `share`
     windows of `length` tokens each, from the first that is foreseen to fit
-    what the device has left (free: not held by any process; reserved: held
-    by this process's allocator, of which `allocated` holds tensors) less
-    HEADROOM of its total: the whole pass with every activation kept, fewer
+    what the device has left (free: not held by any process, or what the
+    allocator's cap leaves; reserved: held by this process's allocator, of
+    which `allocated` holds tensors) less HEADROOM of its total, and no
+    more than `ceiling`: the whole pass with every activation kept, fewer
     windows per pass with every activation kept (the largest number that
     divides the share, a pass of at least FULL_PASS tokens), the whole pass
     recomputing, fewer windows per pass recomputing (the largest number
@@ -143,29 +168,36 @@ def choose(allocated, state, kept, recomputed, share, length, free, reserved, to
     window). kept and recomputed: (the part that does not grow with the
     tokens, the bytes per token) of a pass without recomputation and with
     it. windows and segment: the options', which the rule keeps; 0 leaves
-    each to the rule. part: 0 when the stage cannot run in segments. When
-    nothing fits, fits is False and the choice holds the smallest pass."""
+    each to the rule. part: 0 when the stage cannot run in segments.
+    recompute: the way the run asks for, which the rule keeps (True: only
+    the ways that recompute; False: only those that keep every activation,
+    fewer windows per pass down to one, then segments); None leaves it to
+    the rule. When nothing fits, fits is False and the choice holds the
+    smallest pass."""
     asked = min(windows or share, share)
     whole = min(length, segment) if segment else length
-    usable = free + reserved - HEADROOM * total
+    usable = min(free + reserved - HEADROOM * total, ceiling)
     choice = Choice(False, asked, 0, True, allocated, state, max(0.0, kept[0]), kept[1], max(0.0, recomputed[0]),
                     recomputed[1], asked * whole, whole, usable)
-    if choice.foreseen <= usable:
-        return choice
     divisors = () if windows else [count for count in range(asked - 1, 0, -1) if asked % count == 0]
-    for fewer in divisors:
-        if fewer * whole >= FULL_PASS and choice.peak(False, fewer * whole) <= usable:
-            return replace(choice, windows=fewer)
-    choice = replace(choice, recompute=True)
-    if choice.peak(True, choice.tokens) <= usable:
-        return choice
-    for fewer in divisors:
-        if choice.peak(True, fewer * whole) <= usable:
-            return replace(choice, windows=fewer)
+    if recompute is not True:
+        if choice.foreseen <= usable:
+            return choice
+        for fewer in divisors:
+            if ((fewer * whole >= FULL_PASS or recompute is False)
+                    and choice.peak(False, fewer * whole) <= usable):
+                return replace(choice, windows=fewer)
+    choice = replace(choice, recompute=recompute is not False)
+    if choice.recompute:
+        if choice.peak(True, choice.tokens) <= usable:
+            return choice
+        for fewer in divisors:
+            if choice.peak(True, fewer * whole) <= usable:
+                return replace(choice, windows=fewer)
     count = asked if windows else 1
     lengths = range((whole - 1) // part * part, 0, -part) if part and not segment else ()
     for tokens in lengths:
-        if choice.peak(True, count * tokens) <= usable:
+        if choice.peak(choice.recompute, count * tokens) <= usable:
             return replace(choice, windows=count, segment=tokens)
     return replace(choice, windows=count, segment=min(lengths, default=0), fits=False)
 
@@ -201,10 +233,15 @@ class DeviceMemory:
         return torch.cuda.max_memory_allocated(self.device)
 
     def left(self) -> tuple[int, int, int]:
-        """(free, reserved, total): the memory no process holds, this
-        process's allocator holds, and the device has."""
+        """(free, reserved, total): the memory no process holds, at most
+        what the allocator's cap (wpt_utils.device.keep_to_gpu_memory)
+        leaves it, this process's allocator holds, and the device has."""
         free, total = torch.cuda.mem_get_info(self.device)
-        return free, torch.cuda.memory_reserved(self.device), total
+        reserved = torch.cuda.memory_reserved(self.device)
+        fraction = torch.cuda.get_per_process_memory_fraction(self.device)
+        if fraction < 1:  # 1: no cap
+            free = max(0, min(free, round(fraction * total) - reserved))
+        return free, reserved, total
 
 
 def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
@@ -237,7 +274,10 @@ def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
 
 def _per_token(peaks) -> tuple[float, float]:
     """(the part that does not grow with the tokens, the bytes per token)
-    of probe passes' peaks by their tokens."""
+    of probe passes' peaks by their tokens; a probe that ran out of memory
+    (None) makes both infinite, a way no pass of it fits."""
+    if None in peaks.values():
+        return math.inf, math.inf
     shorter, longer = min(peaks), max(peaks)
     per_token = (peaks[longer] - peaks[shorter]) / (longer - shorter) if shorter != longer else 0.0
     if per_token <= 0:  # one probe, or two the allocator's rounding put out of order: all of it grows
@@ -245,20 +285,44 @@ def _per_token(peaks) -> tuple[float, float]:
     return peaks[shorter] - per_token * shorter, per_token
 
 
-def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0) -> Choice:
+def _peak(model, tokens, memory, generator, recompute, windows) -> int | None:
+    """probe's peak, None when the pass ran out of the device's memory."""
+    try:
+        return probe(model, tokens, memory, generator, recompute, windows=windows)
+    except torch.OutOfMemoryError:
+        return None
+
+
+def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None) -> Choice:
     """The choice for a stage that gives this process `share` windows of
     `length` tokens, of model on memory's device, from probe passes in
-    windows no longer than the stage's or the options' segment; windows, segment and
-    part as choose reads them (the module's docstring)."""
+    windows no longer than the stage's or the options' segment, then tried:
+    windows, segment, part and recompute as choose reads them (the
+    module's docstring)."""
     window = min(PROBE_TOKENS, length, segment or length)
     count = max(1, PROBE_TOKENS // window)  # windows of the longer probe
     shapes = {(count, window), (count // 2, window)} if count > 1 else {(1, window), (1, max(1, window // 2))}
     shapes = sorted(shapes, key=lambda shape: shape[0] * shape[1])  # (windows, their length), the shorter first
     generator = torch.Generator().manual_seed(0)
     for n, w in shapes:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
-        probe(model, n * w, memory, generator, recompute=False, windows=n)
-    kept, recomputed = (_per_token({n * w: probe(model, n * w, memory, generator, recompute, windows=n)
-                                    for n, w in shapes}) for recompute in (False, True))
-    free, reserved, total = memory.left()
-    return choose(memory.allocated(), state_to_come(optimizer), kept, recomputed, share, length, free, reserved,
-                  total, windows, segment, part)
+        _peak(model, n * w, memory, generator, False, n)
+    kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n) for n, w in shapes})
+                        for way in (False, True))
+    state, ceiling, tried = state_to_come(optimizer), math.inf, []
+    while True:
+        free, reserved, total = memory.left()
+        choice = choose(memory.allocated(), state, kept, recomputed, share, length, free, reserved, total, windows,
+                        segment, part, recompute, ceiling)
+        if not choice.fits:
+            break
+        tokens = choice.pass_tokens
+        found = None
+        for _ in range(2):  # a second time when the first is over: its first pass at a shape may tune a kernel
+            found = _peak(model, tokens, memory, generator, choice.recompute, choice.windows)
+            if found is None or choice.allocated + state + found <= choice.usable:
+                break
+        if found is not None and choice.allocated + state + found <= choice.usable:
+            break
+        tried.append((tokens, choice.recompute, found))
+        ceiling = choice.peak(choice.recompute, tokens) - 1  # only a pass foreseen smaller is tried next
+    return replace(choice, tried=tuple(tried))

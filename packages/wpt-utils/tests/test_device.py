@@ -6,7 +6,8 @@ import torch
 
 import wpt_utils.device
 import wic_utils.programs
-from wpt_utils.device import cpuinfo_name, gpu_count, processor_name, select_device, train_in_tf32
+from wpt_utils.device import (cpuinfo_name, gpu_count, keep_to_gpu_memory, processor_name, select_device,
+                              train_in_tf32)
 
 X86 = """processor\t: 0
 vendor_id\t: AuthenticAMD
@@ -84,6 +85,27 @@ def test_the_setting_forces_the_cpu_on_a_machine_with_a_gpu(monkeypatch):
     assert select_device().type == "cuda" and gpu_count() == 2
     monkeypatch.setenv("WPT_CPU", "1")
     assert select_device().type == "cpu" and gpu_count() == 0
+
+
+def test_the_allocator_is_capped_at_what_the_gpu_has_free_and_the_cpu_is_left_alone(monkeypatch):
+    # docs/machines.md, "The GPU's own memory": 10 GiB free of 16 and 1 GiB already held by PyTorch cap it at
+    # 11 GiB; a device all free still gets a fraction below 1, which PyTorch reads as no cap; the CPU is
+    # left as it is
+    gib, capped = 2 ** 30, []
+    left = [(10 * gib, 16 * gib)]
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: left[0])
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: gib)
+    monkeypatch.setattr(torch.cuda, "set_per_process_memory_fraction",
+                        lambda fraction, device: capped.append((fraction, device)))
+    gpu = torch.device("cuda", 0)
+    line = keep_to_gpu_memory(gpu)
+    assert capped == [(11 / 16, gpu)]
+    assert line.startswith("memory: PyTorch may hold at most 11.00 GiB of the 16.00 GiB of cuda:0")
+    assert "raises an out-of-memory error instead of spilling into the machine's memory" in line
+    left[0] = (15 * gib, 16 * gib)
+    keep_to_gpu_memory(gpu)
+    assert 0.999 < capped[-1][0] < 1
+    assert keep_to_gpu_memory(torch.device("cpu")) is None and len(capped) == 2
 
 
 def test_training_uses_tf32_on_a_cuda_device_and_leaves_the_cpu_exact():

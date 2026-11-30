@@ -143,9 +143,11 @@ def test_the_probes_give_the_fixed_part_and_the_bytes_per_token_and_the_optimize
 
     choice = measure(model, optimizer, 2, 32768, Left())
     weights = sum(p.numel() for p in model.parameters())
-    # each length once unmeasured first: a kernel's first pass at a shape may tune it
+    # each length once unmeasured first: a kernel's first pass at a shape may tune it; last, the trial of the
+    # chosen pass, the whole share of 2 windows with every activation kept
     assert probed[:2] == [(1024, False), (2048, False)]
-    assert sorted(probed[2:]) == [(1024, False), (1024, True), (2048, False), (2048, True)]
+    assert sorted(probed[2:6]) == [(1024, False), (1024, True), (2048, False), (2048, True)]
+    assert probed[6:] == [(65536, 2, False)] and not choice.tried
     assert choice.fixed == pytest.approx(GIB) and choice.per_token == pytest.approx(100 * 2 ** 10)
     assert choice.recomputed_fixed == pytest.approx(GIB / 2)
     assert choice.recomputed_per_token == pytest.approx(50 * 2 ** 10)
@@ -156,10 +158,12 @@ def test_the_probes_give_the_fixed_part_and_the_bytes_per_token_and_the_optimize
     optimizer.step()
     probed.clear()
     assert measure(model, optimizer, 2, 32, Left()).state == 0
-    assert sorted(set(probed)) == [(1024, 32, False), (1024, 32, True), (2048, 64, False), (2048, 64, True)]
+    assert sorted(set(probed)) == [(64, 2, False), (1024, 32, False), (1024, 32, True), (2048, 64, False),
+                                   (2048, 64, True)]
     probed.clear()
     assert measure(model, optimizer, 2, 32, Left(), segment=16).tokens == 32
-    assert sorted(set(probed)) == [(1024, 64, False), (1024, 64, True), (2048, 128, False), (2048, 128, True)]
+    assert sorted(set(probed)) == [(32, 2, False), (1024, 64, False), (1024, 64, True), (2048, 128, False),
+                                   (2048, 128, True)]
 
 
 @pytest.mark.parametrize("recompute", [False, True], ids=["kept", "recomputed"])
@@ -186,3 +190,86 @@ def test_a_probe_leaves_the_weights_their_gradients_the_statistics_and_the_rando
     assert all(p.grad is None for p in model.parameters())
     assert all(getattr(module, "histogram", None) is None for module in model.modules())
     assert all(torch.equal(v, before[k]) for k, v in model.state_dict().items())
+
+
+def test_a_way_the_run_asks_for_is_kept_and_the_rule_chooses_the_windows_and_segments_left():
+    # --recompute: a pass recomputes even where every activation fits, and takes fewer windows when the whole
+    # share does not fit recomputing; --no-recompute: every activation kept, fewer windows per pass down to one
+    # (fewer than FULL_PASS tokens), then segments
+    assert chosen(left(8192, recompute=False), recompute=True) == (True, 8, 0, True)
+    assert chosen(left(8192) - 1, recompute=True) == (True, 4, 0, True)
+    assert chosen(left(1024) - 1, recompute=True) == (True, 1, 896, True)
+    assert chosen(left(8192, recompute=False) - 1, recompute=False) == (False, 4, 0, True)
+    assert chosen(left(1024, recompute=False), recompute=False) == (False, 1, 0, True)
+    assert chosen(left(1024, recompute=False) - 1, recompute=False) == (False, 1, 896, True)
+    assert chosen(left(128, recompute=False) - 1, recompute=False) == (False, 1, 128, False)
+
+
+class Faked:
+    """A device's memory: nothing held, `free` left of no reserved or total memory."""
+
+    def __init__(self, free):
+        self.free = free
+
+    def allocated(self):
+        return 0
+
+    def left(self):
+        return self.free, 0, 0
+
+
+NO_OPTIMIZER = type("NoOptimizer", (), {"param_groups": [], "state": {}})()
+
+
+def test_a_chosen_pass_that_runs_out_of_memory_is_given_up_for_the_next_one_foreseen_smaller(monkeypatch):
+    # --recompute, a share of 8 windows of 1,024 tokens foreseen to fit whole recomputing: its trial runs out
+    # of memory (the cap of wpt_utils.device.keep_to_gpu_memory raises it), so the stage takes 4 windows per
+    # pass, whose trial fits; the log says what was tried
+    tried = []
+
+    def probe(model, tokens, found, generator, recompute, windows=1):
+        if tokens > 2048:
+            tried.append((tokens, windows, recompute))
+        if recompute and tokens > 4096:
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        return (RECOMPUTED if recompute else KEPT)[1] * tokens
+
+    monkeypatch.setattr(memory, "probe", probe)
+    choice = measure(None, NO_OPTIMIZER, 8, 1024, Faked(left(8192)), part=128, recompute=True)
+    assert (choice.recompute, choice.windows, choice.segment, choice.fits) == (True, 4, 0, True)
+    assert tried == [(8192, 8, True), (4096, 4, True)] and choice.tried == ((8192, True, None),)
+    assert choice.text().endswith("; tried before: a pass of 8,192 tokens recomputing, which ran out of memory")
+
+
+def test_a_trial_whose_peak_passes_what_is_usable_twice_is_given_up_and_a_probe_out_of_memory_leaves_its_way_out(
+        monkeypatch):
+    # the trial of the whole pass recomputing peaks at twice what was foreseen, twice (the second time: its
+    # first pass may have tuned a kernel), so the stage takes 4 windows per pass; every probe that keeps every
+    # activation runs out of memory, so nothing is foreseen to fit that way
+    def probe(model, tokens, found, generator, recompute, windows=1):
+        if not recompute:
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        return RECOMPUTED[1] * tokens * (2 if tokens == 8192 else 1)
+
+    monkeypatch.setattr(memory, "probe", probe)
+    choice = measure(None, NO_OPTIMIZER, 8, 1024, Faked(left(8192)), part=128)
+    assert (choice.recompute, choice.windows, choice.fits) == (True, 4, True)
+    assert choice.per_token == float("inf") and choice.tried == ((8192, True, 2 * RECOMPUTED[1] * 8192),)
+    assert choice.text().startswith("recompute the layers, 4 windows per pass: a pass of 8,192 tokens without "
+                                    "recomputing, whose probes ran out of memory (")
+    assert "which reached 16.0 GiB with the optimizer's state" in choice.text()
+
+
+def test_the_memory_left_is_what_the_allocator_s_cap_leaves_it(monkeypatch):
+    # 10 GiB free of 16, 3 GiB reserved by this process: with no cap (a fraction of 1) all 10 GiB are left;
+    # capped at half the device, 8 GiB, only 5 GiB more may be reserved
+    device = torch.device("cuda", 0)
+    fraction = [1.0]
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (10 * GIB, 16 * GIB))
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 3 * GIB)
+    monkeypatch.setattr(torch.cuda, "get_per_process_memory_fraction", lambda device: fraction[0])
+    assert memory.DeviceMemory(device).left() == (10 * GIB, 3 * GIB, 16 * GIB)
+    fraction[0] = 0.5
+    assert memory.DeviceMemory(device).left() == (5 * GIB, 3 * GIB, 16 * GIB)
+    fraction[0] = 0.1
+    assert memory.DeviceMemory(device).left()[0] == 0

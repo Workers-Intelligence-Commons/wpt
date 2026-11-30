@@ -725,9 +725,8 @@ share of the batch) and adds the passes up until the batch is complete.
 Which windows an update uses depends only on the order's `seed`, the
 step's number in the order and the update, never on the number of
 processes: one GPU with two passes and two
-GPUs with one pass each make the same updates. Without `--micro-batch`
-and without `--recompute` or `--no-recompute`, a stage of text windows
-whose share does not fit the GPU's memory in one pass takes fewer windows
+GPUs with one pass each make the same updates. Without `--micro-batch`,
+a stage of text windows whose share does not fit the GPU's memory in one pass takes fewer windows
 per pass, a number the stage chooses when it starts ("Recomputing layers",
 below); the training stays the same within rounding. Every stage's batch
 must split evenly: its batch a
@@ -827,8 +826,8 @@ and 10.1 GiB recomputing, and 11.5 to 13.3 GiB against 5.6 GiB at width
 grows with the tokens of a pass, not with its windows' length.
 Recomputing cost 6 to 10 % of the tokens per second.
 
-Unasked, each stage of text windows chooses how its passes run when it
-starts (or resumes), from a measure of the GPU's memory
+Each stage of text windows chooses how its passes run when it starts
+(or resumes), from a measure of the GPU's memory
 (`wpt_training/memory.py`). It takes the first of these that is foreseen
 to fit:
 
@@ -852,16 +851,16 @@ the layers twice and, in a compiled run, without the recorded CUDA graphs
 than more windows recomputed.
 
 When no pass fits, the stage is refused before it starts: the run stops
-with exit code 2 and a message that gives the numbers. `--micro-batch`
-and `--segment` are kept as given: the stage chooses only what they leave
-open, so with `--micro-batch` it never takes fewer windows, and with
-`--segment` it chooses no other segment. A stage may choose another way
-than the one before it, and a resumed run chooses again.
+with exit code 2 and a message that gives the numbers. `--micro-batch`,
+`--segment`, `--recompute` and `--no-recompute` are kept as given: the
+stage chooses only what they leave open, so with `--micro-batch` it never
+takes fewer windows, with `--segment` it chooses no other segment, with
+`--recompute` it takes only the ways that recompute (3 to 5), and with
+`--no-recompute` only those that keep every activation, fewer windows per
+pass down to one, then segments. A stage may choose another way than the
+one before it, and a resumed run chooses again.
 
-The choice never
-tries the pass and catches an out-of-memory error, since on Windows the
-NVIDIA driver raises none: it spills into the machine's memory, which
-stops answering. Four probe passes, forward and backward, over 2,048
+The choice is made from a measure, then tried. Four probe passes, forward and backward, over 2,048
 tokens and over 1,024, each without recomputing and with it, give for each
 way the memory per token and the part that does not grow with the tokens.
 A stage whose windows (or `--segment`) are shorter than 2,048 tokens probes
@@ -884,23 +883,33 @@ must fit what the GPU has left, free or held by PyTorch, less a tenth of
 its memory. A pass of a segment is foreseen as a pass of the segment's
 tokens: what the segments hand on, which grows with the window ("Long
 windows", below), is not counted. Not measured: how far the extrapolation
-with recomputation stands from the real peak of a long pass. The probes
-change no weight, gradient, optimizer state,
+with recomputation stands from the real peak of a long pass. A probe that
+runs out of memory leaves its way out. The pass chosen then runs once,
+forward and backward: when it runs out of memory, or its peak with the
+optimizer's state to come does not fit what is usable (measured a second
+time, since its first pass may tune a kernel), the stage chooses again
+among the passes foreseen smaller. An out-of-memory error comes from the
+cap every gpu worker's job sets on PyTorch's allocator at the GPU's own
+memory ([machines.md](machines.md), "The GPU's own memory"): without it,
+the NVIDIA driver on Windows spills into the machine's memory and raises
+nothing, and what the GPU has left is read under that cap. The probes and
+the trial change no weight, gradient, optimizer state,
 balancing count or random stream, and run uncompiled. The log gives the
 choice and its numbers for each stage, and the event `training.memory`
 records them: the foreseen peaks of the whole pass each way and of the
 chosen pass, the measures, whether it recomputes, its windows per pass,
-its segment and the tokens of its pass. With several processes, each
+its segment, the tokens of its pass and how many passes were tried before
+it. With several processes, each
 measures its own GPU, and all run the same way: each part of the choice
 is the one of the process with the least memory left. A stage of
 conversations or tasks, whose
-examples have no fixed length, keeps every activation, and so does every
-stage off a CUDA device, where nothing measures the memory.
+examples have no fixed length, and every stage off a CUDA device, where
+nothing measures the memory, run as the options say, every activation
+kept when they ask for nothing.
 
 `--recompute` (or `WPT_RECOMPUTE=1`) recomputes in every stage, and
-`--no-recompute` (or `WPT_RECOMPUTE=0`) in none; with either, no stage
-measures the memory, and the passes run as `--micro-batch` and
-`--segment` say.
+`--no-recompute` (or `WPT_RECOMPUTE=0`) in none; each stage still chooses
+its windows per pass and its segments as above.
 
 `--recompute-from N` (or `WPT_RECOMPUTE_FROM`), with `--recompute`, runs
 the layers again only in the stages whose windows hold at least `N`

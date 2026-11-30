@@ -98,7 +98,7 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
 from wpt_training.launch import REFUSED, STOPPED, launch
 from wpt_training.plugins import part_view
 from wpt_utils import build_tools
-from wpt_utils.device import describe, train_in_tf32
+from wpt_utils.device import describe, keep_to_gpu_memory, train_in_tf32
 from wic_utils.lines import ERROR, WARNING, say
 
 from .compile_cache import FOLDER as CACHE_FOLDER
@@ -403,6 +403,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
             log("compile: each whole pass is recorded as CUDA graphs, which keep a pass's memory between windows"
                 + ("" if options["recompute"] is False else ", except in a stage that recomputes its layers"))
     train_in_tf32(strategy.device)
+    if capped := keep_to_gpu_memory(strategy.device):
+        log(capped)
     model = model.to(strategy.device)
     parameters = sum(p.numel() for p in model.parameters())
     log(f"parameters: {parameters:,}")
@@ -460,8 +462,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
                             trained = train(model, strategy, step, method, environment, seed, draws[number - 1],
                                             Options(options["checkpoint_every"], options["segment"],
                                                     options["profile_update"], options["recompute_from"],
-                                                    automatic=options["recompute"] is None,
-                                                    micro_batch=options["micro_batch"] or 0),
+                                                    automatic=True, micro_batch=options["micro_batch"] or 0,
+                                                    recompute_asked=options["recompute"] is not None),
                                             checkpoint=checkpoint, resume=resume, identity=mark,
                                             done=marks[:number - 1], log=log, telemetry=telemetry,
                                             save_last=True,  # its result is kept from the checkpoint

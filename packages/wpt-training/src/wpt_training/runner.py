@@ -3,6 +3,7 @@ environment."""
 
 import contextlib
 import hashlib
+import math
 import os
 import shutil
 import signal
@@ -105,18 +106,21 @@ class Options:
     (with a model that recomputes its layers, model.recompute, a stage of
     windows shorter than this many tokens keeps every activation instead;
     0 every stage recomputes), automatic (each stage of text windows
-    chooses from a measure of the device's memory, whatever model.recompute
-    says: every activation kept or the layers recomputed and, where
+    chooses from a measure of the device's memory: every activation kept
+    or the layers recomputed, unless recompute_asked, and, where
     micro_batch or segment is 0, the windows of a pass or the length of
     its segments; memory.py), micro_batch (the examples per pass in one
     process, 0 its whole share, or with automatic what each stage
-    chooses)."""
+    chooses), recompute_asked (with automatic, each stage recomputes or
+    keeps every activation as model.recompute and recompute_from say, and
+    chooses only the rest)."""
     checkpoint_every: int = 0
     segment: int = 0
     profile_update: int = 0
     recompute_from: int = 0
     automatic: bool = False
     micro_batch: int = 0
+    recompute_asked: bool = False
 
 
 @dataclass(frozen=True)
@@ -301,31 +305,31 @@ def _part(model, method, stage, strategy) -> int:
     return part
 
 
-def _automatic(model, method, environment, optimizer, stage, index, options, strategy,
-               record) -> tuple[bool, int, int, str]:
+def _automatic(model, method, environment, optimizer, stage, index, options, strategy, record,
+               asked=None) -> tuple[bool, int, int, str]:
     """How a stage runs its passes, left to the runner (Options.automatic):
-    (whether it recomputes its layers, the windows per pass the rule chose
-    in place of the process's whole share, else 0, the segment's length,
-    the options' or the rule's, 0 for whole windows, the log's words). From
-    a measure of the device's memory (memory.py), one choice for every
-    process: each part of it as the process with the least memory left
-    chose it. ValueError when no pass is foreseen to fit."""
+    (whether it recomputes its layers, as asked when the run asks for it,
+    the windows per pass the rule chose in place of the process's whole
+    share, else 0, the segment's length, the options' or the rule's, 0 for
+    whole windows, the log's words). From a measure of the device's memory
+    (memory.py), one choice for every process: each part of it as the
+    process with the least memory left chose it. ValueError when no pass
+    fits."""
     from . import memory
 
     found = memory.reader(strategy.device)
+    way = "the layers recomputed" if asked else "every activation kept"
     if stage.block_size is None:
-        return (False, 0, options.segment,
-                "every activation kept: its examples have no fixed length to measure the memory of")
+        return bool(asked), 0, options.segment, f"{way}: its examples have no fixed length to measure the memory of"
     if found is None or not hasattr(model, "carried"):
-        return (False, 0, options.segment,
-                f"every activation kept: nothing measures the memory of {strategy.device.type}")
+        return bool(asked), 0, options.segment, f"{way}: nothing measures the memory of {strategy.device.type}"
     split = strategy.splits_windows
     length = stage.block_size // strategy.world_size if split else stage.block_size
     share = stage.batch_size if split else -(-stage.batch_size // strategy.world_size)
     # an environment that cannot take another number of windows per pass keeps its own
     windows = options.micro_batch or (0 if hasattr(environment, "per_pass") else share)
     own = memory.measure(model, optimizer.optimizer, share, length, found, windows, options.segment,
-                         _part(model, method, stage, strategy))
+                         _part(model, method, stage, strategy), asked)
     choice = own
     if strategy.world_size > 1:  # every process runs the same way
         flags = torch.tensor([float(own.recompute), -float(own.windows), -float(own.segment or length),
@@ -333,20 +337,21 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
         recompute, fewest, shortest, refused = strategy.reduce(flags, "max").tolist()
         choice = replace(own, recompute=bool(recompute), windows=round(-fewest),
                          segment=round(-shortest) % length, fits=not refused)
-    record.event("training.memory",
-                 values={"foreseen": choice.foreseen, "usable": choice.usable, "allocated": choice.allocated,
-                         "state": choice.state, "fixed": choice.fixed, "per_token": choice.per_token,
-                         "recomputed_fixed": choice.recomputed_fixed,
-                         "recomputed_per_token": choice.recomputed_per_token,
-                         "foreseen_recomputed": choice.peak(True, choice.tokens),
-                         "foreseen_pass": choice.peak(choice.recompute, choice.pass_tokens)},
+    values = {"foreseen": choice.foreseen, "usable": choice.usable, "allocated": choice.allocated,
+              "state": choice.state, "fixed": choice.fixed, "per_token": choice.per_token,
+              "recomputed_fixed": choice.recomputed_fixed, "recomputed_per_token": choice.recomputed_per_token,
+              "foreseen_recomputed": choice.peak(True, choice.tokens),
+              "foreseen_pass": choice.peak(choice.recompute, choice.pass_tokens)}
+    record.event("training.memory",  # None: a way whose probe ran out of memory
+                 values={name: value if math.isfinite(value) else None for name, value in values.items()},
                  stage=index + 1, tokens=choice.tokens, recompute=choice.recompute, windows=choice.windows,
-                 segment=options.segment or choice.segment, pass_tokens=choice.pass_tokens, fits=choice.fits)
+                 segment=options.segment or choice.segment, pass_tokens=choice.pass_tokens, fits=choice.fits,
+                 tried=len(choice.tried))
     text = choice.text() + ("" if choice == own else "; another process has less memory left, and every process "
                                                      "runs the same way")
     if not choice.fits:
-        raise ValueError(f"stage {index + 1}: {text}; nothing was started (--recompute runs the stage as the "
-                         "options say, without this measure)")
+        raise ValueError(f"stage {index + 1}: {text}; nothing was started (--strategy split shares each window "
+                         "between several GPUs: docs/training.md, \"Long windows\")")
     return (choice.recompute, choice.windows if choice.windows < min(windows or share, share) else 0,
             options.segment or choice.segment, text)
 
@@ -521,8 +526,9 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                 model.recompute = not kept
             chosen, windows, segment = None, 0, options.segment
             if options.automatic:
+                asked = bool(getattr(model, "recompute", False)) if options.recompute_asked else None
                 model.recompute, windows, segment, chosen = _automatic(model, method, environment, optimizer, stage,
-                                                                       index, options, strategy, record)
+                                                                       index, options, strategy, record, asked)
             log(f"{step.name}: "
                 + (f"stage {index + 1} of {len(stages)}: windows of {stage.block_size:,} tokens, "
                    if stage.block_size is not None else "")

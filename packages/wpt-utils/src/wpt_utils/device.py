@@ -8,6 +8,7 @@ WPT_CPU=1 in the environment forces the CPU, whatever the machine holds.
 processor_name() names the CPU the same way on Linux, Windows and macOS.
 """
 
+import math
 import os
 import platform
 import subprocess
@@ -69,6 +70,29 @@ def train_in_tf32(device: torch.device):
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
         torch.set_float32_matmul_precision("high")
+
+
+def keep_to_gpu_memory(device: torch.device) -> str | None:
+    """On a CUDA device, caps what PyTorch's allocator may hold on it at
+    what the device has free now plus what the allocator holds already,
+    so that an allocation past the GPU's own memory raises
+    torch.OutOfMemoryError. Without the cap, the NVIDIA driver's sysmem
+    fallback on Windows lets an allocation go on into the machine's memory,
+    many times slower, and raises nothing. The allocator checks the cap
+    against what it holds before it asks the driver for more, so the
+    driver's fallback never sees an allocation past it. What other
+    processes and the CUDA context hold stays outside the cap. The cap is
+    a fraction of the device's memory below 1: PyTorch reads a fraction of
+    1 as no cap. Returns the log line's words; off a CUDA device, nothing
+    changes and it returns None."""
+    if device.type != "cuda":
+        return None
+    free, total = torch.cuda.mem_get_info(device)
+    fraction = min((free + torch.cuda.memory_reserved(device)) / total, math.nextafter(1.0, 0.0))
+    torch.cuda.set_per_process_memory_fraction(fraction, device)
+    return (f"memory: PyTorch may hold at most {fraction * total / 2 ** 30:.2f} GiB of the "
+            f"{total / 2 ** 30:.2f} GiB of {device}, what no other process holds: an allocation past it raises "
+            "an out-of-memory error instead of spilling into the machine's memory")
 
 
 def describe(device: torch.device) -> str:

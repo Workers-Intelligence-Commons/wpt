@@ -67,6 +67,12 @@ training and validation loss, and the time. The run ends with
 `saved runs/NAME` followed by a sample of generated text. A process that is
 gone without that line has failed: the end of the log says why.
 
+On a CUDA GPU, the log's line that starts with `memory:` gives the cap on
+PyTorch's memory (docs/machines.md, "The GPU's own memory"). When updates
+turn many times slower on Windows and the GPU shows its memory full,
+report it with that line: an out-of-memory error is expected there, never
+a slowdown.
+
 ## After a crash or a stop
 
 A crash restarts every process on its own, up to `--max-restarts` times
@@ -82,12 +88,12 @@ an unfinished run is never overwritten by mistake.
 ## Long windows
 
 An order's stages grow the window (docs/training.md, "Stages"). Without
-`--recompute`, `--no-recompute`, `--micro-batch` and `--segment`, each
-stage chooses its windows per pass and, when one window does not fit the
-GPU, its segments (docs/training.md, "Recomputing layers"). Otherwise a
-stage whose window does not fit the GPU, even with `--recompute
---micro-batch 1`, needs one of these options, which change nothing in the
-training (docs/training.md, "Long windows"):
+`--micro-batch` and `--segment`, each stage chooses its windows per pass
+and, when one window does not fit the GPU, its segments, with
+`--recompute` or `--no-recompute` too (docs/training.md, "Recomputing
+layers"). Otherwise a stage whose window does not fit the GPU, even with
+`--recompute --micro-batch 1`, needs one of these options, which change
+nothing in the training (docs/training.md, "Long windows"):
 
 - one GPU: `--segment N`, with N a multiple of 128 that fits (the memory
   of an N-token window, plus what the segments hand on: for

@@ -40,7 +40,7 @@ from safetensors.torch import load_file
 from wpt_model import WPT, ModelConfig
 from wpt_model.kernels import KernelUnavailable, kernels
 from wpt_training.launch import REFUSED
-from wpt_utils.device import describe, select_device
+from wpt_utils.device import describe, keep_to_gpu_memory, select_device
 from wic_utils.lines import ERROR, say
 
 from .job import call, download
@@ -151,6 +151,8 @@ def ranks(model, windows: list[list[int]]) -> list[np.ndarray]:
 def run(spec, link, work: Path) -> int:
     config = ModelConfig(**spec["model"])
     device, named = select_device(), spec["kernels"]
+    if capped := keep_to_gpu_memory(device):
+        say(capped)
     if device.type == "cuda" or named:  # decided once, before the model loads (docs/model.md, "Attention")
         try:
             chosen = kernels(device, named)
