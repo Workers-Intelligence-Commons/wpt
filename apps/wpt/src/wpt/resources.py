@@ -157,9 +157,16 @@ def vocabulary_key(data: dict, dock: str | None = None) -> str | None:
     if adopted is not None and _fresh(adopted):
         return adopted["key"]
     found = sorted(note["key"] for note in api.deliveries_on(dock=dock)
-                   if _fresh(note) and any(one["name"] == roles.VOCABULARY for one in note.get("parts") or [])
-                   and vocabulary_result(note).get("sha256") == sha256)
+                   if _fresh(note) and _is_vocabulary(note) and vocabulary_result(note).get("sha256") == sha256)
     return found[0] if found else None
+
+
+def _is_vocabulary(note: dict) -> bool:
+    """Whether a delivery holds a vocabulary: its part `vocabulary`, or, made before deliveries had parts, by
+    wpt-vocabulary alone."""
+    if "parts" not in note:
+        return (note.get("preparation") or {}).get("name") == learning.NAME
+    return any(one["name"] == roles.VOCABULARY for one in note["parts"])
 
 
 def corpus_key(data: dict, dock: str | None = None) -> str | None:

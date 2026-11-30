@@ -192,3 +192,17 @@ def test_a_vocabulary_a_depot_s_tokenizer_recipe_trained_is_found_by_its_sha256(
     note = api.delivery(key)
     assert resources.label(note) == f"vocabulary {built.tokenizer.vocab_size:,} · adopted · tokenizer recipe t version 1"
 
+
+
+def test_a_vocabulary_delivered_before_deliveries_had_parts_is_found_by_its_sha256(tmp_path, monkeypatch):
+    # a vocabulary the freight delivered before a delivery had parts: its note names the program and its result, no
+    # parts; a delivery of another program with that sha256 in its result is not it
+    sha256 = "a" * 64
+    old = {"key": "k-old", "preparation": {"name": "wpt-vocabulary"}, "result": {"sha256": sha256, "size": 16}}
+    other = {"key": "k-0", "preparation": {"name": "wpt-tokens"}, "result": {"sha256": sha256}}
+    monkeypatch.setattr(api, "delivery", lambda key, dock=None: None)
+    monkeypatch.setattr(api, "deliveries_on", lambda dock=None: [other, old])
+    data = {"vocabulary": {"sha256": sha256, "size": 16}}
+    assert resources.vocabulary_key(data) == "k-old"
+    monkeypatch.setattr(api, "deliveries_on", lambda dock=None: [other, {**old, "stale": True}])
+    assert resources.vocabulary_key(data) is None
