@@ -50,9 +50,10 @@ def test_a_model_order_names_a_snapshot_of_a_depot_its_roles_shares_sizes_and_vo
     del pretrain["data"]["finetune_tokens"]
     write(orders, "bare", pretrain)
     bare = snapshot_model()
-    # left out: the roles held_out and pretrain, the snapshot's own proportions, every conversation and task
+    # left out: the roles held_out and pretrain, every plain text balanced at alpha 0.7, every conversation and task
     del bare["data"]["roles"], bare["data"]["shares"], bare["data"]["finetune_tokens"]
     write(orders, "least", bare)
+    write(orders, "root", snapshot_model(alpha=0.5))  # the balancing by tag at the square root
     # 0.33 + 0.56 + 0.11 is 1.0000000000000002 in floats: a share of the whole is still at most 1
     write(orders, "whole", snapshot_model(shares=[{"tag": "a", "share": 0.33}, {"tag": "b", "share": 0.56},
                                                             {"tag": "c", "share": 0.11}]))
@@ -71,6 +72,8 @@ def test_a_model_order_names_a_snapshot_of_a_depot_its_roles_shares_sizes_and_vo
     ({"change": -1}, "data/change", "less than the minimum of 0"),
     ({"shares": [{"tag": "law", "share": 1.5}]}, "data/shares/0/share", "greater than the maximum of 1"),
     ({"shares": [{"tag": "law"}]}, "data/shares/0", "'share' is a required property"),
+    ({"alpha": 1.5}, "data/alpha", "greater than the maximum of 1"),
+    ({"alpha": -0.1}, "data/alpha", "less than the minimum of 0"),
     ({"roles": ["pretrain", "pretrain"]}, "data/roles", "non-unique elements"),
     ({"roles": ["held_out", "finetune"]}, "data/roles", "does not contain items matching"),
     ({"roles": ["pretrain", "test"]}, "data/roles/1", "'test' is not one of"),

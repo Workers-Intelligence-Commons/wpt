@@ -108,7 +108,7 @@ def corpus_request(data: dict, bytes_per_token: float) -> dict:
 
 def measure_request(data: dict, vocabulary: dict) -> dict:
     """The request that measures the bytes per token of the vocabulary of a delivery's note
-    (wpt_corpus.roles.measure_parts), on the plain texts of the data section's snapshot with its shares."""
+    (wpt_corpus.roles.measure_parts), on the plain texts of the data section's snapshot with its shares and alpha."""
     part = None if "adopted" in vocabulary or "parts" not in vocabulary else roles.VOCABULARY
     return {"depot": data["depot"], "snapshot": _snapshot(data),
             "parts": roles.measure_parts(data, {"delivery": vocabulary["key"], "part": part})}
@@ -198,10 +198,11 @@ def label(note: dict) -> str:
 
 
 def _said(settings: dict) -> str:
-    """A part's selection settings, as label shows them: its shares and its size."""
+    """A part's selection settings, as label shows them: its shares, its alpha and its size."""
     shares = " / ".join(f"{one['tag']} {one['share'] * 100:g}" for one in settings.get("shares") or [])
+    alpha = [f"alpha {settings['alpha']:g}"] if settings.get("alpha") is not None else []
     sizes = [f"{settings[unit]:,} {unit}" for unit in ("bytes", "tokens") if settings.get(unit) is not None]
-    return " · ".join([shares or "no shares", *(sizes or ["every text"])])
+    return " · ".join([shares or "no shares", *alpha, *(sizes or ["every text"])])
 
 
 def corpus_tokens(dock: str, corpus: dict, vocabulary: dict, log=lambda _: None) -> dict:

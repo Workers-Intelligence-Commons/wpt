@@ -69,7 +69,8 @@ texts.
 
 WPT's parts today: `wpt_corpus.parts.entries` has `held_out`, `pretrain`,
 `finetune`, `sample` (the vocabulary's) and `select`. They share the rules
-of `wpt_corpus.parts.shares` (shares by tag, groups, filling, the quote
+of `wpt_corpus.parts.shares` (shares by tag, the balancing by tag of
+`wpt_corpus.parts.balance`, filling, the quote
 check). `wpt_corpus.parts.link` is the selection's side of the protocol.
 The preparations are `wpt_corpus.programs` (wpt-texts) and
 `wpt_corpus.vocabulary` (wpt-vocabulary).

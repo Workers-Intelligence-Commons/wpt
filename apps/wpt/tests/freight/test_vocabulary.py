@@ -1,11 +1,12 @@
 """A vocabulary asked of the freight, its program wpt-vocabulary learning
 it from a sample given in bytes: each share holds its proportion of the
-sample's bytes within a thousandth, by group; the vocabulary is the one the
+sample's bytes within a thousandth; the vocabulary is the one the
 tokenizer learns from the items in the order the delivery lists them; the
 same request gives the same vocabulary again; and without shares the
-sample takes the plain texts of the listing in order, each that fits what
-is left of the size, until a thousandth of it is left or a thousand texts
-in a row did not fit (docs/data-selection.md, "Filling a part")."""
+sample balances every plain text by tag, each tag set taking the plain
+texts of the listing in order, each that fits what is left of its part,
+until a thousandth of it is left or a thousand texts in a row did not fit
+(docs/data-selection.md, "Balancing by tag", "Filling a part")."""
 
 import hashlib
 import re
@@ -15,6 +16,7 @@ import pytest
 
 from freight import api
 from wpt_corpus import parts
+from wpt_corpus.parts import shares as rule
 from depot import NewText
 from depot import api as depot_api
 import dock_files
@@ -106,24 +108,48 @@ def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_reque
     assert vocabulary_of(tmp_path / "b", again) == data
 
 
-def test_without_shares_the_sample_takes_the_first_plain_texts_of_the_listing_that_fit(built, tmp_path):
+def test_without_shares_each_tag_set_takes_the_first_plain_texts_of_the_listing_that_fit_its_part(built, tmp_path):
     built.snapshot("v", texts())
     size = SAMPLE // 3
     note = asked(built, tmp_path, request(built, "v", [], size=size))
     rows = api.items(note["key"], dock=(tmp_path / "dock").as_uri())
-    expected, used, missed = [], 0, 0
-    for entry in depot_api.listing(built.depot.address, built.depot.snapshot(built.names["v"])["id"]):
-        if size - used <= size // 1000 or missed >= 1000:
-            break
+    snapshot = built.depot.snapshot(built.names["v"])
+    sets = {tuple(joined.split("\0")) if joined else (): held[2]
+            for joined, held in snapshot["summary"]["plain_tagsets"].items()}
+    parts_of = {tagset: most for (_, tagset), most in rule._balanced({0: sets}, {0: size}, 0.7).items()}
+    assert sum(parts_of.values()) == size and len(parts_of) == 6  # en fable, en news, en, de, fr, xx
+    expected, used, missed = [], dict.fromkeys(parts_of, 0), dict.fromkeys(parts_of, 0)
+    for entry in depot_api.listing(built.depot.address, snapshot["id"]):
+        tagset = tuple(sorted(entry["tags"]))
         if entry["kind"] != "plain":
             continue
-        if used + entry["bytes"] > size:
-            missed += 1
+        most = parts_of[tagset]
+        if most - used[tagset] <= most // 1000 or missed[tagset] >= 1000:
+            continue
+        if used[tagset] + entry["bytes"] > most:
+            missed[tagset] += 1
             continue
         expected.append((entry["id"], entry["piece"]))
-        used, missed = used + entry["bytes"], 0
+        used[tagset], missed[tagset] = used[tagset] + entry["bytes"], 0
     assert [(row["id"], row["piece"]) for row in rows] == expected
-    assert size * 0.999 <= sum(row["bytes"] for row in rows) <= size
+    assert size * 0.99 <= sum(row["bytes"] for row in rows) <= size
+
+
+def test_the_alpha_a_request_names_balances_the_languages_closer_the_smaller_it_is(built, tmp_path):
+    built.snapshot("v", texts())
+    held = {}
+    for alpha in (1.0, 0.0):
+        asking = request(built, "v", [], size=SAMPLE // 3)
+        asking["parts"][0]["selection"]["settings"]["alpha"] = alpha
+        note = asked(built, tmp_path / str(alpha), asking)
+        rows = api.items(note["key"], dock=(tmp_path / str(alpha) / "dock").as_uri())
+        held[alpha] = {tag: sum(row["bytes"] for row in rows if tag in row["tags"]) for tag in WORDS}
+    # alpha 1: each language its natural share, en the most; alpha 0: en, de, fr and xx (the root's four
+    # children) a quarter each, xx giving all it has and the others sharing the rest
+    assert held[1.0]["en"] > held[1.0]["de"] > held[1.0]["fr"]
+    assert held[0.0]["en"] < held[1.0]["en"] and held[0.0]["fr"] > held[1.0]["fr"]
+    assert held[0.0]["de"] == pytest.approx(held[0.0]["en"], rel=0.05)
+    assert held[0.0]["fr"] == pytest.approx(held[0.0]["en"], rel=0.05)
 
 
 @pytest.mark.parametrize("settings, why", [({}, "vocab_size"), ({"vocab_size": 600, "merges": 3}, "no setting merges")])

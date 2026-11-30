@@ -9,7 +9,7 @@ code of this package, sent as its files, which the freight runs sandboxed.
 
     link       a selection's end of its exchange with the freight
     shares     WPT's rule for what a part takes: shares, sizes, quotes
-    groups     how a share splits its budget over the tags of its texts
+    balance    how much of each plain tag set a pool takes, so every tag comes near its target
     fill       how a pool fills its budget a text at a time
     entries    the selections of held_out, pretrain, finetune and sample
 

@@ -1,10 +1,10 @@
 """WPT's rule for what a part of a corpus takes in a snapshot
-(docs/data-selection.md, "Shares", "Filling a part", "Conversations that
-quote texts"), run by a part's selection through its link to the freight
-(wpt_corpus.parts.link). The parts held_out, pretrain and finetune call it
-with their own kinds, shares and size.
+(docs/data-selection.md, "Shares", "Balancing by tag", "Filling a part",
+"Conversations that quote texts"), run by a part's selection through its
+link to the freight (wpt_corpus.parts.link). The parts held_out, pretrain,
+finetune and sample call it with their own kinds, shares, size and alpha.
 
-    take(link, kinds, shares, size, by_bytes)   choose the part's items, in order: what it says of itself
+    take(link, kinds, shares, size, alpha)   choose the part's items, in order: what it says of itself
 
 The rule:
 
@@ -13,18 +13,21 @@ The rule:
 - a plain text counts for the first share whose tag it has ([{tag, share}]
   in order), and one with none of their tags is left out; with no shares,
   every plain text is one pool;
-- with a size, the items (every kind but plain) first take their natural
-  part of it, the part of the bytes the part could take without a size
-  that the items hold, filled by weight in the order as one pool (Fill);
-  each share then fills its proportion of what the items left, by weight;
+- with a size, in bytes, the items (every kind but plain) first take their
+  natural part of it, the part of the bytes the part could take without a
+  size that the items hold, filled in the order as one pool (Fill); each
+  share then has its proportion of what the items left;
 - without a size, every item is taken; with shares, the scarcest share
   (the fewest bytes for its proportion) takes every text, each other its
   proportion of the scarcest's bytes; with neither, every plain text;
-- a share whose budget is limited and whose texts carry two other tags or
-  more splits it over those tags (wpt_corpus.parts.groups); every other
-  pool fills as wpt_corpus.parts.fill.Fill says;
-- a size in bytes (by_bytes) counts the bytes the rows give, else the
-  weights the preparation gives (link.weigh);
+- a pool whose budget is limited splits it over its plain tag sets, the
+  tags of its texts but the share's own (wpt_corpus.parts.balance, at
+  alpha), each tag set's part of the budget the bytes its fraction gives,
+  in whole bytes; each tag set then fills its part as
+  wpt_corpus.parts.fill.Fill says, in the snapshot's order;
+- the bytes are those the rows give, and the bytes of each tag set the
+  part may take come from the snapshot's summary, less what earlier parts
+  took (link.earlier);
 - a conversation is taken once every plain text is chosen, and only when
   each passage its excerpts quote lies in a plain text this part took (in
   pieces it took, for a text taken as pieces) and its selector matches
@@ -32,37 +35,48 @@ The rule:
 """
 
 import json
+import math
 from typing import NamedTuple
 
+from .balance import ALPHA, balance
 from .fill import Fill
-from .groups import plan
 
 PLAIN, CONVERSATION = "plain", "conversation"
 BATCH = 1024  # rows decided at a time
 HELD = 256  # conversations read at a time
 LEFT_OUT, UNMATCHED = "quoted text left out", "quote unmatched"
+KEPT_SETS = 10_000  # the tags of rows kept with their tag set, at most
 
 
 class Entry(NamedTuple):
-    """A row of the snapshot as the rule reads it: tags a tuple, pool the index of its share (None: an item)."""
+    """A row of the snapshot as the rule reads it: tags a tuple, pool the index of its share (None: an item),
+    tagset the tag set it counts for in its share (tagset_of; None: an item)."""
     id: str
     piece: int | None
     kind: str
     tags: tuple
     bytes: int
     pool: int | None
+    tagset: tuple | None
 
 
-def take(link, kinds=None, shares=None, size=None, by_bytes=False) -> dict:
+def tagset_of(tags, share: str | None) -> tuple:
+    """The tag set a plain text of those tags counts for in the share of that tag (None: no shares): its tags
+    but the share's own, each once, sorted."""
+    return tuple(sorted(set(tags) - {share}))
+
+
+def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
     """Choose the part's items through link, as the module says: kinds the kinds it takes (None: every kind its
-    preparation prepares), shares [{tag, share}] (None or empty: none), size the most it takes (None: no limit),
-    in bytes with by_bytes, else in the preparation's unit. What it says of itself: {texts, left_out}."""
+    preparation prepares), shares [{tag, share}] (None or empty: none), size the most bytes it takes (None: no
+    limit), alpha the exponent of the balancing by tag. What it says of itself: {texts, left_out}."""
     shares = shares or None
     prepared = set(link.preparation["kinds"])
     taken = sorted(kind for kind in prepared if not kinds or kind in kinds)
     tags = [one["tag"] for one in shares] if shares else None
     census = _census(link, shares, taken)
     keep_quoted = CONVERSATION in taken
+    known = {}  # (pool, a row's tags): its tag set, a few kept
 
     def entries():
         for row in link.rows(taken):
@@ -70,40 +84,32 @@ def take(link, kinds=None, shares=None, size=None, by_bytes=False) -> dict:
                 continue
             tagged = tuple(row["tags"] or ())
             if row["kind"] != PLAIN:
-                yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], None)
+                yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], None, None)
                 continue
             pool = 0 if tags is None else next((at for at, tag in enumerate(tags) if tag in tagged), None)
-            if pool is not None:
-                yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], pool)
-
-    def weigh(found):
-        return [one.bytes for one in found] if by_bytes else link.weigh(
-            [{"id": one.id, "piece": one.piece} for one in found])
+            if pool is None:
+                continue
+            tagset = known.get((pool, tagged))
+            if tagset is None:
+                if len(known) >= KEPT_SETS:
+                    known.clear()
+                tagset = known[pool, tagged] = tagset_of(tagged, None if tags is None else tags[pool])
+            yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], pool, tagset)
 
     items = None  # every item, or the (id, piece) of those taken
-    weight = 0
     if size is not None:
-        items, weight = _limit_items(entries, census, shares, size, weigh)
+        items, weight = _limit_items(entries, census, shares, size)
         budget = _proportions(shares, size - weight)
     elif shares is not None:
         budget = _byte_budget(census, shares, link.snapshot["name"])
-        by_bytes = True
     else:
         budget = None
-    counted = None if budget is None else ("bytes" if by_bytes else "weights")
-    chosen = plan(entries(), tags or [""], budget, None if counted == "bytes" else link.weigh,
-                  lambda state: None) if shares is not None and budget is not None else None
-    picker = chosen.picker() if chosen is not None else None
-    fill = None if budget is None else Fill({pool: most for pool, most in budget.items()
-                                             if chosen is None or pool not in chosen.last})
+    fill = None if budget is None else Fill(_balanced(census["tagsets"], budget, alpha))
     took = {}  # id: the pieces taken (None: whole), for the conversations' quotes
     held = []  # the conversations taken, checked once every plain text is chosen
     found = {"texts": 0}
 
     def decide(batch):
-        open_plain = [one for one in batch if one.kind == PLAIN and counted == "weights"
-                      and not (picker and picker.covers(one.pool)) and one.pool not in fill.closed]
-        weights = dict(zip(((one.id, one.piece) for one in open_plain), weigh(open_plain))) if open_plain else {}
         out = []
         for one in batch:
             if one.kind != PLAIN:
@@ -112,13 +118,7 @@ def take(link, kinds=None, shares=None, size=None, by_bytes=False) -> dict:
                 if one.kind == CONVERSATION:
                     held.append(one.id)
                     continue
-            elif budget is None:
-                pass
-            elif picker is not None and picker.covers(one.pool):
-                if not picker.pick(one.pool)[1]:
-                    continue
-            elif not fill.take(one.pool, one.bytes if counted == "bytes" else weights.get((one.id, one.piece), 0)
-                               if one.pool not in fill.closed else 0):
+            elif fill is not None and not fill.take((one.pool, one.tagset), one.bytes):
                 continue
             if one.kind == PLAIN and keep_quoted:
                 took.setdefault(one.id, set()).add(one.piece)
@@ -130,8 +130,7 @@ def take(link, kinds=None, shares=None, size=None, by_bytes=False) -> dict:
     last_item = max(items.values(), default=-1) if items is not None else None
     batch = []
     for at, one in enumerate(entries()):
-        if (size is not None and fill.done() and (picker is None or picker.done())
-                and (last_item is None or at > last_item)):
+        if size is not None and fill.done() and (last_item is None or at > last_item):
             break
         batch.append(one)
         if len(batch) >= BATCH:
@@ -144,25 +143,55 @@ def take(link, kinds=None, shares=None, size=None, by_bytes=False) -> dict:
 
 
 def _census(link, shares, taken) -> dict:
-    """{pool_bytes, item_bytes, items} of what the part may take without a size: the snapshot's summary, less
-    what earlier parts took."""
+    """{pool_bytes, tagsets, item_bytes, items} of what the part may take without a size: the snapshot's
+    summary, less what earlier parts took; tagsets {pool: {tag set (tagset_of): its bytes}}."""
     summary = link.summary
     earlier = link.earlier() if link.earlier_parts else {"kinds": {}, "plain_tagsets": {}}
     tags = [one["tag"] for one in shares] if shares else None
-    pool_bytes = {at: 0 for at in range(len(tags) if tags else 1)}
+    pools = range(len(tags) if tags else 1)
+    pool_bytes, tagsets = dict.fromkeys(pools, 0), {pool: {} for pool in pools}
     if PLAIN in taken:
         for joined, (texts, _, size) in summary["plain_tagsets"].items():
-            size -= (earlier["plain_tagsets"].get(joined) or {"bytes": 0})["bytes"]
-            held = set(joined.split("\0")) if joined else set()
+            size = max(0, size - (earlier["plain_tagsets"].get(joined) or {"bytes": 0})["bytes"])
+            held = joined.split("\0") if joined else []
             pool = 0 if tags is None else next((at for at, tag in enumerate(tags) if tag in held), None)
             if pool is not None:
-                pool_bytes[pool] += max(0, size)
+                pool_bytes[pool] += size
+                tagset = tagset_of(held, None if tags is None else tags[pool])
+                tagsets[pool][tagset] = tagsets[pool].get(tagset, 0) + size
     items = [kind for kind in taken if kind != PLAIN]
 
     def left(kind, at, name):
         return max(0, summary["kinds"].get(kind, [0, 0, 0])[at] - (earlier["kinds"].get(kind) or {name: 0})[name])
-    return {"pool_bytes": pool_bytes, "item_bytes": sum(left(kind, 2, "bytes") for kind in items),
+    return {"pool_bytes": pool_bytes, "tagsets": tagsets,
+            "item_bytes": sum(left(kind, 2, "bytes") for kind in items),
             "items": sum(left(kind, 0, "texts") for kind in items)}
+
+
+def _balanced(tagsets: dict, budget: dict, alpha: float) -> dict:
+    """{(pool, tag set): the bytes it may take, None for no limit} of the pools of budget ({pool: its bytes, None
+    for no limit}): a limited pool's budget split over its tag sets (tagsets, {pool: {tag set: bytes}}) by
+    wpt_corpus.parts.balance, in whole bytes adding up to the budget (or to every byte of the pool, when fewer):
+    each tag set the bytes its fraction gives rounded down, then the bytes that rounding left one each to the
+    tag sets it cut the most."""
+    found = {}
+    for pool, limit in budget.items():
+        sets = tagsets.get(pool, {})
+        if limit is None:
+            found.update({(pool, tagset): None for tagset in sets})
+            continue
+        fractions = balance(sets, limit, alpha)
+        wanted = {tagset: fractions[tagset] * sets[tagset] for tagset in sets}
+        given = {tagset: min(sets[tagset], math.floor(value)) for tagset, value in wanted.items()}
+        left = min(limit, sum(sets.values())) - sum(given.values())
+        for tagset in sorted(sets, key=lambda one: (given[one] - wanted[one], one)):
+            if left <= 0:
+                break
+            if given[tagset] < sets[tagset]:
+                given[tagset] += 1
+                left -= 1
+        found.update({(pool, tagset): value for tagset, value in given.items()})
+    return found
 
 
 def _proportions(shares, total) -> dict:
@@ -198,34 +227,23 @@ def _byte_budget(census, shares, snapshot: str, refuse: bool = True) -> dict:
     return trimmed if not refuse else {at: None if size >= available[at] else size for at, size in trimmed.items()}
 
 
-def _limit_items(entries, census, shares, size, weigh) -> tuple[dict, int]:
-    """({(id, piece): the item's place in the order} of the items a part with a size takes, their weight): their
-    part of size, filled by weight in the order as one pool."""
+def _limit_items(entries, census, shares, size) -> tuple[dict, int]:
+    """({(id, piece): the item's place in the order} of the items a part with a size takes, their bytes): their
+    part of size, filled in the order as one pool."""
     if not census["items"]:
         return {}, 0
     item_bytes = census["item_bytes"]
     plain = sum((census["pool_bytes"] if not shares else _byte_budget(census, shares, "", False)).values())
     fill = Fill({0: size * item_bytes // (item_bytes + plain) if item_bytes else 0})
-    found, weight, batch = {}, 0, []
-
-    def flush():
-        nonlocal weight
-        for (at, one), counted in zip(batch, weigh([one for _, one in batch])):
-            if fill.done():
-                break
-            if fill.take(0, counted):
-                found[(one.id, one.piece)] = at
-                weight += counted
-        batch.clear()
+    found, weight = {}, 0
     for at, one in enumerate(entries()):
         if one.kind == PLAIN:
             continue
         if fill.done():
             break
-        batch.append((at, one))
-        if len(batch) >= BATCH:
-            flush()
-    flush()
+        if fill.take(0, one.bytes):
+            found[(one.id, one.piece)] = at
+            weight += one.bytes
     return found, weight
 
 

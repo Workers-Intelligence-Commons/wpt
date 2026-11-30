@@ -1179,8 +1179,11 @@ which holds:
   `held_out` only with a `total_tokens` large enough for it; left out:
   `held_out` and `pretrain`; [data-selection.md](data-selection.md), "The
   parts of a corpus"), the share of the plain text each tag takes
-  (`shares`, in order, a tag once, summing to at most 1; left out: the
-  snapshot's own proportions), the size of the pretraining part in
+  (`shares`, in order, a tag once, summing to at most 1; left out: every
+  plain text as one share), the exponent of the balancing by tag inside
+  each share (`alpha`, from 0 to 1; left out: 0.7;
+  [data-selection.md](data-selection.md), "Balancing by tag"), the size
+  of the pretraining part in
   tokens (`total_tokens`), the size of the fine-tuning one
   (`finetune_tokens`; left out: every conversation and task left; only with
   `finetune`) and the vocabulary (`vocabulary`: its

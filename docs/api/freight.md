@@ -53,7 +53,8 @@ can become a route without its callers changing.
       "name": "pretrain",
       "selection": {"code": {"files": {"wpt_corpus/parts/entries.py": "..."},
                              "entry": "wpt_corpus.parts.entries:pretrain"},
-                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "bytes": 4718592000}},
+                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "alpha": 0.7,
+                                 "bytes": 4718592000}},
       "preparation": {"code": {"files": {"...": "..."}, "entry": "wpt_corpus.programs:wpt_texts"},
                       "settings": {},
                       "inputs": {}}
@@ -103,8 +104,11 @@ The freight's first message:
 
 `summary` is the snapshot's summary as the depot gives it, the kinds and
 the plain tag sets with their texts, characters and bytes, so code reads
-what a snapshot holds without walking its rows. `preparation` is the
-preparation's answer to its own start.
+what a snapshot holds without walking its rows: WPT's selections balance
+a part by tag from its plain tag sets, less what `earlier` says the
+earlier parts took, before they walk a row ([data-selection.md](../data-selection.md),
+"Balancing by tag"). `preparation` is the preparation's answer to its own
+start.
 
 | The program asks | The freight answers |
 | --- | --- |

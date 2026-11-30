@@ -498,13 +498,14 @@ A model order's data section, written in a model family for its sizes
 ([model.md](model.md), "Model families"),
 says what its corpus takes: the depot by its public address, the snapshot
 by its name with the change and digest it reads, the parts its corpus is
-made of (`roles`, see "The parts of a corpus"), its shares, the size of
+made of (`roles`, see "The parts of a corpus"), its shares, the exponent
+of its balancing by tag (`alpha`, see "Balancing by tag"), the size of
 its pretraining part (`total_tokens`), the size of its fine-tuning part
 (`finetune_tokens`), both in tokens, each part sized by their bytes (see
 "The parts of a corpus"), and its vocabulary:
 `{"sha256", "size"}`, one the dock holds, or `{"size", "sample_bytes"}`,
 one learned for the section from that many bytes of the plain texts of its
-snapshot, chosen with its shares ([tokenizer.md](tokenizer.md), "A
+snapshot, chosen with its shares and alpha ([tokenizer.md](tokenizer.md), "A
 vocabulary in an order"). It never picks single texts: a hand-picked
 selection is a tag, which a share names.
 
@@ -523,26 +524,24 @@ writes.
 Shares are optional and ordered, each a tag and a share of the bytes
 (`0.3` is 30%), each share from 0 to 1, each tag once, their sum at most 1
 and not 0. A text counts for the first share whose tag it has. A text that has none of the
-shares' tags is left out. Without shares, every plain text is taken.
+shares' tags is left out. Without shares, every plain text is taken, as
+one pool.
 
-Inside a share, its part splits over every tag its texts carry, the
-share's own tag excepted: each such tag is a group, and the texts that
-carry no other tag are one group more. A text counts for every group of
-its tags. Each group's part follows the square root of the bytes its texts
-hold in the share, so a big group stays the biggest and a small one still
-gets a real part: a group that holds a hundred times the bytes of another
-aims at ten times its bytes. Every tag counts alike, length tags such as `long` or `huge`
-included: the rule reads the texts' tags and nothing else. A share whose
-texts make a single group fills in the snapshot's order (see "Filling a
-part"), and so does the share a delivery keeps whole without a size.
+Inside a share, its part is balanced over the tags its texts carry, the
+share's own tag left out; without shares, the one pool is balanced over
+every tag (see "Balancing by tag"). Every tag counts alike, languages and
+length tags such as `long` or `huge` included: the rule reads the texts'
+tags and nothing else. A pool a delivery keeps whole without a size takes
+every text it holds.
 
-WPT's rule (`wpt_corpus.parts.shares`) brings the shares to their proportions, and each share's groups
-to their parts of it, without repeating a text.
+WPT's rule (`wpt_corpus.parts.shares`) brings the shares to their
+proportions, and each share's tags near their targets, without repeating
+a text.
 Without a size (`total_tokens`), it finds the share with the fewest bytes relative to
 its proportion and keeps every text of that share; each other share fills
-its proportion of the scarcest share's bytes, in the snapshot's order (see
-"Filling a part"), a piece of a long text counting for its share of the
-text's bytes, split evenly among its pieces. The bytes of each share come from
+its proportion of the scarcest share's bytes, a piece of a long text
+counting for its share of the text's bytes, split evenly among its
+pieces. The bytes of each share come from
 the snapshot's summary, as the items' share does (see "Corpora"). With a size, each share fills
 its part of it. A text enters a corpus once at most, whole or as some of
 its pieces. The order depends on
@@ -554,41 +553,76 @@ out for their quotes (`left_out`).
 A share with no text fails the part. Shares apply to plain texts only:
 only a size trims conversations and tasks, to their natural share of it.
 
+### Balancing by tag
+
+A pool of plain texts whose budget is smaller than what it holds splits
+that budget over its tag sets: a tag set is the tags a text carries, the
+share's own tag left out, and every text of a tag set has the same tags.
+The bytes of each tag set come from the snapshot's summary, less what the
+parts before took. The balancing (`wpt_corpus.parts.balance`) knows no
+tag's meaning and no list of tags: it reads the bytes of each tag set and
+nothing else, so it works on any depot.
+
+The tags' structure comes from those bytes. A tag lies inside another
+when at least 99 percent of its bytes also carry the other and the other
+holds more bytes (between two tags of the same bytes, the one whose name
+comes later). A tag's parent is the smallest tag it lies inside, so the
+tags form a tree. A tag inside no other is a child of the pool itself,
+and so are the texts that carry no tag, as one more child. Tags whose
+texts do not overlap, such as two languages, are siblings, and so are
+tags whose texts overlap without one lying inside the other. A text
+counts for each of its tags.
+
+Each tag aims at a part of its parent's target, the pool's target being
+its budget. Among siblings, each one's part follows its bytes over its
+parent's raised to the order's `alpha`, scaled so the siblings together
+keep the share of their parent their texts hold together. `alpha` is a
+field of the data section, from 0 to 1, 0.7 when the section names none:
+1 keeps the snapshot's own proportions, 0.5 takes their square root, and
+0 gives siblings equal parts. Below 1, a big tag stays the biggest and a
+small one gets more than its natural share.
+
+The balancing then finds, for each tag set, the fraction of its bytes the
+part takes, from 0 to 1, so that no text is taken twice. It starts from
+the same fraction for every tag set and repeats one round: each tag set's
+fraction is multiplied by the mean, over its tags, of each tag's target
+over the bytes the fractions give the tag now; the fractions are then
+scaled so the pool takes its budget, every fraction that would pass 1
+held at 1 and its excess shared by the others. It stops once a round moves
+at most a millionth of the budget, or after 10,000 rounds. The targets
+need not be reachable together: a tag that holds less than its target
+gives all it has, and siblings that overlap ask for more than their
+parent holds, so every tag ends near the same multiple of its target. The
+fit is an approximation, and gives the same fractions for the same tag
+sets whatever the machine: its sums run in a fixed order, and the targets
+are rounded to 12 significant digits.
+
+Each tag set's part of the budget is its fraction of its bytes, rounded
+down to a whole byte; the bytes the rounding leaves go one each to the tag
+sets it cut the most, so the parts add up to the budget. Each tag set then
+fills its part in the snapshot's order (see "Filling a part").
+
 ### Filling a part
 
-Every pool of a part fills the same way: the items' share, each share of
-the plain texts, and a vocabulary's sample. The texts
+Every pool of a part fills the same way: the items' share and each tag
+set of a pool of plain texts (see "Balancing by tag"). The texts
 come in the snapshot's order. A text that fits what is left of its part is
 taken. A text that would pass it is left out, and the next text is tried.
 A part closes once what is left of it is at most a thousandth of it, or
 once a thousand of its texts in a row did not fit. The part stops reading
-once every part is closed, so a nearly full corpus never reads the rest of
-the snapshot for its last bytes. A smaller size takes the same texts as a
-larger one up to the first text it leaves out; past it, it takes only what
-fits what is left of it.
+once every part is closed. A smaller part takes the same texts as a
+larger one up to the first text it leaves out; past it, it takes only
+what fits what is left of it. The tag sets of a pool fill side by side in
+one walk of the order, each its own part, so a smaller size takes the
+start of each tag set's texts, each tag set's part following the size.
+A tag set whose part is smaller than each of its texts takes none of
+them, so a pool of many small tag sets of long texts holds less than its
+budget.
 
-A share whose texts make two groups or more (see "Shares") fills by
-group instead. Each group's texts wait in the snapshot's order, and each
-group weighs the square root of the bytes its texts hold in the share. The
-share always takes the next text of the group that holds the fewest bytes
-so far for its weight; when several groups are level, the group whose next
-text comes first in the snapshot's order goes first. A text taken counts for every one
-of its groups, and is taken once. A text that does not fit what is left of
-the share is left out for good. A group whose texts run out drops out, and
-so does a group that meets a thousand texts in a row that do not fit. The
-share closes once what is left of it is at most a thousandth of it, or
-once every group dropped out. So a group with few texts gives all it has,
-and the other groups share what it leaves.
-
-To choose so, the part's code first walks the whole order, reading each
-text's tags and size but not its content, and keeps what the choice needs
-in compact arrays. WPT's parts choose on bytes, the bytes the snapshot's
-rows give, and ask the preparation for no weight; a selection sized in
-the preparation's unit chooses on the weights it gives (`weigh`, asked
-through the freight). The freight keeps the items a part's code chose in its job's
-work folder, so a job cut short takes the same texts when it goes on, and
-fails when the code, run again, chooses others. A smaller size takes about the same share of each group as a larger
-one, but not the start of the larger one's texts.
+WPT's parts choose on bytes, the bytes the snapshot's rows give, and ask
+the preparation for no weight. The freight keeps the items a part's code
+chose in its job's work folder, so a job cut short takes the same texts
+when it goes on, and fails when the code, run again, chooses others.
 
 ### Long texts
 
@@ -601,8 +635,8 @@ otherwise before the first line start there, or at the length itself when
 the text has no line break there. Each piece has its own place in the
 snapshot's order and counts as a text of its own for every part, so a long
 text spreads through the corpus, and a corpus of any size takes about its
-share of it. Each piece waits in the groups of its text's tags as a text of
-its own. An item is never cut.
+share of it. Each piece counts for its text's tag set as a text of its
+own. An item is never cut.
 
 ### Parts
 
@@ -645,11 +679,11 @@ order. An order's data section only says which parts its corpus has
 (`roles`; left out: `held_out` and `pretrain`) and the sizes the rules
 leave to it. The parts run in this order:
 
-| Part | What it holds | Its shares | Its size |
+| Part | What it holds | Its shares and balancing | Its size |
 | --- | --- | --- | --- |
-| `held_out` | plain texts that no training reads, to measure a model on | the section's | `HELD_OUT_BYTES`, 64 MiB of the bytes the snapshot's rows give its texts, the same for every corpus |
-| `pretrain` | plain texts, what the steps that read text windows learn from | the section's | the bytes of `total_tokens` |
-| `finetune` | conversations and tasks, what the steps that read them learn from | none | the bytes of `finetune_tokens`; left out: every conversation and task left |
+| `held_out` | plain texts that no training reads, to measure a model on | the section's shares and `alpha` | `HELD_OUT_BYTES`, 64 MiB of the bytes the snapshot's rows give its texts, the same for every corpus |
+| `pretrain` | plain texts, what the steps that read text windows learn from | the section's shares and `alpha` | the bytes of `total_tokens` |
+| `finetune` | conversations and tasks, what the steps that read them learn from | none, and no balancing | the bytes of `finetune_tokens`; left out: every conversation and task left |
 
 Every part is sized in bytes, the bytes the snapshot's rows give its
 texts: an order's size in tokens becomes bytes at the bytes per token
@@ -677,9 +711,11 @@ held-out part and learn no plain text: that part measures them
 second before it asks the freight for anything.
 
 The held-out part comes first and is sized in bytes, so it reads nothing
-of the sizes or the parts after it: two corpora of one snapshot and one
-set of shares hold exactly the same held-out texts, whatever their sizes,
-and a model is measured on texts it never read. Bits per byte measured on 2 MiB is known to about 1.7
+of the sizes or the parts after it: two corpora of one snapshot, one set
+of shares and one `alpha` hold exactly the same held-out texts, whatever
+their sizes, and a model is measured on texts it never read. The
+held-out part is balanced by tag as the pretraining part is, on its own
+size, and the pretraining part balances what the held-out part left. Bits per byte measured on 2 MiB is known to about 1.7
 percent, too coarse beside the gaps between the variants it compares; its
 error shrinks as the square root of the text measured, so 64 MiB, 32 times
 as much, brings it to about 0.3 percent. 64 MiB is some 16 million tokens
@@ -710,10 +746,11 @@ on.
 
 A vocabulary an order learns is asked for apart, a delivery of one part,
 `vocabulary`, from `sample_bytes` bytes of the plain texts of the snapshot
-with the section's shares (see "The data section of a model order"). Its
-sample is chosen as the held-out part is, so it begins with the held-out
-texts: a learned vocabulary has read them, though the model's weights have
-not. A vocabulary named by its sha256 was learned elsewhere.
+with the section's shares and `alpha` (see "The data section of a model
+order"). Its sample is chosen as the held-out part is, on a larger size,
+so each of its tag sets begins with about the texts the held-out part
+takes of it: a learned vocabulary has read them, though the model's
+weights have not. A vocabulary named by its sha256 was learned elsewhere.
 
 `wpt eval`'s test `bits_per_byte` measures a model on the held-out part
 of its corpus ([evaluation.md](evaluation.md)).
@@ -749,9 +786,9 @@ The freight hands a part's selection the snapshot's rows in the
 snapshot's order (see "The order" below), from the depot's listing, and
 reads a text, at its revision as of the change number its part of the
 snapshot reads, only when the code asks for it or chose it. WPT's rule
-with shares walks the order once whole before choosing, to choose each
-share's texts by group (see "Filling a part"), which reads every text's
-row but only the contents of the texts whose weights the choice needs. The
+reads the bytes of each tag set from the snapshot's summary and chooses as
+it walks the order once, reading no content to choose (see "Balancing by
+tag"). The
 preparation writes its text files as the items come; the freight uploads each to the dock as soon as
 the program says it is complete, with the part of the items table that
 lists its texts, and deletes the local copy, so the local disk a job takes
@@ -770,8 +807,8 @@ shares keep, see "Shares"), rounded down to a whole byte, so every size
 has the mix of the corpus of every byte. The items fill that share in
 the snapshot's order (see "Filling a part"), each weighing the bytes its
 row gives. Each share then fills its proportion of what the items left,
-or, without shares, the plain texts fill all of it, in the snapshot's
-order. Without a size, every conversation and task is taken. The
+or, without shares, the plain texts fill all of it, each balanced by tag
+(see "Balancing by tag"). Without a size, every conversation and task is taken. The
 program's result gives the bytes the plain texts and the items hold
 (`plain_bytes`, `items_bytes`).
 

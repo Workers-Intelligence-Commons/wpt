@@ -113,9 +113,10 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
     parts = request["parts"]
     assert [one["name"] for one in parts] == ["held_out", "pretrain", "finetune"]
     assert [one["selection"]["settings"] for one in parts] == [
-        {"shares": cut.cut_data()["shares"], "bytes": HELD_OUT},
+        {"shares": cut.cut_data()["shares"], "alpha": 0.7, "bytes": HELD_OUT},
         # 1,500 tokens at 4 bytes a token and 2 percent more
-        {"shares": cut.cut_data()["shares"], "bytes": 6120, "tokens": 1500}, {"bytes": None, "tokens": None}]
+        {"shares": cut.cut_data()["shares"], "alpha": 0.7, "bytes": 6120, "tokens": 1500},
+        {"bytes": None, "tokens": None}]
     note = asked(cut, tmp_path, request)
     made, rows = {one["name"]: one for one in note["parts"]}, api.items(note["key"], dock=cut.dock)
     assert list(made) == ["held_out", "pretrain", "finetune"]
@@ -138,6 +139,12 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
     assert finetune["items"]["kinds"] == {"conversation": 1, "task": 1}
     assert finetune["selection"]["result"]["left_out"][LEFT_OUT] == 1
     assert made["held_out"]["bytes"] <= HELD_OUT
+    # every text in one part at most, and each of its pieces once
+    parts_of = {}
+    for row in rows:
+        parts_of.setdefault(row["id"], set()).add(row["part"])
+    assert all(len(held) == 1 for held in parts_of.values())
+    assert len({(row["id"], row["piece"]) for row in rows}) == len(rows)
 
     vocabulary = api.delivery(cut.vocabulary_key, dock=cut.dock)
     tokens = resources.corpus_tokens(cut.dock, note, vocabulary)
@@ -173,6 +180,23 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
     assert {one["key"] for one in found["shards"]} == plain
     assert found["texts"] == sum(1 for row in rows if row["part"] == "held_out")
     assert "held_out" in resources.label(note) and "finetune" in resources.label(note)
+
+
+def test_an_order_s_alpha_reaches_every_part_of_plain_texts_and_changes_the_keys(cut):
+    data = cut.cut_data(vocabulary={"size": 600, "sample_bytes": 1000})
+    for alpha, given in ((None, 0.7), (0.5, 0.5), (1, 1.0)):
+        section = {**data, "alpha": alpha} if alpha is not None else data
+        parts = resources.corpus_request(section, 4.0)["parts"]
+        plain = [one for one in parts if one["name"] != "finetune"]
+        assert [one["selection"]["settings"]["alpha"] for one in plain] == [given, given]
+        assert "alpha" not in parts[-1]["selection"]["settings"]  # the fine-tuning part balances nothing
+        (sample,) = resources.vocabulary_request(section)["parts"]
+        (measure,) = roles.measure_parts(section, {"delivery": "v", "part": None})
+        assert sample["selection"]["settings"]["alpha"] == measure["selection"]["settings"]["alpha"] == given
+    keys = {alpha: api.key(resources.corpus_request({**data, "alpha": alpha}, 4.0)) for alpha in (0.5, 0.7, 1)}
+    assert len(set(keys.values())) == 3
+    assert keys[0.7] == api.key(resources.corpus_request(data, 4.0))
+    assert api.key(resources.vocabulary_request({**data, "alpha": 0.5})) != api.key(resources.vocabulary_request(data))
 
 
 def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_whatever_their_sizes(cut, tmp_path):

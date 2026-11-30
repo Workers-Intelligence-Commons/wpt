@@ -10,8 +10,8 @@ under HELD_OUT_MIN_TOKENS; apps/wpt/tests/freight/test_parts.py holds
 them to this module.
 
     held_out   plain texts no training reads, to measure a model on; always
-               the first part, with the shares of the pretraining part,
-               its size HELD_OUT_BYTES bytes
+               the first part, with the shares and alpha of the
+               pretraining part, its size HELD_OUT_BYTES bytes
     pretrain   plain texts, what the steps that read text windows learn
                from; its size the data section's total_tokens, as bytes
     finetune   conversations and tasks, what the steps that read them learn
@@ -23,7 +23,7 @@ sizes in tokens become bytes at the bytes per token measured for the
 order's vocabulary (wpt_corpus.measure; docs/tokenizer.md, "Bytes per
 token"), MARGIN more. The measure is the bytes of plain text a token
 stands for, on a sample of the snapshot's plain texts with the section's
-shares, which is what the pretraining part holds; the margin covers the
+shares and alpha, which is what the pretraining part holds; the margin covers the
 part's texts differing from the sample, and its cost is only the bytes a
 step leaves unread. The fine-tuning part is sized at the same measure: the
 JSON of a conversation holds more bytes per token than plain text, so that
@@ -35,8 +35,8 @@ A data section names the parts its corpus has (`roles`, DEFAULT when it
 names none); pretrain is always one of them. The parts fill in the order of
 ROLES, and each part's code leaves out what an earlier part took, so the
 held-out part comes first: it reads nothing of the parts after it, and two
-corpora of one snapshot and one set of shares hold exactly the same
-held-out texts, whatever their sizes. A training step
+corpora of one snapshot, one set of shares and one alpha hold exactly the
+same held-out texts, whatever their sizes. A training step
 reads the part it names (wpt_training.plugins.Step.part), never a part
 found by the kind of its texts.
 
@@ -60,6 +60,7 @@ all of it its pretraining part, read as it always was, and has no held-out
 part.
 
     names(data)                   the parts a data section's corpus has, in the order they fill
+    alpha_of(data)                the exponent of the balancing by tag its plain parts take
     corpus_parts(data, bytes_per_token)   those parts as a request to the freight names them, wpt-texts writing each
     part_bytes(tokens, bytes_per_token)   an order's size in tokens as the bytes a part is sized by
     vocabulary_parts(data)        the one part of the request of a vocabulary the data section learns
@@ -72,6 +73,7 @@ part.
 import math
 
 from . import parts as code
+from .parts.balance import ALPHA
 
 HELD_OUT, PRETRAIN, FINETUNE = "held_out", "pretrain", "finetune"
 ROLES = (HELD_OUT, PRETRAIN, FINETUNE)  # every part, in the order they fill
@@ -116,6 +118,11 @@ def names(data: dict) -> list[str]:
     return [one for one in ROLES if one in given]
 
 
+def alpha_of(data: dict) -> float:
+    """The exponent of the balancing by tag a data section asks for (wpt_corpus.parts.balance): its alpha, else
+    ALPHA."""
+    alpha = data.get("alpha")
+    return ALPHA if alpha is None else float(alpha)
 
 
 def part_bytes(tokens: int | None, bytes_per_token: float) -> int | None:
@@ -127,13 +134,14 @@ def part_bytes(tokens: int | None, bytes_per_token: float) -> int | None:
 def corpus_parts(data: dict, bytes_per_token: float) -> list[dict]:
     """The parts of a data section's corpus, in order, as a request to the freight names them: each part's
     selection the code of wpt_corpus.parts.entries of its name, held_out on HELD_OUT_BYTES bytes of plain text
-    with the section's shares, pretrain on the bytes of total_tokens of plain text with them, finetune on the
-    bytes of finetune_tokens of conversations and tasks (None: all of them), each size in tokens kept beside its
-    bytes (part_bytes, at bytes_per_token, the measure of the order's vocabulary); each written by wpt-texts, with
-    no input. Refused as names is."""
-    shares = data.get("shares") or []
-    settings = {HELD_OUT: {"shares": shares, "bytes": HELD_OUT_BYTES},
-                PRETRAIN: {"shares": shares, "bytes": part_bytes(data.get("total_tokens"), bytes_per_token),
+    with the section's shares and alpha (alpha_of), pretrain on the bytes of total_tokens of plain text with them,
+    finetune on the bytes of finetune_tokens of conversations and tasks (None: all of them), each size in tokens
+    kept beside its bytes (part_bytes, at bytes_per_token, the measure of the order's vocabulary); each written by
+    wpt-texts, with no input. Refused as names is."""
+    shares, alpha = data.get("shares") or [], alpha_of(data)
+    settings = {HELD_OUT: {"shares": shares, "alpha": alpha, "bytes": HELD_OUT_BYTES},
+                PRETRAIN: {"shares": shares, "alpha": alpha,
+                           "bytes": part_bytes(data.get("total_tokens"), bytes_per_token),
                            "tokens": data.get("total_tokens")},
                 FINETUNE: {"bytes": part_bytes(data.get("finetune_tokens"), bytes_per_token),
                            "tokens": data.get("finetune_tokens")}}
@@ -145,10 +153,10 @@ def corpus_parts(data: dict, bytes_per_token: float) -> list[dict]:
 
 def vocabulary_parts(data: dict) -> list[dict]:
     """The one part, VOCABULARY, of the request of the vocabulary a data section learns: wpt-vocabulary on
-    sample_bytes bytes of the plain texts of its snapshot, with its shares."""
+    sample_bytes bytes of the plain texts of its snapshot, with its shares and alpha."""
     return [{"name": VOCABULARY,
              "selection": {"code": code.selection("sample"),
-                           "settings": {"shares": data.get("shares") or [],
+                           "settings": {"shares": data.get("shares") or [], "alpha": alpha_of(data),
                                         "bytes": data["vocabulary"]["sample_bytes"]}},
              "preparation": {"code": code.preparation("wpt-vocabulary"),
                              "settings": {"vocab_size": data["vocabulary"]["size"]}, "inputs": {}}}]
@@ -156,10 +164,12 @@ def vocabulary_parts(data: dict) -> list[dict]:
 
 def measure_parts(data: dict, vocabulary: dict) -> list[dict]:
     """The one part, MEASURE, of the request that measures the bytes per token of a vocabulary that holds no
-    measure: wpt-measure on MEASURE_BYTES bytes of the plain texts of the section's snapshot, with its shares;
+    measure: wpt-measure on MEASURE_BYTES bytes of the plain texts of the section's snapshot, with its shares and
+    alpha;
     vocabulary, the input that names the vocabulary's delivery ({delivery, part})."""
     return [{"name": MEASURE,
              "selection": {"code": code.selection("sample"),
-                           "settings": {"shares": data.get("shares") or [], "bytes": MEASURE_BYTES}},
+                           "settings": {"shares": data.get("shares") or [], "alpha": alpha_of(data),
+                                        "bytes": MEASURE_BYTES}},
              "preparation": {"code": code.preparation("wpt-measure"), "settings": {},
                              "inputs": {"vocabulary": vocabulary}}}]

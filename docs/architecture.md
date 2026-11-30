@@ -285,13 +285,12 @@ those texts from the index `content_lists_long` of long content versions,
 so finding them grows with the depot's long contents, not with the
 snapshot's texts. A walk reads each text at its revision as of its part's
 bound, a page at a time, and only the texts it reaches, so a delivery at a
-small size starts at once whatever the snapshot's size. WPT's rule with
-shares is the exception: each share splits its part over the tags of its
-texts ([data-selection.md](data-selection.md), "Filling a part"), so a
-part's code first walks every row the freight hands it, keeping numpy
-arrays and no object per text (`wpt_corpus/parts/groups.py`), before it
-chooses. What a part needs of the whole snapshot (the bytes of each share
-and of the conversations and tasks) comes from the snapshot's summary,
+small size starts at once whatever the snapshot's size. WPT's rule
+balances each part over the tag sets of its plain texts, each tag set
+filling its own part ([data-selection.md](data-selection.md), "Balancing
+by tag"), so a part reads rows until each tag set's part is closed. What
+a part needs of the whole snapshot (the bytes of each share, of each tag
+set and of the conversations and tasks) comes from the snapshot's summary,
 which the freight hands every part's code, never from a recount, so a part
 chooses the same after an erasure.
 
