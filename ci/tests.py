@@ -29,8 +29,9 @@ run alone as a worker would, and the most one of them held counts too. A test
 marked alone, which needs most of a machine's memory, runs after the others,
 one at a time. The slowest tests and those that held the most are listed.
 
-The image build tests (marked image_build) run apart and keep no record, since
-what they cover is not Python: when the change touches IMAGE_CODE or an image's
+The image build tests (marked image_build) keep no record, since what they
+cover is not Python, and run beside the others, since their time goes to
+Docker and the network: when the change touches IMAGE_CODE or an image's
 folder, and with --all.
 """
 
@@ -44,7 +45,7 @@ import tempfile
 from pathlib import Path
 
 from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
-from wic_utils.lines import ERROR, line, say
+from wic_utils.lines import ERROR, INFO, line, say
 from wic_utils.parallel import limit
 
 SAMPLE_EVERY = 40  # every this many-th test never measured is in the sample measured before the others run
@@ -142,7 +143,7 @@ def environment(cpu) -> dict[str, str]:
 
 def collected(marks, chosen, env) -> list[str]:
     """The ids of the tests pytest collects with these arguments (marks:
-    TOGETHER or ALONE), in order, as a worker collects them; no test is an
+    TOGETHER, ALONE or IMAGES), in order, as a worker collects them; no test is an
     empty list."""
     found = subprocess.run([UV, "run", "pytest", "--collect-only", "-q", "-n", "0", *marks, *chosen], cwd=ROOT,
                            env={**env, **AS_A_WORKER}, capture_output=True, text=True)
@@ -205,6 +206,26 @@ def pytest(count, *arguments) -> list[str]:
             "--durations-min=1", *arguments]
 
 
+def start_images(env, out) -> subprocess.Popen:
+    """The image build tests, started beside the others, their output into
+    the file out: their time goes to Docker and the network, their memory
+    is Docker's. Never more processes than tests."""
+    count = min(limit(None, "test workers")[0], max(1, len(collected(IMAGES, [], env))))
+    command = pytest(count, *IMAGES)
+    say(f"$ {' '.join(command)}  (beside the other tests: its output comes after theirs)")
+    return subprocess.Popen(command, cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT)
+
+
+def finish_images(building, out) -> bool:
+    """Waits for the image build tests, prints their output; whether they passed."""
+    passed = building.wait() == 0
+    out.seek(0)
+    say("the image build tests:")
+    print(out.read(), end="", flush=True)
+    say(f"the image build tests {'passed' if passed else 'FAILED'}", INFO if passed else ERROR, sys.stdout)
+    return passed
+
+
 def run(given) -> bool:
     folder = record_folder()
     folder.mkdir(parents=True, exist_ok=True)
@@ -219,15 +240,21 @@ def run(given) -> bool:
     say(image_why)
     recorded = json.loads(peaks.read_text(encoding="utf-8")) if peaks.exists() else {}
 
-    passed = True
-    narrowed = [*SELECT, "--testmon-nocollect"] if chosen == SELECT else []
-    together, alone = collected(TOGETHER, narrowed, env), collected(ALONE, narrowed, env)
-    say(f"{len(together) + len(alone)} tests chosen, {len(alone)} of them to run alone")
-    if together:
-        count, sizing = test_processes(together, env, recorded)
-        say(sizing)
-        passed = execute([pytest(count, *PLUGINS, *TOGETHER, *chosen)], env=env)
-    if alone:  # these need the machine to themselves
+    passed, images_passed = True, True
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as image_output:
+        building = start_images(env, image_output) if images else None
+        try:
+            narrowed = [*SELECT, "--testmon-nocollect"] if chosen == SELECT else []
+            together, alone = collected(TOGETHER, narrowed, env), collected(ALONE, narrowed, env)
+            say(f"{len(together) + len(alone)} tests chosen, {len(alone)} of them to run alone")
+            if together:
+                count, sizing = test_processes(together, env, recorded)
+                say(sizing)
+                passed = execute([pytest(count, *PLUGINS, *TOGETHER, *chosen)], env=env)
+        finally:
+            if building is not None:
+                images_passed = finish_images(building, image_output)
+    if alone:  # after the image builds too: these need the machine to themselves
         say("the tests that need the machine's memory to themselves, one at a time:")
         passed = execute([pytest(1, *PLUGINS, *ALONE, *chosen)], env=env) and passed
 
@@ -241,9 +268,7 @@ def run(given) -> bool:
         peaks.write_text(json.dumps(kept_peaks, indent=0, sort_keys=True), encoding="utf-8", newline="\n")
     if passed:
         kept.write_text(json.dumps(now, indent=0, sort_keys=True), encoding="utf-8", newline="\n")
-    if images:  # their memory is Docker's, not the test process's
-        passed = execute([pytest(limit(None, "test workers")[0], *IMAGES)], env=env) and passed
-    return passed
+    return passed and images_passed
 
 
 PART = Part("tests", always, run)

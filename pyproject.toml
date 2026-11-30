@@ -89,7 +89,7 @@ addopts = "--import-mode=importlib"
 # the corpus build of before the freight, which the tests build their corpora under corpora/ with and compare the
 # freight's deliveries against: test code, so no part's library holds it
 pythonpath = ["apps/wpt/tests/support"]
-# ci/tests.py runs image_build apart, and only when a change touches image code, and alone after the others, one at
-# a time (docs/architecture.md, "Checks")
+# ci/tests.py runs image_build beside the others, and only when a change touches image code, and alone after the
+# others, one at a time (docs/architecture.md, "Checks")
 markers = ["image_build: locks and builds a real image with Docker",
            "alone: needs most of a machine's memory, so no other test runs beside it"]

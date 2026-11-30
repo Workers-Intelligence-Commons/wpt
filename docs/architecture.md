@@ -1345,8 +1345,10 @@ not see the same machine.
 The image build tests (marked `image_build`: the test of the agent
 image's tools and check library in
 `packages/wpt-agent/tests/test_agent_image.py`) build a real image,
-which takes minutes. They run apart and keep no record, with `--all`
-or when the change touches image code:
+which takes minutes. They keep no record. They run in a pytest of
+their own, started beside the other tests, since their time goes to Docker and
+the network rather than to the cores, and their output comes after the other
+tests'. They run with `--all` or when the change touches image code:
 `packages/wpt-agent/src/wpt_agent/images.py`,
 `packages/wpt-agent/tests/test_agent_image.py`, the root `conftest.py`
 (the `image` fixture),
@@ -1409,8 +1411,8 @@ decide. The part prints the number, the test that decided it and both inputs.
 
 A test marked `alone` needs most of a machine's memory: the two tests of
 `packages/wpt-inference/tests/test_sampling.py` that write thousands of rows
-in one batch. Such a test runs after the others, one at a time, so that
-nothing runs beside it. A plain `uv run pytest`
+in one batch. Such a test runs after the others and after the image build
+tests, one at a time, so that nothing runs beside it. A plain `uv run pytest`
 runs it with every other test.
 
 ### The `--cpu` option
