@@ -86,30 +86,6 @@ def test_the_tag_comes_from_the_files_git_does_not_ignore(tmp_path):
     assert images.tag(tmp_path, "tiny") != before
 
 
-IGNORES_SNAPSHOT = (r"apt reads http://deb\.debian\.org/debian.*not the dated archive.*"
-                    r"use a base of Debian 13 \(trixie\) or Ubuntu 24\.04")
-
-
-def test_a_base_whose_apt_ignores_the_snapshot_is_neither_locked_nor_built(root):
-    # Debian 12's apt predates APT::Snapshot and would read today's archive:
-    # a lock of it would pin nothing, so lock refuses and writes nothing, and
-    # build refuses such a base even when a lock names it
-    root, tags = root
-    dockerfile = root / "data" / "images" / "tiny" / "Dockerfile"
-    dockerfile.write_text(DOCKERFILE.replace("ubuntu:24.04", "debian:bookworm-slim"))
-    with pytest.raises(ImageError, match=IGNORES_SNAPSHOT):
-        images.lock(root, "tiny", log=lambda *_: None)
-    assert not (dockerfile.parent / "lock.json").exists()
-
-    base = subprocess.run(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}",
-                           "debian:bookworm-slim"], capture_output=True, text=True, check=True).stdout.strip()
-    (dockerfile.parent / "lock.json").write_text(json.dumps(
-        {"base": base, "snapshot": "20260101T000000Z", "packages": {"hello": "2.10-3"}}))
-    tags.append(images.tag(root, "tiny"))
-    with pytest.raises(ImageError, match=IGNORES_SNAPSHOT):
-        images.build(root, "tiny", log=lambda *_: None)
-
-
 UPDATE_ERROR = "apt-get update failed\nE: Failed to fetch https://snapshot.debian.org/ 503  Service Unavailable\n"
 GOOD_POLICY = " 500 https://snapshot.debian.org/archive/debian/20260101T000000Z trixie/main amd64 Packages\n"
 
@@ -228,9 +204,12 @@ def test_an_update_that_fetches_no_package_list_is_tried_again_like_a_failed_one
 
 
 def test_a_base_that_reads_other_hosts_is_refused_at_once(monkeypatch):
+    # whether a real Debian 12 is refused by lock and build is checked by
+    # packages/wpt-agent/tests/check_image_lock.py, run by hand
     runs = []
     monkeypatch.setattr(images, "_docker", lambda *args, **_: runs.append(args) or OTHER_POLICY)
-    with pytest.raises(ImageError, match=r"^debian:bookworm: apt reads http://deb\.debian\.org/debian, not the dated archive"):
+    with pytest.raises(ImageError, match=r"^debian:bookworm: apt reads http://deb\.debian\.org/debian, not the dated archive"
+                                         r".*use a base of Debian 13 \(trixie\) or Ubuntu 24\.04"):
         images._check_snapshot("layer", "debian:bookworm")
     assert len(runs) == 1
 

@@ -1361,9 +1361,10 @@ schemas `image-lock.schema.json` and `image-licenses.schema.json` in
 
 Whether a real base and its dated archive keep the promise of a lock
 (every package at its pinned version, apt reading the lock's date, the
-licenses read from the copyright files) depends on apt and the archive,
-not on WPT's code, so no test checks it:
-`uv run packages/wpt-agent/tests/check_image_lock.py [BASE]` does, by hand, after a change
+licenses read from the copyright files), and whether an old base whose apt
+ignores the archive's date (Debian 12) is refused by lock and build, depend
+on apt and the archive, not on WPT's code, so no test checks them:
+`uv run packages/wpt-agent/tests/check_image_lock.py [BASE [OLD_BASE]]` does, by hand, after a change
 of base image, of apt or of the snapshot hosts.
 
 ### How the tests run
