@@ -2,9 +2,9 @@
   "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant-anchored: Anchored Learning, in 2 rounds of 2 epochs after a first part of 2 epochs rather than the paper's 5 rounds of 5, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds a held-out part of plain text, to measure what the model keeps, and the least pretraining part that allows, which no step reads. data.snapshot, data.change and data.digest are placeholders until the snapshot it reads is made.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
-    "snapshot": "new-snapshot-to-fill-in",
-    "change": 0,
-    "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "snapshot": "2026-11-30T18-17-25Z",
+    "change": 32473,
+    "digest": "0101e71f22734edc4eb1470b9659cbe6814ac04a9daa9624e82e4c338b94aff7",
     "roles": ["held_out", "pretrain", "finetune"],
     "shares": [
       {"tag": "research-paper", "share": 0.35},
