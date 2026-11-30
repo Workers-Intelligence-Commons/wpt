@@ -246,3 +246,9 @@ is a question for an evaluation (`wpt eval`, docs/evaluation.md), never for
 a test: a test that asks for a quality, such as a trained part beating a
 simple one, fails on one processor and passes on another, by rounding and
 chance, not by a bug.
+
+A test checks WPT's own code, never another program: what WPT relies on
+from apt, Docker or a library is checked by hand by a script under
+`scripts/`. The skill `.agents/skills/wpt-tests/SKILL.md` says where the
+fakes go, how small a model and a training run are, which fixtures to
+share and how to run and read the tests.

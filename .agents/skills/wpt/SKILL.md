@@ -435,6 +435,9 @@ what the whole text gives (docs/model.md, "What a layer passes on").
 - Parallel work sizes itself with `wic_utils.parallel.Sizing`, which
   measures each item's memory as it runs: never give a memory figure per
   item.
+- Before writing, changing, running or judging a test, load the
+  `wpt-tests` skill: what a test checks, its fakes, its sizes, the shared
+  fixtures, and how to run and read the tests.
 - Test isolation: a test never writes into the real dock, cache or user
   settings; set `DOCK`, `XDG_CACHE_HOME` and `LOCALAPPDATA` to the
   test's own folder when it touches them.
