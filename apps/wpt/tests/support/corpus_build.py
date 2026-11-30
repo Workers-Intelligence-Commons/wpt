@@ -4,14 +4,12 @@ even once the depot it read changes or vanishes. It builds a corpus
 without parts, the shape of the corpora under the dock's corpora/,
 which the depot built before the freight: training reads all of it as
 its pretraining part, with no held-out one (wpt_corpus.roles). So it
-builds the corpora under corpora/ the tests train on. It splits a
-share's budget over its texts' tags by the square root of what each
-holds (depot.groups), where the part code
-wpt_corpus.parts sends balances by tag (docs/data-selection.md,
-"Balancing by tag"): the two choose the same texts where no budget is
-split over two tags or more, which is where freight/test_requests.py
-compares a delivery with this build. The parts of a delivery are
-checked in freight/test_parts.py.
+builds the corpora under corpora/ the tests train on. It balances each
+part by tag as the part code wpt_corpus.parts sends does
+(docs/data-selection.md, "Balancing by tag"), written apart from it
+(balanced_fractions) so each witnesses the other: freight/test_requests.py
+compares a delivery with this build of the same snapshot. The parts of a
+delivery are checked in freight/test_parts.py.
 
 A build reads one snapshot of a depot (depot.snapshots), each text at
 its revision as of its bound, and a data section of the shape of the
@@ -33,11 +31,10 @@ order of their export keys (depot.api.listing, depot.order: every
 text of the snapshot, a long plain text as its pieces, choosing nothing by
 score), each under the data section's shares and kinds (walk, Entry),
 reading only the texts it reaches, tokenizes them in worker processes
-(wic_utils.parallel), and takes their results in that order. With shares, a first pass walks the whole
-order before it (depot.groups) to choose the texts of each share that
-splits its budget over the tags of its texts (below), reading the rows of
-the texts but never their contents, but for the texts whose tokens the
-choice needs. A token file (wpt_corpus.shards) is uploaded to
+(wic_utils.parallel), and takes their results in that order. With
+total_tokens, a first pass walks the order before it to count the tokens
+of each tag set of the shares whose texts carry several (below), reading
+and tokenizing only those texts. A token file (wpt_corpus.shards) is uploaded to
 the dock as soon as it is full, with the part of the texts table that
 lists its texts, and its local copies deleted, so the memory and the local
 disk the build takes stay bounded whatever the snapshot's size: the order
@@ -63,11 +60,15 @@ changes, an erasure after it included, and the same snapshot and data
 section give the same plan.
 
 What it takes: a plain text counts for the first share whose tag it has,
-and a plain text that has none of their tags is left out. Inside a share,
-the budget splits over every tag its texts carry but the share's own,
-each tag's part following the square root of what it holds (depot.groups): a share whose texts carry two such tags or more,
-with a limit, takes the texts the groups choose, and every other share fills
-as below. Items of a kind
+and a plain text that has none of their tags is left out. Inside a share
+(or, without shares, over every plain text), the budget splits over the
+tag sets its texts carry, the share's own tag left out (tagset_of): each
+tag's target is its size raised to the data section's alpha, relative to
+the tag it lies inside (INSIDE), and a fit finds the fraction of each tag
+set that meets the targets, none above 1 (balanced_fractions); each tag
+set then fills its whole part (split_budget) as below. Sizes are bytes,
+from the summary's plain tag sets, without total_tokens, and tokens, from
+the first pass, with it. Items of a kind
 other than conversation and task are no training data and are left out,
 and so is every text of a kind the data section does not name. A
 plain text longer than depot.pieces.LENGTH characters is taken as its
@@ -90,21 +91,16 @@ read each quoted content version once for all the excerpts of the page
 that quote it, as its parts, never whole. Every
 rule reads the snapshot alone, so the same snapshot builds the same corpus.
 
-Every limit below is filled the same way (depot.fill.Fill), but for a
-share that splits its budget by group: the texts come in order, a text that
-fits what is left of its pool is taken, and one that would pass it is left
-out while the walk goes on with the next. A pool closes once what is left
-of it is at most a FULL-th of its budget, or once SKIPS of its texts in a
-row did not fit, and the walk ends once every pool is closed, every share
-that splits by group is past the last text it chose, and no item taken
+Every limit below is filled the same way (depot.fill.Fill), a pool for
+each tag set of each share: the texts come in order, a text that fits what
+is left of its pool is taken, and one that would pass it is left out while
+the walk goes on with the next. A pool closes once what is left of it is
+at most a FULL-th of its budget, or once SKIPS of its texts in a row did
+not fit, and the walk ends once every pool is closed and no item taken
 comes later, so a nearly full corpus never reads the rest of the snapshot
-for its last tokens. A share that splits by group chooses its texts on
-their exact tokens with total_tokens, which worker processes count ahead of
-the choice, and on their bytes without; the stream then takes the texts it
-chose, checking each against the share's budget again. The texts chosen
-wait in the work folder (chosen.bin), their sha256 in the state that
-resumes the build, so a build resumed takes the same texts; a file lost is
-chosen again, the same.
+for its last tokens. The tokens of each tag set the first pass counted go
+in the state that resumes the build, so a build resumed splits its budget
+the same way.
 
 With total_tokens, the corpus's tokens, of plain texts, conversations and
 tasks together, never pass it, and a corpus of any size keeps the
@@ -126,8 +122,8 @@ snapshot's mix of items and plain text:
 
 So a smaller size takes the same texts as a larger one up to the first
 text it leaves out, the start of what the larger one takes; past it, it
-takes only what fits what is left of it. A share that splits by group takes
-about the same part of each group at every size instead.
+takes only what fits what is left of it, each tag set taking about its
+balanced part at every size.
 
 Without total_tokens, every conversation and task is taken, and the plain
 texts go in order, a share at a time:
@@ -172,9 +168,9 @@ licenses and notice; the licenses its texts name; the
 notices (ids carry their depot's name, so they are copied as they are).
 Every text taken is in the corpus once, whole or as some of its pieces,
 each piece once (shares_tokens in the record says how many tokens each
-share holds, and for each group of the share, its tag, null for the texts
-that carry no other tag, how many texts it holds and their tokens, a text
-counting for each of its groups).
+share holds, and for each tag of its texts but the share's own, null for
+the texts that carry no other tag, how many texts carry it and their
+tokens, a text counting for each of its tags).
 
 The texts table, the token files and tasks.jsonl name the depot by the
 snapshot's owner, the name in every one of its ids, never by a file's path
@@ -252,7 +248,7 @@ import apsw
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from depot import api, counts, groups, quotes
+from depot import api, counts, quotes
 from depot.depot import Depot
 from depot.errors import Refused
 from depot.fill import Fill
@@ -298,6 +294,7 @@ RULES = CORPUS_RULES  # the version of the rules of what a build takes, in the b
 TOKEN_KINDS = (PLAIN, "conversation")
 TRAINING_KINDS = ("conversation", "task")  # the kinds beside plain a corpus takes
 REBUILT = "built again over its stale record"  # why the files of a record a build replaces are deleted
+INTERNED = 10_000  # lists of tags kept with what they give, at most
 
 
 def build(depot: Depot, snapshot: str, data: dict, dock, tokenizer: Tokenizer, *, address: str | None = None,
@@ -358,8 +355,12 @@ def canonical(data: dict) -> dict:
     size = data.get("total_tokens")
     if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 1):
         raise Refused(f"a corpus's size (total_tokens) is a whole number of tokens above 0, or none: {size!r}")
+    alpha = data.get("alpha")
+    alpha = ALPHA if alpha is None else alpha
+    if not isinstance(alpha, (int, float)) or isinstance(alpha, bool) or not 0 <= alpha <= 1:
+        raise Refused(f"the data section's alpha is a number from 0 to 1, or none: {alpha!r}")
     return {"kinds": sorted(set(kinds)), "shares": [{"tag": one["tag"], "share": float(one["share"])}
-                                                    for one in shares], "total_tokens": size}
+                                                    for one in shares], "total_tokens": size, "alpha": float(alpha)}
 
 
 def build_key(snapshot: dict, data: dict, vocabulary: str) -> str:
@@ -455,7 +456,7 @@ def _tags_text(tags: list[str]) -> str:
     key = tuple(tags)
     found = _TAGS_TEXT.get(key)
     if found is None:
-        if len(_TAGS_TEXT) >= groups.INTERNED:
+        if len(_TAGS_TEXT) >= INTERNED:
             _TAGS_TEXT.clear()
         found = _TAGS_TEXT[key] = json.dumps(tags, ensure_ascii=False, separators=(",", ":"))
     return found
@@ -483,17 +484,18 @@ def walk(source: str, snapshot: str, shares: Sequence[str] | None, kinds: Sequen
     return entries(api.listing(source, snapshot, after, spread), shares, kinds)
 
 
-def _no_plan() -> groups.Plan:
-    """The plan of an order whose shares choose nothing by group (depot.groups)."""
-    return groups.Plan({}, np.zeros(0, np.int64))
-
-
 def _proportions(shares: list[dict] | None, total: int) -> dict[int, int]:
     """{pool: its part of total}: each share's proportion of it, or all of it for the one pool without shares."""
     if not shares:
         return {0: total}
     whole = sum(share["share"] for share in shares)
     return {at: int(total * share["share"] / whole) for at, share in enumerate(shares)}
+
+
+def _groups_of(tags: list[str], share: str) -> list[str | None]:
+    """The groups a plain text of those tags counts for in the record's shares_tokens: each of its tags but the
+    share's own, once, in its order, or [None] when it has none."""
+    return [tag for tag in dict.fromkeys(tags) if tag != share] or [None]
 
 
 def _tags(shares: list[dict] | None) -> list[str] | None:
@@ -524,27 +526,128 @@ def census(summary: dict, shares: list[dict] | None, kinds: list[str] | None = N
     tags = _tags(shares)
     pools = [0] if tags is None else list(range(len(tags)))
     pool_bytes, pool_texts, no_share = dict.fromkeys(pools, 0), dict.fromkeys(pools, 0), 0
-    if taken_plain and tags is None:
-        plain = sizes.get(PLAIN, {"texts": 0, "bytes": 0})
-        pool_bytes[0], pool_texts[0] = plain["bytes"], plain["texts"]
-    elif taken_plain:
+    tagsets = {pool: {} for pool in pools}
+    if taken_plain:
         for joined, (texts, _, size) in summary["plain_tagsets"].items():
-            held = set(joined.split("\0")) if joined else set()
-            pool = next((at for at, tag in enumerate(tags) if tag in held), None)
+            held = joined.split("\0") if joined else []
+            pool = 0 if tags is None else next((at for at, tag in enumerate(tags) if tag in held), None)
             if pool is None:
                 no_share += texts
             else:
                 pool_bytes[pool] += size
                 pool_texts[pool] += texts
+                tagset = tagset_of(held, None if tags is None else tags[pool])
+                tagsets[pool][tagset] = tagsets[pool].get(tagset, 0) + size
     items = [kind for kind in TRAINING_KINDS if named(kind)]
     other = sum(one["texts"] for kind, one in sizes.items()
                 if kind not in items and not (kind == PLAIN and taken_plain))
-    return {"pool_bytes": pool_bytes, "pool_texts": pool_texts, "plain": sum(pool_texts.values()),
+    return {"pool_bytes": pool_bytes, "pool_texts": pool_texts, "tagsets": tagsets, "plain": sum(pool_texts.values()),
             "item_bytes": sum(sizes.get(kind, {"bytes": 0})["bytes"] for kind in items),
             "items": sum(sizes.get(kind, {"texts": 0})["texts"] for kind in items),
             "task_bytes": sizes.get("task", {"bytes": 0})["bytes"] if "task" in items else 0,
             "no_share": no_share, "other": other, "kinds": sizes,
             "texts": sum(one["texts"] for one in sizes.values())}
+
+
+ALPHA = 0.7  # the exponent of a data section that names none
+INSIDE = 0.99  # the share of a tag's size another tag must carry for the tag to lie inside it
+ROUNDS = 10_000  # rounds of the fit at most
+SETTLED = 1e-6  # the fit stops once a round moves at most this share of the budget
+DIGITS = 12  # significant digits each sibling's share raised to alpha keeps
+NO_TAG = ""  # the tag the texts that carry none count for
+
+
+def tagset_of(tags, share: str | None) -> tuple:
+    """The tag set a plain text of those tags counts for in the share of that tag (None: no shares): its other
+    tags, each once, sorted."""
+    return tuple(sorted(set(tags) - {share}))
+
+
+def _pool_key(pool: int, tagset: tuple) -> str:
+    """The name of a tag set of a pool as Fill keeps it, which its state writes as JSON."""
+    return "\0".join([str(pool), *tagset])
+
+
+def balanced_fractions(sets: dict, total: float, alpha: float) -> dict:
+    """{tag set: the fraction of its size a budget of total takes}, for sets ({tag set: its size, bytes or
+    tokens}), as docs/data-selection.md, "Balancing by tag", says. Written apart from the freight's part code
+    (wpt_corpus.parts.balance) so the two witness each other: plain Python, the same rule."""
+    keys = sorted(key for key in sets if sets[key] > 0)
+    found = {key: 1.0 for key in sets}
+    whole = sum(sets[key] for key in keys)
+    if total >= whole:
+        return found
+    if total <= 0:
+        return {**found, **{key: 0.0 for key in keys}}
+    tags_of = {key: tuple(dict.fromkeys(key)) or (NO_TAG,) for key in keys}
+    size, both = {}, {}
+    for key in keys:
+        for tag in tags_of[key]:
+            size[tag] = size.get(tag, 0) + sets[key]
+            for other in tags_of[key]:
+                if other != tag:
+                    both[tag, other] = both.get((tag, other), 0) + sets[key]
+    tags = sorted(size)
+    parent = {}
+    for tag in tags:
+        holders = [other for other in tags if other != tag and NO_TAG not in (tag, other)
+                   and both.get((tag, other), 0) >= INSIDE * size[tag] and (size[other], other) > (size[tag], tag)]
+        parent[tag] = min(holders, key=lambda other: (size[other], other)) if holders else None
+    target = {}
+
+    def aim(node, budget):
+        children = [tag for tag in tags if parent[tag] == node]
+        if not children:
+            return
+        held = whole if node is None else size[node]
+        shares = [size[child] / held for child in children]
+        raised = [float(f"{share ** alpha:.{DIGITS}g}") for share in shares]
+        for child, one in zip(children, raised):
+            target[child] = budget * one * sum(shares) / sum(raised)
+            aim(child, target[child])
+    aim(None, float(total))
+
+    def capped(weights):
+        """Fractions in proportion to weights whose sizes add up to total, each at most 1."""
+        held = set()
+        while True:
+            free = [key for key in keys if key not in held]
+            scale = (total - sum(sets[key] for key in held)) / sum(weights[key] * sets[key] for key in free)
+            over = [key for key in free if weights[key] * scale > 1]
+            if not over:
+                return {key: 1.0 if key in held else weights[key] * scale for key in keys}
+            held.update(over)
+
+    fraction = capped({key: 1.0 for key in keys})
+    for _ in range(ROUNDS):
+        given = {tag: 0.0 for tag in tags}
+        for key in keys:
+            for tag in tags_of[key]:
+                given[tag] += fraction[key] * sets[key]
+        moved = capped({key: fraction[key] * sum(target[tag] / given[tag] for tag in tags_of[key])
+                        / len(tags_of[key]) for key in keys})
+        settled = sum(abs(moved[key] - fraction[key]) * sets[key] for key in keys) <= SETTLED * total
+        fraction = moved
+        if settled:
+            break
+    return {**found, **fraction}
+
+
+def split_budget(sets: dict, limit: int, alpha: float) -> dict:
+    """{tag set: its whole part of limit}: its fraction (balanced_fractions) of its size rounded down, then what
+    the rounding left, one each, to the tag sets it cut the most (ties to the first tag set in order), so the
+    parts add up to limit, or to every unit of sets when they hold less."""
+    fractions = balanced_fractions(sets, limit, alpha)
+    wanted = {key: fractions[key] * sets[key] for key in sets}
+    given = {key: min(sets[key], int(wanted[key] // 1)) for key in sets}
+    left = min(limit, sum(sets.values())) - sum(given.values())
+    for key in sorted(sets, key=lambda one: (given[one] - wanted[one], one)):
+        if left <= 0:
+            break
+        if given[key] < sets[key]:
+            given[key] += 1
+            left -= 1
+    return given
 
 
 # What one worker of the build holds: the vocabulary (a worker reads the depot through depot.api, which opens it
@@ -804,7 +907,7 @@ class _Build:
             state = {"key": self.key, "erasures": self.erasures, "after": None, "walked": 0, "items": None,
                      "shards": {kind: [] for kind in TOKEN_KINDS}, "positions": dict.fromkeys(TOKEN_KINDS, 0),
                      "texts": [], "tasks": 0, "tasks_count": 0, "pools": {}, "fill": None, "taken": 0, "whole": 0,
-                     "pieces": 0, "conversations": 0, "items_tokens": 0, "plan": None, "seen": 0, "covered": {},
+                     "pieces": 0, "conversations": 0, "items_tokens": 0, "tagset_tokens": None,
                      "groups": {}, "resolved": 0, "unquoted": {LEFT_OUT: 0, UNMATCHED: 0}, "dropped_tokens": 0}
             for table in ("named", "held", "taken"):
                 named_file.execute(f"DELETE FROM {table}")
@@ -829,11 +932,19 @@ class _Build:
             budget, counted = self._byte_budget(shares), "bytes"
         else:
             budget, counted = None, None
-        chosen = self._plan(state, budget, counted, shares)
-        fill = None if budget is None else Fill({pool: limit for pool, limit in budget.items()
-                                                 if pool not in chosen.last}, state["fill"])
+        fill = None if budget is None else Fill(self._tagset_budgets(state, budget, counted, shares), state["fill"])
         tags = [""] if shares is None else [one["tag"] for one in shares]
-        # each share's groups (depot.groups.groups_of): {share's tag: {group's tag: [texts, tokens]}}
+        keys = {}  # (pool, an entry's tags): the name of its tag set in fill, a few kept
+
+        def key_of(entry) -> str:
+            found = keys.get((entry.pool, entry.tags))
+            if found is None:
+                if len(keys) >= INTERNED:
+                    keys.clear()
+                found = keys[entry.pool, entry.tags] = _pool_key(entry.pool, tagset_of(
+                    json.loads(entry.tags), None if shares is None else tags[entry.pool]))
+            return found
+        # each share's groups (_groups_of): {share's tag: {group's tag: [texts, tokens]}}
         group_counts = {share: {tag: [texts, tokens] for tag, texts, tokens in found}
                         for share, found in state["groups"].items()}
         named_groups = {}  # (share's tag, a text's tags): its groups, a few kept
@@ -848,32 +959,31 @@ class _Build:
         plain = self.census["plain"]
 
         def batches():
-            """The texts the corpus takes from the state's place on, in batches of (entry, read, walked, place):
-            read is whether it is read, which a closed pool, a limit in bytes that leaves it out, or a share's
-            choice by group (depot.groups) saves; walked how many texts the walk passed up to it; place the
-            entry's place among the plan's entries, None for an entry of a share the plan does not cover. With
-            a limit, an item _limit_items did not take is passed, and the batches end once every pool is closed,
-            every share the plan covers is past its last chosen text, and no item taken follows."""
+            """The texts the corpus takes from the state's place on, in batches of (entry, read, walked, key):
+            read is whether it is read, which a closed tag set or a limit in bytes that leaves it out saves;
+            walked how many texts the walk passed up to it; key the name of a plain text's tag set in fill
+            (None for an item, or without a limit). With a limit, an item _limit_items did not take is passed,
+            and the batches end once every tag set is closed and no item taken follows."""
             ahead = fill.copy() if counted == "bytes" else None  # the limit in bytes, worked out ahead of the results
-            picker = chosen.picker(state["seen"])
             batch, size, walked = [], 0, state["walked"]
             for entry in walk(self.source, self.snapshot["id"], _tags(shares), self.kinds, state["after"]):
                 walked += 1
-                if counted == "tokens" and fill.done() and picker.done() and (
-                        last_item is None or tuple(entry.place()) > last_item):
+                if counted == "tokens" and fill.done() and (last_item is None or tuple(entry.place()) > last_item):
                     break
                 if not entry.taken or (entry.kind != PLAIN and not item_taken(entry)):
                     continue
-                place = None
+                key = None
                 if entry.kind != PLAIN or counted is None:
                     read = True
-                elif picker.covers(entry.pool):
-                    place, read = picker.pick(entry.pool)
-                elif counted == "bytes":
-                    read = ahead.take(entry.pool, entry.bytes)
                 else:
-                    read = entry.pool not in fill.closed
-                batch.append((entry, read, walked, place))
+                    key = key_of(entry)
+                    if key not in fill.budget:  # a tag set the summary does not hold: none of its texts
+                        read = False
+                    elif counted == "bytes":
+                        read = ahead.take(key, entry.bytes)
+                    else:
+                        read = key not in fill.closed
+                batch.append((entry, read, walked, key))
                 size += entry.bytes if read else 0
                 if size >= BATCH_BYTES or len(batch) >= BATCH_TEXTS:
                     yield batch
@@ -965,21 +1075,12 @@ class _Build:
             results = workers.results(_tokenized, batches(), self._items,
                                       lambda batch: sum(one[0].bytes for one in batch if one[1]))
             for batch, found in results:
-                for (entry, read, walked, place), (row, data) in zip(batch, found):
+                for (entry, read, walked, key), (row, data) in zip(batch, found):
                     if entry.kind == "conversation":  # taken once the walk knows every plain text taken (_resolve)
                         held_rows.append((walked, self.holder, entry.id, entry.revision, entry.bytes, entry.tags))
                         continue
-                    if place is not None:  # a share that chose its texts by group: the chosen ones, within its budget
-                        state["seen"] = place + 1
-                        if read:
-                            used = state["covered"].get(str(entry.pool), 0) + (
-                                len(data) if counted == "tokens" else entry.bytes)
-                            if used > budget[entry.pool]:
-                                raise AssertionError(f"the share {tags[entry.pool]} chose {entry.id}, which passes "
-                                                     "its budget")
-                            state["covered"][str(entry.pool)] = used
-                    elif counted is not None and entry.kind == PLAIN and (read or counted == "bytes"):
-                        took = fill.take(entry.pool, len(data) if counted == "tokens" else entry.bytes)
+                    if key is not None and key in fill.budget and (read or counted == "bytes"):
+                        took = fill.take(key, len(data) if counted == "tokens" else entry.bytes)
                         if counted == "bytes" and took != read:
                             raise AssertionError(f"the limit in bytes left {entry.id} out on one pass and not the "
                                                  "other")
@@ -1002,10 +1103,10 @@ class _Build:
                         if shares is not None:
                             held = named_groups.get((pool_tag, entry.tags))
                             if held is None:
-                                if len(named_groups) >= groups.INTERNED:
+                                if len(named_groups) >= INTERNED:
                                     named_groups.clear()
-                                held = named_groups[pool_tag, entry.tags] = groups.groups_of(entry.tags,
-                                                                                             pool_tag)
+                                held = named_groups[pool_tag, entry.tags] = _groups_of(json.loads(entry.tags),
+                                                                                       pool_tag)
                             into = group_counts.setdefault(pool_tag, {})
                             for tag in held:
                                 counted_so = into.setdefault(tag, [0, 0])
@@ -1123,46 +1224,68 @@ class _Build:
             resolved.append((row, data, list(dict.fromkeys(source for source, _ in excerpts)), why))
         return resolved
 
-    def _plan(self, state: dict, budget: dict | None, counted: str | None, shares: list[dict] | None
-              ) -> groups.Plan:
-        """The texts the shares choose by group (depot.groups), sizes
-        counted as the budget counts them (tokens or bytes): read again
-        from the work folder when the state names them and the file still
-        holds them, else chosen again, the same for the same depot state,
-        and kept there, its sha256 in the state."""
-        if shares is None or budget is None:
-            return _no_plan()
-        path = self.work / "chosen.bin"
-        known = state.get("plan")
-        if known is not None:
-            found = groups.Plan.load(path, {int(pool): last for pool, last in known["last"].items()},
-                                     known["sha256"])
-            if found is not None:
-                return found
-        self.progress({"stage": "choosing"})
-        with ExitStack() as stack:
-            count = None
-            if counted == "tokens" and sum(self.census["pool_bytes"].values()) > IN_PROCESS:
-                sizing = Sizing("tokenizing workers")
-                pool = stack.enter_context(process_pool(sizing, sizing.limit, _start_worker, (self.vocabulary,)))
+    def _tagset_budgets(self, state: dict, budget: dict, counted: str | None, shares: list[dict] | None) -> dict:
+        """{the name of a tag set of a pool (_pool_key): the most it takes, None for no limit}: each limited
+        pool's budget split over its tag sets (split_budget, at the data section's alpha), on the bytes of each
+        from the census when sizes are bytes; when they are tokens, on the tokens of each, counted once by
+        reading every plain text of the pools of several tag sets (_count_tagsets), kept in the state."""
+        if budget is None:
+            return {}
+        tagsets = self.census["tagsets"]
+        if counted == "tokens":
+            many = [pool for pool, limit in budget.items() if limit is not None and len(tagsets.get(pool, {})) > 1]
+            if state["tagset_tokens"] is None:
+                state["tagset_tokens"] = self._count_tagsets(many, shares) if many else {}
+            known = state["tagset_tokens"]
+            tagsets = {pool: ({tagset: known.get(_pool_key(pool, tagset), 0) for tagset in sets} if pool in many
+                              else sets) for pool, sets in tagsets.items()}
+        found = {}
+        for pool, limit in budget.items():
+            sets = tagsets.get(pool, {})
+            if limit is None:
+                found.update({_pool_key(pool, tagset): None for tagset in sets})
+            elif counted == "tokens" and len(sets) == 1:  # one tag set: the pool's budget, in tokens
+                found[_pool_key(pool, next(iter(sets)))] = limit
+            else:
+                found.update({_pool_key(pool, tagset): part
+                              for tagset, part in split_budget(sets, limit, self.wanted["alpha"]).items()})
+        split = [pool for pool, limit in budget.items() if limit is not None and len(tagsets.get(pool, {})) > 1]
+        if split:
+            self.log(f"{', '.join('every plain text' if shares is None else shares[pool]['tag'] for pool in split)}"
+                     f" balanced over the tag sets of their texts at alpha {self.wanted['alpha']:g}")
+        return found
 
-                def count(items: list[tuple]) -> list[int]:
-                    step = max(1, min(BATCH_TEXTS, -(-len(items) // (2 * sizing.limit))))
-                    parts = (items[at:at + step] for at in range(0, len(items), step))
-                    return [one for found in in_order(_plain_counted, parts, pool, sizing) for one in found]
-            elif counted == "tokens":
-                _start_worker(self.vocabulary)
-                count = _plain_counted
-            chosen = groups.plan(walk(self.source, self.snapshot["id"], _tags(shares), self.kinds), _tags(shares),
-                                 budget, count, self.progress, self.source)
-        sha256 = chosen.save(path)
-        if known is not None and known["sha256"] != sha256:
-            raise AssertionError("the shares chose other texts than this build chose before it stopped")
-        state["plan"] = {"sha256": sha256, "last": {str(pool): last for pool, last in chosen.last.items()}}
-        if chosen.last:
-            self.log(f"the shares {', '.join(shares[pool]['tag'] for pool in sorted(chosen.last))} split their "
-                     f"budgets over the tags of their texts, by the square root of what each holds: {len(chosen.chosen):,} texts chosen")
-        return chosen
+    def _count_tagsets(self, pools: list[int], shares: list[dict] | None) -> dict:
+        """{the name of a tag set of one of pools (_pool_key): the tokens its plain texts take in the corpus},
+        from one walk of the snapshot that reads and tokenizes each of them."""
+        tags = None if shares is None else [one["tag"] for one in shares]
+        self.progress({"stage": "counting tag sets"})
+
+        def batches():
+            batch, size = [], 0
+            for entry in walk(self.source, self.snapshot["id"], _tags(shares), self.kinds):
+                if entry.kind != PLAIN or not entry.taken or entry.pool not in pools:
+                    continue
+                batch.append(entry)
+                size += entry.bytes
+                if size >= BATCH_BYTES or len(batch) >= BATCH_TEXTS:
+                    yield batch
+                    batch, size = [], 0
+            if batch:
+                yield batch
+
+        found = {}
+        with ExitStack() as stack:
+            results = _Workers(stack, self.vocabulary, "counting workers").results(
+                _plain_counted, batches(), lambda batch: [(self.source, one.id, one.revision, one.piece)
+                                                          for one in batch],
+                lambda batch: sum(one.bytes for one in batch))
+            for batch, counted in results:
+                for entry, tokens in zip(batch, counted):
+                    key = _pool_key(entry.pool, tagset_of(json.loads(entry.tags),
+                                                          None if tags is None else tags[entry.pool]))
+                    found[key] = found.get(key, 0) + tokens
+        return found
 
     def _limit_items(self, shares: list[dict] | None) -> dict:
         """The items (conversations and tasks) a build at total_tokens takes:

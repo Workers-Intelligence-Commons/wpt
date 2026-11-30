@@ -66,12 +66,15 @@ def section(snapshot, tokenizer=TOKENIZER, total_tokens=None, shares=(), kinds=(
             "vocabulary": vocabulary(tokenizer), **more}
 
 
-def make(depot, dock, snapshot=None, tokenizer=TOKENIZER, total_tokens=None, shares=(), kinds=(), **options):
-    """The corpus of the snapshot (default: the depot's last, snapshot_of) with that size, shares and kinds."""
+def make(depot, dock, snapshot=None, tokenizer=TOKENIZER, total_tokens=None, shares=(), kinds=(), alpha=None,
+         **options):
+    """The corpus of the snapshot (default: the depot's last, snapshot_of) with that size, shares, kinds and
+    alpha (None: the data section names none)."""
     snapshot = snapshot or snapshot_of(depot)
     options.setdefault("log", lambda *_: None)
-    return build(depot, snapshot["id"], section(snapshot, tokenizer, total_tokens, shares, kinds), dock, tokenizer,
-                 address=HERE, **options)
+    more = {} if alpha is None else {"alpha": alpha}
+    return build(depot, snapshot["id"], section(snapshot, tokenizer, total_tokens, shares, kinds, **more), dock,
+                 tokenizer, address=HERE, **options)
 
 
 def reader(dock):
@@ -951,7 +954,12 @@ def test_a_long_text_comes_as_pieces_cut_between_files_each_at_its_own_place_of_
 def test_a_long_text_no_longer_ends_a_corpus_smaller_than_it_which_takes_the_pieces_that_fit(make_depot, me,
                                                                                                tmp_path):
     # the whole repository would pass the size: the corpus still takes every short text and the pieces that fit
-    depot, short, repo, _ = long_depot(make_depot, me)
+    # (the short texts tagged as the repository is, one tag set)
+    depot = make_depot()
+    [repo] = depot.add([NewText(text=repository(12, 300_000), licenses=("CC0-1.0",), title="A repository",
+                                tags=("code",))], me)
+    short = depot.add([NewText(text=f"the dog {n}", licenses=("CC0-1.0",), tags=("code",)) for n in range(200)], me)
+    depot.decide("admitted", "true", me)
     dock = (tmp_path / "dock").as_uri()
     whole = make(depot, dock)
     tokens = {document: len(row) for shard in whole["shards"]["plain"] for row, _, document, _, _ in
@@ -1099,61 +1107,52 @@ def tagged_depot(make_depot, me, *kinds):
 
 
 def groups_taken(record) -> dict:
-    """{each group's tag of the first share: (texts, tokens)} of a corpus's record."""
+    """{each tag of the first share's texts but the share's own: (texts, tokens)} of a corpus's record."""
     return {one["tag"]: (one["texts"], one["tokens"]) for one in record["shares_tokens"][0]["groups"]}
 
 
-def test_a_share_splits_its_part_over_its_texts_tags_by_the_square_root_of_what_each_holds(make_depot, me, tmp_path):
-    # a holds four times the bytes of b, so it aims at twice its tokens: 36 tokens are 12 texts, 8 of a and 4 of b
+@pytest.mark.parametrize("alpha, expected", [
+    (0.5, {"a": (8, 24), "b": (4, 12)}),  # the square root: a, four times b's tokens, aims at twice its part
+    (None, {"a": (8, 24), "b": (3, 9)}),  # 0.7: a aims at 26 tokens and b at 10, so b takes 3 texts of 3
+    (1.0, {"a": (9, 27), "b": (2, 6)}),  # the natural proportions: 29 and 7 tokens
+])
+def test_a_share_balances_its_part_over_its_texts_tags_by_their_tokens_raised_to_alpha(make_depot, me, tmp_path,
+                                                                                        alpha, expected):
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 80, SMALL), (("en", "b"), 20, SMALL))
     dock = (tmp_path / "dock").as_uri()
 
-    record = make(depot, dock, total_tokens=36, shares=[("en", 1.0)])
+    record = make(depot, dock, total_tokens=36, shares=[("en", 1.0)], alpha=alpha)
 
-    assert groups_taken(record) == {"a": (8, 24), "b": (4, 12)}
+    assert groups_taken(record) == expected
 
 
-def test_a_small_group_gives_all_it_has_and_its_leftover_goes_to_the_others(make_depot, me, tmp_path):
-    # 30 tokens are 10 texts of 3 tokens: the group c holds only 2, so it gives all it has, and a and b, which hold
-    # alike, split the rest evenly, whatever the order of their texts
+def test_a_small_tag_set_gives_all_it_has_and_the_others_share_what_it_leaves(make_depot, me, tmp_path):
+    # at alpha 0 the three tags aim at 10 tokens each: c holds only 6, so it gives all it has, and a and b, which
+    # hold alike, split the rest evenly, whatever the order of their texts
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 20, SMALL), (("en", "b"), 20, SMALL),
                             (("en", "c"), 2, SMALL))
     dock = (tmp_path / "dock").as_uri()
 
-    record = make(depot, dock, total_tokens=30, shares=[("en", 1.0)])
+    record = make(depot, dock, total_tokens=30, shares=[("en", 1.0)], alpha=0.0)
 
     assert groups_taken(record) == {"a": (4, 12), "b": (4, 12), "c": (2, 6)}
     assert record["shares_tokens"][0]["tokens"] == record["total_tokens"] == 30
 
 
-def test_a_request_for_tokens_names_texts_of_at_most_its_bytes_and_chooses_the_same_texts(make_depot, me, tmp_path,
+def test_counting_the_tag_sets_on_worker_processes_chooses_the_texts_one_process_chooses(make_depot, me, tmp_path,
                                                                                          monkeypatch):
-    # many groups ask for tokens ahead; with a byte allowance of 3 texts, every request names the text it is for
-    # and at most 3 texts' bytes beyond it, and the corpus is the one a build with no allowance makes
-    from depot import groups
     depot, _ = tagged_depot(make_depot, me, *((("en", tag), 30, SMALL) for tag in "abcdefgh"))
+    here = make(depot, (tmp_path / "here").as_uri(), total_tokens=90, shares=[("en", 1.0)])
     monkeypatch.setattr("corpus_build.IN_PROCESS", 0)  # count in worker processes, as a big build does
-    wide = make(depot, (tmp_path / "wide").as_uri(), total_tokens=90, shares=[("en", 1.0)])
-    asked = []
-    choose = groups._choose
+    workers = make(depot, (tmp_path / "workers").as_uri(), total_tokens=90, shares=[("en", 1.0)])
 
-    def watched(entries, budget, address, count, progress):
-        def counted(items):
-            asked.append(len(items))
-            return count(items)
-        return choose(entries, budget, address, counted, progress)
-
-    monkeypatch.setattr(groups, "ASKED_BYTES", 3 * len(SMALL))
-    monkeypatch.setattr(groups, "_choose", watched)
-    narrow = make(depot, (tmp_path / "narrow").as_uri(), total_tokens=90, shares=[("en", 1.0)])
-
-    assert asked and max(asked) <= 1 + 3
-    assert [one["sha256"] for one in narrow["shards"]["plain"]] == [one["sha256"] for one in wide["shards"]["plain"]]
-    assert groups_taken(narrow) == groups_taken(wide)
+    assert [one["sha256"] for one in workers["shards"]["plain"]] == [one["sha256"] for one in here["shards"]["plain"]]
+    assert groups_taken(workers) == groups_taken(here) and len(groups_taken(here)) == 8
 
 
-def test_a_text_of_two_groups_counts_for_both_and_is_taken_once(make_depot, me, tmp_path):
-    # 24 tokens are 8 texts: each text tagged a and b gives both groups its tokens, so 4 of them balance 4 texts of c
+def test_a_text_of_two_tags_counts_for_both_and_is_taken_once(make_depot, me, tmp_path):
+    # 24 tokens are 8 texts: a lies inside b (the same texts), so the texts tagged a and b and those tagged c aim
+    # at 12 tokens each
     depot, _ = tagged_depot(make_depot, me, (("en", "a", "b"), 10, SMALL), (("en", "c"), 10, SMALL))
     dock = (tmp_path / "dock").as_uri()
 
@@ -1164,8 +1163,8 @@ def test_a_text_of_two_groups_counts_for_both_and_is_taken_once(make_depot, me, 
     assert len(taken) == len(set(taken)) == 8 and record["total_tokens"] == 24
 
 
-def test_a_text_that_does_not_fit_what_its_share_has_left_is_left_out_and_its_group_goes_on(make_depot, me,
-                                                                                             tmp_path):
+def test_a_text_that_does_not_fit_what_its_tag_set_has_left_is_left_out_and_its_tag_set_goes_on(make_depot, me,
+                                                                                                 tmp_path):
     big = "the quick brown fox jumps over the lazy dog " * 4
     depot, added = tagged_depot(make_depot, me, (("en", "a"), 1, big), (("en", "a"), 16, SMALL),
                                 (("en", "b"), 4, SMALL))
@@ -1174,11 +1173,12 @@ def test_a_text_that_does_not_fit_what_its_share_has_left_is_left_out_and_its_gr
     record = make(depot, dock, total_tokens=18, shares=[("en", 1.0)])
 
     assert added[("en", "a")][0] not in documents(dock, record)  # far more than 18 tokens
-    assert groups_taken(record) == {"a": (4, 12), "b": (2, 6)}  # a holds about ten times the bytes of b
+    # a holds 86 tokens (the big text's 38 among them) and b 12, so they aim at 14 and 4 tokens
+    assert groups_taken(record) == {"a": (4, 12), "b": (1, 3)}
 
 
-def test_a_share_of_one_group_takes_its_texts_in_the_order_as_a_order_without_shares_does(make_depot, me,
-                                                                                           tmp_path):
+def test_a_share_of_one_tag_set_takes_its_texts_in_the_order_as_a_order_without_shares_does(make_depot, me,
+                                                                                             tmp_path):
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 12, SMALL))
     dock = (tmp_path / "dock").as_uri()
 
@@ -1189,8 +1189,7 @@ def test_a_share_of_one_group_takes_its_texts_in_the_order_as_a_order_without_sh
     assert groups_taken(shared) == {"a": (5, 15)}
 
 
-def test_a_build_of_shares_split_by_group_cut_short_goes_on_to_the_same_bytes_even_without_its_chosen_texts_file(
-        make_depot, me, tmp_path):
+def test_a_build_of_a_share_balanced_by_tag_cut_short_goes_on_to_the_same_bytes(make_depot, me, tmp_path):
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 40, SMALL), (("en", "b"), 40, SMALL),
                             (("en", "c"), 5, SMALL))
     shares = [("en", 1.0)]
@@ -1208,7 +1207,7 @@ def test_a_build_of_shares_split_by_group_cut_short_goes_on_to_the_same_bytes_ev
 
     with pytest.raises(KeyboardInterrupt):
         make(depot, dock, total_tokens=150, shares=shares, work=work, save=stop_after(1), shard_tokens=20)
-    (work / "chosen.bin").unlink()  # chosen again, the same
+    assert saved[-1]["tagset_tokens"]  # the tokens of each tag set, counted once, go on with the state
     with pytest.raises(KeyboardInterrupt):
         make(depot, dock, total_tokens=150, shares=shares, work=work, checkpoint=saved[-1], save=stop_after(3),
              shard_tokens=20)

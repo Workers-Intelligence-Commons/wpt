@@ -1,8 +1,7 @@
 """A corpus asked of the freight, its program wpt-texts preparing it and
 its texts made into tokens as training makes them (wpt_corpus.tokens),
 against the corpus corpus_build.build builds from the same snapshot and
-data section, with no size and no budget split over two tags or more
-(where the two rules agree), and vocabulary: the same rows of tokens in the
+data section, with no size, and vocabulary: the same rows of tokens in the
 token files of each kind, cut into files at other places, and the same rows of the texts table (the bytes and weight
 of each beside them, each row's first token read from the tokens'
 starts)."""
@@ -30,7 +29,7 @@ TASK = {"task": {"instructions": "Write hello into out.txt.", "image": "base",
         "files": {"notes.txt": {"mode": "100644", "content": base64.b64encode(b"say hello\n").decode("ascii")}},
         "check": {"mode": "100755", "content": base64.b64encode(b"#!/bin/sh\necho 1\n").decode("ascii")}}
 SHORT = 600  # tokens a token file holds before it closes in the reference build: a corpus of several files
-SHORT_BYTES = 1200  # bytes a text file holds before it closes
+SHORT_BYTES = 1200  # bytes a text file holds before it closes: the balanced shares in several files too
 
 
 def item(kind, content, *tags):
@@ -151,7 +150,7 @@ def same(built, record: dict, note: dict, folder):
 
 
 @pytest.mark.parametrize("kinds, shares", [
-    ([], [("de", 0.4), ("fable", 0.6)]),     # the scarcest share whole, the other, of one tag set, trimmed
+    ([], [("en", 0.7), ("de", 0.3)]),        # the scarcest share whole, the other trimmed, balanced by tag
     ([], []),                                  # every text
     (["plain", "conversation"], [("en", 1.0)]),
 ])
