@@ -358,7 +358,7 @@ def next_message(model, tokenizer, conversation, *, max_new_tokens, effort=None,
                  top_k=TOP_K, generator=None, drafter=None, costs=None) -> list[int]:
     """The tokens the model writes for the assistant's next message after
     conversation (docs/chat-format.md), its prompt rendered at the reasoning
-    level effort (wpt_formats.render; None: the default level): up to <|end|>
+    level effort (wpt_formats.render; None: the default level): up to <|im_end|>
     or the end of a document, which are left out, or max_new_tokens; the
     sampling as sample_tokens. wpt_formats.read(tokenizer, tokens) gives its
     message."""

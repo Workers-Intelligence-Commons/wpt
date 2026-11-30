@@ -24,11 +24,14 @@ class Rendered(NamedTuple):
 def render(tokenizer, element, kind: str = CONVERSATION, *, prompt: bool = False, effort=None,
            reasoning_effort: str | None = None, stored_levels: bool = True) -> Rendered:
     """The element's tokens, checked first (check; Refused when it does not
-    hold). For a conversation, prompt adds the start of the assistant turn
-    that answers it, at the level effort or reasoning_effort names
-    (chat.level); without stored_levels every earlier assistant turn takes
-    the default level. A conversation's texts between two tokens are encoded
-    at once, as a tokenizer reads the text of the exported template."""
+    hold). For a conversation, its last turn, when it is not an assistant
+    turn, closes with the level effort or reasoning_effort names
+    (chat.level; ValueError for another word), and prompt adds the start of
+    the assistant turn that answers; without stored_levels every turn before
+    an assistant turn takes the default level. A conversation's texts
+    between two tokens are encoded at once, as a tokenizer reads the text of
+    the exported template, except the `assistant\\n` that opens a reply,
+    encoded apart from it (wpt_formats.chat)."""
     check(element, kind)
     if kind == PLAIN:
         ids = plain.tokens(tokenizer, element).tolist()
@@ -36,7 +39,7 @@ def render(tokenizer, element, kind: str = CONVERSATION, *, prompt: bool = False
     if kind == TASK:
         ids = tokenizer.encode(task_text(element).encode("utf-8"))
         return Rendered(ids, [False] * len(ids))
-    asked = chat.level(effort, reasoning_effort) if prompt else None
+    asked = chat.level(effort, reasoning_effort)
     ids, learn, words, learned = [], [], [], False
 
     def flush():
@@ -46,7 +49,7 @@ def render(tokenizer, element, kind: str = CONVERSATION, *, prompt: bool = False
             learn.extend([learned] * len(found))
             words.clear()
 
-    for piece, marked in chat.pieces(element, asked, stored_levels):
+    for piece, marked in chat.pieces(element, asked, prompt, stored_levels):
         if isinstance(piece, str):
             if words and marked != learned:
                 flush()

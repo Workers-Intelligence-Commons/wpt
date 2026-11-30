@@ -2,15 +2,15 @@
 (docs/tokenizer.md, docs/chat-format.md, "Tokens").
 
 END (256) ends a document. The tokenizer reserves ids 257 to 512, which
-encoding text never produces; TOKENS names the ones in use. An id once given
-never changes and a new token takes the next free id: 257 and 258 (the
-ChatML turn tags) and 265 and 266 (Hermes's tool-response tags) stay reserved
-and unused.
+encoding text never produces; TOKENS names the ones given. An id once given
+never changes and a new token takes the next free id; a token no format
+writes any more stays in the table, reserved and unused (UNUSED).
 
-`special` says how a Hugging Face export declares the token: the role, turn,
+`special` says how a Hugging Face export declares the token, as Qwen's own
+tokenizer settings declare the tokens they share: the turn, tools, json,
 effort and harness tokens are special (a server that skips special tokens
-leaves them out of the text it returns), while the markers the model writes
-in its replies are not, so that text keeps them and a Qwen3-Coder parser
+leaves them out of the text it returns), while the markers of a reply and of
+a tool result are not, so that text keeps them and a Qwen3-Coder parser
 reads it.
 """
 
@@ -33,14 +33,14 @@ class Token(NamedTuple):
 
 def _table() -> dict[str, Token]:
     given = [
-        (257, "<|im_start|>", True), (258, "<|im_end|>", True),  # reserved, unused
+        (257, "<|im_start|>", True), (258, "<|im_end|>", True),
         (259, "<think>", False), (260, "</think>", False),
         (261, "<tools>", True), (262, "</tools>", True),
         (263, "<tool_call>", False), (264, "</tool_call>", False),
-        (265, "<tool_response>", True), (266, "</tool_response>", True),  # reserved, unused
+        (265, "<tool_response>", False), (266, "</tool_response>", False),
         (267, "<json>", True), (268, "</json>", True),
         (269, "<|system|>", True), (270, "<|user|>", True), (271, "<|assistant|>", True), (272, "<|tool|>", True),
-        (273, "<|end|>", True),
+        (273, "<|end|>", True),  # 269 to 273: reserved, unused
         (274, "<|harness|>", True), (275, "<|/harness|>", True),
         (276, "<function=", False), (277, "</function>", False),
         (278, "<parameter=", False), (279, "</parameter>", False),
@@ -54,12 +54,12 @@ def _table() -> dict[str, Token]:
 
 
 TOKENS = _table()  # name: Token, in the order of their ids
-UNUSED = ("<|im_start|>", "<|im_end|>", "<tool_response>", "</tool_response>")  # reserved, written by no format
+UNUSED = ("<|system|>", "<|user|>", "<|assistant|>", "<|tool|>", "<|end|>")  # reserved, written by no format
 ID = {name: token.id for name, token in TOKENS.items()}
 NAME = {token.id: name for name, token in TOKENS.items()} | {END: END_NAME}
 
-SYSTEM, USER, ASSISTANT, TOOL = ID["<|system|>"], ID["<|user|>"], ID["<|assistant|>"], ID["<|tool|>"]
-TURN_END = ID["<|end|>"]
+TURN_START, TURN_END = ID["<|im_start|>"], ID["<|im_end|>"]
+RESPONSE, RESPONSE_END = ID["<tool_response>"], ID["</tool_response>"]
 HARNESS, HARNESS_END = ID["<|harness|>"], ID["<|/harness|>"]
 THINK, THINK_END = ID["<think>"], ID["</think>"]
 TOOLS, TOOLS_END = ID["<tools>"], ID["</tools>"]
@@ -69,5 +69,4 @@ PARAMETER, PARAMETER_END = ID["<parameter="], ID["</parameter>"]
 JSON, JSON_END = ID["<json>"], ID["</json>"]
 EFFORT = {level: ID[f"<|effort_{level}|>"] for level in EFFORTS}
 LEVEL_OF = {number: level for level, number in EFFORT.items()}
-ROLE = {"system": SYSTEM, "user": USER, "assistant": ASSISTANT, "tool": TOOL}
 OUTPUT = (THINK, THINK_END, CALL, CALL_END, FUNCTION, FUNCTION_END, PARAMETER, PARAMETER_END)  # what a reply holds

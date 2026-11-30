@@ -177,7 +177,7 @@ order's `drafter` section (wpt_inference.drafting; docs/model.md, "The
 drafter"): its prompts are the beginnings of the plain texts the steps
 read, and the model alone writes the answers, which stop at the end
 of a text and, when a step trained on conversations or tasks, at
-<|end|>, the end of a turn (the manager sends both tokens' ids). A
+<|im_end|>, the end of a turn (the manager sends both tokens' ids). A
 drafter that cannot be trained refuses the run (code 2) and writes nothing;
 every step's result is kept, so the same command trains the drafter again
 without training. --no-drafter (WPT_DRAFTER=0) saves the model without a

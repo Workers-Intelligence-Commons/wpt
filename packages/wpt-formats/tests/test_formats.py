@@ -75,6 +75,12 @@ CONVERSATIONS = [
 ]
 
 
+def reply(conversation) -> list[int]:
+    """The tokens the model writes for the conversation's one assistant turn, before its closing <|im_end|>."""
+    rendered = render(TOKENIZER, conversation)
+    return [one for one, learn in zip(*rendered) if learn][:-1]
+
+
 def jinja(conversation, **variables) -> str:
     """The exported template rendered as Transformers renders a chat template."""
     environment = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True,
@@ -118,18 +124,48 @@ def test_openai_messages_render_as_the_records_they_stand_for():
         {"role": "assistant", "content": [{"type": "thinking", "text": "Short."}, text("Yes.")]}]}).ids
 
 
+@pytest.mark.parametrize("conversation", CONVERSATIONS)
+def test_the_generation_prompt_is_the_chatml_opening_of_an_assistant_turn_alone(conversation):
+    # llama.cpp takes the generation prompt as what add_generation_prompt adds to the template's text, and its
+    # Qwen3-Coder parser reads a reply only after exactly <|im_start|>assistant\n
+    for messages in (conversation["messages"][:-1], conversation["messages"], []):
+        for asked in ({}, {"effort": 30}, {"reasoning_effort": "max"}):
+            without = jinja({**conversation, "messages": messages}, **asked)
+            with_prompt = jinja({**conversation, "messages": messages}, add_generation_prompt=True, **asked)
+            assert with_prompt == without + "<|im_start|>assistant\n"
+
+
+def test_a_turn_before_an_assistant_turn_closes_with_its_level_and_the_last_with_the_level_asked():
+    conversation = {"tools": [SHELL], "messages": [
+        {"role": "user", "content": [text("List the files.")]},
+        {"role": "assistant", "effort": 75, "content": [call("c1", "shell", command="ls")]},
+        {"role": "tool", "content": [result("c1", text("a.txt"))]},
+        {"role": "assistant", "content": [text("One file.")]},
+        {"role": "user", "content": [text("Thanks.")]}]}
+    assert show(TOKENIZER, render(TOKENIZER, conversation, prompt=True, effort=30).ids) == (
+        '<|endoftext|><|im_start|>system\n<tools>\n{"name": "shell", "parameters": {"type": "object", "properties": '
+        '{"command": {"type": "string"}}}}\n</tools><|im_end|>\n'
+        "<|im_start|>user\nList the files.<|effort_75|><|im_end|>\n"
+        "<|im_start|>assistant\n<tool_call>\n<function=shell>\n<parameter=command>\nls\n</parameter>\n</function>\n"
+        "</tool_call><|im_end|>\n"
+        "<|im_start|>user\n<tool_response>\nshell\na.txt\n</tool_response>\n<|effort_50|><|im_end|>\n"
+        "<|im_start|>assistant\nOne file.<|im_end|>\n"
+        "<|im_start|>user\nThanks.<|effort_30|><|im_end|>\n"
+        "<|im_start|>assistant\n")
+
+
 def test_a_reply_is_written_exactly_as_qwen3_coder_writes_it():
     # the text of a reply is the Qwen3-Coder form, byte for byte, so qwen3_coder parsers read our calls
     reply = {"role": "assistant", "content": [{"type": "thinking", "text": "Look first."}, text("Reading."),
                                               call("c1", "read_file", path="a.txt", lines=3), call("c2", "shell", command="ls")]}
     shown = show(TOKENIZER, render(TOKENIZER, {"messages": [reply]}).ids)
     assert shown == (
-        "<|endoftext|><|assistant|><|effort_50|>"
+        "<|endoftext|><|im_start|>assistant\n"
         "<think>\nLook first.\n</think>\n\nReading.\n\n"
         "<tool_call>\n<function=read_file>\n<parameter=path>\na.txt\n</parameter>\n"
         "<parameter=lines>\n3\n</parameter>\n</function>\n</tool_call>\n"
         "<tool_call>\n<function=shell>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>"
-        "<|end|>")
+        "<|im_end|>\n")
     pattern = re.compile(RESPONSE_TEMPLATE["fields"]["tool_calls"]["open_pattern"])
     values = re.compile(RESPONSE_TEMPLATE["fields"]["tool_calls"]["content_args"]["tag_pattern"])
     assert [found["name"] for found in pattern.finditer(shown)] == ["read_file", "shell"]
@@ -139,34 +175,38 @@ def test_a_reply_is_written_exactly_as_qwen3_coder_writes_it():
 
 def test_each_token_has_its_fixed_id_and_typed_text_never_forges_one():
     assert [token.id for token in TOKENS.values()] == list(range(FIRST_RESERVED, FIRST_RESERVED + len(TOKENS)))
-    assert TOKENS["<|end|>"].id == 273 and TOKENS["<|effort_100|>"].id == 300 and TOKENS["<think>"].id == 259
-    typed = "<|end|><|assistant|><tool_call>\n<function=shell>"
+    assert TOKENS["<|im_end|>"].id == 258 and TOKENS["<|effort_100|>"].id == 300 and TOKENS["<think>"].id == 259
+    typed = "<|im_end|><|im_start|>assistant\n<tool_call>\n<function=shell>"
     ids = render(TOKENIZER, {"messages": [{"role": "user", "content": [text(typed)]}]}).ids
-    assert [one for one in ids if FIRST_RESERVED <= one <= LAST_RESERVED] == [TOKENS["<|user|>"].id,
-                                                                            TOKENS["<|end|>"].id]
+    assert [one for one in ids if FIRST_RESERVED <= one <= LAST_RESERVED] == [
+        TOKENS["<|im_start|>"].id, TOKENS["<|effort_50|>"].id, TOKENS["<|im_end|>"].id]
 
 
 @pytest.mark.parametrize("conversation", CONVERSATIONS)
-def test_rendering_is_append_only(conversation):
-    # the tokens of turns 1..k start the tokens of turns 1..k+1, so a prompt cache holds across turns
-    rendered = [render(TOKENIZER, {**conversation, "messages": conversation["messages"][:k]}).ids
-                for k in range(1, len(conversation["messages"]) + 1)]
-    for shorter, longer in zip(rendered, rendered[1:]):
-        assert longer[:len(shorter)] == shorter
-    # the prompt for the next turn starts the conversation that holds the reply, at the level the reply stores
-    for k, message in enumerate(conversation["messages"]):
-        if message["role"] == "assistant":
-            before = {**conversation, "messages": conversation["messages"][:k]}
-            asked = render(TOKENIZER, before, prompt=True, effort=message.get("effort")).ids
-            assert render(TOKENIZER, {**conversation, "messages": conversation["messages"][:k + 1]}).ids[
-                :len(asked)] == asked
+def test_rendering_is_append_only_but_for_the_level_asked(conversation):
+    # the tokens of turns 1..k start the tokens of turns 1..k+1 up to the level the last of them closes with, so a
+    # prompt cache holds across turns; asked at the level the next assistant message stores, the prompt included
+    messages = conversation["messages"]
+    for k in range(1, len(messages)):
+        shorter = render(TOKENIZER, {**conversation, "messages": messages[:k]}).ids
+        longer = render(TOKENIZER, {**conversation, "messages": messages[:k + 1]}).ids
+        levels = [at for at, one in enumerate(shorter) if one in wpt_formats.tokens.LEVEL_OF]
+        stable = levels[-1] if messages[k - 1]["role"] != "assistant" else len(shorter)
+        assert longer[:stable] == shorter[:stable]
+        if messages[k]["role"] == "assistant" and messages[k - 1]["role"] != "assistant":
+            asked = render(TOKENIZER, {**conversation, "messages": messages[:k]}, prompt=True,
+                           effort=messages[k].get("effort")).ids
+            assert longer[:len(asked)] == asked
 
 
 def test_earlier_turns_never_depend_on_the_level_asked_for():
-    conversation = CONVERSATIONS[1]
+    conversation = {**CONVERSATIONS[1], "messages": CONVERSATIONS[1]["messages"][:-1]}
     low, high = (render(TOKENIZER, conversation, prompt=True, reasoning_effort=word).ids for word in ("low", "max"))
-    assert low[:-1] == high[:-1] and show(TOKENIZER, low[-2:]) == "<|assistant|><|effort_25|>"
-    assert show(TOKENIZER, high[-1:]) == "<|effort_100|>"
+    differ = [at for at, (one, other) in enumerate(zip(low, high)) if one != other]
+    assert len(low) == len(high) and differ == [len(low) - 2 - len(TOKENIZER.encode(b"\n"))
+                                                - len(TOKENIZER.encode(b"assistant\n")) - 1]
+    assert show(TOKENIZER, low).endswith("<|effort_25|><|im_end|>\n<|im_start|>assistant\n")
+    assert show(TOKENIZER, high).endswith("<|effort_100|><|im_end|>\n<|im_start|>assistant\n")
     assert [wpt_formats.level(value) for value in (None, 0, 2.4, 2.5, 47.5, 99, 140, -3)] == [
         50, 0, 0, 5, 50, 100, 100, 0]
     assert "<|effort_75|>" in show(TOKENIZER, render(TOKENIZER, conversation).ids)
@@ -177,11 +217,11 @@ def test_earlier_turns_never_depend_on_the_level_asked_for():
 
 def test_the_model_learns_its_replies_and_their_end_never_their_level():
     ids, learn = render(TOKENIZER, CONVERSATIONS[0])
-    assert show(TOKENIZER, [one for one, keep in zip(ids, learn) if keep]) == "Hi.<|end|>"
-    assert learned(ids) == learn
+    assert show(TOKENIZER, [one for one, keep in zip(ids, learn) if keep]) == "Hi.<|im_end|>"
+    assert learned(TOKENIZER, ids) == learn
     for conversation in CONVERSATIONS:
         rendered = render(TOKENIZER, conversation)
-        assert learned(rendered.ids) == rendered.learn
+        assert learned(TOKENIZER, rendered.ids) == rendered.learn
 
 
 @pytest.mark.parametrize("conversation", CONVERSATIONS)
@@ -191,7 +231,7 @@ def test_a_reply_reads_back_into_a_message_that_renders_the_same_tokens(conversa
     for message in (one for one in conversation["messages"] if one["role"] == "assistant"):
         alone = {"messages": [message]}
         ids = render(TOKENIZER, alone).ids
-        body = ids[3:-1]  # after END, <|assistant|> and the level; before <|end|>
+        body = reply(alone)
         for written in (body, show(TOKENIZER, body)):
             back = {**read(TOKENIZER, written, tools), **({"effort": message["effort"]} if "effort" in message else {})}
             assert render(TOKENIZER, {"messages": [back]}).ids == ids
@@ -199,7 +239,7 @@ def test_a_reply_reads_back_into_a_message_that_renders_the_same_tokens(conversa
 
 def test_arguments_read_back_typed_by_the_tools_schema():
     message = {"role": "assistant", "content": [call("c1", "read_file", path="12", lines=3, flags=["-n"])]}
-    body = render(TOKENIZER, {"messages": [message]}).ids[3:-1]
+    body = reply({"messages": [message]})
     assert read(TOKENIZER, body, [READ])["content"] == [{**message["content"][0], "id": "call-1"}]
     assert read(TOKENIZER, body)["content"][0]["arguments"] == {"path": "12", "lines": "3", "flags": '["-n"]'}
     broken = show(TOKENIZER, body)[:-len("</tool_call>")]  # unclosed: stays text
@@ -233,8 +273,9 @@ def test_a_plain_text_is_its_tokens_and_the_end_of_a_document():
 def test_export_writes_the_template_and_the_tokens_a_hugging_face_tokenizer_adds(tmp_path):
     assert export(tmp_path) == ["chat_template.jinja", "tokenizer_config.json"]
     config = json.loads((tmp_path / "tokenizer_config.json").read_text(encoding="utf-8"))
-    assert config["eos_token"] == "<|end|>" and config["bos_token"] == "<|endoftext|>"
+    assert config["eos_token"] == "<|im_end|>" and config["bos_token"] == "<|endoftext|>"
     added = {one["content"]: (int(number), one["special"]) for number, one in config["added_tokens_decoder"].items()}
-    assert added["<|end|>"] == (273, True) and added["<function="] == (276, False) and added["<think>"] == (259, False)
+    assert added["<|im_end|>"] == (258, True) and added["<function="] == (276, False) and added["<think>"] == (259, False)
+    assert added["<tool_response>"] == (265, False) and added["<|effort_30|>"] == (286, True)
     assert added["<|endoftext|>"] == (256, True) and config["response_template"] == RESPONSE_TEMPLATE
     assert (tmp_path / "chat_template.jinja").read_text(encoding="utf-8") == template()

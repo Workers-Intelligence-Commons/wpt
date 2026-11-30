@@ -29,7 +29,7 @@ model loads.
 step, docs/training.md; docs/chat-format.md):
 each line you type is a user message, the conversation so far goes through
 the chat format (wpt_formats.render), and the model writes the assistant's
-message until <|end|>, at the reasoning level --effort names (a number from 0
+message until <|im_end|>, at the reasoning level --effort names (a number from 0
 to 100, rounded to a step of 5; default 50), which each of its messages
 keeps. Its thinking and tool calls are shown with their tags; tool calls are
 not run.

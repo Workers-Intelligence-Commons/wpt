@@ -37,8 +37,9 @@ def task(**limits):
 
 def turn(*blocks) -> list[int]:
     """The tokens a model writes for an assistant message: its content and
-    the closing <|end|>, after <|assistant|> and the turn's level."""
-    return render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]}).ids[3:]
+    the closing <|im_end|>, what the chat format has it learn."""
+    rendered = render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]})
+    return [one for one, learn in zip(*rendered) if learn]
 
 
 def prompt(conversation) -> list[int]:
@@ -104,7 +105,8 @@ def test_tool_calls_run_in_the_container_and_the_check_scores_what_they_left(ima
     assert [i for i, learned in zip(done.ids, done.learn) if learned] == [i for t in [*turns, turn(SURE)] for i in t]
     assert done.ids[:len(prompt(opening(task())))] == prompt(opening(task()))
     shown = show(TOKENIZER, done.ids)
-    assert shown.count("<|assistant|><|effort_50|>") == 5 and "<|tool|>read\nhello\n<|end|>" in shown
+    assert shown.count("<|effort_50|><|im_end|>\n<|im_start|>assistant\n") == 5
+    assert "<tool_response>\nread\nhello\n\n</tool_response>\n" in shown
 
 
 def test_limits_stop_a_command_cut_a_long_result_and_end_the_attempt(image):
@@ -428,7 +430,8 @@ def test_the_final_reply_is_the_answer_and_the_confidence_comes_from_the_questio
     assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
     assert messages[2]["content"] == [{"type": "text", "text": CONFIDENCE}]
     assert show(TOKENIZER, done.ids).endswith(
-        f"<|user|>{CONFIDENCE}<|end|><|assistant|><|effort_50|>" + show(TOKENIZER, turn(*reply)))
+        f"<|im_start|>user\n{CONFIDENCE}<|effort_50|><|im_end|>\n<|im_start|>assistant\n"
+        + show(TOKENIZER, turn(*reply)))
     learned = [i for i, kept in zip(done.ids, done.learn) if kept]
     assert learned == final + turn(*reply)  # the question is read, never learned
 

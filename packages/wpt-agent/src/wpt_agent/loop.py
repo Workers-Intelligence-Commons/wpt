@@ -249,10 +249,13 @@ def confidence(blocks) -> float | None:
 
 
 def _after_turn(tokenizer, conversation, effort) -> list[int]:
-    """The tokens after the last assistant turn's <|end|>: the turns of the
-    conversation's last message, and the start of the next assistant turn
-    at the level effort. Rendering is append-only, so they follow the
-    tokens of the conversation before that message, whatever the model's
-    own tokens of its turns."""
+    """The tokens after the last assistant turn's <|im_end|>: the line break
+    that follows it, the turns of the conversation's last message, closed at
+    the level effort, and the start of the next assistant turn. Rendering is
+    append-only up to the level of a last turn that is not an assistant's,
+    so they follow the tokens of the conversation before that message, which
+    ends with an assistant turn, whatever the model's own tokens of its
+    turns."""
     before = render(tokenizer, {**conversation, "messages": conversation["messages"][:-1]}).ids
-    return render(tokenizer, conversation, prompt=True, effort=effort).ids[len(before):]
+    closed = len(before) - before[::-1].index(TURN_END)  # just after that assistant turn's <|im_end|>
+    return render(tokenizer, conversation, prompt=True, effort=effort).ids[closed:]

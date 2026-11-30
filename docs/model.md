@@ -840,7 +840,7 @@ with separate weights:
   (each the document start and its first `prompt_tokens` tokens; the rest
   of the document is never read), and the model alone writes the answers,
   each up to the end of a document and, when a step trained on
-  conversations or tasks, also up to `<|end|>`, the end of a turn. A
+  conversations or tasks, also up to `<|im_end|>`, the end of a turn. A
   test checks that no text past a prompt reaches the drafter's training.
 
 **Settings.** The model order's `drafter` section ("Model

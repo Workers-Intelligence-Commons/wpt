@@ -3,7 +3,7 @@
 from the JSON Schema of the tool's parameters.
 
 A reply is read from its token ids, or from its text as a server returns
-it, up to and without the <|end|> that closes it. What does not follow the
+it, up to and without the <|im_end|> that closes it. What does not follow the
 Qwen3-Coder form exactly (an unclosed tag, a call without its function)
 stays text, its tokens written as their names, and so does any other token
 of the format. An argument whose parameter the schema types as anything but

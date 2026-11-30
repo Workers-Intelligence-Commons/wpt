@@ -1304,7 +1304,7 @@ never a shard past it, so the drafter fetches nothing the model never
 trained on (a step that reads every training token, or a run with no such
 step, leaves every shard). The model alone writes the answers, each
 up to the end of a document and, when a step trained on conversations or
-tasks, `<|end|>`, the end of a turn: no text people wrote as an answer,
+tasks, `<|im_end|>`, the end of a turn: no text people wrote as an answer,
 and no conversation of a step, reaches it. A drafter
 that cannot be trained (too few prompts, a loss that is not finite, no
 draft verified) refuses the run (exit code 2) and writes no model folder;
@@ -1577,7 +1577,7 @@ the corpus's conversations tagged `tag` (the step's setting, by default
 table). Each conversation becomes tokens in the
 chat format ([chat-format.md](chat-format.md)), and the loss
 (`assistant-tokens`) is the next-token loss of the tokens the assistant
-wrote only (thinking, text, tool calls and the closing `<|end|>`),
+wrote only (thinking, text, tool calls and the closing `<|im_end|>`),
 averaged over every such token of the update's conversations: the other
 turns are context the model reads and does not learn to write. The multi-token prediction block is not
 used, so it does not change, and the routers' balancing biases are locked.
@@ -1587,10 +1587,11 @@ drawn from the order's `seed` and the step's number in the order, `batch` conver
 update of an epoch may hold fewer). Conversation `j` of an update goes to
 process `j` modulo the number of processes, and a process left with fewer
 passes than the others makes passes that learn nothing, so that every
-process makes as many. Every assistant turn opens with its reasoning level, the
-one its message stores or 50; each time a conversation goes into an update,
-with the probability `default_levels` (0.5), drawn from the step's seed,
-every turn of it takes 50 instead, so the model learns to answer both when a
+process makes as many. The turn before every assistant turn closes with
+that turn's reasoning level, the one its message stores or 50; each time a
+conversation goes into an update, with the probability `default_levels`
+(0.5), drawn from the step's seed, every level of it is 50 instead, so the
+model learns to answer both when a
 harness names each turn's level and when it names none
 ([chat-format.md](chat-format.md), "Reasoning levels"). A conversation
 stored with no level reads the same either way. A corpus that holds no

@@ -10,8 +10,8 @@ this package takes them as they come and owns what turns them into tokens.
     export(folder)                       chat_template.jinja and tokenizer_config.json, for tools outside WPT
 
     show(tokenizer, ids)                 the text of ids, each token written as its name
-    learned(ids)                         for each id of a rendered conversation, whether the model learns it
-    default_levels(ids)                  the same ids with every turn's reasoning level the default
+    learned(tokenizer, ids)              for each id of a rendered conversation, whether the model learns it
+    default_levels(ids)                  the same ids with every reasoning level the default
     level(effort, reasoning_effort)      the reasoning level a request names
     fingerprint()                        what decides the tokens of every element, hashed
 
@@ -27,7 +27,7 @@ from .reading import read
 from .rendering import CONVERSATION, KINDS, PLAIN, TASK, Rendered, render, task_text
 from .tokens import DEFAULT_EFFORT, EFFORTS, END_NAME, TOKENS, TURN_END
 
-VERSION = "1"  # raised whenever the same element gives other tokens
+VERSION = "2"  # raised whenever the same element gives other tokens
 
 __all__ = ["CONVERSATION", "DEFAULT_EFFORT", "EFFORTS", "END_NAME", "KINDS", "PLAIN", "RESPONSE_TEMPLATE", "TASK",
            "TOKENS", "TURN_END", "VERSION", "WORDS", "Refused", "Rendered", "check", "default_levels", "export",

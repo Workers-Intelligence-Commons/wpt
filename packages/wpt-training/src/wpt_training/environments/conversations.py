@@ -4,11 +4,12 @@ docs/training.md, "The answer-as-assistant step").
 Each conversation whose text carries the tag is a row of the corpus's token files of conversations,
 its tokens as the chat format renders them (wpt_formats.render), and the
 tokens the assistant wrote are marked, read back from the format's tokens
-(wpt_formats.learned): those are the only ones a method learns. Every
-assistant turn opens with its reasoning level, the one its message stores or
-the default one; each time a conversation goes into an update, with the
-probability `default_levels` (drawn from the step's seed) every turn of it
-takes the default level instead (wpt_formats.default_levels), so the model
+(wpt_formats.learned, with the tokenizer): those are the only ones a
+method learns. The turn before every assistant turn closes with that
+turn's reasoning level, the one its message stores or the default one;
+each time a conversation goes into an update, with the probability
+`default_levels` (drawn from the step's seed) every level of it is the
+default one instead (wpt_formats.default_levels), so the model
 learns to answer under both. Each epoch goes over every conversation once,
 in an order drawn from the order's seed and the step's number in the order,
 `batch` conversations per update (the last update of an epoch may hold
@@ -80,7 +81,7 @@ class Encoded:
         examples = []
         for depot, text, tokens in rows(context.record, context.dock, settings["tag"], context.kinds):
             ids = [int(token) for token in tokens]
-            learn = learned(ids)
+            learn = learned(context.tokenizer, ids)
             if len(ids) > limit:
                 raise StepFailed(f"{depot} {text}: {len(ids)} tokens, more than the model's context ({limit} with "
                                  "the first token)")

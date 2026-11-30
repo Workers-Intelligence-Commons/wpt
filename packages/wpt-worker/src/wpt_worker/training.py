@@ -581,7 +581,7 @@ def _finish(spec, link, dock, work, model, model_config, drafter_config, draftin
         sample = list(sample_tokens(model, [end], max_new_tokens=120))
         call(link, "finished", json.dumps({"sample": sample}).encode())
         return
-    # a model that trained on turns ends its answers with <|end|> as well as the end of a document
+    # a model that trained on turns ends its answers with <|im_end|> as well as the end of a document
     turns = any(step.reads != WINDOWS for step in steps)
     stops = (end, turn_end) if turns else (end,)
     try:

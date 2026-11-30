@@ -25,7 +25,7 @@ CONFIG_FILE = "tokenizer_config.json"
 RESPONSE_TEMPLATE = {
     "version": 1,
     "defaults": {"role": "assistant"},
-    "start_anchor_pattern": r"<\|assistant\|><\|effort_[0-9]+\|>",
+    "start_anchor_pattern": r"<\|im_start\|>assistant\n",
     "fields": {
         "reasoning_content": {"open": "<think>", "close": "</think>", "content": "text"},
         "tool_calls": {

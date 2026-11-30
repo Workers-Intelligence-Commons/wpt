@@ -61,8 +61,9 @@ def load(name):
 
 
 def turn(*blocks) -> list[int]:
-    """The tokens a model writes for an assistant message, <|end|> included."""
-    return render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]}).ids[3:]
+    """The tokens a model writes for an assistant message, <|im_end|> included."""
+    rendered = render(TOKENIZER, {"messages": [{"role": "assistant", "content": list(blocks)}]})
+    return [one for one, learn in zip(*rendered) if learn]
 
 
 class Scripted:
