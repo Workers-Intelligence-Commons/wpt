@@ -233,8 +233,10 @@ def without_held_out(provenance, notes):
 
 
 def started(provenance, start, name="base"):
-    """provenance, now of a model trained from the model of the provenance start, named name."""
+    """provenance, now of a model trained from the model of the provenance start, named name, on conversations
+    alone."""
     provenance["start"] = {"model": name, "sha256": name[0] * 64, "provenance": start}
+    provenance["learned"] = {"conversation": 3}
 
 
 def chain_without_held_out(provenance, notes):
@@ -285,6 +287,22 @@ def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_th
     assert record["data"] == {**own, "start": pocket}
     said = f"held-out texts of corpus delivery {own['delivery']}, the corpus of the start model pocket (weights sha256 "
     assert said in record["text"] and said in (trained.folder / "README.md").read_text()
+
+
+@pytest.mark.parametrize("reader", ["model", "base"])
+def test_bits_per_byte_refuses_a_start_s_held_out_part_after_a_model_that_learned_plain_text(trained, reader):
+    # the model, or base between it and pocket, read plain texts of another corpus, which may be held-out texts of
+    # pocket's: nothing held out is known to be unread
+    def read_plain(provenance, notes):
+        fine_tuning(provenance, notes)
+        (provenance if reader == "model" else provenance["start"]["provenance"])["learned"] = {"plain": 100}
+
+    changed(trained, read_plain)
+    whose = "the model" if reader == "model" else "its start model base"
+    with pytest.raises(SystemExit, match=f"EvalError: .*{whose} learned plain text of a corpus other than the one of "
+                                         "its start model pocket"):
+        main([str(trained.folder), "bits_per_byte"])
+    assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
 
 
 def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(trained):

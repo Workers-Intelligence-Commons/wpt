@@ -325,7 +325,10 @@ The corpus of an order with a start needs no held-out part: `wpt eval`'s
 part of its start's corpus, the nearest along the chain of starts that has
 one ([evaluation.md](evaluation.md), "Writing a test"), texts the start
 never read. A held-out part drawn from another snapshot could hold texts
-the start learned.
+the start learned. The measure holds while the steps after the start read
+no plain text: a model whose own steps, or those of a model between it and
+that start, learned plain text is not measured, since those texts may be
+held-out texts of the start's.
 
 ### Methods
 
