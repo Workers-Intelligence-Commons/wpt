@@ -89,6 +89,7 @@ def test_training_writes_a_model_with_its_provenance(built, tmp_path, monkeypatc
     assert [s["token_sha256"] for s in provenance["shards"]] == [s["token_sha256"] for s in record["shards"]["plain"]]
 
 
+@pytest.mark.drafter
 def test_a_order_with_one_vocabulary_table_trains_a_model_and_its_drafter(built, tmp_path):
     # tied_tables in the order's model: the run, its drafter (which reads the model's embedding and head)
     # and the saved folder hold one table
@@ -145,6 +146,7 @@ def test_what_the_gpu_worker_records_reaches_the_live_backend_once_through_this_
     assert "OpenTelemetry" not in capsys.readouterr().err
 
 
+@pytest.mark.drafter
 def test_training_ends_with_the_drafter_against_the_final_weights_and_the_scheduler_s_times(built, tmp_path,
                                                                                              capsys):
     # a model and its drafter are one
@@ -186,6 +188,7 @@ def test_training_ends_with_the_drafter_against_the_final_weights_and_the_schedu
         assert not [e for e in built.records("wpt train")[-1].events if e.get("name") == "training.step"]
 
 
+@pytest.mark.drafter
 def test_a_run_without_its_drafter_saves_the_same_weights_and_the_same_command_trains_the_drafter_later(
         built, tmp_path, capsys):
     # docs/training.md, "The drafter": --no-drafter ends the run once the last step's result is kept; the
@@ -250,11 +253,12 @@ def test_the_model_folder_is_written_from_the_state_the_run_holds_without_fetchi
     assert all(torch.equal(value, kept[name]) for name, value in weights(tmp_path / "model").items())
 
     fetched.clear()
-    main([order, built.corpus_id, "--out", "again"])  # every step reused: the drafter alone trains
+    main([order, built.corpus_id, "--out", "again"])  # every step reused: nothing trains
     assert fetched.count(state["key"]) == 1
     assert all(torch.equal(value, kept[name]) for name, value in weights(tmp_path / "again").items())
 
 
+@pytest.mark.drafter
 def test_what_the_model_folder_reads_from_the_dock_is_read_while_the_drafter_trains(built, tmp_path, monkeypatch):
     # the vocabulary and CREDITS do not depend on the drafter: they are read on a thread of their own from the
     # last step's end, or from the plan when every step is reused, before the gpu worker sends its drafter, and the
@@ -279,6 +283,7 @@ def test_what_the_model_folder_reads_from_the_dock_is_read_while_the_drafter_tra
             built.dock, record["tokenizer"]["vocabulary"]["key"])
 
 
+@pytest.mark.drafter
 def test_drafter_feature_layers_the_model_does_not_have_are_refused_before_training(built, tmp_path, capsys):
     # checked against the model's layers at startup
     with pytest.raises(SystemExit) as refused:
@@ -336,6 +341,7 @@ def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_run_before_
         capsys.readouterr().err
 
 
+@pytest.mark.drafter
 def test_a_drafter_that_cannot_be_trained_refuses_the_run_and_its_steps_stay_kept(built, tmp_path, capsys):
     # held_out keeps both prompts apart: nothing is left to learn from. The
     # step's result was kept when it ended, even with no checkpoint during

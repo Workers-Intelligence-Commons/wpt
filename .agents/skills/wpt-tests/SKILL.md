@@ -67,12 +67,18 @@ on our side of it runs for real:
   (`ONE_STEP`, `one_stage(updates)`), and the drafter is `TINY_DRAFTER`.
   More updates only where the claim needs them: a stage boundary, a
   checkpoint between two updates, a resume.
+- A run in a test trains no drafter: `built` and `trained` set
+  `WPT_DRAFTER=0`, which saves seconds a run. A test whose claim involves
+  the drafter (its training, the checkpoint just before it, a resume after
+  it fails, `--scheduler-costs`, a folder or record that reads it) is
+  marked `@pytest.mark.drafter`, or passes `--drafter` to the one run
+  whose drafter it reads. The model `trained` gives has its drafter.
 - The validation reads `eval_batches` batches of windows (20 in
   `ONE_STEP`). With long windows (a task's opening needs 1024 tokens), set
   `"eval_batches": 1` unless the claim is about the validation: twenty
   batches of long windows take most of a run on the CPU.
 - Each `wpt train` costs seconds whatever its size: the gpu worker's
-  process and its imports, the drafter, the saving. A test that needs a
+  process and its imports, the saving, and the drafter when it trains one. A test that needs a
   trained model and changes nothing in it takes `trained`; a test that
   checks a rule of a function `wpt train` calls (how a folder is replaced,
   how a checkpoint is named) calls that function with fakes around it,

@@ -100,7 +100,7 @@ def test_answer_as_assistant_learns_from_the_corpus_s_conversations_and_credits_
     order = built.order("chat", training=one_stage(1, 64), steps=chat_step, snapshot="chat")
     train([built.order("base", training=one_stage(1, 64), snapshot="chat"), dataset, "--out", "base"])
 
-    train([order, dataset, "--out", "model"])
+    train([order, dataset, "--out", "model", "--drafter"])  # the drafter's answers are read below
     [drafter] = [event for event in built.records("wpt train")[-1].events
                  if event["kind"] == "span_start" and event["name"] == "drafter"]
     assert drafter["attributes"]["stops"] == [wpt.train.Tokenizer.END, TURN_END]

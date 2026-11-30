@@ -55,9 +55,20 @@ def one_stage(updates, block_size=16, batch_size=4):
     size's schedule in updates of that many tokens, cut after `updates` of them."""
     return {"stages": [{"block_size": block_size, "share": 1}], "tokens_per_update": block_size * batch_size,
             "last_update": updates}
-# the drafter every run trains at its end, as small and short as still trains and calibrates one
+# the drafter of every order here, as small and short as still trains and calibrates one; a run trains it at its
+# end only in a test marked drafter, and for trained
 TINY_DRAFTER = {"epochs": 1, "prompts": 4, "prompt_tokens": 8, "answer_tokens": 8, "batch": 2, "anchors": 4,
                 "held_out": 0.25}
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "drafter: the test's runs of wpt train end by training the drafter, as "
+                                       "outside the tests; unmarked, built and trained set WPT_DRAFTER=0")
+
+
+def _drafter(request) -> bool:
+    """Whether the test's runs of wpt train train the drafter: only when the test is marked drafter."""
+    return request.node.get_closest_marker("drafter") is not None
 
 
 @pytest.fixture(scope="session")
@@ -79,7 +90,7 @@ def _freight_sandbox(monkeypatch, freight_sandbox):
 
 
 @pytest.fixture
-def built(tmp_path, monkeypatch):
+def built(request, tmp_path, monkeypatch):
     """A corpus of a depot's snapshot "d": 16 plain texts. The working folder tmp_path is the
     repository, the dock is DOCK and the depot DEPOT. Gives dock, depot (the Depot),
     corpus_id (the corpus of every token of "d", which the order "d:s", a tiny model
@@ -108,14 +119,17 @@ def built(tmp_path, monkeypatch):
     part of HELD_OUT bytes and takes it whatever its total_tokens: the
     sizes wpt_corpus.roles sets for real corpora would hold every text of
     these small depots (the least total_tokens a held-out part needs has
-    a test of its own)."""
-    return _built(tmp_path, monkeypatch)
+    a test of its own). The test's runs of wpt train end without training
+    the drafter (WPT_DRAFTER=0), a few seconds each, unless the test is
+    marked drafter."""
+    return _built(tmp_path, monkeypatch, drafter=_drafter(request))
 
 
-def _built(tmp_path, monkeypatch, kept=None):
+def _built(tmp_path, monkeypatch, kept=None, drafter=False):
     """What built gives, in the folder tmp_path: made there or, with kept
     (what this gave in another folder, whose files tmp_path now holds a
-    copy of), opened from that copy."""
+    copy of), opened from that copy; its runs of wpt train train the
+    drafter only when drafter says so."""
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     monkeypatch.setattr(roles, "HELD_OUT_MIN_TOKENS", 0)
     dock = (tmp_path / "dock").as_uri()
@@ -184,6 +198,7 @@ def _built(tmp_path, monkeypatch, kept=None):
     monkeypatch.delenv("DEPOT_URL", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)  # no live backend, whatever this machine sets
     monkeypatch.setenv("WPT_MAX_RESTARTS", "0")  # wpt train runs in the test's own process, unless a test says
+    monkeypatch.setenv("WPT_DRAFTER", "1" if drafter else "0")
     monkeypatch.chdir(tmp_path)
 
     def records(command):
@@ -278,7 +293,7 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
             fetched.append(key)
             return _read(dock, key, *args, **kwargs)
         monkeypatch.setattr(dock_api, name, reading)
-    train([f"d:{SIZE}", "--out", "model"])
+    train([f"d:{SIZE}", "--out", "model", "--drafter"])  # a whole model folder, its drafter included
     return notes, fetched
 
 
@@ -286,7 +301,9 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
 def trained(request, tmp_path, monkeypatch, _trained_once):
     """tmp_path/model, trained by the order "d:s" on deliveries of the freight
     (its home FREIGHT_HOME, tmp_path/freight), as a person makes it:
-    `wpt build-resources d:s`, then `wpt train d:s`. By default ("named") the
+    `wpt build-resources d:s`, then `wpt train d:s`, its drafter included
+    (the test's own runs of wpt train train none unless the test is marked
+    drafter, as with built). By default ("named") the
     order names its vocabulary by its sha256, the test vocabulary, which
     the dock holds as the adopted delivery `adopted-<sha256>` (put there by
     freight.api.adopt, its items every text of the depot, as the tokenizer
@@ -303,7 +320,7 @@ def trained(request, tmp_path, monkeypatch, _trained_once):
     test changes none of what another reads."""
     root, kept, notes, fetched = _trained_once(request.param)
     shutil.copytree(root, tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*-shm"))
-    built = _built(tmp_path, monkeypatch, kept)
+    built = _built(tmp_path, monkeypatch, kept, drafter=_drafter(request))
     monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
     return SimpleNamespace(**{**vars(built), "corpus_id": notes["corpus"]["id"]}, folder=tmp_path / "model",
                            notes=copy.deepcopy(notes), fetched=list(fetched))

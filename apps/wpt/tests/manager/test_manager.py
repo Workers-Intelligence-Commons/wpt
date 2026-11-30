@@ -22,6 +22,7 @@ def test_the_manager_refuses_to_start_without_an_order(built, monkeypatch, capsy
     assert not built.records("wpt manager")
 
 
+@pytest.mark.drafter
 def test_one_command_trains_on_the_order_s_corpus_and_keeps_the_model_under_the_run_s_name(built, tmp_path,
                                                                                             monkeypatch, capsys):
     # with no run name, the manager makes one and writes it, with the
