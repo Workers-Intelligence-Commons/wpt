@@ -77,8 +77,19 @@ def test_a_model_runs_only_with_the_vocabulary_its_weights_name(tmp_path):
     # another vocabulary would turn every token id into another piece of text
     save_model(WPT(ModelConfig(**TINY)), tmp_path, VOCABULARY, "test version 1")
     assert load_tokenizer(tmp_path) == VOCABULARY
-    (tmp_path / "tokenizer.json").write_bytes(VOCABULARY.replace(b"0.2.0", b"0.3.0"))
+    assert not (tmp_path / "tokenizer.json").exists()  # the name stays free for a Hugging Face tokenizer
+    (tmp_path / "vocabulary.json").write_bytes(VOCABULARY.replace(b"0.2.0", b"0.3.0"))
     with pytest.raises(TokenizerMismatch, match="trained with tokenizer test version 1"):
+        load_tokenizer(tmp_path)
+
+
+def test_a_folder_saved_with_its_vocabulary_as_tokenizer_json_still_loads_it(tmp_path):
+    # a model folder a dock keeps may hold its vocabulary as tokenizer.json
+    save_model(WPT(ModelConfig(**TINY)), tmp_path, VOCABULARY, "test version 1")
+    (tmp_path / "vocabulary.json").rename(tmp_path / "tokenizer.json")
+    assert load_tokenizer(tmp_path) == VOCABULARY
+    (tmp_path / "tokenizer.json").write_bytes(VOCABULARY.replace(b"0.2.0", b"0.3.0"))
+    with pytest.raises(TokenizerMismatch, match="tokenizer.json has sha256"):
         load_tokenizer(tmp_path)
 
 

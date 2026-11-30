@@ -208,7 +208,7 @@ starts the step over; the results of the steps before it stay on the
 dock.
 
 The model folder gets config.json, the weights (their headers name the
-licenses), tokenizer.json (the corpus's vocabulary, for wpt chat),
+licenses), vocabulary.json (the corpus's vocabulary, for wpt chat),
 chat_template.jinja and tokenizer_config.json (the chat format for tools
 outside WPT, wpt_formats.export), the
 drafter unless --no-drafter (drafter/: config.json, model.safetensors, and

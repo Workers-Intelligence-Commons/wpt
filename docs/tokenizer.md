@@ -158,12 +158,16 @@ mean other tokens.
   "Tokens at training time").
 - Training reads the vocabulary of the order's vocabulary delivery (for a
   corpus of `corpora/`, the corpus's own), checked against its sha256, and
-  writes it into the model folder as `tokenizer.json`. Every weight file's
-  header names it: `tokenizer` (such as `classics version 1`) and
-  `tokenizer_sha256`.
-- `wpt chat` and `wpt eval` load `tokenizer.json` only when its sha256
+  writes it into the model folder as `vocabulary.json`, the name of the
+  vocabulary deliveries' file. Every weight file's header names it:
+  `tokenizer` (such as `classics version 1`) and `tokenizer_sha256`. The
+  folder holds no `tokenizer.json`: that name is the one Hugging Face tools
+  open as a tokenizer of their own format, and stays for an export in it.
+- `wpt chat` and `wpt eval` load `vocabulary.json` only when its sha256
   is the one in the weights' headers (`TokenizerMismatch` otherwise), so a
-  model never runs with another vocabulary.
+  model never runs with another vocabulary. A folder that holds its
+  vocabulary as `tokenizer.json` and no `vocabulary.json` loads that file,
+  under the same check.
 
 A vocabulary file is canonical JSON:
 

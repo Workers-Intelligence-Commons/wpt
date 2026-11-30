@@ -4,15 +4,19 @@
     model.safetensors                    all weights, when not split
     model-00001-of-00003.safetensors     or one file per shard,
     model.safetensors.index.json         plus an index: tensor name -> shard file
-    tokenizer.json                       the vocabulary the model was trained with
+    vocabulary.json                      the vocabulary the model was trained with
     drafter/                             its drafter for speculative decoding (drafter.py)
     LICENSE, NOTICE, README.md           license documents and model card (notice.py)
 
 safetensors stores only tensors, so loading never runs code (unlike torch.load).
 Every weight file's header names the tokenizer (`tokenizer`, such as
-"classics version 1") and the sha256 of tokenizer.json (`tokenizer_sha256`),
+"classics version 1") and the sha256 of vocabulary.json (`tokenizer_sha256`),
 so a model never runs with another vocabulary than its own: load_tokenizer
-refuses a tokenizer.json that does not match (TokenizerMismatch).
+refuses a vocabulary.json that does not match (TokenizerMismatch). The name
+is the vocabulary deliveries' own, and leaves tokenizer.json, the name Hugging
+Face tools open as their own format, to an export in that format. A folder
+that holds its vocabulary as tokenizer.json (OLD_TOKENIZER_NAME) loads: with no
+vocabulary.json, load_tokenizer reads that file, under the same check.
 
 A model and its drafter are one unit, with separate weights: load_model
 refuses a folder whose drafter is missing, or whose drafter's provenance
@@ -40,7 +44,8 @@ from .notice import DRAFTER_NAME
 CONFIG_NAME = "config.json"
 SINGLE_NAME = "model.safetensors"
 INDEX_NAME = "model.safetensors.index.json"
-TOKENIZER_NAME = "tokenizer.json"
+TOKENIZER_NAME = "vocabulary.json"
+OLD_TOKENIZER_NAME = "tokenizer.json"  # the vocabulary of a folder that holds no TOKENIZER_NAME
 METADATA = {"format": "pt"}
 
 
@@ -50,14 +55,14 @@ class DrafterMismatch(ValueError):
 
 
 class TokenizerMismatch(ValueError):
-    """tokenizer.json is missing or is not the vocabulary named in the
+    """vocabulary.json is missing or is not the vocabulary named in the
     weight files' headers (or the headers name none, or disagree)."""
 
 
 def save_model(model: WPT, directory, tokenizer: bytes, tokenizer_name: str, max_shard_bytes=None, metadata=None):
     """Write the model folder. Replaces any model already saved there.
 
-    tokenizer: the vocabulary file's bytes, written as tokenizer.json and
+    tokenizer: the vocabulary file's bytes, written as vocabulary.json and
     named in every weight file's header with tokenizer_name.
     metadata: other text entries added to the header of every weight file
     (for example notice.WEIGHT_METADATA).
@@ -147,7 +152,7 @@ def check_drafter(directory) -> bool:
 
 
 def tokenizer_identity(directory) -> tuple[str, str]:
-    """(tokenizer name, sha256 of tokenizer.json) as the weight files' headers name them."""
+    """(tokenizer name, sha256 of vocabulary.json) as the weight files' headers name them."""
     directory = Path(directory)
     found = set()
     for name in weight_files(directory):
@@ -161,16 +166,18 @@ def tokenizer_identity(directory) -> tuple[str, str]:
 
 
 def load_tokenizer(directory) -> bytes:
-    """The bytes of tokenizer.json, only when they are the vocabulary the weights name."""
+    """The bytes of vocabulary.json (in a folder without it, of OLD_TOKENIZER_NAME), only when they are the
+    vocabulary the weights name."""
     directory = Path(directory)
     name, expected = tokenizer_identity(directory)
+    file = TOKENIZER_NAME if (directory / TOKENIZER_NAME).exists() else OLD_TOKENIZER_NAME
     try:
-        data = (directory / TOKENIZER_NAME).read_bytes()
+        data = (directory / file).read_bytes()
     except FileNotFoundError:
         raise TokenizerMismatch(f"{directory}: no {TOKENIZER_NAME}; the weights need tokenizer {name}") from None
     actual = hashlib.sha256(data).hexdigest()
     if actual != expected:
-        raise TokenizerMismatch(f"{directory}: {TOKENIZER_NAME} has sha256 {actual}, but the weights were trained "
+        raise TokenizerMismatch(f"{directory}: {file} has sha256 {actual}, but the weights were trained "
                                 f"with tokenizer {name}, sha256 {expected}")
     return data
 
@@ -219,3 +226,4 @@ def _remove_model(directory: Path):
     (directory / INDEX_NAME).unlink(missing_ok=True)
     (directory / CONFIG_NAME).unlink(missing_ok=True)
     (directory / TOKENIZER_NAME).unlink(missing_ok=True)
+    (directory / OLD_TOKENIZER_NAME).unlink(missing_ok=True)

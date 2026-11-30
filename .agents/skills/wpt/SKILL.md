@@ -245,7 +245,7 @@ delivery is never made stale by an erasure: the erasure goes into its note.
 
 `wpt train` writes `config.json`, the weights (each safetensors header
 carries `license`, `output_license`, `notice`, `tokenizer` and
-`tokenizer_sha256`), `tokenizer.json` (loaded only through
+`tokenizer_sha256`), `vocabulary.json` (loaded only through
 `wpt_model.load_tokenizer`, which checks it against those headers),
 `chat_template.jinja` and `tokenizer_config.json` (the chat format for tools
 outside WPT, from `wpt_formats.export`; docs/chat-format.md, "Outside WPT"),

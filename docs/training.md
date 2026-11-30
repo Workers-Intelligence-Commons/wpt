@@ -1363,7 +1363,7 @@ The model folder holds:
   as `vocabulary 16,384 · snapshot ... · 10,000,000,000 bytes`, or, for a
   vocabulary adopted from a depot, its tokenizer recipe and version, such
   as `classics version 1`) and `tokenizer_sha256`;
-- `tokenizer.json`, the corpus's vocabulary, exactly the bytes those
+- `vocabulary.json`, the corpus's vocabulary, exactly the bytes those
   headers name: `wpt chat` and `wpt eval` refuse another (see
   [tokenizer.md](tokenizer.md));
 - `provenance.json`, what produced the model ("What a model records",

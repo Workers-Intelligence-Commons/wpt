@@ -120,7 +120,7 @@ def test_a_training_run_records_what_it_read_every_step_and_what_it_wrote(built,
     assert run.ids["outputs"]["weights"] == {"model.safetensors": weights}
     [files] = [e["attributes"]["files"] for e in run.events if e.get("name") == "model.files"]
     assert files["NOTICE"] == hashlib.sha256((folder / "NOTICE").read_bytes()).hexdigest()
-    assert {"LICENSE", "README.md", "provenance.json", "tokenizer.json", "config.json"} <= set(files)
+    assert {"LICENSE", "README.md", "provenance.json", "vocabulary.json", "config.json"} <= set(files)
     def logged(*severities):
         return "".join(e["text"] + "\n" for e in run.events if e["kind"] == "log" and e["severity"] in severities)
     # every line it printed, nothing else: its 3 updates are a part of its schedule, which it says without a warning
@@ -275,7 +275,7 @@ def test_what_the_model_folder_reads_from_the_dock_is_read_while_the_drafter_tra
     learned = json.loads((tmp_path / "model" / "provenance.json").read_text())["learned"]
     for folder in ("model", "reused"):
         assert (tmp_path / folder / "CREDITS").read_text() == model_notice(built.dock, record, learned)
-        assert (tmp_path / folder / "tokenizer.json").read_bytes() == dock_api.fetch(
+        assert (tmp_path / folder / "vocabulary.json").read_bytes() == dock_api.fetch(
             built.dock, record["tokenizer"]["vocabulary"]["key"])
 
 

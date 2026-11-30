@@ -35,7 +35,7 @@ it from there.
 Each model is one repository on Hugging Face, under the
 `Workers-Intelligence-Commons` organization, named as above. It holds the
 final weights only, with the model folder's `LICENSE`, `NOTICE`,
-`provenance.json`, `tokenizer.json`, `chat_template.jinja`,
+`provenance.json`, `vocabulary.json`, `chat_template.jinja`,
 `tokenizer_config.json` and model card. Training steps are not
 published as branches or separate repositories: the model card gives the
 steps, the repository commit and the corpus the model was trained on, so
