@@ -40,8 +40,10 @@ that queue itself while no other process does
 of the request its data part makes (the snapshot's change and digest, the
 code and settings of each of its parts, `data.total_tokens`
 the pretraining part's in tokens, the most that any size of the family
-sharing the corpus reads, and the key of its vocabulary's delivery), worked out from
-the order alone (`wpt.resources`). It reads no
+sharing the corpus reads, and its bytes at the bytes per token measured
+for its vocabulary, [tokenizer.md](tokenizer.md), "Bytes per token", and
+the key of its vocabulary's delivery),
+worked out from the order and the notes of the dock (`wpt.resources`). It reads no
 depot. Without that delivery, an order that names its vocabulary by its
 sha256 reads the latest corpus the depot built onto the dock's
 `corpora/` from the order's snapshot (its name, change and digest), depot,

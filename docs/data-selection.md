@@ -652,11 +652,12 @@ leave to it. The parts run in this order:
 | `finetune` | conversations and tasks, what the steps that read them learn from | none | the bytes of `finetune_tokens`; left out: every conversation and task left |
 
 Every part is sized in bytes, the bytes the snapshot's rows give its
-texts, before any vocabulary: an order's size in tokens is
-`BYTES_PER_TOKEN` (4) bytes a token (`wpt_corpus.roles.part_bytes`), about
-what a vocabulary of a few thousand entries gives on English prose and
-code. How many tokens a part holds is known once training makes its
-tokens ("Tokens at training time"), and a step reads what it holds.
+texts: an order's size in tokens becomes bytes at the bytes per token
+measured for its vocabulary, 2 percent more (`wpt_corpus.roles.part_bytes`;
+[tokenizer.md](tokenizer.md), "Bytes per token"), and the part's settings
+keep the size in tokens beside it. How many tokens a part holds is known
+once training makes its tokens ("Tokens at training time"), and a step
+reads what it holds.
 
 `pretrain` is always one of the parts, so `total_tokens` keeps meaning the
 plain text the model reads; `finetune_tokens` without `finetune` is
@@ -680,8 +681,8 @@ and a model is measured on texts it never read. Bits per byte measured on 2 MiB 
 percent, too coarse beside the gaps between the variants it compares; its
 error shrinks as the square root of the text measured, so 64 MiB, 32 times
 as much, brings it to about 0.3 percent. 64 MiB is some 16 million tokens
-at about four bytes a token, about a seventieth of the text of an order of
-a billion tokens.
+at four bytes a token, about a seventieth of the text of an order of a
+billion tokens.
 
 A training step reads the part it names (`PART` in its file;
 [training.md](training.md), "Steps"): the steps that read text windows the

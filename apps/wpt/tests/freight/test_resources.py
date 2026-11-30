@@ -1,7 +1,7 @@
 """An order's vocabulary and corpus, asked of the freight by `wpt
 build-resources` and trained on by `wpt train` (wpt.resources): the
 vocabulary named by its sha256, an adopted delivery of the dock, or
-learned for the order; the keys worked out from the order alone; what the
+learned for the order; the keys worked out from the order and the dock; what the
 model folder keeps of both deliveries; a corpus delivery given by its id
 or key, as `wpt manager` gives it; a run of `wpt build-resources` stopped
 and run again; a vocabulary a depot's tokenizer recipe trained, found by
@@ -47,10 +47,22 @@ def printed_notes(out: str) -> dict:
 def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or_learned(trained, tmp_path):
     data = order(tmp_path)["data"]
     vocabulary, corpus = trained.notes["vocabulary"], trained.notes["corpus"]
-    # the keys come from the order alone (and, for a vocabulary named by its sha256, the dock's notes)
+    # the keys come from the order and the dock's notes (the vocabulary named by its sha256, the measure)
     assert vocabulary["key"] == resources.vocabulary_key(data)
     assert corpus["key"] == resources.corpus_key(data)
     assert {json.dumps(one["preparation"]["inputs"]) for one in corpus["parts"]} == {"{}"}  # no vocabulary
+    # the corpus is sized at the bytes per token of the vocabulary: its own measure when the freight learned it,
+    # else the measure the freight made of it on the snapshot's plain texts
+    ratio = resources.bytes_per_token(data)
+    if "sha256" in data["vocabulary"]:
+        (measure,) = trained.notes["measure"]["parts"]
+        assert measure["preparation"]["inputs"] == {"vocabulary": {"delivery": vocabulary["key"], "part": None}}
+        assert ratio == measure["result"]["bytes_per_token"] and measure["result"]["sha256"] == trained.vocabulary
+    else:
+        assert "measure" not in trained.notes and ratio == vocabulary["parts"][0]["result"]["bytes_per_token"]
+    assert 1 < ratio < 10
+    (pretrain,) = [one["selection"]["settings"] for one in corpus["parts"] if one["name"] == "pretrain"]
+    assert pretrain["tokens"] == data["total_tokens"] and pretrain["bytes"] >= data["total_tokens"] * ratio
     rows = api.items(vocabulary["key"])
     if "sha256" in data["vocabulary"]:  # the depot's vocabulary, adopted, with the texts it read in order
         assert vocabulary["key"] == f"adopted-{trained.vocabulary}" and vocabulary["on_erasure"] == "note"
@@ -82,7 +94,9 @@ def test_an_erasure_is_written_into_the_vocabulary_s_note_and_the_corpus_is_made
     trained.depot.decide_erasure(erased, "admitted", ME)
     checked = api.check()
     assert checked["erasures"] == [erased] and checked["stale"] == [corpus["key"]]
-    assert checked["noted"] == [vocabulary["key"]]
+    # the measure of a vocabulary named by its sha256 is noted too, and stays as fresh
+    measured = [trained.notes["measure"]["key"]] if "measure" in trained.notes else []
+    assert sorted(checked["noted"]) == sorted([vocabulary["key"], *measured])
     assert api.delivery(vocabulary["key"])["erasures_since"] == [erased]
     capsys.readouterr()
 

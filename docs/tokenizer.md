@@ -87,17 +87,18 @@ order"):
 
 `wpt build-resources FAMILY:SIZE` sends the order of that size's
 requests to the freight in order: the vocabulary first when the order
-learns one, then the corpus, which holds texts and names no vocabulary.
-It waits for both jobs and prints both delivery notes
-(`wpt.resources`). Run again after it was stopped, it waits for the job of
+learns one, then the measure of its bytes per token when its delivery
+holds none ("Bytes per token", below), then the corpus, which holds texts
+and names no vocabulary but is sized at that measure. It waits for the
+jobs and prints their delivery notes (`wpt.resources`). Run again after it was stopped, it waits for the job of
 the same delivery that is still queued or running, which goes on from its
 checkpoint. A vocabulary named by its sha256 makes no request: training
 reads the delivery of that vocabulary the dock holds, the adopted one
 (`adopted-<sha256>`) when there is one, else the vocabulary delivery of
 that sha256 whose key comes first. The key of each delivery comes from the
-order alone, with the version of the program `wpt-corpus` holds, so `wpt
-train ORDER` finds both on the dock with no depot and no freight at hand
-([training.md](training.md), "Training").
+order, the code `wpt-corpus` holds and the vocabulary's delivery on the
+dock (with its measure), so `wpt train ORDER` finds both on the dock with
+no depot and no freight at hand ([training.md](training.md), "Training").
 
 A delivery is shown by what made it, never by a free name: `vocabulary
 16,384 · snapshot 2026-11-23T02-27-38Z · research-paper 35 / books 15 /
@@ -125,6 +126,44 @@ stays fresh, so every order and model that names the vocabulary keeps
 working and the merges learned from the erased text stay
 ([erasure.md](erasure.md)). The corpus that holds the text is stale, and
 `wpt build-resources` makes it again with the same vocabulary.
+
+### Bytes per token
+
+An order sizes its corpus in tokens (`total_tokens`, `finetune_tokens`),
+but the freight selects texts by their bytes, before any tokens are made.
+A part's size in bytes is its size in tokens times the bytes of plain
+text a token of the order's vocabulary stands for, 2 percent more
+(`wpt_corpus.roles.part_bytes`, `MARGIN`): a vocabulary of 4,096 entries
+and one of 65,536 cut the same text into very different counts of tokens.
+
+- A vocabulary the freight learns measures itself: `wpt-vocabulary` keeps
+  a bounded, evenly spread part of the texts it learns from
+  (`wpt_corpus.measure.Sample`, 64 MiB at most, in blocks of 64 KiB that
+  each end where the tokenizer's chunks always break), and its result
+  gives `bytes_per_token`, the bytes it read over the tokens they make as
+  plain texts (each text's tokens and the end of a document after it,
+  the tokens of the blocks kept scaled to every byte), and `measure`, what
+  it was measured on (`texts`, `bytes`, and the `bytes` and `tokens` of
+  the blocks kept).
+- A vocabulary named by its sha256 whose delivery holds no
+  `bytes_per_token`, an adopted one, is measured once by a request of its
+  own: one part, `measure`, that samples 64 MiB of the plain texts of the
+  order's snapshot with its shares (`wpt_corpus.roles.MEASURE_BYTES`, the
+  selection `sample`), and `wpt-measure`, which reads the vocabulary
+  delivery as its input and answers the same measure, with the sha256 of
+  the vocabulary file. Its key comes from the request, so every order of
+  that snapshot, shares and vocabulary finds the same measure on the dock,
+  and `wpt train` reads it there.
+
+The margin covers the texts of a part differing from those the ratio was
+measured on; a few more bytes cost only text a step leaves unread. One
+ratio serves every part: it is measured on plain text, which the
+pretraining part holds. The JSON of a conversation or a task holds more
+bytes a token, so the fine-tuning part holds fewer tokens than its size
+asks, which training reports, as for any part that holds fewer tokens than
+asked. The pretraining part's settings keep its size in tokens (`tokens`)
+beside its bytes, and the corpus's key covers both, so a corpus is made
+again when the measure changes.
 
 ### One vocabulary, for good
 

@@ -9,7 +9,7 @@ dock: it reads what the freight sends, writes files into the local folder
 the freight names, and says what it wrote. The freight knows nothing of
 what a preparation makes, and puts its files under the folder of its part.
 
-WPT's preparations, `wpt-vocabulary` and `wpt-texts`, are
+WPT's preparations, `wpt-vocabulary`, `wpt-measure` and `wpt-texts`, are
 modules of the package `wpt-corpus` (`wpt_corpus.vocabulary`,
 `wpt_corpus.programs`), which WPT sends as code (`wpt_corpus.parts`). A
 change to these messages changes this document in the same commit.
@@ -96,7 +96,12 @@ carries no weight and no `at`.
   same texts in the same order give the same vocabulary
   ([tokenizer.md](../tokenizer.md)).
 - At `end` it writes `vocabulary.json`, the canonical vocabulary file,
-  says it, and answers `{"sha256", "size", "tokenizer_version"}`.
+  says it, and answers `{"sha256", "size", "tokenizer_version",
+  "bytes_per_token", "measure"}`: how many bytes of the texts it read a
+  token of the vocabulary stands for, measured on a bounded, evenly spread
+  part of them, and what that part held (`texts`, `bytes`, `measured`:
+  the `bytes` and `tokens` of the blocks kept;
+  [tokenizer.md](../tokenizer.md), "Bytes per token").
 - Its version names the tokenizer's version.
 - It learns from every text at once and cannot go on after a stop: it
   answers a `start` that resumes with `failed`. Since it says its one file
@@ -105,6 +110,24 @@ carries no weight and no `at`.
 - `on_erasure` is `note`: an erasure that reaches a text it read is
   written into its delivery note, which stays fresh, and the merges
   learned from that text stay.
+
+## wpt-measure
+
+`wpt-measure` measures the bytes per token of a vocabulary that holds no
+measure of its own, on plain texts ([tokenizer.md](../tokenizer.md),
+"Bytes per token"). It takes no setting and one input, `vocabulary`, the
+folder of a vocabulary delivery, whose `vocabulary.json` it reads. It
+prepares plain texts only, has no unit, weighs nothing and writes no
+file; each `taken` carries no weight and no `at`.
+
+- It keeps a bounded, evenly spread part of the texts sent, as
+  `wpt-vocabulary` does, and at `end` answers `{"sha256" (of the
+  vocabulary file), "bytes_per_token", "texts", "bytes", "measured"}`.
+- It measures every text at once and cannot go on after a stop: it
+  answers a `start` that resumes with `failed`, and a job cut short starts
+  over.
+- `on_erasure` is `note`: an erasure that reaches a text it read is
+  written into its delivery note, which stays fresh.
 
 ## wpt-texts
 

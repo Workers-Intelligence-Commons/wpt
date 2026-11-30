@@ -91,8 +91,14 @@ def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_reque
     contents = list(depot_api.contents(built.depot.address,
                                        [(row["id"], row["revision"], row["piece"]) for row in rows]))
     assert Tokenizer.train(contents, VOCAB_SIZE).to_bytes() == data
+    # and the bytes per token of the vocabulary on those items, each block of them kept while they fit the budget
+    total = sum(map(len, contents))
+    tokens = sum(len(Tokenizer.from_bytes(data).encode(one)) for one in contents)
     assert part["result"] == {"sha256": hashlib.sha256(data).hexdigest(), "size": Tokenizer.from_bytes(data).vocab_size,
-                              "tokenizer_version": json.loads(data)["tokenizer_version"]}
+                              "tokenizer_version": json.loads(data)["tokenizer_version"],
+                              "bytes_per_token": round(total / (tokens + len(contents)), 4),
+                              "measure": {"texts": len(contents), "bytes": total,
+                                          "measured": {"bytes": total, "tokens": tokens}}}
 
     # the same request, run again on another dock
     again = asked(built, tmp_path / "b", asking)

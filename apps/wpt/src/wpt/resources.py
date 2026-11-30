@@ -1,14 +1,16 @@
 """wpt build-resources: what an order's data section asks of the freight,
 sent to it, and found again on the dock.
 
-    wpt build-resources ORDER    send the order's requests to the freight in order and print both delivery notes
+    wpt build-resources ORDER    send the order's requests to the freight in order and print their delivery notes
 
 ORDER is FAMILY:SIZE, a size of a family file of data/orders/: the corpus
 it shares with the family's sizes of the same data part, of the most tokens
-any of them reads, as bytes (wpt_corpus.roles.BYTES_PER_TOKEN). Its data section names a snapshot of a depot.
+any of them reads, as bytes at the bytes per token of its vocabulary
+(wpt_corpus.roles.part_bytes). Its data section names a snapshot of a depot.
 
-The data section makes two requests (docs/api/freight.md, "A request"),
-each part of them code of wpt_corpus.parts the request sends:
+The data section makes two requests, three for a vocabulary that holds no
+measure of its bytes per token (docs/api/freight.md, "A request"), each
+part of them code of wpt_corpus.parts the request sends:
 
 - the vocabulary, when its `vocabulary` is `{"size", "sample_bytes"}`: one
   part, `vocabulary`, whose selection takes `sample_bytes` bytes of the
@@ -17,30 +19,43 @@ each part of them code of wpt_corpus.parts the request sends:
   (wpt_corpus.roles.vocabulary_parts). A `vocabulary` named `{"sha256",
   "size"}` makes no request: the dock must hold a delivery of that
   vocabulary already (vocabulary_key).
+- the measure, for a vocabulary whose delivery holds no `bytes_per_token`
+  (one adopted, or learned by a wpt-vocabulary that measured none): one
+  part, `measure`, whose selection takes wpt_corpus.roles.MEASURE_BYTES
+  bytes of the plain texts of the snapshot with the section's shares, and
+  whose preparation, wpt-measure, measures the vocabulary's bytes per token
+  on them (wpt_corpus.roles.measure_parts). A vocabulary the freight
+  learns measures itself on its sample.
 - the corpus: the parts of the section (wpt_corpus.roles.corpus_parts), in
   order: the held-out part first, on a size in bytes fixed in WPT's code,
   then the pretraining part at the bytes of `total_tokens`, then the
-  fine-tuning one at the bytes of `finetune_tokens`, each written as texts
-  by wpt-texts. The corpus does not depend on the vocabulary: training
-  turns its texts into tokens with the order's vocabulary
-  (corpus_tokens, wpt_corpus.tokens).
+  fine-tuning one at the bytes of `finetune_tokens`, each size in tokens
+  turned into bytes at the vocabulary's bytes per token (bytes_per_token),
+  each part written as texts by wpt-texts. The corpus's texts depend on
+  the vocabulary through its sizes alone: training turns them into tokens
+  with the order's vocabulary (corpus_tokens, wpt_corpus.tokens).
 
-Each delivery key is worked out from the order and the code of this
-checkout alone (freight.api.key), with no depot and no freight at hand,
-which is how `wpt train` finds its corpus; a vocabulary named by its sha256
-is the one delivery of that vocabulary the dock holds, found by its note.
+Each delivery key is worked out from the order, the code of this checkout
+and the vocabulary's delivery on the dock (freight.api.key), with no depot
+and no freight at hand, which is how `wpt train` finds its corpus: a
+vocabulary named by its sha256 is the one delivery of that vocabulary the
+dock holds, found by its note, and the corpus's key covers the bytes per
+token that delivery, or its measure's, gives.
 The command sends the requests one after the other, waits for each job
 (running the freight's queue here while no other process does; a job of
 the same delivery already queued or running, such as one a stopped run
 left, is waited for, and goes on from its checkpoint), and prints the two
-notes, `{"vocabulary": ..., "corpus": ...}`, as JSON. Settings
+notes, `{"vocabulary": ..., "corpus": ...}`, as JSON (with `"measure"`
+when one was asked for). Settings
 (environment or .env): FREIGHT_HOME, DEPOT and DOCK, as the freight reads
 them. Exit codes: 0 done, 1 refused or failed.
 
     vocabulary_request(data)            the vocabulary's request, None for a vocabulary named by its sha256
-    corpus_request(data)                the corpus's request
+    measure_request(data, vocabulary)   the request that measures a vocabulary delivery's bytes per token
+    corpus_request(data, bytes_per_token)   the corpus's request, its sizes at that measure
     vocabulary_key(data, dock)          the key of the vocabulary's delivery; None when the dock holds none of a sha256
-    corpus_key(data)                    the key of the corpus's delivery
+    bytes_per_token(data, dock)         the measure of the vocabulary's bytes per token; None when the dock holds none
+    corpus_key(data, dock)              the key of the corpus's delivery; None without that measure
     vocabulary_named(data)              whether the section names its vocabulary by its sha256
     vocabulary_result(note)             what wpt-vocabulary answered for a vocabulary delivery, adopted or made
     label(note)                         a delivery shown by what made it
@@ -85,10 +100,39 @@ def vocabulary_request(data: dict) -> dict | None:
     return {"depot": data["depot"], "snapshot": _snapshot(data), "parts": roles.vocabulary_parts(data)}
 
 
-def corpus_request(data: dict) -> dict:
+def corpus_request(data: dict, bytes_per_token: float) -> dict:
     """The request of a data section's corpus: its parts, in order (wpt_corpus.roles.corpus_parts: the held-out
-    one first). roles.Refused for parts no corpus can have."""
-    return {"depot": data["depot"], "snapshot": _snapshot(data), "parts": roles.corpus_parts(data)}
+    one first), each size in tokens as bytes at bytes_per_token. roles.Refused for parts no corpus can have."""
+    return {"depot": data["depot"], "snapshot": _snapshot(data), "parts": roles.corpus_parts(data, bytes_per_token)}
+
+
+def measure_request(data: dict, vocabulary: dict) -> dict:
+    """The request that measures the bytes per token of the vocabulary of a delivery's note
+    (wpt_corpus.roles.measure_parts), on the plain texts of the data section's snapshot with its shares."""
+    part = None if "adopted" in vocabulary or "parts" not in vocabulary else roles.VOCABULARY
+    return {"depot": data["depot"], "snapshot": _snapshot(data),
+            "parts": roles.measure_parts(data, {"delivery": vocabulary["key"], "part": part})}
+
+
+def measured(note: dict) -> float:
+    """The bytes per token a measure's delivery note gives."""
+    (part,) = [one for one in note["parts"] if one["name"] == roles.MEASURE]
+    return part["result"]["bytes_per_token"]
+
+
+def bytes_per_token(data: dict, dock: str | None = None) -> float | None:
+    """How many bytes of plain text a token of the data section's vocabulary stands for: what its delivery
+    measured (wpt-vocabulary's bytes_per_token), else the fresh delivery of its measure_request on the dock. None
+    when the dock holds neither, or not the vocabulary."""
+    key = vocabulary_key(data, dock)
+    vocabulary = None if key is None else api.delivery(key, dock=dock)
+    if vocabulary is None:
+        return None
+    own = vocabulary_result(vocabulary).get("bytes_per_token")
+    if own is not None:
+        return own
+    note = api.delivery(api.key(measure_request(data, vocabulary)), dock=dock)
+    return measured(note) if note is not None and _fresh(note) else None
 
 
 def vocabulary_result(note: dict) -> dict:
@@ -118,9 +162,11 @@ def vocabulary_key(data: dict, dock: str | None = None) -> str | None:
     return found[0] if found else None
 
 
-def corpus_key(data: dict) -> str:
-    """The key of the delivery of a data section's corpus."""
-    return api.key(corpus_request(data))
+def corpus_key(data: dict, dock: str | None = None) -> str | None:
+    """The key of the delivery of a data section's corpus, its sizes at the bytes per token of its vocabulary
+    (bytes_per_token); None when the dock holds no such measure."""
+    found = bytes_per_token(data, dock)
+    return None if found is None else api.key(corpus_request(data, found))
 
 
 def _fresh(note: dict) -> bool:
@@ -137,8 +183,9 @@ def label(note: dict) -> str:
         return (f"vocabulary {note['result'].get('size', 0):,} · adopted"
                 + (f" · tokenizer recipe {named} version {about.get('version')}" if named else ""))
     parts = note.get("parts") or []
-    head = (f"vocabulary {vocabulary_result(note)['size']:,}" if any(one["name"] == roles.VOCABULARY for one in parts)
-            else "corpus")
+    names = [one["name"] for one in parts]
+    head = (f"vocabulary {vocabulary_result(note)['size']:,}" if roles.VOCABULARY in names
+            else f"measure {measured(note)} bytes per token" if roles.MEASURE in names else "corpus")
     return " · ".join([head, f"snapshot {note['snapshot']['name']}",
                        *(f"{one['name']} {_said(one['selection']['settings'])}" for one in parts)])
 
@@ -168,8 +215,8 @@ def corpus_record(corpus: dict, vocabulary: dict, tokens: dict) -> dict:
     `tokenizer` (the vocabulary's file and size, named "RECIPE version N"
     for one adopted from a depot's tokenizer recipe, else by label),
     `max_tokens` (the pretraining part's size in tokens, the order's
-    total_tokens it was sized from), and `stale` or `deleted` as its note
-    says.
+    total_tokens it was sized from, which its request keeps beside its
+    bytes), and `stale` or `deleted` as its note says.
 
     `parts` gives each part training reads (wpt_corpus.roles.TRAINING) by its
     name: its token files by kind (`shards`, each the dock's reference with
@@ -212,8 +259,7 @@ def corpus_record(corpus: dict, vocabulary: dict, tokens: dict) -> dict:
     parts = {name: view(name) for name in trains_on}
     kinds = list(dict.fromkeys(kind for one in parts.values() for kind in one["shards"]))
     tasks = [one["tasks"] for one in parts.values() if "tasks" in one]
-    size = made[roles.PRETRAIN]["selection"]["settings"].get("bytes") if roles.PRETRAIN in made else None
-    size = None if size is None else size // roles.BYTES_PER_TOKEN
+    size = made[roles.PRETRAIN]["selection"]["settings"].get("tokens") if roles.PRETRAIN in made else None
     record = {
         "id": corpus["id"], "delivery": corpus["key"], "vocabulary_delivery": vocabulary["key"],
         "depot": corpus["request"].get("depot"), "snapshot": corpus["snapshot"], "request": corpus["request"],
@@ -310,10 +356,11 @@ def _asked(request: dict, key: str, what: str) -> dict:
 
 def build(data: dict) -> dict:
     """Send a data section's requests to the freight, the vocabulary first
-    when it is learned, then the corpus: {"vocabulary": its note, "corpus":
-    its note}. roles.Refused, before any request, for parts no corpus of
-    the section can have; Unanswered when the dock holds no vocabulary of a
-    sha256 named, or a job does not end done."""
+    when it is learned, then its measure when it holds none, then the
+    corpus: {"vocabulary": its note, "measure": its note (when asked for),
+    "corpus": its note}. roles.Refused, before any request, for parts no
+    corpus of the section can have; Unanswered when the dock holds no
+    vocabulary of a sha256 named, or a job does not end done."""
     roles.names(data)
     asking = vocabulary_request(data)
     if asking is None:
@@ -326,12 +373,20 @@ def build(data: dict) -> dict:
     else:
         vocabulary = _asked(asking, vocabulary_key(data), "vocabulary")
     say(f"vocabulary {vocabulary_result(vocabulary)['sha256']}: {label(vocabulary)}")
-    corpus = _asked(corpus_request(data), corpus_key(data), "corpus")
+    notes = {"vocabulary": vocabulary}
+    ratio = vocabulary_result(vocabulary).get("bytes_per_token")
+    if ratio is None:
+        asking = measure_request(data, vocabulary)
+        notes["measure"] = _asked(asking, api.key(asking), "measure")
+        ratio = measured(notes["measure"])
+    say(f"bytes per token of the vocabulary: {ratio}")
+    asking = corpus_request(data, ratio)
+    corpus = notes["corpus"] = _asked(asking, api.key(asking), "corpus")
     say(f"corpus {corpus['id']} (delivery {corpus['key']}): {label(corpus)}; "
         + ", ".join(f"{one['name']}: {one['result']['plain_bytes']:,} bytes of plain text, "
                     f"{one['result']['items_bytes']:,} of conversations and tasks, {one['items']['texts']:,} texts"
                     for one in corpus["parts"]))
-    return {"vocabulary": vocabulary, "corpus": corpus}
+    return notes
 
 
 def main(argv=None) -> int:

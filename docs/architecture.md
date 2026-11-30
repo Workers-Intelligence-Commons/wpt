@@ -1235,7 +1235,7 @@ corpus.
 | `dock-app` (`apps/dock`) | the `dock` command, `find`, `fetch` and `put`, a controller over `dock.api` ([api/dock.md](api/dock.md)) |
 
 The packages hold services and no command, with one exception: the
-programs a preparation runs as, `wpt-vocabulary` and `wpt-texts`, are console
+programs a preparation runs as, `wpt-vocabulary`, `wpt-measure` and `wpt-texts`, are console
 scripts of `wpt-corpus`, which the freight starts. Those that run without
 the repository, `wpt-worker` (on a gpu worker's machine), `wpt-model` and
 `wpt-inference` (a model folder and the text it writes), install alone.

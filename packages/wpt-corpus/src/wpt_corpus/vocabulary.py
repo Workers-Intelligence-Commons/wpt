@@ -7,9 +7,14 @@ prepares plain texts only, has no unit and weighs nothing: a vocabulary's
 sample is a size in bytes, which the freight measures itself. Each text or
 piece it takes goes to the tokenizer's training as it comes
 (wpt_tokenizer.Tokenizer.train, which reads its documents once, as a
-stream, in the order sent), and is answered at once, with no weight. At the end it writes
-vocabulary.json, the canonical vocabulary file, and answers {sha256, size,
-tokenizer_version}. The same texts in the same order give the same file.
+stream, in the order sent), and is answered at once, with no weight; a
+bounded, evenly spread part of it is kept to measure the vocabulary on
+(wpt_corpus.measure.Sample). At the end it writes vocabulary.json, the
+canonical vocabulary file, and answers {sha256, size, tokenizer_version,
+bytes_per_token, measure}: bytes_per_token, how many bytes of the sample a
+token of the vocabulary stands for, and measure, what it was measured on
+(texts, bytes, and the bytes and tokens of the blocks kept). The same texts
+in the same order give the same file and the same measure.
 
 The vocabulary learns from every text at once, so a job cut short cannot go
 on: the program refuses a start that resumes, and the freight starts the
@@ -26,6 +31,7 @@ from wpt_tokenizer import BASE_SIZE, Tokenizer
 from wpt_tokenizer import VERSION as TOKENIZER_VERSION
 
 from . import channel
+from .measure import Sample
 from .encoding import PLAIN
 
 NAME = "wpt-vocabulary"
@@ -58,6 +64,7 @@ def run(stdin, stdout) -> int:
         send({"type": "ready", "name": NAME, "version": VERSION, "unit": None, "kinds": [PLAIN],
               "weighs": False, "on_erasure": "note"})
         read = {"texts": 0, "ended": False}
+        sample = Sample()
 
         def documents():
             while (found := channel.read(stdin, channel.CONTENT)) is not None:
@@ -71,6 +78,7 @@ def run(stdin, stdout) -> int:
                     raise Failed(f"{NAME} learns from plain texts only, not from an item of kind {message.get('kind')}")
                 send({"type": "taken", "ref": message["ref"]})
                 read["texts"] += 1
+                sample.add(content)
                 yield content
 
         tokenizer = Tokenizer.train(documents(), vocab_size)
@@ -82,8 +90,10 @@ def run(stdin, stdout) -> int:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / FILE).write_bytes(data)
         send({"type": "file", "path": FILE, "items": read["texts"]})
+        measured = sample.measure(tokenizer)
         send({"type": "done", "result": {"sha256": hashlib.sha256(data).hexdigest(), "size": tokenizer.vocab_size,
-                                         "tokenizer_version": TOKENIZER_VERSION}})
+                                         "tokenizer_version": TOKENIZER_VERSION,
+                                         "bytes_per_token": measured.pop("bytes_per_token"), "measure": measured}})
         return 0
     except (Failed, channel.BadMessage, OSError, ValueError, KeyError) as error:
         send({"type": "failed", "reason": f"{type(error).__name__}: {error}"})

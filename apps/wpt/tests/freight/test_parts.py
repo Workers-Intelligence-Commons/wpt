@@ -109,12 +109,13 @@ def documents(dock: str, note: dict, part: str, path: str) -> list[str]:
 
 
 def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_path):
-    request = resources.corpus_request(cut.cut_data())
+    request = resources.corpus_request(cut.cut_data(), 4.0)
     parts = request["parts"]
     assert [one["name"] for one in parts] == ["held_out", "pretrain", "finetune"]
     assert [one["selection"]["settings"] for one in parts] == [
         {"shares": cut.cut_data()["shares"], "bytes": HELD_OUT},
-        {"shares": cut.cut_data()["shares"], "bytes": 1500 * roles.BYTES_PER_TOKEN}, {"bytes": None}]
+        # 1,500 tokens at 4 bytes a token and 2 percent more
+        {"shares": cut.cut_data()["shares"], "bytes": 6120, "tokens": 1500}, {"bytes": None, "tokens": None}]
     note = asked(cut, tmp_path, request)
     made, rows = {one["name"]: one for one in note["parts"]}, api.items(note["key"], dock=cut.dock)
     assert list(made) == ["held_out", "pretrain", "finetune"]
@@ -175,8 +176,8 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
 
 
 def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_whatever_their_sizes(cut, tmp_path):
-    small = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(roles=["held_out", "pretrain"])))
-    large = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=4000, finetune_tokens=100)))
+    small = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(roles=["held_out", "pretrain"]), 4.0))
+    large = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=4000, finetune_tokens=100), 4.0))
     held = [[(row["id"], row["piece"]) for row in api.items(note["key"], dock=cut.dock) if row["part"] == "held_out"]
             for note in (small, large)]
     assert held[0] and held[0] == held[1]
@@ -199,7 +200,7 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
         return [np.ones(len(window) - 1, dtype=np.float32) for window in windows]
 
     found = []
-    note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000)))
+    note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
     for tokenizer in (cut.tokenizer, other):
         context = SimpleNamespace(folder=tmp_path / "model", dock=cut.dock, tokenizer=tokenizer,
                                   provenance={"deliveries": {"corpus": {"key": note["key"]}}},
@@ -217,7 +218,7 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
 
 @pytest.mark.parametrize("stop", [1, 3, 5])
 def test_a_job_of_parts_cut_short_goes_on_to_the_same_files(cut, tmp_path, stop):
-    request = short(resources.corpus_request(cut.cut_data()))
+    request = short(resources.corpus_request(cut.cut_data(), 4.0))
     docks = {name: (tmp_path / name).as_uri() for name in ("whole", "cut")}
     whole = Job(request, cut.depot.address, docks["whole"], tmp_path / "first").run()
     assert len(whole["files"]) > stop

@@ -222,7 +222,8 @@ def trained(request, built, tmp_path, monkeypatch):
     (indirect), the order learns its vocabulary of VOCAB_SIZE entries from
     the stories instead (LEARNED). The order's corpus has the default roles,
     its held-out part HELD_OUT bytes. Gives what built gives, folder,
-    notes (the two delivery notes `wpt build-resources` printed),
+    notes (the delivery notes `wpt build-resources` printed: the
+    vocabulary, the measure of a vocabulary named by its sha256, the corpus),
     corpus_id, the corpus delivery's id, and fetched, the keys of every
     file `wpt train` fetched from the dock."""
     monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))

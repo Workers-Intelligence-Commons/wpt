@@ -542,8 +542,8 @@ def _record_of(dock, note, data) -> dict:
 
 def _snapshot_corpus(dock, data) -> dict:
     """The record of the corpus an order's data part asks for (find_corpus)."""
-    key = resources.corpus_key(data)
-    note = freight.delivery(key, dock=dock)
+    key = resources.corpus_key(data, dock)
+    note = None if key is None else freight.delivery(key, dock=dock)
     if note is not None and "stale" not in note and "deleted" not in note:
         return _record_of(dock, note, data)
     if note is not None:
@@ -559,9 +559,12 @@ def _snapshot_corpus(dock, data) -> dict:
         return legacy
     vocabulary_said = (f"the vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
                        else f"its vocabulary learned on {data['vocabulary']['sample_bytes']:,} bytes")
-    missing = [f"no corpus delivery {key}"]
     if resources.vocabulary_key(data, dock) is None:
-        missing.append(f"no vocabulary {data['vocabulary']['sha256']}")
+        missing = [f"no vocabulary {data['vocabulary']['sha256']}"]
+    elif key is None:
+        missing = ["no measure of the vocabulary's bytes per token, which sizes the corpus"]
+    else:
+        missing = [f"no corpus delivery {key}"]
     raise InputError(f"no fresh corpus of snapshot {data['snapshot']} of the depot {data['depot']} with "
                      f"{vocabulary_said} at the size {data['total_tokens']:,} in {dock} (the dock holds "
                      f"{' and '.join(missing)}): {BUILD}")
@@ -605,7 +608,7 @@ def _same_build(record, data) -> bool:
             same_selection = (theirs["shares"] == corpora.canonical({"shares": data.get("shares")})["shares"]
                               and (not theirs["kinds"] or PLAIN in theirs["kinds"]))
         else:
-            same_selection = _cut(record["request"]["parts"]) == _cut(roles.corpus_parts(data))
+            same_selection = _cut(record["request"]["parts"]) == _cut(roles.corpus_parts(data, 1))  # sizes aside
     except (freight.Refused, corpora.Refused, roles.Refused, KeyError):
         return False
     if "delivery" in record:

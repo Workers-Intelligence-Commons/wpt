@@ -18,11 +18,18 @@ them to this module.
                from; its size the data section's finetune_tokens, as
                bytes (none: every conversation and task left)
 
-A part is delivered as texts and sized in bytes, before any vocabulary
-(wpt-texts): an order's sizes in tokens become bytes at BYTES_PER_TOKEN,
-4 bytes a token, about what a vocabulary of a few thousand entries gives
-on English prose and code. The tokens a part holds are known once training
-makes them (wpt_corpus.tokens), and a step reads what the part holds.
+A part is delivered as texts and sized in bytes (wpt-texts): an order's
+sizes in tokens become bytes at the bytes per token measured for the
+order's vocabulary (wpt_corpus.measure; docs/tokenizer.md, "Bytes per
+token"), MARGIN more. The measure is the bytes of plain text a token
+stands for, on a sample of the snapshot's plain texts with the section's
+shares, which is what the pretraining part holds; the margin covers the
+part's texts differing from the sample, and its cost is only the bytes a
+step leaves unread. The fine-tuning part is sized at the same measure: the
+JSON of a conversation holds more bytes per token than plain text, so that
+part holds fewer tokens than its size asks, which training reports, as it
+does for any part. The tokens a part holds are known once training makes
+them (wpt_corpus.tokens), and a step reads what the part holds.
 
 A data section names the parts its corpus has (`roles`, DEFAULT when it
 names none); pretrain is always one of them. The parts fill in the order of
@@ -42,9 +49,9 @@ text of the orders of a billion tokens.
 
 A data section whose parts hold held_out asks for a total_tokens of at
 least HELD_OUT_MIN_TOKENS, which is HELD_OUT_BYTES: the pretraining part
-is then sized at BYTES_PER_TOKEN times the bytes of the held-out part, so
-the held-out part is at most a fifth of the plain text when the snapshot
-holds enough. A smaller one is refused: its order names its parts
+is then sized at the bytes per token times the bytes of the held-out part,
+some four times as much, so the held-out part is at most about a fifth of
+the plain text when the snapshot holds enough. A smaller one is refused: its order names its parts
 without held_out, as the small test orders do, and its models are measured
 on nothing held out.
 
@@ -53,12 +60,16 @@ all of it its pretraining part, read as it always was, and has no held-out
 part.
 
     names(data)                   the parts a data section's corpus has, in the order they fill
-    corpus_parts(data)            those parts as a request to the freight names them, wpt-texts writing each
-    part_bytes(tokens)            an order's size in tokens as the bytes a part is sized by
+    corpus_parts(data, bytes_per_token)   those parts as a request to the freight names them, wpt-texts writing each
+    part_bytes(tokens, bytes_per_token)   an order's size in tokens as the bytes a part is sized by
     vocabulary_parts(data)        the one part of the request of a vocabulary the data section learns
     VOCABULARY                    the name of that part
+    measure_parts(data, vocabulary)   the one part of the request that measures a vocabulary holding no measure
+    MEASURE                       the name of that part
     TRAINING                      the parts training reads
 """
+
+import math
 
 from . import parts as code
 
@@ -69,7 +80,9 @@ TRAINING = (PRETRAIN, FINETUNE)  # the parts training reads; never HELD_OUT
 VOCABULARY = "vocabulary"  # the part of a vocabulary's delivery
 HELD_OUT_BYTES = 64 * 1024 * 1024  # the size of the held-out part, in bytes, the same for every corpus
 HELD_OUT_MIN_TOKENS = HELD_OUT_BYTES  # the least total_tokens of a data section whose parts hold held_out
-BYTES_PER_TOKEN = 4  # an order's size in tokens, as the bytes a part is sized by
+MARGIN = 0.02  # the share more bytes than the measure gives a size in tokens
+MEASURE = "measure"  # the part of a measure's delivery
+MEASURE_BYTES = 64 * 1024 * 1024  # the plain text a vocabulary that holds no measure is measured on
 
 
 class Refused(ValueError):
@@ -105,21 +118,25 @@ def names(data: dict) -> list[str]:
 
 
 
-def part_bytes(tokens: int | None) -> int | None:
-    """An order's size in tokens as the bytes a part is sized by (None: no size)."""
-    return None if tokens is None else tokens * BYTES_PER_TOKEN
+def part_bytes(tokens: int | None, bytes_per_token: float) -> int | None:
+    """An order's size in tokens as the bytes a part is sized by, at bytes_per_token and MARGIN more (None: no
+    size)."""
+    return None if tokens is None else math.ceil(tokens * bytes_per_token * (1 + MARGIN))
 
 
-def corpus_parts(data: dict) -> list[dict]:
+def corpus_parts(data: dict, bytes_per_token: float) -> list[dict]:
     """The parts of a data section's corpus, in order, as a request to the freight names them: each part's
     selection the code of wpt_corpus.parts.entries of its name, held_out on HELD_OUT_BYTES bytes of plain text
     with the section's shares, pretrain on the bytes of total_tokens of plain text with them, finetune on the
-    bytes of finetune_tokens of conversations and tasks (None: all of them); each written by wpt-texts, with no
-    input. Refused as names is."""
+    bytes of finetune_tokens of conversations and tasks (None: all of them), each size in tokens kept beside its
+    bytes (part_bytes, at bytes_per_token, the measure of the order's vocabulary); each written by wpt-texts, with
+    no input. Refused as names is."""
     shares = data.get("shares") or []
     settings = {HELD_OUT: {"shares": shares, "bytes": HELD_OUT_BYTES},
-                PRETRAIN: {"shares": shares, "bytes": part_bytes(data.get("total_tokens"))},
-                FINETUNE: {"bytes": part_bytes(data.get("finetune_tokens"))}}
+                PRETRAIN: {"shares": shares, "bytes": part_bytes(data.get("total_tokens"), bytes_per_token),
+                           "tokens": data.get("total_tokens")},
+                FINETUNE: {"bytes": part_bytes(data.get("finetune_tokens"), bytes_per_token),
+                           "tokens": data.get("finetune_tokens")}}
     preparation = code.preparation("wpt-texts")
     return [{"name": role, "selection": {"code": code.selection(role), "settings": settings[role]},
              "preparation": {"code": preparation, "settings": {}, "inputs": {}}}
@@ -135,3 +152,14 @@ def vocabulary_parts(data: dict) -> list[dict]:
                                         "bytes": data["vocabulary"]["sample_bytes"]}},
              "preparation": {"code": code.preparation("wpt-vocabulary"),
                              "settings": {"vocab_size": data["vocabulary"]["size"]}, "inputs": {}}}]
+
+
+def measure_parts(data: dict, vocabulary: dict) -> list[dict]:
+    """The one part, MEASURE, of the request that measures the bytes per token of a vocabulary that holds no
+    measure: wpt-measure on MEASURE_BYTES bytes of the plain texts of the section's snapshot, with its shares;
+    vocabulary, the input that names the vocabulary's delivery ({delivery, part})."""
+    return [{"name": MEASURE,
+             "selection": {"code": code.selection("sample"),
+                           "settings": {"shares": data.get("shares") or [], "bytes": MEASURE_BYTES}},
+             "preparation": {"code": code.preparation("wpt-measure"), "settings": {},
+                             "inputs": {"vocabulary": vocabulary}}}]
