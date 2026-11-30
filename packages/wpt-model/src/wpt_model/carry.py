@@ -35,9 +35,10 @@ class Tail:
     steps: int
     fill: Callable | None = None
 
-    def start(self, x, rows):
-        """What comes before the text, for rows rows of values like x."""
-        empty = x.new_zeros(rows, self.steps, *x.shape[2:])
+    def start(self, x, rows, steps=None):
+        """What comes before the text, for rows rows of values like x:
+        `steps` steps of it (all of the tail's by default)."""
+        empty = x.new_zeros(rows, self.steps if steps is None else steps, *x.shape[2:])
         return empty if self.fill is None else self.fill(empty)
 
     def follow(self, earlier, x):
@@ -62,8 +63,29 @@ class Tail:
 
     def undo(self, before, new, kept):
         """The tail once the first kept[b] of row b's new steps follow the
-        tail before them."""
-        return last(torch.cat([before, new], 1), kept, self.steps)
+        tail before them (left)."""
+        return self.left(torch.cat([before, new], 1), before.shape[1], kept)
+
+    def left(self, table, earlier, counts):
+        """What a pass leaves of table (B, earlier + n, ...), a tail of
+        `earlier` steps and then the pass's n steps, once row b's first
+        counts[b] steps are read: each row's last min(steps, earlier + n)
+        steps, the steps before its text filled. A tail may hold fewer than
+        `steps` steps while the text is shorter (generation's cache keeps no
+        steps before every row's text); what it lacks is before the text."""
+        size = min(self.steps, table.shape[1])
+        if size > earlier:  # the tail grows: the steps it lacks are before the text
+            table = torch.cat([self.start(table, len(table), size - earlier), table], 1)
+            earlier = size
+        index = (earlier - size) + counts[:, None] + torch.arange(size, device=table.device)
+        return table[torch.arange(len(table), device=table.device)[:, None], index]
+
+    def whole(self, table, n):
+        """table (B, m + n, ...), m <= steps earlier steps and then n, with
+        the steps it lacks before the text filled in front: (B, steps + n,
+        ...), for a reader that takes exactly `steps` earlier steps."""
+        missing = self.steps + n - table.shape[1]
+        return table if missing <= 0 else torch.cat([self.start(table, len(table), missing), table], 1)
 
 
 @dataclass(frozen=True)
@@ -119,9 +141,3 @@ def described(module, name):
         raise KeyError(f"{type(module).__name__} passes on no {name!r}")
     return found
 
-
-def last(rows, counts, size):
-    """rows (B, size + n, ...) -> (B, size, ...): for each row b, the `size`
-    rows that end where its first counts[b] rows after the first `size` end."""
-    index = counts[:, None] + torch.arange(size, device=rows.device)
-    return rows[torch.arange(len(rows), device=rows.device)[:, None], index]

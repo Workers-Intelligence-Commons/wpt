@@ -90,13 +90,14 @@ class InPlaceTTT(nn.Module):
         D = embedding.shape[-1]
         ends = ids == END_OF_DOCUMENT
         own = torch.cat([z, embedding.to(z.dtype), ends[..., None].to(z.dtype)], -1)
-        tokens = torch.cat([sequence.before(self, "tokens", own).to(own.dtype), own], 1)  # CHUNK - 1 before, then own
+        tokens = sequence.joined(self, "tokens", own)  # m <= CHUNK - 1 before (the rest before the text), then own
+        m = tokens.shape[1] - T
         first = sequence.start  # the first token's position: an int, or (B,) for rows at different places
         # the offsets (within the pass) of the chunks' last tokens: ends[b, j] = done[b] + j * CHUNK
         done = (CHUNK - 1 - first % CHUNK) % CHUNK
         counts = (T - 1 - done) // CHUNK + 1 if isinstance(first, int) else ((T - 1 - done) // CHUNK + 1).clamp(min=0)
         n = max(counts, 0) if isinstance(first, int) else int(counts.max())
-        offsets, restarts, changes = self._updates(tokens, done, counts, n, F_, D)
+        offsets, restarts, changes = self._updates(tokens, m - (CHUNK - 1), done, counts, n, F_, D)
         updates = torch.cat([offsets, restarts, changes], -1)  # as Fold changes
         state = sequence.before(self, "state", self._padded(updates, T, B, D * F_, z.device))  # S before this pass
         # S after each chunk end: Fold's step, on the updates' parts before they are joined (read back out
@@ -110,8 +111,8 @@ class InPlaceTTT(nn.Module):
         positions = sequence.positions(T, z.device).expand(B, T)
         marks = tokens[..., -1].float()
         before = marks.cumsum(1) - marks  # ends among the earlier tokens of `tokens`
-        chunk_start = (CHUNK - 1) + torch.arange(T, device=z.device) - positions % CHUNK
-        reads = (before[:, CHUNK - 1:] - before.gather(1, chunk_start)) == 0
+        chunk_start = m + torch.arange(T, device=z.device) - positions % CHUNK
+        reads = (before[:, m:] - before.gather(1, chunk_start)) == 0
         z = z * reads[..., None].to(z.dtype)
         change = RATE * self._applied(z, states, done, counts, n, first, sequence is WHOLE)
         if n == 0:  # no chunk ends here: the parts that build the target stay in the graph, with a zero gradient,
@@ -119,22 +120,25 @@ class InPlaceTTT(nn.Module):
             change = change + (self.conv.weight.sum() + self.target.weight.sum()).to(change.dtype) * 0
         return change
 
-    def _updates(self, tokens, done, counts, n, F_, D):
+    def _updates(self, tokens, shift, done, counts, n, F_, D):
         """The updates of the pass's n completed chunks, the parts of their
         Fold changes, FP32: the offset of each chunk's last token (B, n, 1),
         whether it holds an end of document (B, n, 1), and its update (B, n,
-        D F); a row with fewer chunks gets none for the rest."""
+        D F); a row with fewer chunks gets none for the rest. tokens holds m
+        earlier steps, shift = m - (CHUNK - 1) <= 0: fewer than a whole tail
+        only where the rest is before every row's text, so every chunk's
+        tokens are there (a chunk starts at most m steps before the pass)."""
         B = tokens.shape[0]
         if n == 0:
             empty = tokens.new_zeros(B, 0, 1, dtype=torch.float32)
             return empty, empty, tokens.new_zeros(B, 0, D * F_, dtype=torch.float32)
         steps = torch.arange(n * CHUNK, device=tokens.device)
         if isinstance(done, int):  # every row alike: the chunks are one slice of `tokens`
-            chunks = tokens[:, done:done + n * CHUNK].view(B, n, CHUNK, -1)
+            chunks = tokens[:, done + shift:done + shift + n * CHUNK].view(B, n, CHUNK, -1)
             offsets = (done + CHUNK * torch.arange(n, device=tokens.device)).expand(B, n)
             real = torch.ones(B, n, dtype=torch.bool, device=tokens.device)
         else:
-            index = (done[:, None] + steps).clamp(max=tokens.shape[1] - 1)
+            index = (done[:, None] + shift + steps).clamp(0, tokens.shape[1] - 1)  # a row's chunks: never clamped
             chunks = tokens.gather(1, index[..., None].expand(-1, -1, tokens.shape[-1])).view(B, n, CHUNK, -1)
             offsets = done[:, None] + CHUNK * torch.arange(n, device=tokens.device)
             real = torch.arange(n, device=tokens.device) < counts[:, None]

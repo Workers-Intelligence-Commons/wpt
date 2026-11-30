@@ -148,8 +148,11 @@ def exact_attention(q, k, v, positions, scale, top_k, window):
 
 
 def _window(positions, window, N):
-    """(B, T, window): each query's last window rows, -1 before the text
-    and past the table's N rows."""
+    """(B, T, min(window, N)): each query's last window rows, -1 before
+    the text and past the table's N rows. A table of fewer than window rows
+    (a short text, generation's first tokens) holds no row further back,
+    so it needs no more columns: none is gathered only to be masked."""
+    window = min(window, N)
     rows = positions[..., None] - window + 1 + torch.arange(window, device=positions.device)
     return rows.masked_fill((rows < 0) | (rows >= N), -1)
 

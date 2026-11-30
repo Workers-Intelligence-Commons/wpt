@@ -140,8 +140,8 @@ class DrafterLayer(nn.Module):
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
 
     def attend(self, h, context, positions, context_positions, visible):
-        """visible (R, count, count + WINDOW): which of the block's places
-        and context entries each place reads."""
+        """visible (R, count, count + m): which of the block's places and
+        the m context entries each place reads."""
         a = self.attention
         h = self.attention_norm(h)
         block = a.entries(h, positions)
@@ -180,14 +180,16 @@ class Drafter(nn.Module):
 
     def backbone(self, model, context, lengths, anchors, count, collect=False):
         """(h (R, count, D), U (R, count, vocab)) for R blocks of count
-        places: context (R, WINDOW, features * D), the hidden states of the
-        WINDOW tokens before each anchor (zeros before the text), lengths
-        (R,) the anchors' positions, anchors (R,) their tokens."""
+        places: context (R, m, features * D), the hidden states of the m <=
+        WINDOW tokens before each anchor (zeros before the text; fewer than
+        WINDOW only where the rest is before every row's text, as a writer
+        keeps them), lengths (R,) the anchors' positions, anchors (R,) their
+        tokens."""
         if not 1 <= count <= self.block:
             raise ValueError(f"the drafter drafts 1 to {self.block} tokens, not {count}")
-        R, device = len(anchors), anchors.device
+        R, device, m = len(anchors), anchors.device, context.shape[1]
         positions = lengths[:, None] + torch.arange(count, device=device)
-        context_positions = lengths[:, None] - WINDOW + torch.arange(WINDOW, device=device)
+        context_positions = lengths[:, None] - m + torch.arange(m, device=device)
         # each place sees the whole block, then the context entries within WINDOW tokens of it
         seen = (context_positions[:, None, :] >= 0) & (context_positions[:, None, :] > positions[..., None] - WINDOW)
         visible = torch.cat([seen.new_ones(R, count, count), seen], -1)

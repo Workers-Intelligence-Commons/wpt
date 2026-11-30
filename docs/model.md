@@ -103,10 +103,11 @@ attention on a GPU, outside `torch.compile` (which fuses the PyTorch form
 by itself), a training or evaluation pass runs it through the same
 sparse kernels, which keep no scores for the backward pass. Elsewhere,
 and in a generation cache's passes, it runs in PyTorch, in blocks of 128
-queries that each read two blocks of keys; a pass of fewer tokens is one
-block of those tokens alone, so a generation pass of one new token per row
-computes that token's scores and no others. Either way its cost grows with
-the text times 128.
+queries that each read two blocks of keys; a pass of at most 128 tokens is
+one block of those tokens alone over the keys before them and their own,
+with no padding, so a generation pass of one new token per row computes
+that token's scores and no others. Either way its cost grows with the text
+times 128.
 
 `pytorch_kernels.py` states the two operations' contract and computes them
 in plain PyTorch: the reference, which runs on every device. It computes in
@@ -266,6 +267,13 @@ no other, and that both give the whole window's results. Taking tokens
 back (generation, below) needs one rule per kind: a tail is cut back to
 the tokens kept, entries past a row's tokens are never read, so they
 need nothing, and a fold keeps the changes at the tokens kept.
+
+A tail's reader gets its earlier steps and the pass's own as one table
+(`Place.joined`), and the generation cache cuts what the pass leaves from
+that same table. The cache keeps no step of a tail that lies before every
+row's text, so rows that have read fewer tokens than a tail's length hold
+only those; the window layer and In-Place TTT read a table with fewer
+earlier steps as one whose missing steps are before the text.
 
 A model that loops ("Loops", below) reads a window once per pass, and
 training's segments and slices carry each pass's values apart, so they
@@ -745,15 +753,23 @@ pass's values alone. Every pass reads the prompt through every
 layer: stopping the last pass after the first half for the tokens whose
 scores are not needed is not built.
 
-Only the exact layers' keys and values grow, one key and one value per
-token, exact layer and pass, so generation goes on past `block_size` with
-no limit. It is the same computation as reading the whole text, so the same
-scores within rounding: on the CPU, tests check each kind of layer and
-the whole model read in pieces against reading it whole, and the tokens
-that sampling draws with one seed. A rounding can still fall the other way
-(a near tie in an exact layer's choice or the routers'), which changes a
-score by more than the rounding itself; the tests allow for that. A prompt
-is read through every layer, the second half included.
+Only the exact layers' keys and values grow past the tails' lengths, one
+key and one value per token, exact layer and pass, so generation goes on
+past `block_size` with no limit. It is the same computation as reading
+the whole text, so the same scores within rounding: on the CPU, tests
+check each kind of layer and the whole model read in pieces against
+reading it whole, and the tokens that sampling draws with one seed. A
+rounding can still fall the other way (a near tie in an exact layer's
+choice or the routers'), which changes a score by more than the rounding
+itself; the tests allow for that. A prompt is read through every layer,
+the second half included.
+
+The exact layers' table makes room for later tokens by doubling while it
+is small and by at most 256 tokens at a time after that, so a row holds at
+most 256 unused places. Each growth copies the table once, about what one
+pass's exact attention reads of it. A batch's memory per row follows what
+its rows have read: a test checks that rows that have read a few tokens
+each hold less than one row's tails at their whole length.
 
 A cache holds several rows, the attempts of one task, read together in one
 batch: each row has its own length, and each call gives each row its own
@@ -781,16 +797,17 @@ form as training ("Attention"); the window layers' runs in PyTorch. The
 PyTorch form computes only the new tokens' queries, each over the keys it
 may see: a pass of one token per row costs each row one query per head
 over its window, its chosen tokens or the exact layer's table, never a
-block of 128 queries. The GPU kernels stack a block of queries' heads as
-the rows of a tile, so such a pass fills only its heads' rows of each
-tile and computes the others masked, without storing them.
+block of 128 queries. A sparse layer's query reads at most as many window
+rows as the exact layer's table holds. The GPU kernels stack a block of
+queries' heads as the rows of a tile, so such a pass fills only its heads'
+rows of each tile and computes the others masked, without storing them.
 
 **CUDA graphs.** A pass of one token per row costs the GPU a few
 milliseconds and the CPU ten times that, launching its many small kernels.
 On an NVIDIA GPU, `extend` therefore replays its passes as CUDA graphs
 (`read_graphs.py`), recorded the second time the same call comes: the same
-rows, tokens per row, undoable or not, features, cached values and
-weights. The work whose shapes follow the tokens read so far runs between
+rows, tokens per row, undoable or not, features, cached values, the
+shapes of the tails its pieces read, and weights. The work whose shapes follow the tokens read so far runs between
 the graphs, as it comes, every time: an exact layer's entries and the
 attention over them, a sparse layer's attention, In-Place TTT's chunks
 (`sequence.Place.outside`). Every kernel thus runs on the shapes of a pass
@@ -871,7 +888,9 @@ and has not read yet:
 - **Context** (DFlash). The hidden states of 5 target layers, spread evenly
   from the 2nd to the third-to-last (fewer in a short model: the 2nd and 3rd
   in 5 layers), at each of the last 128 tokens the model read, side by
-  side, projected to the model's width and RMS-normalized.
+  side, projected to the model's width and RMS-normalized. The writer
+  keeps them as a tail of 128 steps, with no place before every row's
+  text, so rows that have read fewer tokens give the drafter fewer places.
 - **Backbone** (DSpark's production values). 3 layers, each a window
   attention of 128 tokens and experts. The block is the
   anchor's embedding and 4 mask vectors (DSpark's anchor-first block: 5

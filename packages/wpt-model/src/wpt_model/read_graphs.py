@@ -17,8 +17,9 @@ a weight cast that is freed after the call; a cast gives the same numbers
 either way.
 
 A recording is made for one key: the rows, the tokens each reads, whether
-the reading is undoable, the features asked for, the carried values and
-where the weights are. It is made the second time a key comes, through the
+the reading is undoable, the features asked for, the carried values, the
+shapes of the tails its pieces read (a tail grows while its rows have read
+fewer tokens than its length) and where the weights are. It is made the second time a key comes, through the
 pass that call needs (so the first call warms every kernel up, and a key that
 comes once costs nothing more); later calls with that key replay it. A
 recording's inputs are the tensors it was recorded with: the token ids, the
@@ -54,7 +55,7 @@ class ReadGraphs:
     """The recorded readings of one model, by key."""
 
     def __init__(self):
-        self.plans = {}  # key -> _Plan
+        self.plans = {}  # key -> [_Plan], one per shape of the tails its pieces read
         self.seen = set()  # keys read once, as they come
         self.stream = None  # the side stream recordings are made on
 
@@ -68,11 +69,16 @@ class ReadGraphs:
         first when the key comes a second time."""
         key = (tuple(ids.shape), ids.device, undoable, features, tuple(sorted(cache.text.values, key=str)),
                tuple(t.data_ptr() for t in model.parameters()), tuple(t.data_ptr() for t in model.buffers()))
-        plan = self.plans.get(key)
+        plans = self.plans.get(key, [])
+        # the shapes of the tails the pieces read: a tail grows while its rows have read fewer tokens than it
+        # holds (carry.Tail.left), and a recording reads tails of its own shapes; every plan of a key reads
+        # the same carried values
+        shapes = plans[0].shapes(cache.text) if plans else None
+        plan = next((plan for plan in plans if plan.held == shapes), None)
         if plan is not None:
             return plan.replay(model, ids, cache, counts, undoable)
-        if key not in self.seen:
-            self.seen.add(key)
+        if (key, shapes) not in self.seen:
+            self.seen.add((key, shapes))
             reading = cache.text.reading(counts, undoable)
             found = model._read(ids, reading, None, features)
             reading.finish()
@@ -80,7 +86,7 @@ class ReadGraphs:
         if self.stream is None:
             self.stream = torch.cuda.Stream(ids.device)
         plan, found = _Plan.record(model, ids, cache, counts, undoable, features, self.stream)
-        self.plans[key] = plan
+        self.plans.setdefault(key, []).append(plan)
         return found
 
 
@@ -133,6 +139,12 @@ class _Recording(Reading):
         if self.plan.graph is None:  # read by work between the pieces, at every replay as it comes
             self.plan.apart.add(self.key(module, name))
         return earlier
+
+    def joined(self, module, name, x):
+        table = super().joined(module, name, x)
+        if self.plan.graph is None:
+            self.plan.apart.add(self.key(module, name))
+        return table
 
     def outside(self, work, *inputs):
         plan = self.plan
@@ -197,10 +209,16 @@ class _Plan:
         inside = [key for key in reading.began if key not in plan.apart]
         plan.ins = {key: reading.began[key] for key in inside}  # each carried value before the pass, as read
         plan.outs = {key: text.values[key] for key in inside}  # and after it
+        plan.held = tuple(tuple(held.shape) for held in plan.ins.values())
         saved = reading.saved or {}
         plan.saved = {key: saved[key] for key in inside if key in saved}
         plan.found = found
         return plan, plan._leave(text, lengths, counts, undoable, {key: saved[key] for key in plan.apart if key in saved})
+
+    def shapes(self, text):
+        """The shapes of the carried values of text (cache.Rows) the pieces
+        read, as held gives those it was recorded with."""
+        return tuple(tuple(text.values[key].shape) if key in text.values else None for key in self.ins)
 
     def replay(self, model, ids, cache, counts, undoable):
         """The call's result, as extend gives it."""

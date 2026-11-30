@@ -96,25 +96,32 @@ def dense_attention(q, k, v, sink, visible, scale, own=None):
 
 
 def window_attention(q, k, v, sink, positions, scale, own=None):
-    """q (B, T, H, c) at positions (T,) or (B, T); k and v (B, WINDOW - 1 +
-    T, c): the WINDOW - 1 tokens before the pass's first, then its own.
-    Each block of WINDOW queries reads the block of keys before it and its
-    own, and each query the last WINDOW of them, itself included, none
-    before the text: (B, T, H, c). own: (keys, values) (B, T, c), each
-    query's own key and value, read in place of its own row of k and v
-    (Loop KV), or None.
+    """q (B, T, H, c) at positions (T,) or (B, T); k and v (B, m + T, c):
+    the m <= WINDOW - 1 tokens before the pass's first, then its own (fewer
+    than WINDOW - 1 when the others are before every row's text, as a
+    generation cache gives them). Each block of WINDOW queries reads the
+    block of keys before it and its own, and each query the last WINDOW of
+    them, itself included, none before the text: (B, T, H, c). own: (keys,
+    values) (B, T, c), each query's own key and value, read in place of its
+    own row of k and v (Loop KV), or None.
 
-    A pass of fewer than WINDOW tokens (generation's new tokens, a short
-    window) is one block of its T queries alone, never padded to WINDOW:
-    T x 2 WINDOW scores per head."""
+    A pass of at most WINDOW tokens (generation's new tokens, a short
+    window) is one block of its T queries alone over the table as it is,
+    never padded: T x (m + T) scores per head."""
     B, T, H, c = q.shape
     W = WINDOW
-    R = min(T, W)  # queries per block
+    m = k.shape[1] - T
+    if T <= W:  # one block: query s sits at row m + s of the table
+        distance = m + torch.arange(T, device=q.device)[:, None] - torch.arange(m + T, device=q.device)
+        visible = ((distance >= (0 if own is None else 1)) & (distance < W)
+                   & (positions[..., None] >= distance))  # (T, m + T) or (B, T, m + T)
+        return dense_attention(q, k, v, sink, visible, scale, own)
+    R = W  # queries per block
     n = -(-T // W)
     pad, padded = n * R - T, n * W - T  # the queries' padding, and the table's past its last block
 
-    def blocks(table):  # (B, W - 1 + T, c) -> (B, n, 2W, c): for block i, the table's blocks i and i + 1
-        table = F.pad(table, (0, 0, 1, padded)).view(B, n + 1, W, -1)
+    def blocks(table):  # (B, m + T, c) -> (B, n, 2W, c): for block i, the table's blocks i and i + 1
+        table = F.pad(table, (0, 0, W - m, padded)).view(B, n + 1, W, -1)
         return torch.cat([table[:, :-1], table[:, 1:]], 2)
 
     q = F.pad(q, (0, 0, 0, 0, 0, pad)).view(B, n, R, H, c)
@@ -198,7 +205,6 @@ class WindowAttention(nn.Module):
         if memory is not None:
             return self.recall(x, memory, sequence, positions)
         entries = self.entries(x, positions)
-        earlier = sequence.before(self, "window", entries)
         c = self.head_dim
         q = self.queries(x, positions)
         start = sequence.start
@@ -206,12 +212,16 @@ class WindowAttention(nn.Module):
                 and not torch.compiler.is_compiling() and kernels(x.device) is not None):
             # the kernels read token p's key at row p of their table: the pass's own entries from the text's
             # start, else the WINDOW - 1 entries before them too, the positions counted from that table's first row
-            table = entries if start == 0 else torch.cat([earlier.to(entries.dtype), entries], 1)
-            rows = positions - start + (0 if start == 0 else WINDOW - 1)
+            if start == 0:
+                sequence.before(self, "window", entries)  # what the pass passes on, recorded
+                table = entries
+            else:
+                table = sequence.joined(self, "window", entries)
+            rows = positions - start + (table.shape[1] - x.shape[1])
             chosen = positions.new_empty((x.shape[0], x.shape[1], 0))
             o = sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5, WINDOW)
         else:
-            table = torch.cat([earlier.to(entries.dtype), entries], 1)
+            table = sequence.joined(self, "window", entries)
             o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5)
         return self.output(o, x)
 
@@ -222,7 +232,7 @@ class WindowAttention(nn.Module):
         PyTorch, on every device."""
         c = self.head_dim
         own, made = self.entries(x, positions), self.memory(memory, positions)
-        table = torch.cat([sequence.before(self, "memory", made).to(made.dtype), made], 1)
+        table = sequence.joined(self, "memory", made)
         o = window_attention(self.queries(x, positions), table[..., :c], table[..., c:], self.sink, positions,
                              c ** -0.5, (own[..., :c], own[..., c:]))
         return self.output(o, x)

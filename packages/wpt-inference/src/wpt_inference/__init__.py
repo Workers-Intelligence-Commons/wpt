@@ -25,10 +25,12 @@ that proposes count tokens after each of the R token lists (each ending
 with its anchor, the last token written, which the model has not read),
 each drawn from the distribution it gives back. probabilities turns scores
 into the distribution the writer samples from (its temperature and top_k),
-which a drafter may use for its own. context is (features (R, window, F),
-lengths (R,)): the hidden states of each row's last window tokens read,
+which a drafter may use for its own. context is (features (R, m, F),
+lengths (R,)): the hidden states of each row's last m <= window tokens read,
 side by side (zeros before the text), and how many tokens each row has
-read; None when features is empty. wpt_model.Drafter is WPT's (DSpark). A
+read; None when features is empty. The writer keeps no place before
+every row's text: features may hold fewer than window places while the
+rows have read fewer tokens. wpt_model.Drafter is WPT's (DSpark). A
 row whose pending tokens are more than its anchor (a tool result) has them
 read first, so that the drafter's context reaches its anchor.
 
@@ -62,6 +64,7 @@ from dataclasses import asdict
 import torch
 import torch.nn.functional as F
 
+from wpt_model.carry import Tail
 from wpt_utils.device import processor_name
 
 DRAFT = 5  # draft tokens per row and step: the most DSpark's production drafter proposes (docs/model.md)
@@ -104,9 +107,8 @@ class Writer:
             self.cache = shared.select([0] * rows)  # the prompt read once, copied into every row
             if self.context is not None:
                 self.context = self.context.expand(rows, -1, -1).clone()
-            elif self.features:  # a prompt of one token: nothing read yet, zeros before the text
-                self.context = torch.zeros(rows, drafter.window, len(self.features) * model.config.d_model,
-                                           device=self.device)
+            elif self.features:  # a prompt of one token: nothing read yet, no place before the text
+                self.context = torch.zeros(rows, 0, len(self.features) * model.config.d_model, device=self.device)
         elif drafter is not None or routes:
             raise ValueError("drafting and recording routes need a model with a generation cache")
 
@@ -141,16 +143,17 @@ class Writer:
     def _remember(self, read, counts):
         """Keeps the drafter's context up to date once the model has read
         (read: what extend returned, with features) the first counts[b] of
-        row b's new tokens: each row's last window features."""
+        row b's new tokens: each row's last window features, as a tail of
+        that many steps keeps them (wpt_model.carry.Tail.left): no place
+        before every row's text, zeros before a row's own."""
         if not self.features:
             return
         features = read[2].float()
         if self.context is None:
-            self.context = features.new_zeros(len(features), self.drafter.window, features.shape[-1])
+            self.context = features.new_zeros(len(features), 0, features.shape[-1])
         counts = torch.as_tensor(counts, device=self.device)
-        both = torch.cat([self.context, features], 1)
-        index = counts[:, None] + torch.arange(self.context.shape[1], device=self.device)
-        self.context = both[torch.arange(len(both), device=self.device)[:, None], index]
+        self.context = Tail(self.drafter.window).left(torch.cat([self.context, features], 1), self.context.shape[1],
+                                                      counts)
 
     def _read(self, rows, extra=None, undoable=False):
         """The model reads each row's pending tokens (and extra[i] after

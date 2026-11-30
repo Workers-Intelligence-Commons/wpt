@@ -21,16 +21,20 @@ The cache keeps what each layer says it passes on to later tokens
     MTP block     its window, like a window layer's, for the pairs it read
 
 Nothing grows with the text but the exact layers' keys and values, one of
-each per token and exact layer, so generation goes on past block_size. The
-experts keep nothing, but a cache made with routes records each row's
-routed experts (R3) as its tokens are read.
+each per token and exact layer, so generation goes on past block_size;
+their table makes room by doubling while small and by at most ROOM tokens
+after. A tail keeps no step that lies before every row's text
+(carry.Tail.left): rows that have read fewer tokens than a tail's length
+hold only those. The experts keep nothing, but a cache made with routes
+records each row's routed experts (R3) as its tokens are read.
 
 New tokens are read by the model's own forward pass, through a Reading:
 the place (sequence.py) of B rows each at its own length, which gives each
 module what the cache keeps and keeps what the pass leaves. An extend may
 give each row its own number of new tokens (counts), the rest of its row
-being padding: a tail keeps the last steps of a row's own tokens, and only
-a row's own tokens write entries. Undoing goes back to what an undoable
+being padding: a tail keeps the last steps of a row's own tokens, cut from
+the table its reader computes over (joined), and only a row's own tokens
+write entries. Undoing goes back to what an undoable
 reading started from and keeps the first kept[b] tokens of row b, as each
 kind of carried value says (carry.py): tails cut, entries left (one past a
 row's tokens is never read, and is written again when the row reaches
@@ -52,6 +56,10 @@ import torch
 from .carry import Tail, described
 from .experts import Routes
 from .sequence import Place
+
+# the most entries an exact layer's table grows by at once (two windows): a row holds at most that many unused,
+# and a growth copies the table once, about what one pass's exact attention reads of it
+ROOM = 256
 
 
 class Rows:
@@ -100,18 +108,39 @@ class Reading(Place):
         self.saved = {} if undoable else None
         self.began = {}  # what each pass's tail or fold held when the reading began
 
-    def before(self, module, name, x):
-        key, item = self.key(module, name), described(module, name)
+    def began_with(self, key, item, x):
+        """What the tail or fold under key held when the reading began: a
+        cache that has read nothing holds no step of a tail and a fold's
+        start."""
         if key not in self.began:
             held = self.rows.values.get(key)
-            self.began[key] = item.start(x, x.shape[0]) if held is None else held
-        earlier = self.began[key]
-        if isinstance(item, Tail):  # a tail in the pass's dtype; a fold stays FP32
-            earlier = earlier.to(x.dtype)
-        self.rows.values[key] = item.undo(earlier, x, self.counts)  # what each row's own tokens leave
+            if held is None:
+                held = x.new_zeros(x.shape[0], 0, *x.shape[2:]) if isinstance(item, Tail) else item.start(x, x.shape[0])
+            self.began[key] = held
+        return self.began[key]
+
+    def before(self, module, name, x):
+        key, item = self.key(module, name), described(module, name)
+        if isinstance(item, Tail):  # every step of the tail, those before the text filled
+            return item.whole(self.joined(module, name, x), x.shape[1])[:, :item.steps]
+        earlier = self.began_with(key, item, x)
+        self.rows.values[key] = item.undo(earlier, x, self.counts)  # the fold after each row's own tokens' changes
         if self.saved is not None:
             self.saved[key] = (item, earlier, x)
         return earlier
+
+    def joined(self, module, name, x):
+        """The tail's steps and then x's, the one table the module reads:
+        the tail keeps no step before every row's text (carry.Tail.left), so
+        it holds at most as many steps as the rows have read, and what each
+        row's own tokens leave is cut from this table."""
+        key, item = self.key(module, name), described(module, name)
+        earlier = self.began_with(key, item, x).to(x.dtype)  # a tail in the pass's dtype
+        table = torch.cat([earlier, x], 1)
+        self.rows.values[key] = item.left(table, earlier.shape[1], self.counts)
+        if self.saved is not None:
+            self.saved[key] = (item, earlier, x)
+        return table
 
     def everything(self, module, name, new):
         """Writes the entries of each row's own tokens after its earlier
@@ -124,8 +153,8 @@ class Reading(Place):
         held = self.rows.values.get(key)
         if held is None:
             held = new.new_zeros(len(first), 0, *new.shape[2:])
-        if need > held.shape[1]:
-            grown = max(need, 2 * held.shape[1])
+        if need > held.shape[1]:  # room for more: twice as many entries while few, else ROOM more
+            grown = max(need, held.shape[1] + min(held.shape[1], ROOM))
             held = torch.cat([held, held.new_zeros(len(first), grown - held.shape[1], *held.shape[2:])], 1)
         row, j = (torch.arange(new.shape[1], device=new.device)[None] < made[:, None]).nonzero(as_tuple=True)
         held = held.to(new.dtype)

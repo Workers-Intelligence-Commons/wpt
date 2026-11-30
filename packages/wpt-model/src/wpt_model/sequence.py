@@ -6,6 +6,10 @@ for what came before its first token:
     before(module, name, x)          a Tail's steps, or a Fold's value,
                                      before x's first token; x is the
                                      pass's own steps or changes
+    joined(module, name, x)          a Tail's steps and then x's, the
+                                     table a reader of the tail computes
+                                     over, possibly holding fewer earlier
+                                     steps where they are before the text
     everything(module, name, new)    an Entries': every entry so far, the
                                      pass's own after the earlier ones, so
                                      that token p's entry sits at row p
@@ -75,6 +79,14 @@ class Place:
         """The pass's T positions: (T,), or (B, T) for rows at different places."""
         steps = torch.arange(T, device=device)
         return self.start + steps if isinstance(self.start, int) else self.start[:, None] + steps
+
+    def joined(self, module, name, x):
+        """A Tail's earlier steps and then x's, (B, m + T, ...): the table a
+        module that reads its tail computes over, x the pass's own steps.
+        m is the tail's steps here; generation's cache may give fewer, m
+        then covering every row's own earlier steps, the rest of the tail
+        being before every row's text (carry.Tail.left)."""
+        return torch.cat([self.before(module, name, x).to(x.dtype), x], 1)
 
     def outside(self, work, *inputs):
         """work(self, *inputs) -> (a tensor the pass goes on with, what a

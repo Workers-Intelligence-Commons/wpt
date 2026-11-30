@@ -1,11 +1,14 @@
 import dataclasses
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 import torch
 
 from wpt_inference import DRAFT, Writer, sample_tokens, schedule
 from wpt_model import WPT, Drafter, DrafterConfig, ModelConfig
-from wpt_model import attention, ttt
+from wpt_model import attention, carry, ttt
 from wpt_model.drafter import training_blocks
 
 CONFIG = ModelConfig(vocab_size=50, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -151,7 +154,6 @@ class Itself:
         return torch.tensor(tokens), torch.stack(distributions).view(len(histories), count, -1), None
 
 
-@pytest.mark.alone  # the passes over 4000 rows at once take half of a 16 GB machine
 def test_speculative_decoding_keeps_the_model_s_own_distribution():
     # with drafts drawn uniformly, most are rejected: the first written
     # token of 4000 rows from one prompt still follows the model's own
@@ -203,7 +205,6 @@ def dspark(model):
     return Drafter(CONFIG, DrafterConfig.for_model(CONFIG)).eval()
 
 
-@pytest.mark.alone  # the passes over 8000 rows at once take most of a 16 GB machine
 def test_the_dspark_drafter_keeps_the_model_s_own_distribution():
     # 8000 rows from one prompt, the drafts' confidences scheduling how many
     # are verified under passes that cost more the wider they are: the first
@@ -226,6 +227,56 @@ def test_the_dspark_drafter_keeps_the_model_s_own_distribution():
     for drawn, expected in ((first, p_first), (second, p_second)):
         counts = torch.bincount(drawn, minlength=CONFIG.vocab_size)
         assert (counts / rows - expected).abs().sum() / 2 < 0.05  # total variation distance
+
+
+# a process that prints how much its peak memory grows, in bytes, while a writer of argv[1] rows with the
+# DSpark drafter writes three drafted rounds from a short prompt; argv[2]: this folder, to import from
+PEAK_GROWTH = """
+import resource, sys
+import torch
+sys.path.insert(0, sys.argv[2])
+from test_sampling import dspark, wpt
+from wpt_inference import Writer
+
+rows = int(sys.argv[1])
+model = wpt()
+drafter = dspark(model)
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+writer = Writer(model, [0, 5, 7, 9], rows, temperature=1.0, top_k=None, generator=torch.Generator().manual_seed(0),
+                drafter=drafter, costs=[1.0, 1.1, 1.2, 1.3, 1.4, 1.5])
+for _ in range(3):
+    writer.write({}, {row: 6 for row in range(rows)})
+print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) * 1024)
+"""
+
+
+def test_rows_that_read_a_few_tokens_each_hold_less_than_one_row_s_whole_tails():
+    # generation's memory per row follows what the rows have read: rows
+    # that read a few tokens, drafted and undone, peak at less per row
+    # than one row's tails at their whole length (In-Place TTT's 1,023
+    # steps, a window layer's 127) take, with no copy of them per pass.
+    # Each batch runs in a process of its own, whose peak is its own (a
+    # worker's holds every test before it); the growth from 200 to 800
+    # rows is the cost per row, the process's own cost left out
+    pytest.importorskip("resource")  # a process's peak, which Windows does not give this way
+    model = wpt()
+    modules = {id(module): module for module in model.modules()}
+    cache = model.new_cache(1)
+    with torch.no_grad():
+        model.extend(torch.zeros(1, 1100, dtype=torch.long), cache)  # longer than every tail
+    whole = sum(value.numel() * value.element_size() for (module, name, _), value in cache.text.values.items()
+                if isinstance(modules[module].passes_on()[name], carry.Tail))
+    assert whole > 300_000  # the test model's tails: In-Place TTT's and two window layers', in FP32
+
+    batches = {rows: subprocess.Popen([sys.executable, "-c", PEAK_GROWTH, str(rows), str(Path(__file__).parent)],
+                                      stdout=subprocess.PIPE, text=True) for rows in (200, 800)}  # side by side
+    growth = {}
+    for rows, process in batches.items():
+        out, _ = process.communicate()
+        assert process.returncode == 0
+        growth[rows] = int(out.split()[-1])
+    per_row = (growth[800] - growth[200]) / 600
+    assert per_row < whole, f"{per_row:.0f} bytes per row, one row's whole tails {whole}"
 
 
 @pytest.mark.parametrize("prompt", [[0, 5, 7, 9], [0]])  # [0]: nothing read before the first draft
