@@ -64,6 +64,16 @@
     }
   },
   "properties": {
+    "start": {
+      "description": "the trained model the steps start from, instead of weights drawn from the seed: no earlier step runs, and the first step's fingerprint covers the start's weights instead of the steps before it (docs/training.md, \"Starting from a model\"); the order's model numbers must be the start's config.json's and its vocabulary, named by its sha256, the start's; the model folder's provenance.json, CREDITS and model card name the start and carry its own; left out: the steps start from scratch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "sha256"],
+      "properties": {
+        "model": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$", "description": "the model's name: the dock's models/<model>/ holds it, unless wpt train --start names a local folder of it"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "the sha256 of the model's weights file, model.safetensors, which wpt train checks wherever it finds the model"}
+      }
+    },
     "data": {
       "description": "what the model trains on: a snapshot of a depot, the roles of its corpus's parts, the shares by tag it takes, the sizes and the vocabulary; orders with the same data share one corpus",
       "$ref": "#/$defs/snapshot_data"
@@ -113,9 +123,9 @@
                         "description": "one vocabulary table: the embedding reads the output head's rows, times a fixed scale (docs/model.md, \"One vocabulary table\"); absent or false: two tables"}
       }
     },
-    "seed": {"type": "integer", "minimum": 0, "description": "the initial weights and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it (docs/training.md, \"Steps\")"},
+    "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it (docs/training.md, \"Steps\")"},
     "steps": {
-      "description": "what is done to the model, in order, by one wpt train run (docs/training.md, \"Steps\"); the model's context is the last window length of the last step that reads text windows",
+      "description": "what is done to the model, in order, by one wpt train run (docs/training.md, \"Steps\"); the model's context is the last window length of the last step that reads text windows, else the start's",
       "type": "array", "minItems": 1,
       "items": {
         "type": "object",

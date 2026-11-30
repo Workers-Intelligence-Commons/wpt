@@ -28,15 +28,17 @@ def tiny(built) -> dict:
 
 def test_the_drafter_reads_the_shards_the_run_s_steps_read_and_none_past_their_prefix():
     shards = [{"object": str(number), "tokens": 100} for number in range(4)]
-    spec = {"record": {"shards": {"plain": shards}}}
+    talks = [{"object": "talk", "tokens": 50}]
+    spec = {"record": {"shards": {"plain": shards, "conversation": talks}}}
 
     def text(prefix):
-        return SimpleNamespace(reads=WINDOWS, settings={"prefix_tokens": prefix})
+        return SimpleNamespace(reads=WINDOWS, settings={"prefix_tokens": prefix}, kinds=("plain",), part=None)
 
-    turns = SimpleNamespace(reads="conversations", settings={})
+    turns = SimpleNamespace(reads="conversations", settings={}, kinds=("conversation",), part=None)
     assert drafter_shards(spec, [text(150)]) == shards[:2]
     assert drafter_shards(spec, [text(150), text(250), turns]) == shards[:3]  # the longest prefix
-    assert drafter_shards(spec, [turns]) == shards  # no text step
+    # no text step (a run from a start model): the conversations its steps read
+    assert drafter_shards(spec, [turns]) == talks
 
 
 def test_every_size_of_a_family_reads_one_corpus_and_a_size_trains_on_its_start(built, tmp_path):

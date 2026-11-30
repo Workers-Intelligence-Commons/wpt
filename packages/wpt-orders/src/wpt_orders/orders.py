@@ -27,8 +27,10 @@ order names a snapshot. An order whose depot, snapshot, digest or
 vocabulary is still empty passes its schema, so it reads, and the check
 names it for a person to fill in; the check also refuses shares that name
 a tag twice or sum above 1, a size of the finetune part in a data
-part whose roles leave it out, and a held-out part in a data part whose
-total_tokens is too small for it (HELD_OUT_MIN_TOKENS).
+part whose roles leave it out, a held-out part in a data part whose
+total_tokens is too small for it (HELD_OUT_MIN_TOKENS), and an order that
+starts from a trained model (`start`) with a vocabulary it learns: its
+vocabulary is the start's, named by its sha256.
 """
 
 import json
@@ -182,6 +184,16 @@ def _held_out(where: str, data: dict, place: str):
         raise InvalidOrder(f"{where}: {place}total_tokens {total:,} is too small for the held-out part, which "
                            f"needs at least {HELD_OUT_MIN_TOKENS:,}: name {place}roles without held_out, such as "
                            "[\"pretrain\"], or ask for more tokens")
+
+
+def _start(where: str, order: dict):
+    """InvalidOrder for an order that starts from a trained model (`start`)
+    and learns its vocabulary: the start's vocabulary is a file the dock
+    holds, which the data part names by its sha256 (wpt train checks that it
+    is the start's)."""
+    if "start" in order and "sha256" not in order["data"]["vocabulary"]:
+        raise InvalidOrder(f"{where}: the order starts from the model {order['start']['model']}, whose vocabulary "
+                           "is its own: name it by its sha256 and size in data.vocabulary instead of learning one")
 
 
 class Orders:
@@ -440,9 +452,11 @@ class Orders:
         """InvalidOrder for the first rule a size of the family breaks."""
         document = self.family(name)
         for size in families.sizes(document):
-            data = self._resolved(name, document, size)["data"]
+            order = self._resolved(name, document, size)
+            data = order["data"]
             where = f"{self.relative(FAMILY, name)}, size {size}"
             _shares(where, data, "data.")
             _empty_data(where, data, "data.")
             _finetune(where, data, "data.")
             _held_out(where, data, "data.")
+            _start(where, order)

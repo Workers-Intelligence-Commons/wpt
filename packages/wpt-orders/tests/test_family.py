@@ -222,10 +222,15 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
 
 
 def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_they_say():
-    # pocket's sizes are its widths, read from one corpus; coherent and test have one size each
+    # pocket's sizes are its widths, read from one corpus; coherent and test have one size each, and so has each
+    # fine-tuning of pocket-256x11, which starts from that model, of the architecture of pocket's size 256
     repo = Orders(ROOT)
     assert repo.check() == []
-    assert repo.names("family") == ["coherent", "pocket", "test"]
+    tunings = [f"pocket-256x11-assistant{method}" for method in ("", "-anchored", "-dft", "-neftune")]
+    assert repo.names("family") == ["coherent", "pocket", *tunings, "test"]
+    for name in tunings:
+        order = repo.model_order(f"{name}:256")
+        assert order["start"]["model"] == "pocket-256x11" and order["model"] == repo.model_order("pocket:256")["model"]
     pocket = repo.family("pocket")
     assert family.sizes(pocket) == ["64", "96", "128", "192", "256"]
     for size in family.sizes(pocket):
@@ -233,3 +238,15 @@ def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_t
         assert order["model"]["d_model"] == int(size) and order["data"]["total_tokens"] == 1179648000
     assert json.dumps(repo.model_order("pocket:256")["steps"]) == json.dumps(
         [{**pocket["steps"][0], "settings": {**pocket["steps"][0]["settings"], "prefix_tokens": 1179648000}}])
+
+
+def test_a_family_s_sizes_may_each_start_from_a_model_of_their_own(orders):
+    # start is a part of a model order: common, or a column, as every setting
+    document = {**three(), "data": {**DATA, "vocabulary": {"sha256": "5" * 64, "size": 4096}},
+                "start": {"model": "trained"}}
+    document["sizes"]["columns"].append("start.sha256")
+    for row, sha in zip(document["sizes"]["rows"], ("a", "b", "c")):
+        row.append(sha * 64)
+    write(orders, "f", document)
+    assert orders.model_order("f:32")["start"] == {"model": "trained", "sha256": "b" * 64}
+    assert orders.check() == []

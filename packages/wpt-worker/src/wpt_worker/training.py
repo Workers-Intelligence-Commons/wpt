@@ -18,7 +18,9 @@ them, or the first process alone otherwise:
     2. tells the manager it is ready (ready: its device, its Python and
        libraries' versions for the provenance, the setup the scheduler's pass times are measured on) and gets the
        plan back: each step's fingerprint, how many steps are reused, the
-       state the run starts from, the pass times to replay
+       state the run starts from (a reused step's, else the weights of
+       the order's start model, else none: the weights the seed draws),
+       the pass times to replay
     3. trains each step that is not reused, its environment's part on the
        manager called through data.call (env.call), its checkpoint written
        on this machine and, as WPT_LINK_CHECKPOINTS says, sent to the
@@ -32,7 +34,9 @@ them, or the first process alone otherwise:
        is being sent: one that comes at a step's end stops the run once
        step.done is answered
     4. trains the drafter, measures or replays the pass times, writes a
-       sample's token ids, and sends them with the drafter (finished)
+       sample's token ids, and sends them with the drafter (finished); its
+       prompts are the beginnings of the texts the steps read
+       (drafter_shards)
 
 The manager writes the model folder from what it kept and received. The
 job deals only in token ids: the stop tokens it needs come in the spec.
@@ -77,6 +81,7 @@ from pathlib import Path
 
 import psutil
 import torch
+from safetensors.torch import load_file
 
 from wpt_inference import COSTS_FILE, costs_file, costs_setup, measure_costs, sample_tokens
 from wpt_inference.drafting import DrafterFailed, train_drafter
@@ -91,6 +96,7 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
                           SettingsMismatch, StepFailed, StopSignals, draw_numbers, load_state, load_step, load_strategy,
                           save_state, train, weights, window_tokens_left)
 from wpt_training.launch import REFUSED, STOPPED, launch
+from wpt_training.plugins import part_view
 from wpt_utils import build_tools
 from wpt_utils.device import describe, train_in_tf32
 from wic_utils.lines import ERROR, WARNING, say
@@ -101,6 +107,8 @@ from .job import LinkDock, call, download, remote, upload
 from .link import RemoteError, addresses, is_private
 from .peers import HUB, MACHINE, MACHINES
 from .writing import Writing
+
+CONVERSATION = "conversation"  # the kind of texts of a conversation (depot.kinds), which the drafter may read
 
 EVERY, STEP_ENDS = "every", "step-ends"  # WPT_LINK_CHECKPOINTS: what the manager gets of the checkpoints
 CHECKPOINTS = (EVERY, STEP_ENDS)
@@ -418,6 +426,13 @@ def _train(spec, link, dock, work, strategy, telemetry):
             (work / "reused.safetensors").unlink()
         model.load_state_dict(strategy.broadcast(weights(state) if strategy.is_main else None))
         del state
+    elif plan.get("start") is not None:  # the order's start model's weights, checked against their sha256
+        state = None
+        if strategy.is_main:
+            state = load_file(download(link, plan["start"], work / "start.safetensors"))
+            (work / "start.safetensors").unlink()
+        model.load_state_dict(strategy.broadcast(state))
+        del state
     local = FolderCheckpoint(work.parent / "checkpoints" / telemetry_key(spec))
     if strategy.is_main and not restarted:
         _remove_others(local.folder, log)
@@ -563,10 +578,18 @@ def drafter_shards(spec, steps) -> list:
     """The training shards the drafter draws its prompts from: the token
     files of the corpus's plain texts (kind plain) the run's text steps
     read, never one past the longest prefix they read
-    (wpt_corpus.shards.prefix_shards). A step that reads every training
-    token, or a run with no text step, leaves every shard."""
+    (wpt_corpus.shards.prefix_shards), a step that reads every training
+    token leaving every shard; in a run with no text step (one that starts
+    from a trained model), the token files of the conversations of the
+    parts its steps that read conversations read, each of which the
+    model's CREDITS names. The manager refuses a run whose steps read
+    neither before it starts (wpt.train.drafter_reads)."""
     prefixes = [step.settings["prefix_tokens"] for step in steps if step.reads == WINDOWS]
-    return prefix_shards(spec["record"]["shards"]["plain"], max(prefixes) if prefixes and all(prefixes) else None)
+    if prefixes:
+        return prefix_shards(spec["record"]["shards"]["plain"], max(prefixes) if all(prefixes) else None)
+    parts = dict.fromkeys(step.part for step in steps if CONVERSATION in step.kinds)
+    return [shard for part in parts for shard in (part_view(spec["record"], part) or {}).get("shards", {})
+            .get(CONVERSATION, [])]
 
 
 def _finish(spec, link, dock, work, model, model_config, drafter_config, drafting, setup, plan, steps, strategy,

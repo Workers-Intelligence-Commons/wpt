@@ -3,13 +3,13 @@
 
 A family file (data/orders/<name>.json, read through the service layer)
 writes once what its sizes share, as the parts of a model order (data,
-model, seed, steps, drafter, note) and the other runs every size has
+model, seed, start, steps, drafter, note) and the other runs every size has
 (branches, learning_rate_check); then `sizes`, a table. Its `columns`
 are "size" then the path of each setting that varies between sizes; its
 `rows` are one per size: the size's name, then a value per column. A path
 names a setting from the top of a model order, its names joined by '.':
-data.total_tokens, model.d_model, steps.1.optimizer.settings.lr, the steps
-numbered from 1.
+data.total_tokens, model.d_model, start.sha256, steps.1.optimizer.settings.lr,
+the steps numbered from 1.
 
 A setting is written in one place: common, or a column, never both, and a
 column every size fills. `check` refuses anything else with a sentence that
@@ -58,7 +58,7 @@ from . import counts
 
 SIZE = "size"                 # the first column: the size's name
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
-TOP = ("data", "model", "seed", "steps", "drafter")  # where a path starts: the parts of a model order
+TOP = ("data", "model", "seed", "start", "steps", "drafter")  # where a path starts: the parts of a model order
 OWN = ("note",)               # a part of the order that stays common
 RUNS = ("branches", "learning_rate_check")
 DERIVED = "prefix_tokens"     # a step's setting resolve gives: the size's total_tokens

@@ -8,7 +8,8 @@ answers are the same for every worker, and only the run's main process
     ready             the job's device, processes, libraries' versions and pass-time setup; answered
                       with the plan: each step's fingerprint (on this side's code,
                       wic_utils.programs.code: the checkout the worker runs), the steps reused, the state the
-                      run starts from, the scheduler's pass times to replay
+                      run starts from (the last reused step's), or with none reused the weights of the
+                      order's start model, the scheduler's pass times to replay
     file.offer        a file of the run's corpus or of a state it starts from; a shard's offer
                       starts copying the shard after it in the corpus, which the job reads next
     record.*          a file of the run's record folder (read, write, append), and only of it;
@@ -196,8 +197,20 @@ class Training:
         if reused == len(run.steps):
             self._steps_done()
         self.plan = {"marks": marks, "reused": reused, "state": None if state is None else self._offer(state),
-                     "costs": costs}
+                     "start": self._start() if not reused else None, "costs": costs}
         return self.plan, b""
+
+    def _start(self):
+        """The weights of the order's start model offered to the job: a
+        file of the dock, or the local file --start named, its sha256
+        checked when the job copies it; None without a start."""
+        start = self.run.start
+        if start is None:
+            return None
+        if "key" in start.weights:
+            self.allowed[start.sha256] = start.weights
+            return self._offer(start.weights)
+        return self.files.offer(Path(start.weights["path"]), start.sha256)
 
     def _file(self, header, body):
         sha = header["sha"]

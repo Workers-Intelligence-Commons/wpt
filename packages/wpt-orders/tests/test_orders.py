@@ -227,3 +227,21 @@ def test_an_image_s_pool_of_tools_is_read_after_the_check(orders):
         orders.image_tools("tiny")
     with pytest.raises(NotFound, match="no image 'gone'"):
         orders.image_tools("gone")
+
+
+def test_an_order_may_start_from_a_trained_model_named_by_its_weights_and_its_vocabulary(orders):
+    # start: the model's name and the sha256 of its weights; its vocabulary is the start's, named by its sha256
+    start = {"model": "pocket-256x11", "sha256": "a" * 64}
+    write(orders, "m", {**snapshot_model(), "start": start})
+    assert orders.model_order("m:s")["start"] == start
+    assert orders.check() == []
+    write(orders, "learned", {**snapshot_model(vocabulary={"size": 4096, "sample_bytes": 10**10}), "start": start})
+    assert orders.check() == [
+        "data/orders/learned.json, size s: the order starts from the model pocket-256x11, whose vocabulary is its "
+        "own: name it by its sha256 and size in data.vocabulary instead of learning one"]
+    for wrong, place, message in (({"model": "m"}, "start", "'sha256' is a required property"),
+                                  ({"model": "m", "sha256": ""}, "start/sha256", "does not match"),
+                                  ({**start, "where": "x"}, "start", "Additional properties")):
+        write(orders, "m", {**snapshot_model(), "start": wrong})
+        with pytest.raises(InvalidOrder, match=f"at {place}: .*{re.escape(message)}"):
+            orders.model_order("m:s")

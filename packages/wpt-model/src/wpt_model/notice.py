@@ -25,8 +25,13 @@ and the vocabulary's, for one trained on deliveries of the freight) and
 one written before snapshots ("From corpus C, built from dataset T of the
 depot D") alike. The drafter's weights are
 the model's, under the same license and header; its prompts are the
-beginnings of the plain texts the model read, so it reads no text the model
-did not.
+beginnings of the plain texts the model's steps read, or of the
+conversations they read when none reads plain text, so it reads no text
+the model's CREDITS does not name. A model trained from a start model
+(provenance.json's `start`: its name, its weights' sha256 and its own
+provenance) says so in both: its NOTICE and its card name the start and
+what it was trained on, and its CREDITS carries the start's after its
+own.
 WEIGHT_METADATA goes into the header of every weight
 file, so the licenses travel with the weights even alone.
 
@@ -98,6 +103,7 @@ def notice(provenance, credits: str) -> str:
         f"Project: {REPOSITORY}",
         *_built_from(provenance), "", "",
         "Texts this model learned from", "",
+        *_started(provenance),
         *_learned_from(provenance),
         "one line per text, with its depot and id there, its title, authors and",
         "address when it has them, and its licenses (any one of them allows it),",
@@ -125,6 +131,7 @@ def card(config, provenance, evals, drafter=None) -> str:
         f"{', '.join(map(str, config['engram_layers'])) or 'none'}",
         f"- Context: {config['block_size']} tokens; vocabulary: {config['vocab_size']:,} tokens", "",
         "## Training", "",
+        *(f"- {line}" for line in _started(provenance)),
         *_corpus_lines(provenance),
         *(f"- {line}" for line in _built_from(provenance)),
         f"- Device: {provenance['device']}",
@@ -153,6 +160,7 @@ def _eval_code(result) -> str:
 
 
 def _drafter(drafter, provenance):
+    own = provenance  # the model's, before provenance names the drafter's
     if drafter is None:
         if (provenance.get("options") or {}).get("drafter") is False:
             return ["## Drafter", "",
@@ -165,11 +173,13 @@ def _drafter(drafter, provenance):
              f"hidden states of layers {', '.join(map(str, config['features']))}, up to {config['block']} drafts per "
              "round. The model checks every draft and keeps it only by the rule that leaves its own distribution "
              "unchanged: the drafter changes how fast the model writes, never what it writes.", ""]
+    read = ("plain texts" if any(step["reads"] == TEXT for step in own["steps"]) or not own.get("start")
+            else "conversations")
     trained, target = provenance.get("trained_by"), (provenance.get("target") or {}).get("weights")
     if trained:
         corpus = provenance.get("corpus")
         lines.append(f"- Trained by `{trained['command']}`, order `{order_name(trained)}`, the model frozen, on "
-                     "answers the model wrote itself to the beginnings of the plain texts of corpus "
+                     f"answers the model wrote itself to the beginnings of the {read} of corpus "
                      f"`{(corpus or 'unknown')[:12]}`")
     if target:
         lines.append("- Against the weights " + ", ".join(f"`{name}` (sha256 `{sha[:12]}`)"
@@ -184,8 +194,26 @@ def _drafter(drafter, provenance):
 TEXT = "windows"  # what a step that reads text reads, as provenance.json's steps say (`reads`)
 
 
+def _chain(provenance):
+    """The provenance of the model and of each start model before it, the model's first."""
+    while provenance:
+        yield provenance
+        provenance = (provenance.get("start") or {}).get("provenance")
+
+
+def _started(provenance):
+    """A sentence naming the model's start model and what it was trained on; none for a model trained from
+    scratch."""
+    start = provenance.get("start")
+    if not start:
+        return []
+    return [f"Started from the model {start['model']} (weights sha256 {start['sha256']}), trained on "
+            f"{corpus_label(start['provenance'])}: the steps below ran on its weights, and the texts it learned "
+            "from follow this model's own in CREDITS, under its name."]
+
+
 def _model_kind(provenance):
-    if all(step["reads"] == TEXT for step in provenance["steps"]):
+    if all(step["reads"] == TEXT for one in _chain(provenance) for step in one["steps"]):
         return ["A WPT mixture-of-experts model (window, exact and sparse attention,",
                 "Attention Residuals, Engram memory). It is trained on text only: it continues",
                 "text and follows no instructions.", ""]

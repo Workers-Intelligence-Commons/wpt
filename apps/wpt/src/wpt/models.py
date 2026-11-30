@@ -6,6 +6,7 @@ folder: {"sha256", "size"}}}, which every read checks against.
                                       the caller to keep (recorded first)
     keep_model(dock, name, files)     the model named: FILES written, last
     has_model(dock, name)             whether the dock holds it
+    model_files(dock, name)           what FILES names, each file with its key
     model_file(dock, name, path)      one file's bytes, None when it holds no such file
     copy_out(dock, name, target)      the folder into target (a new folder), each file checked
 
@@ -76,6 +77,17 @@ def names(dock) -> list[str]:
 
 def has_model(dock, name) -> bool:
     return _record(dock, name) is not None
+
+
+def model_files(dock, name) -> dict | None:
+    """{path inside the folder: {"key", "sha256", "size"}} of every file of
+    the model name, the key the dock holds it under; None when the dock does
+    not hold that model."""
+    found = _record(dock, name)
+    if found is None:
+        return None
+    prefix, record = found
+    return {path: {"key": prefix + path, **entry} for path, entry in record["files"].items()}
 
 
 def model_file(dock, name, path) -> bytes | None:

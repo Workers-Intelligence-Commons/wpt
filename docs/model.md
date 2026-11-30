@@ -1201,13 +1201,17 @@ which holds:
   optionally one vocabulary table in place of two
   (`tied_tables`, "One vocabulary table");
 - the `seed`;
+- optionally the trained model its steps start from (`start`: the
+  model's name and the sha256 of its weights; left out, the steps start
+  from weights made from the seed; [training.md](training.md), "Starting
+  from a model");
 - the `steps`, in order, each a step with, when they differ from the step
   file's, its optimizer and that optimizer's settings, its settings and
   the parts it locks ([training.md](training.md), "Steps"): the
   `read-text` step's stages (each its window length and its share of the
   tokens), tokens per update, readings, evaluations, MTP loss weights and
   `by-part` settings among them; the model's context is the last window
-  length of the last step that reads text windows;
+  length of the last step that reads text windows, else the start's;
 - the drafter (`drafter`): its shape and how it is trained ("The
   drafter"; an empty section keeps every default);
 - a `note`, which says what the family is for.
@@ -1381,6 +1385,16 @@ warm-up of 4%.
   windows of 256 tokens. In windows this short, every sparse layer reads
   every earlier token: the exact layer picks 1,024 of them outside the
   last 128.
+- `pocket-256x11-assistant`, `pocket-256x11-assistant-dft`,
+  `pocket-256x11-assistant-neftune` and `pocket-256x11-assistant-anchored`:
+  one size each, `256`, the fine-tunings of the trained model
+  `pocket-256x11` (the size `256` of `pocket`), which each starts from, by
+  one step each, `answer-as-assistant`, `answer-as-assistant-dft`,
+  `answer-as-assistant-neftune` and `answer-as-assistant-anchored` (2
+  rounds, 6 epochs), every other setting the step's own. Their corpus holds
+  a held-out part, to measure what the model keeps of its text, and the
+  smallest pretraining part that allows, 67,108,864 tokens, which no step
+  reads; the vocabulary is `pocket-256x11`'s.
 
 ## Limits of the evidence
 

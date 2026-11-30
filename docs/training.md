@@ -195,7 +195,9 @@ The built-in steps:
 
 An order whose steps are `read-text` alone makes a base model. The model's
 context (`config.json`'s `block_size`) is the last window length of the
-last step that reads text windows; an order with no such step is refused.
+last step that reads text windows. An order with no such step takes its
+start model's context ("Starting from a model", below), and without a
+start it is refused.
 
 ### Locked parts
 
@@ -220,7 +222,8 @@ step's last checkpoint, as it is. The fingerprint covers the fingerprint
 of the step before it (for the first step, the model's shape and
 vocabulary size, without the context `block_size`, which no weight
 depends on: an order that adds a later step reading longer windows still
-reuses the first), the step as `provenance.json` records it, the
+reuses the first; for the first step of an order with a start, the
+sha256 of the start's weights instead), the step as `provenance.json` records it, the
 fingerprints of the kinds it reads (the record's `fingerprints`:
 `plain` for `read-text`, `conversation` for `answer-as-assistant`, `task`
 for `finish-tasks` and `finish-tasks-with-less-writing`), the seed and the
@@ -272,6 +275,50 @@ chain share its kept result. The decay branches of a size of a family
 are built this way ([model.md](model.md), "Model families"): each part is
 the size's step ended after an update of its schedule (`last_update`,
 "The read-text step", below).
+
+### Starting from a model
+
+An order may name a trained model to start from, in `start`: the model's
+name and the sha256 of its weights, `model.safetensors`. Its steps then run
+on that model's weights, its first step taking them where it would take
+weights made from the seed, and no step of the order that trained the start
+runs again, whatever commit and corpus trained it.
+
+`wpt train` finds the start on the dock under `models/<model>/`, through
+the folder's `files.json`, or in the local folder `--start FOLDER` names
+(`WPT_START`). Before it reads the corpus, it refuses the run (exit code 2)
+when:
+
+- the folder holds no `model.safetensors`, holds weights split into
+  several files, or holds weights of another sha256 than `start.sha256`;
+- the folder lacks `config.json`, `provenance.json`, `CREDITS` or its
+  vocabulary file (`vocabulary.json`, else `tokenizer.json`), which the new
+  model folder reads;
+- the order's architecture, its `model` section and its vocabulary size,
+  is not the one of the start's `config.json`, each difference named (the
+  context `block_size` is left out, since no weight depends on it);
+- the order's vocabulary (`data.vocabulary.sha256`) is not the start's
+  vocabulary file, or the corpus's tokens were made with another one.
+
+An order with a start names its vocabulary by its sha256 and size: one
+that would learn a vocabulary is refused by the check of the orders. A
+`--start` with an order that names no start is refused.
+
+The fingerprint of the first step covers the sha256 of the start's
+weights in place of the model's shape, so a kept result stands only for
+the same start ("Step results and reuse", above). The weights travel to
+the gpu worker as every file does: a dock file or a file the manager
+offers, checked against its sha256 when it arrives. The main process reads
+them and sends them to every process. A reused first step needs no start
+weights, and none are sent.
+
+`provenance.json` names the start in `start`: its name, the sha256 of its
+weights and its whole `provenance.json`, so a chain of starts nests. The
+folder's `CREDITS` holds the texts the new steps learned from, then the
+start's `CREDITS` as it is, under the line "Texts the start model M
+(weights sha256 S) learned from"; the count of texts in `provenance.json`
+counts each text once across both. `NOTICE` and the model card name the
+start and what it was trained on.
 
 ### Methods
 
@@ -1300,7 +1347,10 @@ After the last step, the gpu worker's main process trains the model's drafter
 unit, so a run trains one, against the final weights, the model frozen,
 with the order's `drafter` section, unless `--no-drafter` says otherwise
 (below). Its prompts are the beginnings of the
-documents of the training shards the run's steps read: when every step that
+documents of the training shards the run's steps read. A run from a start
+model whose steps read no text windows draws them instead from the
+conversations of the parts its steps read, which its `CREDITS` names; a
+run whose steps read neither is refused unless `--no-drafter`. When every step that
 reads text windows reads a prefix, the shards that hold the longest prefix,
 never a shard past it, so the drafter fetches nothing the model never
 trained on (a step that reads every training token, or a run with no such
@@ -1373,7 +1423,9 @@ The model folder holds:
   much of the corpus it learned (`learned`), the most any step learned, and
   how many texts that credits;
 - `CREDITS`, every text the steps learned from, with its credit, license
-  and notice, copied from the corpus's tables;
+  and notice, copied from the corpus's tables, and for a model trained from
+  a start model, the start's `CREDITS` after them ("Starting from a
+  model");
 - `LICENSE`, the AGPL text; `NOTICE`, the licenses of the weights and of
   generated text, `CREDITS`, and the output notice; `README.md`, the model card, with the licenses at the top and
   the steps in order;
@@ -1444,9 +1496,11 @@ to make its corpus again and check it: `data`, the order's data section (the
 depot's address, the snapshot's name, change and digest, the roles,
 shares, sizes and vocabulary); `order_name` and `order`, the order's name
 (`FAMILY:SIZE` or `FAMILY:SIZE:RUN`) and the size's whole resolved order;
-`family`, `size` and, for another run of the size, `run`; and `repository_commit`
+`family`, `size` and, for another run of the size, `run`; `repository_commit`
 with `repository_dirty`, the code (the commit pins the design-system
-submodule too). A model trained on deliveries of the freight names too
+submodule too); and, for an order with a start, `start`, the start
+model's name, the sha256 of its weights and its own `provenance.json`
+("Starting from a model"). A model trained on deliveries of the freight names too
 `deliveries`, the key, id and preparation (for an adopted vocabulary, what
 the depot recorded of it, `adopted`) of its vocabulary's delivery and of
 its corpus's, and in `corpus` the corpus delivery's id, its key

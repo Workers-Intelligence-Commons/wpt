@@ -19,9 +19,12 @@ each a built-in step of wpt_training (read-text, answer-as-assistant,
 answer-as-assistant-dft, answer-as-assistant-neftune,
 answer-as-assistant-anchored, finish-tasks,
 finish-tasks-with-less-writing) or a .py file, with its
-method, environment, optimizer, settings and locked parts. The model's
-context is the last window length of the last step that reads text
-windows. The order's data part names a depot by its public address, a
+method, environment, optimizer, settings and locked parts. An order
+may start from a trained model (its start, found on the dock or in the
+folder --start names, checked by wpt.train.start): its steps run from
+that model's weights, and no earlier step runs. The model's context is
+the last window length of the last step that reads text windows, else
+the start's. The order's data part names a depot by its public address, a
 snapshot of it with the change and digest it reads, the parts of its
 corpus (wpt_corpus.roles), its shares, the size of its
 pretraining part (total_tokens) and its vocabulary, named by its sha256
@@ -275,7 +278,8 @@ from wpt_worker.manager import Files, NoCheckout, code_root, keys, machines, run
 from wpt_worker.training import CHECKPOINTS, STEP_ENDS
 
 from .. import resources
-from .notice import PLAIN, model_notice
+from . import start as starts
+from .notice import PLAIN, model_notice, texts, with_start
 from .remote import Training
 
 SIZE_UNITS = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
@@ -328,6 +332,8 @@ OPTIONS = [
     ("stream-shards", int, 8,"with --stream: token files of the corpus in use at once (windows are drawn from them)"),
     ("run", str, None, "keep the checkpoint on the dock under this name, so any machine using the dock can "
                        "continue the run"),
+    ("start", str, None, "a local model folder of the order's start model, its weights checked against the order's "
+                         "start.sha256 (default: the dock's models/<start.model>/)"),
     ("scheduler-costs", str, None, "replay the drafter scheduler's pass times that an earlier run recorded on the "
                                    f"same setup: the name of its record folder, which holds {COSTS_FILE} (default: "
                                    "measure them)"),
@@ -676,12 +682,14 @@ def check_record(record, order):
                          f"{'no size' if size is None else f'the size {size:,}'}, not the order's {wanted:,}")
 
 
-def plan(order) -> tuple[list, int]:
+def plan(order, start=None) -> tuple[list, int]:
     """(the order's steps, each a wpt_training.Step, every setting typed
     and checked, the model's context: the last window length of the last
-    step that reads text windows). PluginError for a step that cannot be;
-    InputError for steps that cannot run together. (Whether they run with
-    the strategy asked is the gpu worker's to check: it starts the
+    step that reads text windows, else the start model's, its config.json's
+    block_size). PluginError for a step that cannot be; InputError for
+    steps that cannot run together, and for an order with neither a step
+    that reads text windows nor a start. (Whether they run with the
+    strategy asked is the gpu worker's to check: it starts the
     strategy.)"""
     steps = [load_step(entry, PARTS) for entry in order["steps"]]
     try:
@@ -689,10 +697,22 @@ def plan(order) -> tuple[list, int]:
     except ValueError as error:
         raise InputError(str(error)) from None
     contexts = [step.context() for step in steps if step.context() is not None]
-    if not contexts:
+    if not contexts and start is None:
         raise InputError("no step reads text windows, so nothing sets the model's context; start the order with "
-                         "read-text")
-    return steps, contexts[-1]
+                         "read-text, or from a trained model (start)")
+    return steps, contexts[-1] if contexts else start.config["block_size"]
+
+
+def drafter_reads(steps):
+    """InputError when the drafter, which every run trains at its end, would
+    find no prompt among the texts the steps read: none reads text windows
+    or conversations (an order that starts from a trained model and only
+    plays tasks). Its prompts are the beginnings of those texts
+    (wpt_worker.training.drafter_shards), so that it reads no text the
+    model's CREDITS does not name."""
+    if not any(step.reads == WINDOWS or "conversation" in step.kinds for step in steps):
+        raise InputError("the drafter draws its prompts from the beginnings of the plain texts or conversations the "
+                         "steps read, and no step reads either: add --no-drafter")
 
 
 def with_prefixes(order, record, log=lambda text: None) -> dict:
@@ -773,9 +793,10 @@ def check_corpus(steps, record, files):
             raise InputError(f"step {number} {step.name}: {error}") from None
 
 
-def fingerprints(steps, model_config, record, seed, code) -> list[str]:
+def fingerprints(steps, model_config, record, seed, code, start=None) -> list[str]:
     """Each step's fingerprint, in order: the previous step's (for the first,
-    the initial weights': the model's shape and vocabulary size, without
+    the initial weights': for an order with a start model, the sha256 of its
+    weights, start; else the model's shape and vocabulary size, without
     block_size, which no weight depends on and a later step may change),
     the step (wpt_training.Step.record: its files, method, environment,
     optimizer, settings, locked parts and kinds of texts), the fingerprints
@@ -785,8 +806,11 @@ def fingerprints(steps, model_config, record, seed, code) -> list[str]:
     and the code (code, wic_utils.programs.code()). The step's position in the list, which its draws
     mix into the seed, is the length of the chain before it. No option is
     part of it."""
-    shape = {key: value for key, value in model_config.numbers().items() if key != "block_size"}
-    previous = fingerprint({"initial": shape})
+    if start is not None:
+        previous = fingerprint({"start": start})
+    else:
+        shape = {key: value for key, value in model_config.numbers().items() if key != "block_size"}
+        previous = fingerprint({"initial": shape})
     found = []
     for number, step in enumerate(steps, 1):
         try:
@@ -847,11 +871,12 @@ def learned(done) -> dict:
     return found
 
 
-def provenance(args, order, record, model_config, n_params, worker, strategy_file, done, texts):
+def provenance(args, order, record, model_config, n_params, worker, strategy_file, done, texts, start=None):
     """What produced the model; worker: what the gpu worker said of itself
     when it was ready (its device, its processes, its Python and the
-    versions of the libraries it trained with); texts: how many texts of
-    the corpus the steps learned from. A corpus the freight delivered
+    versions of the libraries it trained with); texts: how many texts the
+    model's CREDITS names (wpt.train.notice.texts); start: the order's start
+    model, whose name, weights' sha256 and own provenance.json `start` holds. A corpus the freight delivered
     gives `data`, the order's data section (the depot's address, the
     snapshot's name, change and digest, the roles, shares, sizes and
     vocabulary), `deliveries`, the key, id and preparation of the
@@ -884,6 +909,8 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
         "shards": [{name: s[name] for name in SHARD_FIELDS} for s in record["shards"][PLAIN]],
         # how the hardware ran it, and whether a drafter was trained (drafter: false with --no-drafter)
         "options": {k: v for k, v in vars(args).items() if k not in ("order", "corpus")},
+        # the trained model the steps started from: its name, its weights' sha256 and its own provenance
+        **({"start": start.about()} if start is not None else {}),
         "strategy": {"name": strategy_file.name, "file": strategy_file.file, "file_sha256": strategy_file.sha256,
                      "processes": processes},
         # each step in order: what it is, its fingerprint and kept result, whether this run reused it, what it
@@ -991,16 +1018,20 @@ def main(argv=None):
     arguments = sys.argv[1:] if argv is None else list(argv)
     try:
         dock = dock_api.url(Path.cwd() / ".env")
+        start = find_start(load_order(args.order), dock, args.start)
         record = find_corpus(dock, args.corpus, load_data(args.order))
         check_record(record, load_order(args.order))
-    except (DockError, InputError) as error:  # no dock, no corpus: nothing has started, nothing is recorded
+        if start is not None:
+            starts.check_corpus(start, record)
+    except (DockError, InputError, starts.StartRefused) as error:  # nothing has started, nothing is recorded
         say(f"{type(error).__name__}: {error}", ERROR)
         sys.exit(REFUSED)
     try:
         with Telemetry.start(dock, "wpt train", arguments, short(record["id"]),
-                             inputs={"order": args.order, **named(args.order), "corpus": record["id"]},
+                             inputs={"order": args.order, **named(args.order), "corpus": record["id"],
+                                     **({"start": start.sha256} if start else {})},
                              env_file=Path.cwd() / ".env") as telemetry:
-            code = _run(args, record, dock, telemetry, environ)
+            code = _run(args, record, dock, telemetry, environ, start)
             if code == RECORD_FAILED:  # the gpu worker's lines of the record could not be written
                 raise RecordError("the dock refused a line of this run's record that the gpu worker sent")
             if code:
@@ -1010,6 +1041,22 @@ def main(argv=None):
         sys.exit(RECORD_FAILED)
 
 
+def find_start(order, dock, folder=None) -> starts.Start | None:
+    """The order's start model (wpt.train.start), found in folder (--start)
+    or on the dock and checked against the order's architecture and
+    vocabulary; None for an order without one. StartRefused for a start
+    that cannot be used, and for a folder given to an order that names no
+    start."""
+    if "start" not in order:
+        if folder is not None:
+            raise starts.StartRefused(f"--start {folder}: the order names no start model (start), so nothing reads "
+                                      "a folder of one")
+        return None
+    start = starts.find(order["start"], dock, folder)
+    starts.check(start, order)
+    return start
+
+
 def settings() -> dict:
     """The settings this command reads: the environment, and for what it
     leaves unset or empty, the .env file of the current folder (as
@@ -1017,21 +1064,27 @@ def settings() -> dict:
     return {**read_env_file(Path.cwd() / ".env"), **{key: value for key, value in os.environ.items() if value}}
 
 
-def _run(args, record, dock, telemetry, environ) -> int:
-    """The run; its exit code."""
+def _run(args, record, dock, telemetry, environ, start=None) -> int:
+    """The run, from the order's start model when it has one; its exit code."""
     try:
         with telemetry.span("inputs.order", order=args.order):
             order = with_prefixes(load_order(args.order), record,
                                    lambda text: telemetry.log(text, WARNING))
             strategy_file = strategy_plugin(args.strategy)
         with telemetry.span("inputs.steps", steps=len(order["steps"])):
-            steps, context = plan(order)
+            steps, context = plan(order, start)
+            if args.drafter:
+                drafter_reads(steps)
+        if start is not None:
+            telemetry.input(start={"model": start.model, "sha256": start.sha256, "found": start.where})
+            telemetry.log(f"start: the model {start.model} ({start.where}), weights {start.sha256[:12]}: the steps "
+                          "start from its weights")
         for line, strays in readings(steps):
             telemetry.log(line, WARNING if strays else INFO)
     except (InputError, PluginError) as error:
         return _refuse(f"{type(error).__name__}: {error}", telemetry)
     try:
-        return _train(args, record, order, strategy_file, steps, context, dock, telemetry, environ)
+        return _train(args, record, order, strategy_file, steps, context, dock, telemetry, environ, start)
     except Refused as error:
         return _refuse(str(error), telemetry)
 
@@ -1200,6 +1253,7 @@ class _Run:
     checkpoint: Checkpoint  # a DockCheckpoint with --run, else a FolderCheckpoint in the model folder
     kept_states: set  # the keys of the kept steps' state files, which a dock checkpoint never deletes
     results: StepResults
+    start: object  # the order's start model (wpt.train.start.Start), None without one
     strategy_file: object
     replayed: bytes | None  # the scheduler's pass times an earlier run recorded, with --scheduler-costs
     log: object
@@ -1208,7 +1262,8 @@ class _Run:
     parameters: int | None = None
 
     def fingerprints(self, code) -> list[str]:
-        return fingerprints(self.steps, self.model_config, self.record, self.order["seed"], code)
+        return fingerprints(self.steps, self.model_config, self.record, self.order["seed"], code,
+                            None if self.start is None else self.start.sha256)
 
     def checkpoint_state(self) -> dict | None:
         """With a dock checkpoint, the reference of its saved state's file
@@ -1253,7 +1308,7 @@ def sent_files(steps, strategy_file) -> dict:
     return {plugin.given: Path(plugin.given).read_text(encoding="utf-8") for plugin in files}
 
 
-def _train(args, record, order, strategy_file, steps, context, dock, telemetry, environ) -> int:
+def _train(args, record, order, strategy_file, steps, context, dock, telemetry, environ, start) -> int:
     """The run, with its work folder: beside the model folder's target, for
     the files it fetches from the dock (the corpus's files the gpu workers
     read, the states it loads) and the checkpoints it writes before they go
@@ -1262,12 +1317,12 @@ def _train(args, record, order, strategy_file, steps, context, dock, telemetry, 
     out.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f".{out.name}-work-", dir=out.parent))
     try:
-        return _train_in(args, record, order, strategy_file, steps, context, dock, telemetry, environ, work)
+        return _train_in(args, record, order, strategy_file, steps, context, dock, telemetry, environ, start, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _train_in(args, record, order, strategy_file, steps, context, dock, telemetry, environ, work) -> int:
+def _train_in(args, record, order, strategy_file, steps, context, dock, telemetry, environ, start, work) -> int:
     log = telemetry.log
     out = Path(args.out)
     out_was_there = out.exists()  # a failed step then leaves the target as it was
@@ -1303,7 +1358,8 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
         raise Refused(f"{type(error).__name__}: {error}") from None
     run = _Run(args=args, order=order, steps=steps, record=record, dock=dock, files=corpus_files, telemetry=telemetry,
                tokenizer=tokenizer, model_config=model_config, checkpoint=checkpoint, kept_states=kept_states,
-               results=StepResults(dock, telemetry), strategy_file=strategy_file, replayed=replayed, log=log)
+               results=StepResults(dock, telemetry), start=start, strategy_file=strategy_file, replayed=replayed,
+               log=log)
     spec = {"task": "wpt-train", "files": files, "steps": order["steps"], "record": record,
             "model": asdict(model_config), "seed": order["seed"], "drafter": order["drafter"],
             "canonical": canonical_ids(tokenizer.decode, tokenizer.vocab_size).tolist(),
@@ -1329,7 +1385,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     except LinkError as error:
         return _lost(error, telemetry)
     answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="wpt-train-link-"))), Refused,
-                       end=functools.partial(end_reads, dock, record))
+                       end=functools.partial(end_reads, dock, record, start))
     try:
         with telemetry.span("gpu_worker.checkout", workers=len(workers)):
             for worker in workers:
@@ -1372,13 +1428,18 @@ def _lost(error, telemetry) -> int:
     return LOST
 
 
-def end_reads(dock, record, done) -> dict:
+def end_reads(dock, record, start, done) -> dict:
     """What the model folder reads from the dock once the steps are done
     (done: what each step did), which the drafter never changes: the
-    vocabulary's bytes and CREDITS, every text the steps learned from."""
+    vocabulary's bytes and CREDITS, every text the steps learned from, then
+    those the start model's CREDITS names (start: None without one;
+    wpt.train.notice.with_start)."""
     named = record["tokenizer"]
+    credits = model_notice(dock, record, learned(done))
+    if start is not None:
+        credits = with_start(credits, start.model, start.sha256, start.credits)
     return {"vocabulary": dock_api.fetch(dock, named["vocabulary"]["key"], named["vocabulary"]["sha256"]),
-            "credits": model_notice(dock, record, learned(done))}
+            "credits": credits}
 
 
 def _finish(args, order, record, model_config, drafter_config, answers, tokenizer, checkpoint, out, dock,
@@ -1426,11 +1487,11 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
             with telemetry.span("model.notice") as span:  # every text learned from, NOTICE, LICENSE, the model card
                 credits = ahead["credits"]
                 (staging / CREDITS_NAME).write_text(credits, encoding="utf-8", newline="\n")
-                texts = sum(1 for line in credits.split("\n\n", 1)[0].splitlines() if line)
-                span.set(texts=texts)
+                count = texts(credits)
+                span.set(texts=count)
             with telemetry.span("model.provenance"):
                 written = provenance(args, order, record, model_config, n_params, answers.ready_found,
-                                     answers.run.strategy_file, done, texts)
+                                     answers.run.strategy_file, done, count, answers.run.start)
                 (staging / "provenance.json").write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8",
                                                          newline="\n")
             write_documents(staging)

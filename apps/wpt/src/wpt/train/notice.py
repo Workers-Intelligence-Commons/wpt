@@ -22,12 +22,42 @@ count (wpt_corpus.corpora.rows): never one of the held-out part.
 A conversation learned from also credits every text it quotes (its row's
 `quotes`: the texts of its depot whose passages its excerpts put in its
 tokens), each under its own credits, licenses and notice.
+
+A model trained from a start model (an order's `start`) carries that
+model's CREDITS forward after its own, whole, under the heading
+START_HEADING, the start's name and its weights' sha256
+(with_start): the texts the start learned from stay credited, with their
+own notices and licenses, and a chain of starts nests the same way.
+`texts(credits)` counts the texts a CREDITS names, each once, those of
+its starts included.
 """
+
+import re
 
 from wpt_corpus import corpora
 from wpt_corpus import tokens as tokenized
 
 PLAIN = "plain"
+START_HEADING = "Texts the start model "  # what heads the CREDITS of a start model, carried forward
+
+
+def with_start(own: str, model: str, sha256: str, credits: str) -> str:
+    """The CREDITS of a model trained from the start model `model`, whose
+    weights have that sha256 and whose CREDITS is `credits`: its own, then
+    the start's under START_HEADING, as it is."""
+    return (own.rstrip("\n") + f"\n\n\n{START_HEADING}{model} (weights sha256 {sha256}) learned from\n\n"
+            + credits + ("" if credits.endswith("\n") else "\n"))
+
+
+def texts(credits: str) -> int:
+    """How many texts a CREDITS names, each once, those its starts carried
+    forward included: the lines that open each of its parts (the model's
+    own, then each start's), a text named by its depot and id."""
+    seen = set()
+    for part in re.split(rf"^{re.escape(START_HEADING)}.*$", credits, flags=re.MULTILINE):
+        lines = part.strip("\n").split("\n\n", 1)[0]
+        seen.update(line.split(": ", 1)[0] for line in lines.splitlines() if line)
+    return len(seen)
 
 
 def model_notice(dock, record: dict, learned: dict | None = None) -> str:

@@ -1,0 +1,60 @@
+{
+  "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant-neftune: NEFTune, noise on the input embeddings in its training passes, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds a held-out part of plain text, to measure what the model keeps, and the least pretraining part that allows, which no step reads. data.snapshot, data.change and data.digest are placeholders until the snapshot it reads is made.",
+  "data": {
+    "depot": "https://depot.workers-intelligence-commons.org",
+    "snapshot": "new-snapshot-to-fill-in",
+    "change": 0,
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "roles": ["held_out", "pretrain", "finetune"],
+    "shares": [
+      {"tag": "research-paper", "share": 0.35},
+      {"tag": "books", "share": 0.15},
+      {"tag": "government", "share": 0.05},
+      {"tag": "code", "share": 0.05},
+      {"tag": "encyclopedia", "share": 0.4}
+    ],
+    "total_tokens": 67108864,
+    "vocabulary": {"sha256": "ae9e5fced58aa48dcb9021f51482eccc3ef3b411921a9c27dca4ac362380d843", "size": 16384}
+  },
+  "model": {
+    "window_layers": 2,
+    "sparse_groups": 1,
+    "sparse_layers": 5,
+    "d_model": 256,
+    "attention_heads": 4,
+    "attention_head_dim": 128,
+    "n_experts": 32,
+    "top_k": 4,
+    "expert_width": 128,
+    "latent_width": 128,
+    "shared_width": 256,
+    "engram_layers": [],
+    "engram_order": 3,
+    "engram_heads": 8,
+    "engram_dim": 16,
+    "engram_table_size": 50021,
+    "residual_groups": 22,
+    "loops": 0,
+    "tied_tables": true
+  },
+  "seed": 1337,
+  "start": {"model": "pocket-256x11", "sha256": "5ffe606c9157231436b5d25ca9e060869bf32c42196b82c725922eb491df6c07"},
+  "steps": [
+    {"step": "answer-as-assistant-neftune"}
+  ],
+  "drafter": {
+    "prompts": 256,
+    "prompt_tokens": 64,
+    "answer_tokens": 256,
+    "epochs": 10,
+    "learning_rate": 0.0006,
+    "held_out": 0.1,
+    "anchors": 512,
+    "batch": 8,
+    "seed": 0
+  },
+  "sizes": {
+    "columns": ["size"],
+    "rows": [["256"]]
+  }
+}
