@@ -37,7 +37,7 @@ whose memory a Sizing measures.
 
 limit() is the same rule for work whose count must be fixed before it
 starts (the test processes of ci/tests.py), from one item's memory
-measured beforehand (average() measures a program run alone).
+measured beforehand (there, the most one test held in an earlier run).
 
 Memory shared between processes counts once where the system says how it is
 shared (_proportional): a library that every process of a tree maps counts
@@ -330,22 +330,6 @@ def process_pool(sizing, count, initializer=None, initargs=()):
                                initializer=initializer, initargs=initargs)
     sizing.measure = Processes(pool)
     return pool
-
-
-def average(command, poll=0.1, **options):
-    """(the exit code, the mean of the bytes the program and every program it
-    started held, as resident counts them, over the readings taken while it
-    ran, or None where this machine does not say) of
-    command run to its end; options go to subprocess.Popen. The memory is
-    read every poll seconds."""
-    readings = []
-    with subprocess.Popen(command, **options) as process:
-        while process.poll() is None:
-            found = resident([process.pid])
-            if found is not None:
-                readings.append(found[process.pid])
-            time.sleep(poll)
-    return process.returncode, sum(readings) / len(readings) if readings else None
 
 
 def limit(item_memory, what="workers", machine=None):

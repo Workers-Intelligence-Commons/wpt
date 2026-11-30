@@ -151,6 +151,7 @@ class Itself:
         return torch.tensor(tokens), torch.stack(distributions).view(len(histories), count, -1), None
 
 
+@pytest.mark.alone  # the passes over 4000 rows at once take half of a 16 GB machine
 def test_speculative_decoding_keeps_the_model_s_own_distribution():
     # with drafts drawn uniformly, most are rejected: the first written
     # token of 4000 rows from one prompt still follows the model's own
@@ -198,6 +199,7 @@ def dspark(model):
     return Drafter(CONFIG, DrafterConfig.for_model(CONFIG)).eval()
 
 
+@pytest.mark.alone  # the passes over 8000 rows at once take most of a 16 GB machine
 def test_the_dspark_drafter_keeps_the_model_s_own_distribution():
     # 8000 rows from one prompt, the drafts' confidences scheduling how many
     # are verified under passes that cost more the wider they are: the first

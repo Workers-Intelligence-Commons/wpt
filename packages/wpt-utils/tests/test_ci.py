@@ -230,33 +230,81 @@ def test_the_sample_is_every_nth_test_in_collection_order(ci):
     assert ci.tests.sample_of([], 4) == []
 
 
-def test_the_test_processes_are_sized_by_the_average_memory_the_sample_held_alone_as_a_worker(ci, monkeypatch):
-    ran, asked = [], []
-    monkeypatch.setattr(ci.tests, "average", lambda command, **options: ran.append((command, options)) or (0, 5e9))
+@pytest.fixture
+def sizing(ci, tmp_path, monkeypatch):
+    """test_processes with limit and the sample's pytest replaced: gives
+    asked (the memory limit() was given), ran (the sample's commands and
+    their environments) and peaks ({test id: bytes}, what the sample's tests
+    are measured holding)."""
+    found = SimpleNamespace(asked=[], ran=[], peaks={})
 
     def limit(memory, what):
-        asked.append((memory, what))
-        return 3, "3 test workers: sized"
+        found.asked.append(memory)
+        return 12, "12 test workers: sized"
+
+    def sample(command, env, **options):
+        found.ran.append((command, env))
+        with open(Path(env["WPT_TEST_PEAKS"]) / "1.jsonl", "a") as out:
+            for test in command:
+                if test in found.peaks:
+                    out.write(json.dumps({"test": test, "peak": found.peaks[test]}) + "\n")
+        return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(ci.tests, "limit", limit)
-    count, text = ci.tests.test_processes([f"a.py::t{i}" for i in range(100)], {"PATH": "x"})
-    assert count == 3 and asked == [(5e9, "test workers")]
-    command, used = ran[0]
-    assert command[-3:] == ["a.py::t0", "a.py::t40", "a.py::t80"] and "-n" in command  # alone: no other processes
-    assert used["env"]["HIP_VISIBLE_DEVICES"] == "" and used["env"]["OMP_NUM_THREADS"] == "1"
-    assert "3 sample tests ran alone (passed); it held 5.0 GB on average" in text and "3 test workers: sized" in text
+    monkeypatch.setattr(ci.tests.subprocess, "run", sample)
+    found.env = {"PATH": "x", "WPT_TEST_PEAKS": str(tmp_path)}
+    return found
 
 
-def test_there_are_never_more_test_processes_than_tests(ci, monkeypatch):
-    monkeypatch.setattr(ci.tests, "average", lambda command, **options: (0, 1e9))
-    monkeypatch.setattr(ci.tests, "limit", lambda memory, what: (12, "sized"))
-    assert ci.tests.test_processes(["a.py::t", "b.py::t"], {})[0] == 2
+def test_the_test_processes_are_sized_by_the_most_one_chosen_test_held_in_earlier_runs(ci, sizing):
+    # the largest, not the average: every process may hold its heaviest test at once
+    tests = [f"a.py::t{i}" for i in range(100)]
+    recorded = {test: 1e9 for test in tests} | {"a.py::t7": 6e9, "b.py::not_chosen": 9e9}
+    count, text = ci.tests.test_processes(tests, sizing.env, recorded)
+    assert count == 12 and sizing.asked == [6e9] and sizing.ran == []  # all measured: no sample
+    assert "the most one held is 6.0 GB: a.py::t7" in text and "12 test workers: sized" in text
 
 
-def test_a_sample_whose_memory_cannot_be_measured_leaves_the_cores_to_decide(ci, monkeypatch):
-    monkeypatch.setattr(ci.tests, "average", lambda command, **options: (1, None))
-    count, text = ci.tests.test_processes(["a.py::t"], {})
-    assert count >= 1 and "FAILED" in text and "its memory could not be measured" in text and "unknown" in text
+def test_tests_never_measured_are_measured_alone_in_a_sample_first_and_count_with_the_others(ci, sizing):
+    tests = [f"a.py::t{i}" for i in range(100)]
+    recorded = {test: 1e9 for test in tests[:20]}
+    sizing.peaks = {"a.py::t20": 2e9, "a.py::t60": 7e9}
+    count, text = ci.tests.test_processes(tests, sizing.env, recorded)
+    [(command, env)] = sizing.ran
+    assert command[-2:] == ["a.py::t20", "a.py::t60"] and "-n" in command  # every 40th of the 80 never measured
+    assert env["HIP_VISIBLE_DEVICES"] == "" and env["OMP_NUM_THREADS"] == "1"  # as a worker
+    assert sizing.asked == [7e9] and recorded["a.py::t60"] == 7e9  # kept for the record
+    assert "80 tests were never measured; 2 of them ran alone (passed)" in text
+
+
+def test_there_are_never_more_test_processes_than_tests(ci, sizing):
+    assert ci.tests.test_processes(["a.py::t", "b.py::t"], sizing.env, {"a.py::t": 1e9, "b.py::t": 1e9})[0] == 2
+
+
+def test_with_no_test_s_memory_known_the_cores_decide(ci, sizing):
+    count, text = ci.tests.test_processes(["a.py::t"], sizing.env, {})
+    assert sizing.asked == [None] and "no test's memory is known" in text
+
+
+def test_a_test_s_peak_counts_the_programs_it_starts_and_its_largest_measure_is_kept(ci, tmp_path):
+    # through pytest and the plugin, as ci/tests.py runs them: a test whose child holds 200 MB
+    (tmp_path / "test_child.py").write_text(
+        "import subprocess, sys\n"
+        "def test_child():\n"
+        "    subprocess.run([sys.executable, '-c', \"import time; held = b'x' * (200 << 20); time.sleep(2)\"])\n"
+        "def test_light():\n"
+        "    pass\n")
+    peaks = tmp_path / "peaks"
+    env = {**os.environ, "PYTHONPATH": str(STARTUP), "WPT_TEST_PEAKS": str(peaks)}
+    for _ in range(2):  # measured twice: the larger peak of each stays
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "memory_peaks",
+                        "-p", "no:testmon", str(tmp_path / "test_child.py")], cwd=tmp_path, env=env, check=True,
+                       capture_output=True)
+    found = ci.tests.read_peaks(peaks)
+    if not found:
+        pytest.skip("this machine does not say how much memory a process takes")
+    assert found["test_child.py::test_child"] > found["test_child.py::test_light"] + 150e6
+    assert len(list(peaks.glob("*.jsonl"))) == 2
 
 
 def test_a_program_s_file_adds_all_its_lines_to_what_the_test_itself_ran(ci, tmp_path, monkeypatch):

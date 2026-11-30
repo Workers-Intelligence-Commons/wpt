@@ -20,10 +20,16 @@ user's cache folder, or WPT_TEST_RECORD), shared by every checkout, so a new
 checkout does not run everything. Runs with and without --cpu keep apart, since
 their tests see different machines.
 
-A sample of the chosen tests (every SAMPLE_EVERY-th) runs alone, as a worker
-would, and its memory is measured; the tests then run in parallel on as many
-processes as limit() allows for that much each, and the slowest are listed. The
-image build tests (marked image_build) run apart and keep no record, since
+Each test's peak memory, the most its worker and the programs it started held
+while it ran (ci/startup/memory_peaks.py), is measured in every run and kept
+beside the record: the last measure of each test. The tests run in parallel on
+as many processes as limit() allows for the most any chosen test held. Tests
+never measured are measured first in a sample (every SAMPLE_EVERY-th of them),
+run alone as a worker would, and the most one of them held counts too. A test
+marked alone, which needs most of a machine's memory, runs after the others,
+one at a time. The slowest tests and those that held the most are listed.
+
+The image build tests (marked image_build) run apart and keep no record, since
 what they cover is not Python: when the change touches IMAGE_CODE or an image's
 folder, and with --all.
 """
@@ -31,17 +37,23 @@ folder, and with --all.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
 from wic_utils.lines import ERROR, line, say
-from wic_utils.parallel import average, limit
+from wic_utils.parallel import limit
 
-SAMPLE_EVERY = 40  # every this many-th chosen test is in the sample whose memory sizes the test processes
+SAMPLE_EVERY = 40  # every this many-th test never measured is in the sample measured before the others run
 SLOWEST = 20  # how many of the slowest tests a run lists
-NOT_IMAGES = ["-m", "not image_build"]
+HEAVIEST = 10  # how many of the tests that held the most memory a run lists
+TOGETHER = ["-m", "not image_build and not alone"]  # the tests that run in parallel
+ALONE = ["-m", "alone and not image_build"]  # the tests that run one at a time, after the others
+IMAGES = ["-m", "image_build"]
+PLUGINS = ["-p", "child_files", "-p", "memory_peaks"]  # of ci/startup/: what testmon sees, and each test's peak
 SELECT, EVERY = ["--testmon-forceselect"], ["--testmon-noselect"]  # the arguments that make testmon choose, or not
 STARTUP_FOLDER = "ci/startup"  # its files run before coverage or only in a child pytest: hashed whole, whatever their kind
 STARTUP = ROOT / STARTUP_FOLDER  # the startup file of the project's Python, and the pytest plugin beside it
@@ -128,10 +140,11 @@ def environment(cpu) -> dict[str, str]:
     return {**env, **NO_GPU, "WPT_CPU": "1"} if cpu else env
 
 
-def collected(chosen, env) -> list[str]:
-    """The ids of the tests pytest collects with these arguments, in order,
-    as a worker collects them; no test is an empty list."""
-    found = subprocess.run([UV, "run", "pytest", "--collect-only", "-q", "-n", "0", *NOT_IMAGES, *chosen], cwd=ROOT,
+def collected(marks, chosen, env) -> list[str]:
+    """The ids of the tests pytest collects with these arguments (marks:
+    TOGETHER or ALONE), in order, as a worker collects them; no test is an
+    empty list."""
+    found = subprocess.run([UV, "run", "pytest", "--collect-only", "-q", "-n", "0", *marks, *chosen], cwd=ROOT,
                            env={**env, **AS_A_WORKER}, capture_output=True, text=True)
     if found.returncode not in (0, 5):  # 5: no test
         sys.exit(line(f"pytest --collect-only failed:\n{found.stdout}{found.stderr}", ERROR))
@@ -144,18 +157,46 @@ def sample_of(test_ids, every=SAMPLE_EVERY):
     return test_ids[::every]
 
 
-def test_processes(test_ids, env) -> tuple[int, str]:
-    """(how many test processes, the line that says why): a sample of the
-    tests runs alone, its average memory is measured, and limit() sizes the processes
-    from it, one test process being taken to hold that much; never more
-    processes than tests."""
-    sample = sample_of(test_ids)
-    say(f"$ pytest {len(sample)} sample tests alone, to measure their memory")
-    code, mean = average([UV, "run", "pytest", "-q", "-n", "0", *sample], cwd=ROOT, env={**env, **AS_A_WORKER})
-    count, why = limit(mean, "test workers")
-    held = "its memory could not be measured" if mean is None else f"it held {mean / 1e9:.1f} GB on average"
-    return (min(count, len(test_ids)),
-            f"{len(sample)} sample tests ran alone ({'passed' if code == 0 else 'FAILED'}); {held}\n{why}")
+def read_peaks(folder) -> dict[str, int]:
+    """{test id: peak bytes} of the lines memory_peaks wrote into folder; a
+    test measured twice keeps its larger peak."""
+    peaks = {}
+    for path in Path(folder).glob("*.jsonl"):
+        for text in path.read_text(encoding="utf-8").splitlines():
+            found = json.loads(text)
+            peaks[found["test"]] = max(peaks.get(found["test"], 0), found["peak"])
+    return peaks
+
+
+def test_processes(test_ids, env, recorded) -> tuple[int, str]:
+    """(how many test processes, the line that says why): limit() sizes them
+    for the most one test of test_ids held, as recorded holds it ({test id:
+    peak bytes}); the tests it lacks are measured first, a sample of them
+    (sample_of) run alone in a worker's conditions, and their peaks are
+    added to recorded. Never more processes than tests."""
+    unknown = [test for test in test_ids if test not in recorded]
+    lines = []
+    if unknown:
+        sample = sample_of(unknown)
+        say(f"$ pytest {len(sample)} sample tests alone, to measure their memory")
+        ran = subprocess.run([UV, "run", "pytest", "-q", "-n", "0", "-p", "memory_peaks", *sample], cwd=ROOT,
+                             env={**env, **AS_A_WORKER})
+        recorded.update(read_peaks(env["WPT_TEST_PEAKS"]))
+        lines.append(f"{len(unknown)} tests were never measured; {len(sample)} of them ran alone "
+                     f"({'passed' if ran.returncode == 0 else 'FAILED'})")
+    measured = {test: recorded[test] for test in test_ids if test in recorded}
+    most = max(measured, key=measured.get, default=None)
+    count, why = limit(None if most is None else measured[most], "test workers")
+    lines.append("no test's memory is known" if most is None else
+                 f"of {len(measured)} tests measured, the most one held is {measured[most] / 1e9:.1f} GB: {most}")
+    return min(count, len(test_ids)), "\n".join([*lines, why])
+
+
+def heaviest(peaks, most=HEAVIEST) -> str:
+    """The lines that list the `most` tests of peaks ({test id: bytes}) that held the most."""
+    ranked = sorted(peaks.items(), key=lambda item: -item[1])[:most]
+    return "\n".join([f"the {len(ranked)} tests that held the most memory:",
+                      *(f"{peak / 1e9:6.2f} GB  {test}" for test, peak in ranked)])
 
 
 def pytest(count, *arguments) -> list[str]:
@@ -168,26 +209,40 @@ def run(given) -> bool:
     folder = record_folder()
     folder.mkdir(parents=True, exist_ok=True)
     name = "cpu" if given.cpu else "machine"
-    data, kept = folder / f"{name}.testmondata", folder / f"{name}.others.json"
-    env = {**environment(given.cpu), "TESTMON_DATAFILE": str(data)}
+    data, kept, peaks = (folder / f"{name}.{kind}" for kind in ("testmondata", "others.json", "peaks.json"))
+    measuring = Path(tempfile.mkdtemp(prefix="wpt-test-peaks-"))  # where this run's test processes write
+    env = {**environment(given.cpu), "TESTMON_DATAFILE": str(data), "WPT_TEST_PEAKS": str(measuring)}
     now = others()
     chosen, why = selection(data, kept, now, given.all)
     say(why)
     images, image_why = (True, "the image build test runs: --all") if given.all else image_tests(base_of(given))
     say(image_why)
+    recorded = json.loads(peaks.read_text(encoding="utf-8")) if peaks.exists() else {}
 
-    test_ids = collected([*SELECT, "--testmon-nocollect"] if chosen == SELECT else [], env)
-    say(f"{len(test_ids)} tests chosen")
-    passed, count = True, None
-    if test_ids:
-        count, sizing = test_processes(test_ids, env)
+    passed = True
+    narrowed = [*SELECT, "--testmon-nocollect"] if chosen == SELECT else []
+    together, alone = collected(TOGETHER, narrowed, env), collected(ALONE, narrowed, env)
+    say(f"{len(together) + len(alone)} tests chosen, {len(alone)} of them to run alone")
+    if together:
+        count, sizing = test_processes(together, env, recorded)
         say(sizing)
-        passed = execute([pytest(count, "-p", "child_files", *NOT_IMAGES, *chosen)], env=env)
+        passed = execute([pytest(count, *PLUGINS, *TOGETHER, *chosen)], env=env)
+    if alone:  # these need the machine to themselves
+        say("the tests that need the machine's memory to themselves, one at a time:")
+        passed = execute([pytest(1, *PLUGINS, *ALONE, *chosen)], env=env) and passed
+
+    measured = read_peaks(measuring)
+    shutil.rmtree(measuring, ignore_errors=True)
+    if measured:
+        say(heaviest(measured))
+        kept_peaks = {**recorded, **measured}
+        if chosen == EVERY:  # every test was collected: those that are gone leave the record
+            kept_peaks = {test: kept_peaks[test] for test in [*together, *alone] if test in kept_peaks}
+        peaks.write_text(json.dumps(kept_peaks, indent=0, sort_keys=True), encoding="utf-8", newline="\n")
     if passed:
         kept.write_text(json.dumps(now, indent=0, sort_keys=True), encoding="utf-8", newline="\n")
-    if images:
-        count = count or limit(None, "test workers")[0]  # their memory is Docker's, not the test process's
-        passed = execute([pytest(count, "-m", "image_build")], env=env) and passed
+    if images:  # their memory is Docker's, not the test process's
+        passed = execute([pytest(limit(None, "test workers")[0], *IMAGES)], env=env) and passed
     return passed
 
 

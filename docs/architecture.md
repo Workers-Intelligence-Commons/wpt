@@ -1387,19 +1387,31 @@ processes of a training on one machine, since NCCL refuses two processes on
 one GPU. A limit in seconds on what a test waits for stands far above what
 that takes, so other work on the machine does not reach it.
 
+Every run measures each test's peak memory: the most its process and every
+program it starts held at once while it ran, its process's memory from earlier
+tests included, read twice a second and at the test's end
+(`ci/startup/memory_peaks.py`, through `wic_utils.parallel.resident`: what the
+processes share counted once where the system says how it is shared, by each
+page's share in `/proc/PID/smaps_rollup`, and by resident memory elsewhere).
+The last measure of each test stays beside the record (`<name>.peaks.json`).
+The part lists the tests that held the most, as it lists the slowest.
+
 The number of processes is fixed before they start, so it comes from
-`wic_utils.parallel.limit`, the rule's form for a count fixed in advance. The
-part first runs a sample of the chosen tests (every 40th, in collection order)
-alone, under a worker's conditions, and measures the memory that run held on
-average (`wic_utils.parallel.average`: the mean of the readings taken while it
-ran, of the program and every program it starts, what they share counted once
-where the system says how it is shared, by each page's share in
-`/proc/PID/smaps_rollup`, and by resident memory elsewhere). One test process is
-taken to hold that much, and the count is the smaller of 75% of the
-cores and 75% of the memory available divided by it, at least 1, and never more
-than the tests. Where the memory of the sample cannot be measured, or the
-available memory cannot be read, the cores alone decide. The part prints the
-number, the sample's result and both inputs.
+`wic_utils.parallel.limit`, the rule's form for a count fixed in advance. One
+test process is taken to hold what the heaviest chosen test held, since every
+process may run its heaviest test at the same moment. The count is the smaller
+of 75% of the cores and 75% of the memory available divided by that, at least
+1, and never more than the tests. Tests that were never measured are measured
+first: a sample of them (every 40th, in collection order) runs alone under a
+worker's conditions, and its peaks count with the others. Where no test's
+memory is known, or the available memory cannot be read, the cores alone
+decide. The part prints the number, the test that decided it and both inputs.
+
+A test marked `alone` needs most of a machine's memory: the two tests of
+`packages/wpt-inference/tests/test_sampling.py` that write thousands of rows
+in one batch. Such a test runs after the others, one at a time, so that
+nothing runs beside it. A plain `uv run pytest`
+runs it with every other test.
 
 ### The `--cpu` option
 
