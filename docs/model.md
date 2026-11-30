@@ -103,7 +103,9 @@ attention on a GPU, outside `torch.compile` (which fuses the PyTorch form
 by itself), a training or evaluation pass runs it through the same
 sparse kernels, which keep no scores for the backward pass. Elsewhere,
 and in a generation cache's passes, it runs in PyTorch, in blocks of 128
-queries that each read two blocks of keys. Either way its cost grows with
+queries that each read two blocks of keys; a pass of fewer tokens is one
+block of those tokens alone, so a generation pass of one new token per row
+computes that token's scores and no others. Either way its cost grows with
 the text times 128.
 
 `pytorch_kernels.py` states the two operations' contract and computes them
@@ -775,7 +777,13 @@ says what one gives), and generation without one samples a token at a
 time through the cache.
 
 **Kernels.** The exact and sparse layers' attention runs through the same
-form as training ("Attention"); the window layers' runs in PyTorch.
+form as training ("Attention"); the window layers' runs in PyTorch. The
+PyTorch form computes only the new tokens' queries, each over the keys it
+may see: a pass of one token per row costs each row one query per head
+over its window, its chosen tokens or the exact layer's table, never a
+block of 128 queries. The GPU kernels stack a block of queries' heads as
+the rows of a tile, so such a pass fills only its heads' rows of each
+tile and computes the others masked, without storing them.
 
 **CUDA graphs.** A pass of one token per row costs the GPU a few
 milliseconds and the CPU ten times that, launching its many small kernels.

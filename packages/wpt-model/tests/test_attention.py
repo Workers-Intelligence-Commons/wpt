@@ -86,6 +86,23 @@ def test_a_window_layer_gives_the_formula_s_result():
         assert torch.allclose(layer(x)[0], torch.stack(expected), atol=1e-5)
 
 
+def test_a_window_layer_reading_one_new_token_per_row_computes_no_block_of_padded_queries():
+    # generation reads one new token per row (docs/model.md, "Generation"):
+    # the window attention of 256 rows then holds at most a few copies of
+    # the keys it reads at once, never the scores of a block of WINDOW
+    # queries, 12.8 times those keys at these heads
+    from torch.profiler import ProfilerActivity, profile
+
+    rows, H, c = 256, CONFIG.attention_heads, CONFIG.attention_head_dim
+    torch.manual_seed(0)
+    q, table = torch.randn(rows, 1, H, c), torch.randn(rows, WINDOW, c)
+    positions = 500 + torch.arange(rows)[:, None]
+    with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as run:
+        attention.window_attention(q, table, table, torch.zeros(H), positions, c ** -0.5)
+    largest = max(event.cpu_memory_usage for event in run.events())
+    assert largest <= 3 * table.nbytes
+
+
 def gpu_form(name):
     """The kernel module of form name (kernels.FORMS) if it runs on this GPU, else skips the test."""
     device = select_device()

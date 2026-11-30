@@ -41,7 +41,8 @@ torch.compile (which fuses the PyTorch form by itself), a pass whose
 tokens all sit at one place runs it through kernels.py's sparse_attention,
 which keeps no scores. Elsewhere it runs here in PyTorch
 (window_attention), in blocks of WINDOW queries that each read two blocks
-of keys, so its cost grows with the text times WINDOW, and the scores of a
+of keys (a pass of fewer tokens, such as generation's new ones, one block
+of those tokens alone), so its cost grows with the text times WINDOW, and the scores of a
 block stay in memory for the backward pass. The exact and sparse layers'
 attention runs in kernels.py.
 """
@@ -101,26 +102,31 @@ def window_attention(q, k, v, sink, positions, scale, own=None):
     own, and each query the last WINDOW of them, itself included, none
     before the text: (B, T, H, c). own: (keys, values) (B, T, c), each
     query's own key and value, read in place of its own row of k and v
-    (Loop KV), or None."""
+    (Loop KV), or None.
+
+    A pass of fewer than WINDOW tokens (generation's new tokens, a short
+    window) is one block of its T queries alone, never padded to WINDOW:
+    T x 2 WINDOW scores per head."""
     B, T, H, c = q.shape
     W = WINDOW
+    R = min(T, W)  # queries per block
     n = -(-T // W)
-    pad = n * W - T
-    q = F.pad(q, (0, 0, 0, 0, 0, pad)).view(B, n, W, H, c)
+    pad, padded = n * R - T, n * W - T  # the queries' padding, and the table's past its last block
 
     def blocks(table):  # (B, W - 1 + T, c) -> (B, n, 2W, c): for block i, the table's blocks i and i + 1
-        table = F.pad(table, (0, 0, 1, pad)).view(B, n + 1, W, -1)
+        table = F.pad(table, (0, 0, 1, padded)).view(B, n + 1, W, -1)
         return torch.cat([table[:, :-1], table[:, 1:]], 2)
 
+    q = F.pad(q, (0, 0, 0, 0, 0, pad)).view(B, n, R, H, c)
     later = positions[..., -1:] + 1 + torch.arange(pad, device=positions.device)
     places = torch.cat([positions, later.expand(*positions.shape[:-1], pad)], -1)
-    places = places.view(*positions.shape[:-1], n, W)  # (n, W) or (B, n, W)
-    steps = torch.arange(W, device=q.device)
-    distance = W + steps[:, None] - torch.arange(2 * W, device=q.device)  # (W, 2W): how far back each key is
+    places = places.view(*positions.shape[:-1], n, R)  # (n, R) or (B, n, R)
+    steps = torch.arange(R, device=q.device)
+    distance = W + steps[:, None] - torch.arange(2 * W, device=q.device)  # (R, 2W): how far back each key is
     visible = (distance >= (0 if own is None else 1)) & (distance < W) & (places[..., None] >= distance)
     if own is not None:
-        own = tuple(F.pad(x, (0, 0, 0, pad)).view(B, n, W, c) for x in own)
-    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own).reshape(B, n * W, H, c)[:, :T]
+        own = tuple(F.pad(x, (0, 0, 0, pad)).view(B, n, R, c) for x in own)
+    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own).reshape(B, n * R, H, c)[:, :T]
 
 
 class Memory(nn.Module):

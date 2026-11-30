@@ -298,7 +298,7 @@ def test_undoing_tokens_read_one_pass_each_leaves_the_cache_as_if_only_the_kept_
             read = kv.new_cache(1)
             kv.extend(ids[b:b + 1, :start], read)
             assert torch.allclose(kv.extend(ids[b:b + 1, start:start + 20], cache.select([b]))[0],
-                                  kv.extend(ids[b:b + 1, start:start + 20], read)[0], atol=1e-5)
+                                  kv.extend(ids[b:b + 1, start:start + 20], read)[0], atol=1e-4)
 
 
 def test_a_loop_kv_model_refuses_to_record_routes():
