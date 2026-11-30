@@ -22,15 +22,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ${PACKAGES} && 
 
 
 @pytest.fixture
-def root(tmp_path, image):
-    """A repository holding data/images/tiny/, a Dockerfile on IMAGE; the
-    images the test tags are removed afterwards."""
+def root(tmp_path):
+    """A repository holding data/images/tiny/, a Dockerfile on IMAGE."""
     (tmp_path / "data" / "images" / "tiny").mkdir(parents=True)
     (tmp_path / "data" / "images" / "tiny" / "Dockerfile").write_text(DOCKERFILE)
-    tags = []
-    yield tmp_path, tags
-    for tag in tags:
-        subprocess.run(["docker", "rmi", "-f", tag], capture_output=True)
+    return tmp_path
 
 
 def test_a_build_that_installs_other_packages_than_the_lock_is_refused_and_removed(tmp_path, monkeypatch):
@@ -59,7 +55,6 @@ def test_a_build_that_installs_other_packages_than_the_lock_is_refused_and_remov
 
 
 def test_an_image_without_a_lock_is_not_built(root):
-    root, _ = root
     with pytest.raises(ImageError, match="lock.json does not exist: run `wpt agent lock-image tiny`"):
         images.build(root, "tiny")
     with pytest.raises(ImageError, match="no image 'other'"):
