@@ -37,6 +37,7 @@ def from_trained(trained, name, steps, model=None, snapshot="d") -> str:
     return f"{name}:s"
 
 
+@pytest.mark.drafter  # the fine-tuned model trains its drafter from the conversations
 def test_a_run_from_a_start_model_trains_only_its_steps_from_the_start_s_weights(trained, tmp_path, capsys):
     # an order with a start runs its own steps alone, from the start's weights: at a learning rate of 0 its one
     # step leaves them as they are; the folder's provenance, CREDITS, NOTICE and card name the start and carry
