@@ -1,11 +1,11 @@
 {
-  "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant-dft: dynamic fine-tuning, each assistant token's loss weighed by its probability, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds a held-out part of plain text, to measure what the model keeps, and the least pretraining part that allows, which no step reads. data.snapshot, data.change and data.digest are placeholders until the snapshot it reads is made.",
+  "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant-dft: dynamic fine-tuning, each assistant token's loss weighed by its probability, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds no held-out part, since its snapshot's plain texts may hold texts that model learned: wpt eval's bits_per_byte measures what it keeps on the held-out part of that model's corpus. Its pretraining part is the least the checks allow, 1 token, which no step reads, and its fine-tuning part every conversation and task the snapshot leaves it.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-11-30T18-17-25Z",
     "change": 32473,
     "digest": "0101e71f22734edc4eb1470b9659cbe6814ac04a9daa9624e82e4c338b94aff7",
-    "roles": ["held_out", "pretrain", "finetune"],
+    "roles": ["pretrain", "finetune"],
     "shares": [
       {"tag": "research-paper", "share": 0.35},
       {"tag": "books", "share": 0.15},
@@ -13,7 +13,7 @@
       {"tag": "code", "share": 0.05},
       {"tag": "encyclopedia", "share": 0.4}
     ],
-    "total_tokens": 67108864,
+    "total_tokens": 1,
     "vocabulary": {"sha256": "ae9e5fced58aa48dcb9021f51482eccc3ef3b411921a9c27dca4ac362380d843", "size": 16384}
   },
   "model": {

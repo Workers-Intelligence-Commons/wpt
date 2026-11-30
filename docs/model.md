@@ -1391,10 +1391,12 @@ warm-up of 4%.
   `pocket-256x11` (the size `256` of `pocket`), which each starts from, by
   one step each, `answer-as-assistant`, `answer-as-assistant-dft`,
   `answer-as-assistant-neftune` and `answer-as-assistant-anchored` (2
-  rounds, 6 epochs), every other setting the step's own. Their corpus holds
-  a held-out part, to measure what the model keeps of its text, and the
-  smallest pretraining part that allows, 67,108,864 tokens, which no step
-  reads; the vocabulary is `pocket-256x11`'s.
+  rounds, 6 epochs), every other setting the step's own. Their corpus has
+  no held-out part: `wpt eval` measures what the model keeps of its text on
+  `pocket-256x11`'s ([evaluation.md](evaluation.md), "Writing a test").
+  Its pretraining part is the smallest the checks allow, 1 token, which no
+  step reads, and its fine-tuning part every conversation and task the
+  snapshot leaves it; the vocabulary is `pocket-256x11`'s.
 
 ## Limits of the evidence
 
