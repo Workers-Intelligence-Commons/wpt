@@ -554,14 +554,38 @@ def test_on_s3_a_checkpoint_is_deleted_only_once_its_deletion_is_in_the_bucket(b
     assert checkpoint(s3.dock, "fox-1") is not None
 
 
+class Said:
+    """Stands for the run's telemetry where wpt.train._replace_folder reports: its events and lines."""
+
+    def __init__(self):
+        self.events, self.lines = [], []
+
+    def event(self, name, **attributes):
+        self.events.append((name, attributes))
+
+    def log(self, text, level=None):
+        self.lines.append(text)
+
+
+def folders(root):
+    """An earlier model folder root/model and a new one beside it, each holding a file that says which it is."""
+    for name in ("model", ".model-new"):
+        (root / name).mkdir()
+        (root / name / "which").write_text(name)
+    return root / ".model-new", root / "model"
+
+
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), KeyboardInterrupt()],
                          ids=["refused", "interrupted"])
-def test_an_earlier_folder_that_cannot_be_removed_is_left_beside_with_a_warning(built, tmp_path, monkeypatch, capsys,
-                                                                                error):
+def test_an_earlier_folder_that_cannot_be_removed_is_left_beside_with_a_warning(tmp_path, monkeypatch, error):
     # the new model is in place and complete: an earlier folder that the
-    # system will not remove must not fail the run, but must be named; a
-    # Ctrl+C during its removal names it the same way, and still stops
-    main(["d:s", built.corpus_id, "--out", "model"])
+    # system will not remove must not fail the run, but must be named, as the
+    # target was named (relative to the working folder); a Ctrl+C during its
+    # removal names it the same way, and still stops
+    from wpt.train import _replace_folder
+
+    monkeypatch.chdir(tmp_path)
+    new, target = folders(Path("."))
     real = shutil.rmtree
 
     def refuse_the_replaced_one(path, *args, **options):
@@ -570,16 +594,37 @@ def test_an_earlier_folder_that_cannot_be_removed_is_left_beside_with_a_warning(
         return real(path, *args, **options)
 
     monkeypatch.setattr(shutil, "rmtree", refuse_the_replaced_one)
+    said = Said()
     with pytest.raises(KeyboardInterrupt) if isinstance(error, KeyboardInterrupt) else contextlib.nullcontext():
-        main(["d:s", built.corpus_id, "--out", "model"])
+        _replace_folder(new, target, said)
 
-    [left] = [path for path in tmp_path.iterdir() if path.name.startswith(".model-replaced-")]
-    assert (left / "model.safetensors").exists() and (tmp_path / "model" / "model.safetensors").exists()
-    run = built.records("wpt train")[-1]
-    assert run.end["exit_code"] == (130 if isinstance(error, KeyboardInterrupt) else 0)
-    assert [e["attributes"]["folder"] for e in run.events if e.get("name") == "model.replaced_folder_left"] == [
-        left.name]  # as --out named the folder: relative to the working folder
-    assert left.name in capsys.readouterr().err
+    [left] = [path for path in Path(".").iterdir() if path.name.startswith(".model-replaced-")]
+    assert (left / "which").read_text() == "model" and (target / "which").read_text() == ".model-new"
+    assert [(name, attributes["folder"]) for name, attributes in said.events] == [
+        ("model.replaced_folder_left", str(left))]
+    [warning] = said.lines
+    assert str(left) in warning and "remove it by hand" in warning
+
+
+def test_an_earlier_folder_that_cannot_be_put_back_is_named_with_the_new_one(tmp_path, monkeypatch):
+    # when the earlier folder cannot be moved back either, the target is
+    # missing: neither model may be deleted, and the error names both
+    from wpt.train import RestoreFailed, _replace_folder
+
+    new, target = folders(tmp_path)
+    real = os.replace
+
+    def refuse_every_move_into_the_target(source, into):
+        if Path(into).name == "model":
+            raise PermissionError(13, "Permission denied", str(source))
+        real(source, into)
+
+    monkeypatch.setattr(os, "replace", refuse_every_move_into_the_target)
+    with pytest.raises(RestoreFailed) as failed:
+        _replace_folder(new, target, Said())
+    assert not target.exists() and str(failed.value.aside) in str(failed.value) and str(new) in str(failed.value)
+    assert (failed.value.aside / "which").read_text() == "model"
+    assert (failed.value.new / "which").read_text() == ".model-new"
 
 
 def test_an_earlier_folder_is_put_back_when_the_new_one_cannot_take_its_place(built, tmp_path, monkeypatch):
@@ -599,28 +644,6 @@ def test_an_earlier_folder_is_put_back_when_the_new_one_cannot_take_its_place(bu
         main([built.order("three", training=one_stage(3)), built.corpus_id, "--out", "model"])
     assert {path.name: path.read_bytes() for path in (tmp_path / "model").iterdir() if path.is_file()} == before
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".model")] == []
-
-
-def test_an_earlier_folder_that_cannot_be_put_back_is_named_with_the_new_one(built, tmp_path, monkeypatch):
-    # when the earlier folder cannot be moved back either, the target is
-    # missing: neither model may be deleted, and the error names both
-    from wpt.train import RestoreFailed
-
-    main(["d:s", built.corpus_id, "--out", "model"])
-    earlier = (tmp_path / "model" / "model.safetensors").read_bytes()
-    real = os.replace
-
-    def refuse_every_move_into_the_target(source, target):
-        if Path(target).name == "model":
-            raise PermissionError(13, "Permission denied", str(source))
-        real(source, target)
-
-    monkeypatch.setattr(os, "replace", refuse_every_move_into_the_target)
-    with pytest.raises(RestoreFailed) as failed:
-        main([built.order("three", training=one_stage(3)), built.corpus_id, "--out", "model"])
-    assert not (tmp_path / "model").exists() and str(failed.value.aside) in str(failed.value)
-    assert (failed.value.aside / "model.safetensors").read_bytes() == earlier
-    assert json.loads((failed.value.new / "provenance.json").read_text())["order_name"] == "three:s"
 
 
 def test_a_trained_model_folder_names_its_licenses_and_the_texts_it_learned_from(built, tmp_path):
@@ -710,7 +733,8 @@ def test_split_windows_in_segments_train_the_same_model_as_one_process(built, on
     # window, each running its slice in segments of 128 tokens, one window
     # per pass; the batch of 2 windows takes 2 passes in each process, and
     # the model is the one a single process trains on whole windows
-    order = built.order("split", training=one_stage(2, 512, 2))
+    # one validation batch: the claim is about the weights, and twenty batches of 512-token windows take longest
+    order = built.order("split", training={**one_stage(2, 512, 2), "eval_batches": 1})
     for out, options in [("one", []), ("two", ["--processes", "2", "--strategy", "split", "--micro-batch", "1",
                                               "--segment", "128"])]:
         forget_steps(built.dock)

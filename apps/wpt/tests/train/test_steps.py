@@ -2,10 +2,8 @@
 through wpt train on a corpus that holds them."""
 
 import base64
-import hashlib
 import json
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +40,11 @@ def one_stage(steps, block_size=16, batch_size=4):
             "last_update": steps}
 
 
+# one update of windows that hold a task's opening, evaluated on one batch: twenty batches of such windows, the
+# default, take most of a run on the CPU and check nothing more
+LONG = {**one_stage(1, 1024), "eval_batches": 1}
+
+
 def refused(capsys, argv) -> str:
     """What wpt train wrote on its error output when it refused argv (exit code 2)."""
     with pytest.raises(SystemExit) as stopped:
@@ -60,7 +63,7 @@ def talks(built, name="chat", count=1) -> str:
     return built.snapshot(name, [NewText(kind="conversation", content=json.dumps(TALK), tags=("answer-as-assistant",))] * count)
 
 
-def test_a_step_learns_only_the_conversations_carrying_its_tag(built, capsys):
+def test_a_step_learns_only_the_conversations_carrying_its_tag(built, tmp_path, capsys):
     # the corpus holds a conversation, tagged for another use: the step picks items by tag from the corpus's texts
     other = built.snapshot("other", [NewText(kind="conversation", content=json.dumps(TALK), tags=("review",))])
     chat_step = [{"step": "answer-as-assistant"}]
@@ -68,8 +71,9 @@ def test_a_step_learns_only_the_conversations_carrying_its_tag(built, capsys):
                            "--out", "model"])
     assert "no conversations: the corpus holds none tagged answer-as-assistant" in err
     tagged = [{"step": "answer-as-assistant", "settings": {"tag": "review"}}]
-    train([built.order("base", training=one_stage(1, 64), snapshot="other"), other, "--out", "base"])
     train([built.order("tagged", training=one_stage(1, 64), steps=tagged, snapshot="other"), other, "--out", "model"])
+    steps = json.loads((tmp_path / "model" / "provenance.json").read_text())["steps"]
+    assert steps[1]["learned"] == {"conversation": 1}
 
 
 def credited(folder) -> list[str]:
@@ -379,7 +383,7 @@ def test_finish_tasks_fails_when_every_attempt_of_a_round_is_dropped(built, tmp_
     dataset, _ = task_corpus(built, tmp_path)
     assert corpora.find(built.dock, dataset)["tasks"]["count"] == 1
     no_sandbox(monkeypatch)
-    order = built.order("agent", training=one_stage(1, 1024), steps=[{"step": "finish-tasks"}], snapshot="tasks")
+    order = built.order("agent", training=LONG, steps=[{"step": "finish-tasks"}], snapshot="tasks")
     err = refused(capsys, [order, dataset, "--out", "model"])
     assert ("StepFailed: step 2 finish-tasks: round 1: every attempt was dropped, Docker failed 8 times; the last "
             "time: docker create: no space left on device; nothing of it is kept") in err
@@ -412,36 +416,32 @@ def test_a_refused_attempt_line_stops_the_run_with_the_record_error_code(built, 
 
     monkeypatch.setattr(dock_api, "append_record", disk_full)
     with pytest.raises(SystemExit) as stopped:
-        train([built.order("agent", training=one_stage(1, 1024), steps=[{"step": "finish-tasks"}], snapshot="tasks"),
+        train([built.order("agent", training=LONG, steps=[{"step": "finish-tasks"}], snapshot="tasks"),
                dataset, "--out", "model"])
     assert stopped.value.code == RECORD_FAILED
     assert not (tmp_path / "model" / "config.json").exists()
 
 
-def test_finish_tasks_fails_when_no_group_ever_teaches_anything(docker_runs, built, tmp_path, monkeypatch, capsys):
+def test_finish_tasks_fails_when_no_group_ever_teaches_anything(image, built, tmp_path, monkeypatch, capsys):
     # a check that always prints 0 gives every group equal rewards: the step
     # makes no update at all, and fails, saying why
     dataset, _ = task_corpus(built, tmp_path, check="#!/bin/sh\necho 0\n")
-    if subprocess.run(["docker", "image", "inspect", "ubuntu:24.04"], capture_output=True).returncode:
-        subprocess.run(["docker", "pull", "-q", "ubuntu:24.04"], capture_output=True, check=True)
-    monkeypatch.setattr(images, "built", lambda root, name: "ubuntu:24.04")  # a plain image is enough here
+    monkeypatch.setattr(images, "built", lambda root, name: image)  # a plain image is enough here
     step = {"step": "finish-tasks", "settings": {"rounds": 2, "group": 2, "tasks_per_update": 1}}
-    err = refused(capsys, [built.order("agent", training=one_stage(1, 1024), steps=[step], snapshot="tasks"),
+    err = refused(capsys, [built.order("agent", training=LONG, steps=[step], snapshot="tasks"),
                            dataset, "--out", "model"])
     assert ("StepFailed: step 2 finish-tasks: no update in 2 rounds: every group was skipped, 2 because its rewards "
             "were all equal, 0 because it kept fewer than 2 attempts") in err
     assert not (tmp_path / "model").exists()
 
 
-def test_finish_tasks_with_less_writing_fails_when_no_task_is_left(docker_runs, built, tmp_path, monkeypatch, capsys):
+def test_finish_tasks_with_less_writing_fails_when_no_task_is_left(image, built, tmp_path, monkeypatch, capsys):
     # the incoming model scores 0 on every reference attempt: the task has no
     # result to keep, and with no task left the step fails, saying why
     dataset, _ = task_corpus(built, tmp_path, check="#!/bin/sh\necho 0\n")
-    if subprocess.run(["docker", "image", "inspect", "ubuntu:24.04"], capture_output=True).returncode:
-        subprocess.run(["docker", "pull", "-q", "ubuntu:24.04"], capture_output=True, check=True)
-    monkeypatch.setattr(images, "built", lambda root, name: "ubuntu:24.04")
+    monkeypatch.setattr(images, "built", lambda root, name: image)
     step = {"step": "finish-tasks-with-less-writing", "settings": {"reference": 2}}
-    err = refused(capsys, [built.order("agent", training=one_stage(1, 1024), steps=[step], snapshot="tasks"),
+    err = refused(capsys, [built.order("agent", training=LONG, steps=[step], snapshot="tasks"),
                            dataset, "--out", "model"])
     assert ("StepFailed: step 2 finish-tasks-with-less-writing: no task left of the 1 tasks tagged finish-tasks: each scored 0 "
             "on every reference attempt, or Docker failed every one") in err
@@ -451,40 +451,6 @@ def test_finish_tasks_with_less_writing_fails_when_no_task_is_left(docker_runs, 
 # a lock of data/images/tiny/ whose image no machine builds: its tag is absent
 NEVER_BUILT = {"base": f"ubuntu@sha256:{'0' * 64}", "snapshot": "20000101T000000Z",
                "packages": {"hello": "0"}}
-TINY_IMAGE = "wpt-train/tiny-image"  # in pytest's cache (.pytest_cache/): the pinned and built image of tiny
-
-
-@pytest.fixture(scope="session")
-def tiny_image(request, docker_runs):
-    """Gives pinned(root), which pins and builds data/images/tiny/ of root,
-    as task_corpus writes it, and returns the image's tag. The lock and the
-    image are kept, in pytest's cache and in Docker, for as long as the
-    folder's files (but its lock) and wpt_agent/images.py stay the same: a
-    later pinned() writes the kept lock.json and licenses.json into the
-    folder, and builds again only when Docker lost the image. When they
-    change, the image kept for the old ones is removed."""
-    cache = request.config.cache
-
-    def pinned(root):
-        digest = hashlib.sha256(Path(images.__file__).read_bytes())
-        for path, (executable, content) in sorted(images.files(root, "tiny").items()):
-            if path not in ("lock.json", "licenses.json"):
-                digest.update(path.encode() + b"\0" + str(executable).encode() + b"\0" + content + b"\0")
-        key, folder = digest.hexdigest(), root / "data" / "images" / "tiny"
-        kept = cache.get(TINY_IMAGE, None)
-        if kept and kept["key"] == key:
-            (folder / "lock.json").write_text(kept["lock"])
-            (folder / "licenses.json").write_text(kept["licenses"])
-            return images.build(root, "tiny", log=lambda *_: None)  # at once when Docker has it
-        if kept:
-            subprocess.run(["docker", "rmi", "-f", kept["tag"]], capture_output=True)
-        images.lock(root, "tiny", force=True, log=lambda *_: None)
-        tag = images.build(root, "tiny", log=lambda *_: None)
-        cache.set(TINY_IMAGE, {"key": key, "tag": tag, "lock": (folder / "lock.json").read_text(),
-                               "licenses": (folder / "licenses.json").read_text()})
-        return tag
-
-    return pinned
 
 
 def answered(monkeypatch):
@@ -501,9 +467,7 @@ def unchanged_routers(before, after):
     return routers and all(torch.equal(before[name], after[name]) for name in routers)
 
 
-@pytest.mark.xdist_group("tiny-image")  # one worker: the first of these tests pins and builds the image
-def test_finish_tasks_learns_from_scored_attempts_at_the_corpus_s_tasks(docker_runs, built, tmp_path, tiny_image,
-                                                                       monkeypatch, capsys):
+def test_finish_tasks_learns_from_scored_attempts_at_the_corpus_s_tasks(image, built, tmp_path, monkeypatch, capsys):
     # each attempt runs in a container of the task's image and its check
     # scores it; attempts that score apart change the weights, but not the
     # routers', and the model's CREDITS name the task; the
@@ -519,7 +483,7 @@ def test_finish_tasks_learns_from_scored_attempts_at_the_corpus_s_tasks(docker_r
     order = built.order("agent", training=one_stage(1, 64), steps=[step], snapshot="tasks")
     err = refused(capsys, [order, dataset, "--out", "model"])
     assert "image 'tiny' is not built on this machine" in err and "wpt agent build-image tiny" in err
-    tiny_image(tmp_path)
+    monkeypatch.setattr(images, "built", lambda root, name: image)
     train([order, dataset, "--out", "model"])
 
     before, after = load_file(tmp_path / "base" / "model.safetensors"), load_file(tmp_path / "model" / "model.safetensors")
@@ -554,21 +518,19 @@ def test_finish_tasks_learns_from_scored_attempts_at_the_corpus_s_tasks(docker_r
     assert group["attributes"]["lines"] == [1, 2]
 
 
-@pytest.mark.xdist_group("tiny-image")
-def test_finish_tasks_with_less_writing_learns_from_the_tasks_finish_tasks_reads(docker_runs, built, tmp_path,
-                                                                                 tiny_image, monkeypatch):
+def test_finish_tasks_with_less_writing_learns_from_the_tasks_finish_tasks_reads(image, built, tmp_path, monkeypatch):
     # the incoming model's attempts at finish-tasks's own tasks set the
     # reference, then attempts that pass and fail it change the weights, but
     # not the routers', and the model credits the task
     dataset, task_id = task_corpus(built, tmp_path, check="#!/bin/bash\necho $((RANDOM % 2))\n")
-    tiny_image(tmp_path)
+    monkeypatch.setattr(images, "built", lambda root, name: image)
     answered(monkeypatch)
-    train([built.order("base", training=one_stage(1, 1024), snapshot="tasks"), dataset, "--out", "base"])
+    train([built.order("base", training=LONG, snapshot="tasks"), dataset, "--out", "base"])
     # 16 reference attempts all fail 1 time in 65536; 8 attempts all equal, in each of 2 rounds, 1 time in 16384
     step = {"step": "finish-tasks-with-less-writing",
             "settings": {"rounds": 2, "group": 8, "reference": 16, "tasks_per_update": 1},
             "optimizer": {"name": "by-part", "settings": {"lr": 1e-2, "weight_decay": 0.0}}}
-    train([built.order("agent", training=one_stage(1, 1024), steps=[step], snapshot="tasks"), dataset, "--out",
+    train([built.order("agent", training=LONG, steps=[step], snapshot="tasks"), dataset, "--out",
            "model"])
 
     before, after = load_file(tmp_path / "base" / "model.safetensors"), load_file(tmp_path / "model" / "model.safetensors")

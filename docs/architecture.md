@@ -1366,14 +1366,6 @@ not on WPT's code, so no test checks it:
 `uv run packages/wpt-agent/tests/check_image_lock.py [BASE]` does, by hand, after a change
 of base image, of apt or of the snapshot hosts.
 
-The two task step tests that run attempts in a real image
-(`apps/wpt/tests/train/test_steps.py`) keep its lock in
-`.pytest_cache/` and the built image in Docker, for as long as the
-image's files and `wpt_agent/images.py` stay the same. Only the first
-run on a machine, and every CI run that runs them (which starts empty), pays for
-locking and building it; when those files change, the next run locks
-and builds again and removes the old image.
-
 ### How the tests run
 
 None needs a server: the S3 test runs against moto, which answers S3 requests
