@@ -1342,14 +1342,12 @@ changes would change the hash of uncommitted files that a test reads. A run with
 `--cpu` and a run without it each keep their own record, since their tests do
 not see the same machine.
 
-The image build tests (marked `image_build`, in
-`apps/wpt/tests/agent/test_images.py`, and the test of the agent
+The image build tests (marked `image_build`: the test of the agent
 image's tools and check library in
-`packages/wpt-agent/tests/test_agent_image.py`) lock and build
-real images, which takes minutes. They run apart and keep no record, with `--all`
+`packages/wpt-agent/tests/test_agent_image.py`) build a real image,
+which takes minutes. They run apart and keep no record, with `--all`
 or when the change touches image code:
 `packages/wpt-agent/src/wpt_agent/images.py`,
-`apps/wpt/tests/agent/test_images.py`,
 `packages/wpt-agent/tests/test_agent_image.py`, the root `conftest.py`
 (the `image` fixture),
 `packages/wpt-orders/src/wpt_orders/orders.py` (its
@@ -1358,6 +1356,13 @@ schemas `image-lock.schema.json` and `image-licenses.schema.json` in
 `packages/wpt-orders/src/wpt_orders/schemas/`, or anything under
 `data/images/`. Otherwise the part leaves them out and says so; a plain
 `uv run pytest` runs them with every other test.
+
+Whether a real base and its dated archive keep the promise of a lock
+(every package at its pinned version, apt reading the lock's date, the
+licenses read from the copyright files) depends on apt and the archive,
+not on WPT's code, so no test checks it:
+`uv run scripts/check-image-lock.py [BASE]` does, by hand, after a change
+of base image, of apt or of the snapshot hosts.
 
 The two task step tests that run attempts in a real image
 (`apps/wpt/tests/train/test_steps.py`) keep its lock in

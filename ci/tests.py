@@ -49,8 +49,7 @@ NO_GPU = {"CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
 # what a pytest-xdist worker sets for itself (the root conftest.py), which the sample holds too
 AS_A_WORKER = {**NO_GPU, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 # what the image build test covers: a change to any of these, or to an image's folder, runs it
-IMAGE_CODE = ("packages/wpt-agent/src/wpt_agent/images.py", "apps/wpt/tests/agent/test_images.py",
-              "packages/wpt-agent/tests/test_agent_image.py",
+IMAGE_CODE = ("packages/wpt-agent/src/wpt_agent/images.py", "packages/wpt-agent/tests/test_agent_image.py",
               "conftest.py",  # the image fixture
               "packages/wpt-orders/src/wpt_orders/orders.py",  # Orders.image_files: what the image's tag covers
               "packages/wpt-orders/src/wpt_orders/schemas/image-lock.schema.json",

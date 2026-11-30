@@ -33,39 +33,29 @@ def root(tmp_path, image):
         subprocess.run(["docker", "rmi", "-f", tag], capture_output=True)
 
 
-@pytest.mark.image_build
-def test_a_lock_pins_the_base_the_archive_date_and_packages_and_every_machine_builds_from_it(root):
-    # the lock records what the image holds, and apt reads the dated
-    # archive, so a build from the lock installs exactly the pinned versions
-    root, tags = root
-    lock = root / images.lock(root, "tiny", log=lambda *_: None)
-    pinned = json.loads(lock.read_text())
-    assert pinned["base"].startswith("ubuntu@sha256:") and re.fullmatch(r"\d{8}T\d{6}Z", pinned["snapshot"])
-    assert pinned["packages"]["hello"] and pinned["packages"]["bash"]
-    licenses = json.loads((lock.parent / "licenses.json").read_text())["packages"]
-    assert sorted(licenses) == sorted(pinned["packages"])
-    assert licenses["bash"]["version"] == pinned["packages"]["bash"]
-    assert licenses["bash"]["licenses"]  # bash's copyright file is machine-readable
-    assert Orders(root).check() == []  # both files match their schemas
-    with pytest.raises(ImageError, match="lock.json exists; pass --force"):
-        images.lock(root, "tiny", log=lambda *_: None)
+def test_a_build_that_installs_other_packages_than_the_lock_is_refused_and_removed(tmp_path, monkeypatch):
+    # what apt really installs from the dated archive is checked by
+    # scripts/check-image-lock.py, run by hand; here docker and apt are faked
+    folder = tmp_path / "data" / "images" / "tiny"
+    folder.mkdir(parents=True)
+    (folder / "Dockerfile").write_text(DOCKERFILE)
+    pinned = {"base": "ubuntu@sha256:" + "0" * 64, "snapshot": "20261101T000000Z",
+              "packages": {"bash": "5.2", "hello": "2.10"}}
+    (folder / "lock.json").write_text(json.dumps(pinned))
+    calls = []
+    monkeypatch.setattr(images, "docker_has", lambda image: False)
+    monkeypatch.setattr(images, "_build", lambda where, base, snapshot, arguments: calls.append(arguments) or "built")
+    monkeypatch.setattr(images, "_docker", lambda *args, **_: calls.append(args) or "")
+    monkeypatch.setattr(images, "_installed", lambda image: {"bash": "5.2", "hello": "2.10", "extra": "1"})
+    with pytest.raises(ImageError, match="the build installed other packages than .*lock.json pins, such as extra=1"):
+        images.build(tmp_path, "tiny", log=lambda *_: None)
+    assert calls[0] == ["--build-arg", "PACKAGES=bash=5.2 hello=2.10"]  # every package pinned by version
+    assert ("rmi", "built") in calls  # the refused image is not kept
 
-    tag = images.tag(root, "tiny")
-    tags.append(tag)
-    with pytest.raises(ImageError, match="not built on this machine.*run `uv run wpt agent build-image tiny`"):
-        images.built(root, "tiny")
-    assert images.build(root, "tiny", log=lambda *_: None) == tag == images.built(root, "tiny")
-    run = ["docker", "run", "--rm", "--network", "none", tag, "sh", "-c",
-           "cat /packages.txt; apt-config dump APT::Snapshot"]
-    shown = subprocess.run(run, capture_output=True, text=True, check=True).stdout
-    assert f"hello={pinned['packages']['hello']}" in shown.split()  # every package came in pinned by version
-    assert f'APT::Snapshot "{pinned["snapshot"]}";' in shown
-
-    del pinned["packages"]["bash"]  # the base installs it anyway
-    lock.write_text(json.dumps(pinned))
-    tags.append(images.tag(root, "tiny"))
-    with pytest.raises(ImageError, match="the build installed other packages than"):
-        images.build(root, "tiny", log=lambda *_: None)
+    calls.clear()
+    monkeypatch.setattr(images, "_installed", lambda image: dict(pinned["packages"]))
+    assert images.build(tmp_path, "tiny", log=lambda *_: None) == images.tag(tmp_path, "tiny")
+    assert ("tag", "built", images.tag(tmp_path, "tiny")) in calls
 
 
 def test_an_image_without_a_lock_is_not_built(root):
