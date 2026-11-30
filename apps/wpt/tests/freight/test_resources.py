@@ -22,6 +22,7 @@ from depot import Declaration
 from wpt_model import load_tokenizer
 from wpt_corpus import corpora as readers
 from wic_utils.lines import bare
+from wic_utils.programs import repository
 
 ME = Declaration("Ada Writer", "ada@example.org", True)
 
@@ -51,6 +52,8 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
     assert vocabulary["key"] == resources.vocabulary_key(data)
     assert corpus["key"] == resources.corpus_key(data)
     assert {json.dumps(one["preparation"]["inputs"]) for one in corpus["parts"]} == {"{}"}  # no vocabulary
+    # each note the command's requests made says the checkout they were sent from
+    assert corpus["origin"] == repository() and corpus["origin"]["repository_commit"] is not None
     # the corpus is sized at the bytes per token of the vocabulary: its own measure when the freight learned it,
     # else the measure the freight made of it on the snapshot's plain texts
     ratio = resources.bytes_per_token(data)

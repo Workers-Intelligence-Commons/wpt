@@ -48,6 +48,7 @@ can become a route without its callers changing.
 {
   "depot": "<the depot's public address>",
   "snapshot": {"name": "<name>", "change": 32118, "digest": "<sha256>"},
+  "origin": {"repository_commit": "<the sender's commit>", "repository_dirty": false},
   "parts": [
     {
       "name": "pretrain",
@@ -66,6 +67,13 @@ can become a route without its callers changing.
 - `snapshot`: the snapshot to choose in, its change number and digest
   checked against the depot's; `owner`, the depot that made it, when it
   is the upstream's (the depot asked by default).
+- `origin`, optional: the commit of the checkout the request was sent
+  from (`repository_commit`) and whether it had uncommitted changes
+  (`repository_dirty`), each `null` when unknown, as a model's provenance
+  says them. The delivery note records it; the key never covers it, so the
+  same request sent from two commits of the same code is the same
+  delivery, and its note keeps the origin of the request that made it.
+  `wpt build-resources` fills it from its own checkout.
 - `parts`: the parts of the delivery, in the order they run, at least one.
   A part's name is 1 to 64 letters, digits, `_` or `-`, each name once; its
   files go under the folder of its name.
@@ -177,12 +185,12 @@ canonical JSON of the snapshot's change and digest, each part in order
 SHA-256 of its preparation's code, its settings and its inputs) and the
 version of what the freight makes of what the code writes
 (`freight.requests.FORMAT`). A code's SHA-256 covers its entry and every
-file, path and text, so any change to the code is another delivery. The key
-never covers the depot's address, the snapshot's name, the commit of the
-freight's code or the machine: the same request lands in the same folder
-wherever it runs, and a caller works the key out with no depot and no
-freight at hand. `canonical(request)` gives the request in the form the key
-covers, its code checked.
+file, path and text, so any change to the code is another delivery. The
+key never covers the depot's address, the snapshot's name, the commit of
+the freight's code, the request's `origin` or the machine: the same
+request lands in the same folder wherever it runs, and a caller works
+the key out with no depot and no freight at hand. `canonical(request)`
+gives the request in the form the key covers, its code checked.
 
 ## The calls
 
@@ -281,6 +289,7 @@ The delivery note holds:
 | `key` | the delivery key |
 | `id` | covers the key, the content hash of every file, the items rows, the licenses and the notices |
 | `depot`, `request` | the request, each code named by its SHA-256 and entry |
+| `origin` | `repository_commit` and `repository_dirty`: the checkout the request that made the delivery was sent from, `null` each when it said none |
 | `code` | each code the request sent, a file on the dock |
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
 | `parts` | for each part, in order: its `name`; its `selection` (`code`, `settings`, and `result`, what the code answered with `done`); its `preparation` (`code`, `settings`, `inputs`, and the `version`, `unit` and `on_erasure` its `ready` gave); `result`, what the preparation answered with `done`; `items` (`texts`, `pieces`, the items taken by kind); `weight` in the preparation's unit (`null` for one with none) and `bytes` |

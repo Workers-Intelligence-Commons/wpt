@@ -81,7 +81,7 @@ from . import code as codes
 from . import deliveries
 from . import sandbox as sandboxes
 from .exchange import Preparation, ProgramFailed
-from .requests import FORMAT, Refused, canonical, delivery_key, excerpts, fingerprint, shown
+from .requests import FORMAT, Refused, canonical, delivery_key, excerpts, fingerprint, origin, shown
 from .selecting import Selector
 
 PLAIN, CONVERSATION = "plain", "conversation"
@@ -527,7 +527,7 @@ class Job:
                                               for part in state["parts"]) else deliveries.STALE)
         note = {
             "key": self.key, "id": delivery_id, "depot": self.request.get("depot"), "request": shown(self.request),
-            "code": state["code"],
+            "origin": origin(self.given), "code": state["code"],
             "snapshot": {"id": self.snapshot["id"], "name": self.snapshot["name"], "owner": self.holder,
                          "change": self.snapshot["at_change"], "digest": self.snapshot["digest"]},
             "parts": state["parts"], "files": state["files"], "tables": tables,

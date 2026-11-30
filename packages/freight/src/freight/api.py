@@ -86,7 +86,8 @@ def key(request: dict) -> str:
 
 def canonical(request: dict) -> dict:
     """A request in the form its delivery key covers (freight.requests.canonical): its parts in order, each code
-    canonical and each settings an object. Refused for a request that cannot run."""
+    canonical and each settings an object, its origin left out (freight.requests.origin). Refused for a request
+    that cannot run."""
     return requests_.canonical(request)
 
 

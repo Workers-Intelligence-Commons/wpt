@@ -77,6 +77,7 @@ from wpt_corpus import vocabulary as learning
 from wpt_tokenizer import Tokenizer
 from wpt_orders import Orders
 from wic_utils.lines import ERROR, say
+from wic_utils.programs import repository
 
 
 class Unanswered(Exception):
@@ -342,8 +343,12 @@ def _asked(request: dict, key: str, what: str) -> dict:
     """The delivery note of the request, whose delivery key is key, its job
     run to its end. A job of that key already queued or running, such as
     one a stopped run of this command left, is the one waited for: a job
-    cut short goes on from its checkpoint. Unanswered when the job did not
-    end done."""
+    cut short goes on from its checkpoint. The request goes with its origin,
+    the commit of this checkout and whether it has uncommitted changes
+    (wic_utils.programs.repository), which the note of a delivery it makes
+    records and the key leaves out. Unanswered when the job did not end
+    done."""
+    request = {**request, "origin": repository()}
     try:
         state = api.request(request)
     except api.Busy:

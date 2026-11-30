@@ -8,6 +8,7 @@ they are written in). The freight holds no rule of its own on what a part
 takes: the code says it all.
 
     canonical(request)      the request checked, each code in its canonical form (freight.code)
+    origin(request)         the checkout the request was sent from, which the key leaves out
     shown(request)          the request with each code named by its digest, as a note and a job keep it
     delivery_key(request)   the key of its delivery
     fingerprint(value)      the sha256 of value as canonical JSON
@@ -27,7 +28,9 @@ PART_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # what a part's name is made of:
 # layout of a delivery), in the delivery key: raised whenever the same code on the same snapshot would give
 # another delivery
 FORMAT = 1
-__all__ = ["FORMAT", "PART_NAME", "Refused", "canonical", "delivery_key", "excerpts", "fingerprint", "shown"]
+ORIGIN = ("repository_commit", "repository_dirty")  # what a request's origin says, as a model's provenance does
+__all__ = ["FORMAT", "ORIGIN", "PART_NAME", "Refused", "canonical", "delivery_key", "excerpts", "fingerprint",
+           "origin", "shown"]
 
 
 def canonical(request: dict) -> dict:
@@ -35,9 +38,11 @@ def canonical(request: dict) -> dict:
     {code, settings, inputs: {name: {delivery, part}}}}, each code canonical (freight.code.canonical), settings an
     object ({} when absent), an input's part None for the whole delivery. Refused for a request without a snapshot
     {name, change, digest} or without parts, a part's name that is not 1 to 64 letters, digits, `_` or `-` or is
-    given twice, code that cannot run, settings that are not an object, or an input that names no delivery."""
+    given twice, code that cannot run, settings that are not an object, an input that names no delivery, or an
+    origin that is not one (origin). The origin is checked but left out: the key never covers it."""
     if not isinstance(request, dict):
         raise Refused(f"a request is an object: {request!r}")
+    origin(request)
     snapshot = request.get("snapshot")
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("name"), str) \
             or not isinstance(snapshot.get("change"), int) or not isinstance(snapshot.get("digest"), str):
@@ -55,6 +60,23 @@ def canonical(request: dict) -> dict:
     return {"depot": request.get("depot"), "snapshot": snapshot,
             "parts": [{"name": one["name"], "selection": _program(one, "selection", False),
                        "preparation": _program(one, "preparation", True)} for one in parts]}
+
+
+def origin(request: dict) -> dict:
+    """{repository_commit, repository_dirty}: the commit of the checkout the request was sent from and whether it
+    had uncommitted changes, as the request's `origin` says, each None when it says none. Metadata of the
+    request, which its delivery note records and its key never covers: the same request sent from two commits
+    of the same code is the same delivery. Refused for an origin that is not an object of a commit (a string or
+    null) and a flag (true, false or null), or that says anything else."""
+    given = request.get("origin") if isinstance(request, dict) else None
+    if given is None:
+        return dict.fromkeys(ORIGIN)
+    if not isinstance(given, dict) or set(given) - set(ORIGIN) \
+            or not isinstance(given.get("repository_commit"), (str, type(None))) \
+            or not isinstance(given.get("repository_dirty"), (bool, type(None))):
+        raise Refused(f"a request's origin is {{repository_commit: a commit or null, repository_dirty: true, false "
+                      f"or null}}: {given!r}")
+    return {name: given.get(name) for name in ORIGIN}
 
 
 def _program(part: dict, which: str, inputs: bool) -> dict:
@@ -97,9 +119,9 @@ def delivery_key(request: dict) -> str:
     JSON of the snapshot's change and digest, each part in order (its name,
     the digest and settings of its selection, the digest, settings and
     inputs of its preparation) and FORMAT. Never the depot's address, the
-    snapshot's name, the commit of the freight's code or the machine, so the
-    same request lands in the same folder wherever it runs, and a caller
-    works it out with no depot and no freight at hand."""
+    snapshot's name, the commit of the freight's code, the request's origin
+    or the machine, so the same request lands in the same folder wherever it
+    runs, and a caller works it out with no depot and no freight at hand."""
     request = canonical(request)
     return fingerprint({"snapshot": {"change": request["snapshot"]["change"],
                                      "digest": request["snapshot"]["digest"]},

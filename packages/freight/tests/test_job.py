@@ -107,6 +107,25 @@ def test_adopted_files_come_as_bytes_and_a_second_adoption_keeps_the_first(freig
         api.adopt("x", {}, {}, {}, dock=freight.dock)
 
 
+def test_the_origin_of_a_request_is_in_its_note_and_never_in_its_key_and_the_note_keeps_the_first(freight):
+    request = freight.request()
+    first = {"repository_commit": "a" * 40, "repository_dirty": True}
+    later = {"repository_commit": "b" * 40, "repository_dirty": False}
+    assert api.key({**request, "origin": first}) == api.key({**request, "origin": later}) == api.key(request)
+    assert "origin" not in api.canonical({**request, "origin": first})
+
+    note = Job({**request, "origin": first}, freight.depot.address, freight.dock, freight.tmp_path / "work").run()
+    again = Job({**request, "origin": later}, freight.depot.address, freight.dock, freight.tmp_path / "again").run()
+    unsaid = Job(request, freight.depot.address, (freight.tmp_path / "other").as_uri(), freight.tmp_path / "w").run()
+
+    assert note["origin"] == first and deliveries.of_key(freight.dock, note["key"])["origin"] == first
+    assert (again["id"], again["origin"]) == (note["id"], first)  # the delivery on the dock already: its note
+    assert unsaid["origin"] == {"repository_commit": None, "repository_dirty": None}
+    for wrong in ("abc", {"repository_commit": 1}, {"repository_dirty": "yes"}, {"branch": "main"}):
+        with pytest.raises(api.Refused):
+            api.key({**request, "origin": wrong})
+
+
 def test_the_weights_a_selection_asks_for_are_those_its_preparation_gives(freight):
     # fake weighs a text by its bytes, which are those the listing gives a whole text: the same choice either way,
     # and the settings that differ give another key
