@@ -1,7 +1,7 @@
 """Check by hand that a real base and its dated archive keep the promise of an
 image lock, after a change of base image, of apt or of the snapshot hosts.
 
-    uv run scripts/check-image-lock.py [BASE]
+    uv run packages/wpt-agent/tests/check_image_lock.py [BASE]
 
 BASE: the Dockerfile's base, ubuntu:24.04 by default. In a temporary
 repository it locks a tiny image that installs `hello`, builds it from the
@@ -9,7 +9,8 @@ lock, and checks that every package came in at its pinned version, that apt
 reads the lock's archive date, and that bash's licenses were read from its
 copyright file. It needs Docker and the network, takes minutes (the dated
 archive is slow), removes the images it tagged, and prints what failed;
-exit code 1 when something did.
+exit code 1 when something did. It lives beside the tests, which may build a
+throwaway repository with its own data folder; pytest does not collect it.
 """
 
 import subprocess

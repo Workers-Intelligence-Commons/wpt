@@ -1361,7 +1361,7 @@ Whether a real base and its dated archive keep the promise of a lock
 (every package at its pinned version, apt reading the lock's date, the
 licenses read from the copyright files) depends on apt and the archive,
 not on WPT's code, so no test checks it:
-`uv run scripts/check-image-lock.py [BASE]` does, by hand, after a change
+`uv run packages/wpt-agent/tests/check_image_lock.py [BASE]` does, by hand, after a change
 of base image, of apt or of the snapshot hosts.
 
 The two task step tests that run attempts in a real image

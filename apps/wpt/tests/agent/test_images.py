@@ -35,7 +35,7 @@ def root(tmp_path, image):
 
 def test_a_build_that_installs_other_packages_than_the_lock_is_refused_and_removed(tmp_path, monkeypatch):
     # what apt really installs from the dated archive is checked by
-    # scripts/check-image-lock.py, run by hand; here docker and apt are faked
+    # packages/wpt-agent/tests/check_image_lock.py, run by hand; here docker and apt are faked
     folder = tmp_path / "data" / "images" / "tiny"
     folder.mkdir(parents=True)
     (folder / "Dockerfile").write_text(DOCKERFILE)
