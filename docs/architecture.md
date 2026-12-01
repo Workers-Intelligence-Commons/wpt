@@ -1434,7 +1434,7 @@ fail on another. The project's Python prints the line, since `ci/`'s own
 Python has no PyTorch.
 
 A test marked `alone` is one that needs most of a machine's memory; no test
-carries the mark today. Such a test runs after the others and after the
+carries the mark. Such a test runs after the others and after the
 image build tests, one at a time, so that nothing runs beside it. A plain
 `uv run pytest` runs it with every other test.
 
