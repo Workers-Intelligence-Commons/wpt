@@ -1178,7 +1178,14 @@ records the cache's routes, reads the text whole recording its own
 only when the whole pass's k-th and (k+1)-th biased scores lie within two
 ROUNDING plus ARITHMETIC of each other. It then compares scores or tokens
 exactly before the first position that differs, and in full when none does.
-Two passes that run the same operations on the same shapes, such as
+The exact layers' rows are not covered by that comparison. In the model
+that loops of `test_sampling.py`'s test of probabilities past the window,
+the scores that decide a query's last chosen row lie 1.9e-6 to 4.8e-6
+apart, about what the cache's arithmetic and the whole text's move them,
+and under `MKL_CBWR=COMPATIBLE` the two choose other rows. That test holds
+the exact layers' rows by the query's position (`hold_rows`, the exact
+layers' rule of `hold_choices`), the same in the cache and the whole text,
+and keeps the model's own experts under `routing.first_difference`. Two passes that run the same operations on the same shapes, such as
 `--recompute`'s (`test_model.py`), give the same scores bit for bit, and
 their counts are compared exactly. An exact comparison of balancing counts
 in segments fails on GitHub's runners; the same failure shows on an x86

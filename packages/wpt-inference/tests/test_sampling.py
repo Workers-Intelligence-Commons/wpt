@@ -91,6 +91,26 @@ class Recorded(Writer):
         return scores
 
 
+def hold_rows(setattr):
+    """Sets, through setattr(owner, name, value), each exact layer's chosen
+    rows by the query's position: K rows spread evenly over those at least
+    `window` tokens before it, all of them when fewer, -1 after. What the
+    layer computes stays its own. The cache's passes and the whole text's
+    pass then choose the same rows, whatever their arithmetic; the exact
+    layers' rule of hold_choices in packages/wpt-training/tests/test_parts.py
+    (docs/training.md, "Comparing routing in tests")."""
+    exact_attention = attention.exact_attention
+
+    def exact(q, k, v, positions, scale, top_k, window, own=None):
+        out, chosen = exact_attention(q, k, v, positions, scale, top_k, window, own)
+        K = chosen.shape[-1]
+        far = (positions.expand(chosen.shape[:2]) - window + 1).clamp(min=0)[..., None]  # rows far enough back
+        j = torch.arange(K, device=chosen.device)
+        return out, torch.where(j < far, torch.where(far >= K, j * far // K, j), -1)
+
+    setattr(attention, "exact_attention", exact)
+
+
 @pytest.mark.parametrize("loops", [0, 2])
 def test_rows_written_through_the_cache_get_the_whole_text_s_probabilities_past_the_window(loops, monkeypatch,
                                                                                           routing):
@@ -100,11 +120,16 @@ def test_rows_written_through_the_cache_get_the_whole_text_s_probabilities_past_
     # window (128), with exact layers that pick 16 tokens and TTT chunks of
     # 32 so that both matter: every token is drawn from the probabilities
     # the forward pass over the row's whole text gives at its place, for a
-    # plain model and for one that loops. The cache's routes may differ
-    # from the whole text's at near ties only: a row is compared before the
-    # first position that went to other experts
+    # plain model and for one that loops. The exact layers' rows are held
+    # by position (hold_rows): in the model that loops, the scores that
+    # decide a query's last chosen row lie 1.9e-6 to 4.8e-6 apart, about
+    # what the cache's arithmetic and the whole text's move them, and the
+    # two can choose other rows. The
+    # cache's routes may differ from the whole text's at near ties only: a
+    # row is compared before the first position that went to other experts
     monkeypatch.setattr(attention, "TOP_K", 16)
     monkeypatch.setattr(ttt, "CHUNK", 32)
+    hold_rows(monkeypatch.setattr)
     torch.manual_seed(0)
     model = WPT(dataclasses.replace(CONFIG, loops=loops)).eval()
     with torch.no_grad():  # the parameters that start at zero (sinks, convolutions, queries) made to count
