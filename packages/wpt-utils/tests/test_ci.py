@@ -230,6 +230,11 @@ def test_the_sample_is_every_nth_test_in_collection_order(ci):
     assert ci.tests.sample_of([], 4) == []
 
 
+def machine(cores=16, available=18.5e9):
+    """A machine of that many cores and bytes of available memory, as wic_utils.parallel.Machine says them."""
+    return SimpleNamespace(cores=cores, memory=lambda: (available, 32e9))
+
+
 @pytest.fixture
 def sizing(ci, tmp_path, monkeypatch):
     """test_processes with limit and the sample's pytest replaced: gives
@@ -238,7 +243,7 @@ def sizing(ci, tmp_path, monkeypatch):
     are measured holding)."""
     found = SimpleNamespace(asked=[], ran=[], peaks={})
 
-    def limit(memory, what):
+    def limit(memory, what, machine=None):
         found.asked.append(memory)
         return 12, "12 test workers: sized"
 
@@ -256,34 +261,96 @@ def sizing(ci, tmp_path, monkeypatch):
     return found
 
 
-def test_the_test_processes_are_sized_by_the_most_one_chosen_test_held_in_earlier_runs(ci, sizing):
+def test_with_no_heavy_test_the_processes_are_sized_by_the_most_one_chosen_test_held_in_earlier_runs(ci, sizing):
     # the largest, not the average: every process may hold its heaviest test at once
     tests = [f"a.py::t{i}" for i in range(100)]
-    recorded = {test: 1e9 for test in tests} | {"a.py::t7": 6e9, "b.py::not_chosen": 9e9}
-    count, text = ci.tests.test_processes(tests, sizing.env, recorded)
-    assert count == 12 and sizing.asked == [6e9] and sizing.ran == []  # all measured: no sample
-    assert "the most one held is 6.0 GB: a.py::t7" in text and "12 test workers: sized" in text
+    recorded = {test: 1e9 for test in tests} | {"a.py::t7": 1.9e9, "b.py::not_chosen": 9e9}
+    count, lanes, text = ci.tests.test_processes(tests, sizing.env, recorded, machine())
+    assert count == 12 and lanes == {} and sizing.asked == [1.9e9] and sizing.ran == []  # all measured: no sample
+    assert "the most one held is 1.9 GB: a.py::t7" in text and "12 test workers: sized" in text
 
 
 def test_tests_never_measured_are_measured_alone_in_a_sample_first_and_count_with_the_others(ci, sizing):
     tests = [f"a.py::t{i}" for i in range(100)]
     recorded = {test: 1e9 for test in tests[:20]}
-    sizing.peaks = {"a.py::t20": 2e9, "a.py::t60": 7e9}
-    count, text = ci.tests.test_processes(tests, sizing.env, recorded)
+    sizing.peaks = {"a.py::t20": 1.5e9, "a.py::t60": 7e9}
+    count, lanes, text = ci.tests.test_processes(tests, sizing.env, recorded, machine())
     [(command, env)] = sizing.ran
     assert command[-2:] == ["a.py::t20", "a.py::t60"] and "-n" in command  # every 40th of the 80 never measured
     assert env["HIP_VISIBLE_DEVICES"] == "" and env["OMP_NUM_THREADS"] == "1"  # as a worker
-    assert sizing.asked == [7e9] and recorded["a.py::t60"] == 7e9  # kept for the record
+    assert recorded["a.py::t60"] == 7e9 and lanes == {"a.py::t60": "heavy-lane-0"}  # kept, and heavy now
     assert "80 tests were never measured; 2 of them ran alone (passed)" in text
 
 
 def test_there_are_never_more_test_processes_than_tests(ci, sizing):
-    assert ci.tests.test_processes(["a.py::t", "b.py::t"], sizing.env, {"a.py::t": 1e9, "b.py::t": 1e9})[0] == 2
+    tests = {"a.py::t": 1e9, "b.py::t": 1e9}
+    assert ci.tests.test_processes(list(tests), sizing.env, tests, machine())[0] == 2
 
 
 def test_with_no_test_s_memory_known_the_cores_decide(ci, sizing):
-    count, text = ci.tests.test_processes(["a.py::t"], sizing.env, {})
-    assert sizing.asked == [None] and "no test's memory is known" in text
+    count, lanes, text = ci.tests.test_processes(["a.py::t"], sizing.env, {}, machine())
+    assert sizing.asked == [None] and lanes == {} and "no test's memory is known" in text
+
+
+def test_the_heavy_tests_share_the_lanes_the_memory_holds_at_the_heaviest_and_the_others_take_what_is_left(ci):
+    light = {f"a.py::t{i}": 1.5e9 for i in range(100)} | {"a.py::most_of_the_light": 2e9}
+    heavy = {"h.py::one": 5.6e9, "h.py::two": 3e9, "h.py::three": 4.6e9, "h.py::four": 2.1e9}
+    tests = [*light, *heavy]
+    count, lanes, text = ci.tests.plan(tests, light | heavy, machine())
+    # 75% of 18.5 GB is 13.9 GB: two lanes at 5.6 GB, and one more process at 2.0 GB in the 2.7 GB left
+    assert count == 3
+    assert lanes == {"h.py::one": "heavy-lane-0", "h.py::two": "heavy-lane-1", "h.py::three": "heavy-lane-0",
+                     "h.py::four": "heavy-lane-1"}  # in collection order
+    assert text.startswith("3 test workers: 2 of them lanes for the 4 tests that held more than 2.0 GB")
+    assert "(2 × 5.6 GB + 1 × 2.0 GB within 13.9 GB)" in text and "h.py::one" in text
+
+
+def test_the_cores_bound_the_lanes_and_the_processes_and_there_are_never_more_lanes_than_heavy_tests(ci):
+    recorded = {f"a.py::t{i}": 1e9 for i in range(100)} | {"h.py::one": 5e9, "h.py::two": 5e9}
+    count, lanes, _ = ci.tests.plan(list(recorded), recorded, machine(cores=64, available=1000e9))
+    assert count == 48 and set(lanes.values()) == {"heavy-lane-0", "heavy-lane-1"}
+    count, lanes, _ = ci.tests.plan(list(recorded), recorded, machine(cores=2, available=1000e9))
+    assert count == 1 and set(lanes.values()) == {"heavy-lane-0"}
+
+
+def test_one_lane_runs_even_where_the_memory_holds_no_heavy_test(ci):
+    recorded = {"a.py::t": 1e9, "h.py::one": 8e9, "h.py::two": 8e9}
+    count, lanes, _ = ci.tests.plan(list(recorded), recorded, machine(available=4e9))
+    assert count == 1 and set(lanes.values()) == {"heavy-lane-0"}
+
+
+def test_tests_never_measured_run_beside_the_lanes_at_the_heavy_limit_when_no_light_test_was_measured(ci):
+    count, lanes, text = ci.tests.plan(["a.py::new", "h.py::one"], {"h.py::one": 5e9}, machine(available=12e9))
+    assert count == 3 and lanes == {"h.py::one": "heavy-lane-0"}  # 9 GB: one lane at 5 GB, two at 2 GB
+    assert "2 beside them at 2.0 GB each" in text
+
+
+def test_where_the_available_memory_is_unknown_the_cores_decide_and_no_test_runs_in_a_lane(ci):
+    recorded = {"a.py::t": 1e9, "h.py::one": 5e9}
+    count, lanes, text = ci.tests.plan(list(recorded), recorded, SimpleNamespace(cores=16, memory=lambda: None))
+    assert count == 12 and lanes == {} and "is unknown here" in text
+
+
+def test_the_heavy_tests_of_one_lane_run_one_at_a_time_in_one_process_under_their_own_ids(tmp_path):
+    # through pytest-xdist and the plugin, as ci/tests.py runs them
+    (tmp_path / "test_lanes.py").write_text(
+        "import os, time\n"
+        "def ran():\n"
+        "    with open('ran.txt', 'a') as out:\n"
+        "        out.write(os.environ['PYTEST_XDIST_WORKER'] + ' ' + os.environ['PYTEST_CURRENT_TEST'] + '\\n')\n"
+        + "".join(f"def test_heavy_{i}():\n    ran()\n    time.sleep(0.2)\n" for i in range(6))
+        + "".join(f"def test_light_{i}():\n    ran()\n" for i in range(12)))
+    lanes = {f"test_lanes.py::test_heavy_{i}": f"heavy-lane-{i % 2}" for i in range(6)}
+    (tmp_path / "lanes.json").write_text(json.dumps(lanes))
+    env = {**os.environ, "PYTHONPATH": str(STARTUP), "WPT_TEST_LANES": str(tmp_path / "lanes.json")}
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "4", "--dist", "loadgroup", "-p", "heavy_lanes",
+                    "-p", "no:testmon", "test_lanes.py"], cwd=tmp_path, env=env, check=True, capture_output=True)
+    ran = [text.split() for text in (tmp_path / "ran.txt").read_text().splitlines()]
+    worker = {test: who for who, test, _ in ran}
+    assert set(worker) >= set(lanes)  # the ids as collected, with no group added
+    for lane in ("heavy-lane-0", "heavy-lane-1"):
+        assert len({worker[test] for test in lanes if lanes[test] == lane}) == 1
+    assert worker["test_lanes.py::test_heavy_0"] != worker["test_lanes.py::test_heavy_1"]
 
 
 def test_a_test_s_peak_counts_the_programs_it_starts_and_its_largest_measure_is_kept(ci, tmp_path):

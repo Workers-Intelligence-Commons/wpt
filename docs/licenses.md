@@ -89,7 +89,7 @@ packages must stay compatible with AGPL-3.0-or-later.
 | pyroaring | 1.2.0 | MIT; its compiled part includes CRoaring (Apache-2.0 OR MIT) | the sets of text numbers a snapshot holds (depot) |
 | pytest | 9.1.1 | MIT | tests |
 | pytest-testmon | 2.3.0 | MIT | tests: runs the ones a change touches (ci/tests.py); pinned, since ci/startup/child_files.py extends one of its internals |
-| pytest-xdist | 3.8.0 | MIT | tests: runs them in parallel (ci/tests.py) |
+| pytest-xdist | 3.8.0 | MIT | tests: runs them in parallel (ci/tests.py); pinned, since ci/startup/heavy_lanes.py extends one of its internals |
 | python-dateutil | 2.9.0.post0 | Apache-2.0 AND BSD-3-Clause | newer code is also under Apache-2.0; all of it is under BSD-3-Clause |
 | pyyaml | 6.0.3 | MIT | tests, through moto |
 | referencing | 0.37.0 | MIT | |

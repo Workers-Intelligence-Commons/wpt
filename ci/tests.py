@@ -22,10 +22,12 @@ their tests see different machines.
 
 Each test's peak memory, the most its worker and the programs it started held
 while it ran (ci/startup/memory_peaks.py), is measured in every run and kept
-beside the record: the last measure of each test. The tests run in parallel on
-as many processes as limit() allows for the most any chosen test held. Tests
-never measured are measured first in a sample (every SAMPLE_EVERY-th of them),
-run alone as a worker would, and the most one of them held counts too. A test
+beside the record: the last measure of each test. The tests run in parallel,
+on as many processes as plan() finds the memory holds: the heavy tests, those
+that held more than HEAVY, in a few lanes, one test at a time in each lane
+(ci/startup/heavy_lanes.py), and the others beside them. Tests never measured
+are measured first in a sample (every SAMPLE_EVERY-th of them), run alone as a
+worker would; those the sample leaves run beside the lanes. A test
 marked alone, which needs most of a machine's memory, runs after the others,
 one at a time. The slowest tests and those that held the most are listed.
 
@@ -46,15 +48,17 @@ from pathlib import Path
 
 from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
 from wic_utils.lines import ERROR, INFO, line, say
-from wic_utils.parallel import limit
+from wic_utils.parallel import SHARE, Machine, limit
 
 SAMPLE_EVERY = 40  # every this many-th test never measured is in the sample measured before the others run
 SLOWEST = 20  # how many of the slowest tests a run lists
 HEAVIEST = 10  # how many of the tests that held the most memory a run lists
+HEAVY = 2e9  # bytes: a test that held more runs in a lane, one such test at a time in each
 TOGETHER = ["-m", "not image_build and not alone"]  # the tests that run in parallel
 ALONE = ["-m", "alone and not image_build"]  # the tests that run one at a time, after the others
 IMAGES = ["-m", "image_build"]
 PLUGINS = ["-p", "child_files", "-p", "memory_peaks"]  # of ci/startup/: what testmon sees, and each test's peak
+LANES = ["-p", "heavy_lanes"]  # of ci/startup/: the heavy tests in their lanes
 SELECT, EVERY = ["--testmon-forceselect"], ["--testmon-noselect"]  # the arguments that make testmon choose, or not
 STARTUP_FOLDER = "ci/startup"  # its files run before coverage or only in a child pytest: hashed whole, whatever their kind
 STARTUP = ROOT / STARTUP_FOLDER  # the startup file of the project's Python, and the pytest plugin beside it
@@ -169,12 +173,49 @@ def read_peaks(folder) -> dict[str, int]:
     return peaks
 
 
-def test_processes(test_ids, env, recorded) -> tuple[int, str]:
-    """(how many test processes, the line that says why): limit() sizes them
-    for the most one test of test_ids held, as recorded holds it ({test id:
-    peak bytes}); the tests it lacks are measured first, a sample of them
-    (sample_of) run alone in a worker's conditions, and their peaks are
-    added to recorded. Never more processes than tests."""
+def plan(test_ids, recorded, machine) -> tuple[int, dict[str, str], str]:
+    """(how many test processes, {test id: lane} for the heavy tests, the
+    line that says why), from recorded ({test id: peak bytes}) and machine
+    (a wic_utils.parallel.Machine). A heavy test held more than HEAVY. The
+    heavy tests share as many lanes as 75% of the available memory holds at
+    the most one of them held, never more than there are heavy tests or 75%
+    of the cores, and each lane runs one of them at a time. The other
+    tests, those never measured included, take the processes the memory
+    left holds at the most one of them held (HEAVY when none was measured),
+    within 75% of the cores. The lanes are sized first because the heavy
+    tests are the long ones: they train, and start several processes. With
+    no heavy test, or where the available memory cannot be read, limit()
+    sizes every process alike, for the most one test held."""
+    measured = {test: recorded[test] for test in test_ids if test in recorded}
+    heavy = [test for test in test_ids if measured.get(test, 0) > HEAVY]
+    available = machine.memory()
+    if not heavy or available is None:
+        count, why = limit(max(measured.values(), default=None), "test workers", machine)
+        return count, {}, why
+    budget, by_cores = available[0] * SHARE, max(1, int(machine.cores * SHARE))
+    heaviest_one = max(heavy, key=measured.get)
+    each_heavy = measured[heaviest_one]
+    each_light = max((peak for peak in measured.values() if peak <= HEAVY), default=HEAVY)
+    count_lanes = max(1, min(len(heavy), by_cores, int(budget // each_heavy)))
+    beside = int(max(0.0, budget - count_lanes * each_heavy) // each_light)
+    count = min(by_cores, count_lanes + beside)
+    lanes = {test: f"heavy-lane-{index % count_lanes}" for index, test in enumerate(heavy)}
+    return count, lanes, (
+        f"{count} test workers: {count_lanes} of them {'a lane' if count_lanes == 1 else 'lanes'} for the "
+        f"{len(heavy)} tests that held more than {HEAVY / 1e9:.1f} GB, one at a time in each, at "
+        f"{each_heavy / 1e9:.1f} GB each ({heaviest_one}), "
+        f"{count - count_lanes} beside them at {each_light / 1e9:.1f} GB each: the fewer of {SHARE:.0%} of "
+        f"{machine.cores} cores ({by_cores}) and what {SHARE:.0%} of {available[0] / 1e9:.1f} GB available "
+        f"holds ({count_lanes} × {each_heavy / 1e9:.1f} GB + {beside} × {each_light / 1e9:.1f} GB "
+        f"within {budget / 1e9:.1f} GB)")
+
+
+def test_processes(test_ids, env, recorded, machine=None) -> tuple[int, dict[str, str], str]:
+    """(how many test processes, {test id: lane}, the line that says why),
+    by plan() on machine (default: this one); the tests recorded ({test id:
+    peak bytes}) lacks are measured first, a sample of them (sample_of) run
+    alone in a worker's conditions, and their peaks are added to recorded.
+    Never more processes than tests."""
     unknown = [test for test in test_ids if test not in recorded]
     lines = []
     if unknown:
@@ -187,10 +228,10 @@ def test_processes(test_ids, env, recorded) -> tuple[int, str]:
                      f"({'passed' if ran.returncode == 0 else 'FAILED'})")
     measured = {test: recorded[test] for test in test_ids if test in recorded}
     most = max(measured, key=measured.get, default=None)
-    count, why = limit(None if most is None else measured[most], "test workers")
+    count, lanes, why = plan(test_ids, recorded, machine or Machine())
     lines.append("no test's memory is known" if most is None else
                  f"of {len(measured)} tests measured, the most one held is {measured[most] / 1e9:.1f} GB: {most}")
-    return min(count, len(test_ids)), "\n".join([*lines, why])
+    return min(count, len(test_ids)), lanes, "\n".join([*lines, why])
 
 
 def heaviest(peaks, most=HEAVIEST) -> str:
@@ -248,9 +289,12 @@ def run(given) -> bool:
             together, alone = collected(TOGETHER, narrowed, env), collected(ALONE, narrowed, env)
             say(f"{len(together) + len(alone)} tests chosen, {len(alone)} of them to run alone")
             if together:
-                count, sizing = test_processes(together, env, recorded)
+                count, lanes, sizing = test_processes(together, env, recorded)
                 say(sizing)
-                passed = execute([pytest(count, *PLUGINS, *TOGETHER, *chosen)], env=env)
+                lanes_file = measuring / "lanes.json"  # beside the peaks, which are *.jsonl: gone with them
+                lanes_file.write_text(json.dumps(lanes), encoding="utf-8", newline="\n")
+                passed = execute([pytest(count, *PLUGINS, *LANES, *TOGETHER, *chosen)],
+                                 env={**env, "WPT_TEST_LANES": str(lanes_file)})
         finally:
             if building is not None:
                 images_passed = finish_images(building, image_output)

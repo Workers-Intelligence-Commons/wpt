@@ -2612,7 +2612,7 @@ dev = [
     { name = "moto", extras = ["s3"], specifier = ">=5" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-testmon", specifier = "==2.3.0" },
-    { name = "pytest-xdist", specifier = ">=3" },
+    { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "wpt", editable = "apps/wpt" },
 ]
 rocm = [

@@ -19,8 +19,9 @@ exclude = ["packages/__pycache__", "apps/__pycache__"]  # the pattern above matc
 
 [dependency-groups]
 # `uv sync` installs the apps, and through them every library (but not torch).
-# pytest-testmon is pinned exactly: ci/startup/child_files.py extends one of its internals.
-dev = ["wpt", "depot-app", "freight-app", "dock-app", "pytest>=8", "pytest-xdist>=3", "pytest-testmon==2.3.0", "moto[s3]>=5",
+# pytest-testmon and pytest-xdist are pinned exactly: ci/startup/child_files.py and heavy_lanes.py extend one of
+# their internals each.
+dev = ["wpt", "depot-app", "freight-app", "dock-app", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
        "jinja2>=3.1.6"]  # jinja2: wpt-formats' checks render the exported chat template as a server would
 cpu = ["torch>=2.14"]
 # NVIDIA, CUDA 13.0: needs driver 580 or newer. The attention kernels: TileLang under Linux (DeepSeek's

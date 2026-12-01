@@ -1403,16 +1403,26 @@ page's share in `/proc/PID/smaps_rollup`, and by resident memory elsewhere).
 The last measure of each test stays beside the record (`<name>.peaks.json`).
 The part lists the tests that held the most, as it lists the slowest.
 
-The number of processes is fixed before they start, so it comes from
-`wic_utils.parallel.limit`, the rule's form for a count fixed in advance. One
-test process is taken to hold what the heaviest chosen test held, since every
-process may run its heaviest test at the same moment. The count is the smaller
-of 75% of the cores and 75% of the memory available divided by that, at least
-1, and never more than the tests. Tests that were never measured are measured
-first: a sample of them (every 40th, in collection order) runs alone under a
-worker's conditions, and its peaks count with the others. Where no test's
-memory is known, or the available memory cannot be read, the cores alone
-decide. The part prints the number, the test that decided it and both inputs.
+The number of processes is fixed before they start, by the share of the
+cores and of the available memory of `wic_utils.parallel`, 75% of each. A
+heavy test is one whose last measure is above 2 GB (`HEAVY` in `ci/tests.py`).
+The heavy tests run in lanes: each lane is one process's queue, which runs
+them one at a time (`ci/startup/heavy_lanes.py`, which makes each lane one
+scope of pytest-xdist's `loadgroup` scheduler, the test ids unchanged). There
+are as many lanes as the memory holds at the most one heavy test held, at
+least 1, never more than the heavy tests or the cores' share, and the heavy
+tests take them in turn in collection order. The lanes come first because
+the heavy tests are the long ones. The other tests take the processes left
+in the memory's share, each counted at the most one of them held (2 GB when
+none was measured), within the cores' share. The count is never more than
+the tests. Tests that were never measured are measured first: a sample of
+them (every 40th, in collection order) runs alone under a worker's
+conditions, and its peaks count with the others; the rest run beside the
+lanes as other tests. With no heavy test, `wic_utils.parallel.limit` gives
+the count for the most one test held. Where no test's memory is known, or
+the available memory cannot be read, the cores alone decide, with no lane.
+The part prints the number, the lanes, the tests that decided them and the
+inputs.
 
 A test marked `alone` needs most of a machine's memory: the two tests of
 `packages/wpt-inference/tests/test_sampling.py` that write thousands of rows
