@@ -1164,13 +1164,18 @@ where one to six tokens' counts in a layer move to the next bin and no
 token goes to other experts.
 
 A test that trains in segments and compares the gradients with the whole
-window's (`assert_same` in `test_parts.py`) accepts a difference of 2e-5 of
-the largest gradient, beyond a relative 1e-3. The difference is the
-rounding of each math library path: on GitHub's runners, up to 8.3e-7 on
-AMD EPYC processors and 8.2e-6 on Intel Xeon ones, which their math
-libraries compute by other routes; on AMD, 4.4e-6 with oneDNN switched off
-and 4.3e-5 with `MKL_CBWR=COMPATIBLE`. A limit of 1e-6 fails on every Intel
-runner.
+window's (`GRADIENT_ROUNDING` in `test_parts.py`) accepts a difference of
+1e-4 of the largest gradient, beyond a relative 1e-3. The difference is
+FP32 rounding, and its size depends on the path the processor's math
+libraries take, which differs between GitHub's runners. On one x86
+processor with AVX-512, the test's model gives these differences: whole and
+in segments, 4.3e-6 through ATen's AVX-512 kernels, 2.3e-5 through its AVX2
+ones (`ATEN_CPU_CAPABILITY=avx2`), 9.8e-6 through its plain ones and 1.2e-5
+with `MKL_CBWR=COMPATIBLE`; the whole window alone, between those paths, up
+to 4.2e-5. The largest, 2.3e-5, is in the gradient of an Attention
+Residuals query, an element near zero summed from much larger terms. A
+gradient lost at a segment's boundary (an earlier part's share of a later
+part's gradient left out) moves the gradients by 1.2e-2.
 
 The drafter test (`test_sampling.py`) checks only that training works: the
 losses of a few steps are finite, every weight they reach changes, and the

@@ -150,14 +150,19 @@ def assert_routed_alike(got, expected, routing):
         assert (bins - bins_w).abs().max() <= 1
 
 
-def assert_same(got, expected, routing, tolerance=2e-5):
-    # tolerance: of the largest gradient; whole and in segments differ by up to 8.3e-7
-    # on GitHub's AMD runners and 8.2e-6 on its Intel ones (docs/training.md)
+# Of the largest gradient, beyond a relative 1e-3: FP32 rounding, which depends on the processor's math path. The
+# whole window's own gradients differ by up to 4.2e-5 between two paths of one x86 CPU, and whole and in segments by
+# up to 2.3e-5 on one path (ATen's AVX2 kernels); a gradient lost at a segment's boundary moves them by 1.2e-2
+# (docs/training.md, "Comparing routing in tests")
+GRADIENT_ROUNDING = 1e-4
+
+
+def assert_same(got, expected, routing):
     (loss, grads, routed), (loss_w, grads_w, routed_w) = got, expected
     assert abs(loss - loss_w) < 1e-5 * abs(loss_w)
     scale = max(g.abs().max().item() for g in grads_w)  # FP32 rounding, measured against the largest gradient
     for g, g_w in zip(grads, grads_w, strict=True):
-        assert torch.allclose(g, g_w, rtol=1e-3, atol=tolerance * scale)
+        assert torch.allclose(g, g_w, rtol=1e-3, atol=GRADIENT_ROUNDING * scale)
     assert_routed_alike(routed, routed_w, routing)
 
 
@@ -231,7 +236,7 @@ def test_the_loss_in_chunks_is_the_loss_of_all_the_scores(segment, monkeypatch):
     assert abs(float(loss.detach()) - expected_loss) < 1e-5 * abs(expected_loss)
     scale = max(g.abs().max().item() for g in expected_grads)
     for p, g in zip(model.parameters(), expected_grads, strict=True):
-        assert torch.allclose(p.grad, g, rtol=1e-3, atol=2e-5 * scale)
+        assert torch.allclose(p.grad, g, rtol=1e-3, atol=GRADIENT_ROUNDING * scale)
     assert model.head.weight.grad.abs().sum() > 0
 
 
