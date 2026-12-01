@@ -8,4 +8,4 @@ contact_links:
     about: Private vulnerability reporting. Use it for a security problem, or for an erasure request whose content should not be public.
   - name: Contributing guide
     url: https://github.com/Workers-Intelligence-Commons/wpt/blob/main/CONTRIBUTING.md
-    about: Sign-off, adding a source, erasure requests and the checks to run before a pull request.
+    about: Sign-off, issues and pull requests, and the checks to run before a pull request.

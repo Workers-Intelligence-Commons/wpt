@@ -16,9 +16,12 @@ now, so that every link is mended when it moves.
   `docs/erasure.md` and the issue template `erasure-request.yml` are
   removed; `config.yml` and `README.md` point to the public depot's
   erasures page.
-- The skill `depot-sources` (`.agents/skills/depot-sources`), with
-  `.github/ISSUE_TEMPLATE/source-proposal.yml`.
-- The part of `CONTRIBUTING.md` on adding texts and sources.
+- The skill `depot-sources` (`.agents/skills/depot-sources`), and a way
+  to propose a source, written again in the depot: the issue template
+  `source-proposal.yml` is removed.
+- How to add data and decide on it, to write again in the depot: the
+  sections of `CONTRIBUTING.md` from "Adding a text" to "Changing a text"
+  are removed, and they are in the history at commit 809e76f3f4.
 - Two rules of WPT that the association's charter does not hold: only data
   whose license is clear enters, and none is the output of another
   company's model. They are written today in `README.md` and
