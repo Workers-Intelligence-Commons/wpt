@@ -7,6 +7,11 @@ start's, the nearest along its chain of starts that has one
                              EvalError for a delivery not to be read
     learned_plain(provenance)   whether the steps of that model learned plain text
 
+A corpus delivered as tokens (the preparation wpt-tokens, whose note
+names portions, not parts) holds its held-out part's token files already,
+made with the vocabulary delivery its note names, which must be the
+model's.
+
 A start's held-out part stays out of reach only while no model after that
 start learned plain text: one whose steps did (provenance.json's
 `learned`, else a step that reads text windows), the model or any model
@@ -46,7 +51,7 @@ def held_out_part(context) -> tuple[str, dict, dict | None]:
         if note is None:
             raise EvalError(f"{context.folder}: the dock holds no corpus delivery {corpus['key']}, the one {whose} "
                             "learned from")
-        if not resources.has_held_out(note):
+        if not resources.has_held_out(note) and not _tokens_held_out(note):
             passed.append(f"{whose}'s corpus delivery {corpus['key']} has no held-out part (made for an order whose "
                           "roles leave it out)")
             readers += [whose] if learned_plain(provenance) else []
@@ -59,10 +64,12 @@ def held_out_part(context) -> tuple[str, dict, dict | None]:
             if mark in note:
                 raise EvalError(f"{context.folder}: the corpus delivery {corpus['key']}, the one {whose} learned "
                                 f"from, is {mark}: {note[mark]}")
+        whose_start = None if start is None else {"model": start["model"], "sha256": start["sha256"]}
+        if _tokens_held_out(note):
+            return corpus["key"], _delivered_tokens(context, note, provenance, whose), whose_start
         vocabulary = hashlib.sha256(context.tokenizer.to_bytes()).hexdigest()
         made = tokenized.tokenized(context.dock, note, context.tokenizer, vocabulary, [roles.HELD_OUT])
-        return (corpus["key"], resources.held_out(note, made[roles.HELD_OUT]),
-                None if start is None else {"model": start["model"], "sha256": start["sha256"]})
+        return corpus["key"], resources.held_out(note, made[roles.HELD_OUT]), whose_start
     raise NotMeasured("; ".join(passed) + ": nothing held out to measure it on")
 
 
@@ -72,3 +79,29 @@ def learned_plain(provenance) -> bool:
     if "learned" in provenance:
         return bool((provenance["learned"] or {}).get("plain"))
     return any(step.get("reads") == "windows" for step in provenance.get("steps") or [])
+
+
+def _tokens_held_out(note) -> dict | None:
+    """The held-out portion of a corpus delivered as tokens (wpt-tokens), from its note's result; None otherwise."""
+    if (note.get("preparation") or {}).get("name") != "wpt-tokens":
+        return None
+    return ((note.get("result") or {}).get("portions") or {}).get(roles.HELD_OUT)
+
+
+def _delivered_tokens(context, note, provenance, whose) -> dict:
+    """The held-out part of a corpus delivered as tokens, in the shape resources.held_out gives: its token files
+    of plain text named by their dock key and sha256, as the note's files list them. EvalError when the note's
+    vocabulary is not the model's."""
+    made_with = ((note.get("preparation") or {}).get("inputs") or {}).get("vocabulary")
+    own = (deliveries(provenance).get("vocabulary") or {}).get("key")
+    if made_with != own:
+        raise EvalError(f"{context.folder}: the corpus delivery {note['key']}, the one {whose} learned from, holds "
+                        f"tokens of the vocabulary delivery {made_with}, not of the model's ({own})")
+    portion = _tokens_held_out(note)
+    files = {one["path"]: one for one in note.get("files") or [] if "path" in one}
+    shards = [{"key": files[one["path"]]["key"], "sha256": files[one["path"]]["sha256"],
+               "token_sha256": one["token_sha256"], "tokens": one["tokens"]}
+              for one in portion["shards"].get("plain") or []]
+    (counted,) = [one for one in note.get("portions") or [] if one["name"] == roles.HELD_OUT]
+    return {"shards": shards, "total_tokens": portion["total_tokens"], "texts": counted["items"]["texts"],
+            "bytes": counted["bytes"]}

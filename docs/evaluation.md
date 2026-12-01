@@ -43,7 +43,10 @@ part of the nearest start along its chain of starts whose corpus has one.
 That holds only while no model after that start learned plain text: such
 a model may have read held-out texts of the start's, and is not measured
 there. A corpus delivery of the chain the dock no longer holds, and a
-held-out part an erasure reached, are refused.
+held-out part an erasure reached, are refused. A corpus delivered as
+tokens (the preparation `wpt-tokens`) holds its held-out part's token
+files already; they are read when the vocabulary they were made with is
+the model's.
 
 Its texts form one stream of bytes, cut into chunks of 64 KiB. A token
 belongs to the chunk of its first byte, so two models of different
