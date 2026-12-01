@@ -11,12 +11,8 @@ copyleft, never the reverse.
 The weights of WPT models are under AGPL-3.0-or-later too. Each model folder
 carries the license text (`LICENSE`), a `NOTICE` and a `CREDITS` naming
 every text the model learned from with its credit, and a model card; the
-weight files' headers name the licenses. A
-model's drafter (`drafter/`) is part of
-its weights: the same license, the same header in its weight file. Its
-prompts are the beginnings of the plain texts the model read, which the
-same `CREDITS` already names, and it learns only from answers WPT's own
-model writes, never from another company's model (below).
+weight files' headers name the licenses. A model's drafter is part of its
+weights, under the same license.
 
 Data built by WPT's tools (corpora and vocabularies) is under
 AGPL-3.0-or-later too, by the same logic as code: every text is treated as
@@ -25,24 +21,14 @@ each text inside keeps its own license wherever it is shared, with its
 credit, notice and license text; the AGPL covers what WPT adds to it, the
 format, the structure and everything the build puts around the content.
 
-Still open:
-
-- the legal effect of a license on weights is not settled; a lawyer reviews
-  it before weights are published.
-
 ## Dependencies
 
 Every package `uv.lock` and `packages/wpt-tokenizer/rust/Cargo.lock` can
 install, with the license it declares, read from its metadata
 (`License-Expression`, `License` or license classifiers) and, where those
 are vague or missing, from its license files. All of them were checked for
-the versions below.
-
-**When a version changes** in `uv.lock`, `Cargo.lock` or
-`bun.lock`, check that row
-again (the license can change between versions) and update its version
-here; a new package gets a row, a removed one loses its row. The required
-packages must stay compatible with AGPL-3.0-or-later.
+the versions below. The required packages are compatible with
+AGPL-3.0-or-later.
 
 ### Every install (the `dev` group: apps, libraries, tests)
 
