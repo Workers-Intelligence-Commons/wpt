@@ -8,7 +8,7 @@ checks it. It is a promise made under that name.
 ## Who declares
 
 You are a real person, and the name you give is your legal name. The email
-reaches you. You act in good faith: you do not add texts, decide, report
+reaches you. You act in good faith: you do not add data, decide, report
 problems or ask for erasures to disrupt a depot, mislead its readers or
 harass anyone. A decision says what you found after checking, never a
 guess.
@@ -29,7 +29,7 @@ guess.
 
 ## Admitting is human
 
-A program or an AI assistant may add texts, query a depot and build
+A program or an AI assistant may add data, query a depot and build
 corpora for you. Admitting or refusing is your own decision, and the
 declaration on it is yours.
 
