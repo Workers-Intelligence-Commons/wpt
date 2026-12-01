@@ -25,7 +25,10 @@ one. Measures, for each language and each topic:
 
 The answer follows the sentence after a space, except after an apostrophe
 ("l'" automne). Every score's items are the questions, by language and
-number.
+number; the figures by language and topic are diagnostics. The questions
+are read in a seeded order, one of every language and topic first, until
+choice and written, shares of right answers whose seed spread is
+published, are reliable (wpt.eval.sequential).
 """
 
 import json
@@ -36,6 +39,7 @@ from pathlib import Path
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
+from wpt.eval.sequential import described, published_spread, read
 
 QUESTIONS = Path(__file__).with_suffix(".json")
 LANGUAGES = ("fr", "en")
@@ -87,21 +91,26 @@ def share(found: list[dict], key: str) -> float | None:
 
 
 def scores_of(answers: dict, topics: list) -> list:
-    """margin, choice, first token's rank (log2) and probability, and written when the run wrote, over all the
-    questions, by language and by topic."""
-    every = [(f"{language}/{number}", language, one) for language, found in answers.items()
-             for number, one in enumerate(found)]
+    """margin, choice, first token's rank (log2) and probability, and written when the run wrote, over the
+    questions answered ({language/number: answer}), by language and by topic."""
+    every = [(key, key.split("/")[0], one) for key, one in answers.items()]
     groups = {"general_knowledge": every}
     groups |= {f"general_knowledge.{language}": [x for x in every if x[1] == language] for language in LANGUAGES}
     groups |= {f"general_knowledge.{topic}": [x for x in every if x[2]["topic"] == topic] for topic in topics}
     found = []
+    right = published_spread("", "right")
     for name, rows in groups.items():
+        if not rows:
+            continue
+        part = name != "general_knowledge"
         found += [from_values(f"{name}.margin", {key: one["margin"] for key, _, one in rows},
                               chance=statistics.fmean(one["chance"]["margin"] for _, _, one in rows),
-                              better="higher", unit="nats", about="cheapest wrong answer's cost less the right one's"),
+                              better="higher", unit="nats", diagnostic=part,
+                              about="cheapest wrong answer's cost less the right one's"),
                   from_values(f"{name}.choice", {key: float(one["chosen"]) for key, _, one in rows},
                               chance=statistics.fmean(one["chance"]["chosen"] for _, _, one in rows),
-                              ceiling=1.0, better="higher", about="share where the right answer is the likeliest of 4")]
+                              ceiling=1.0, better="higher", diagnostic=part, spread=right,
+                              about="share where the right answer is the likeliest of 4")]
         if name == "general_knowledge":
             found += [from_values(f"{name}.first_rank", {key: math.log2(one["rank"]) for key, _, one in rows},
                                   ceiling=0.0, better="lower", unit="log2 rank",
@@ -110,8 +119,8 @@ def scores_of(answers: dict, topics: list) -> list:
                                   ceiling=1.0, better="higher", about="probability of the answer's first token")]
         written = {key: float(one["written"]) for key, _, one in rows if one["written"] is not None}
         if len(written) > 1:
-            found.append(from_values(f"{name}.written", written, ceiling=1.0, better="higher",
-                                     about="share where the likeliest tokens start with the answer"))
+            found.append(from_values(f"{name}.written", written, ceiling=1.0, better="higher", diagnostic=part,
+                                     spread=right, about="share where the likeliest tokens start with the answer"))
     return found
 
 
@@ -128,12 +137,25 @@ def first_tokens(found: list[dict]) -> dict:
 
 def run(context) -> Result:
     questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
-    answers = {language: [dict(answer, topic=one["topic"])
-                          for answer, one in zip(asked(context, [one[language] for one in questions]), questions)]
-               for language in LANGUAGES}
     topics = list(dict.fromkeys(one["topic"] for one in questions))
-    data = {"questions": len(questions), "chance": 0.25, "languages": {}}
-    lines = [f"{len(questions)} questions, each in French and in English. choice: the right answer is the "
+    keyed = {}
+
+    def measure(ids):
+        for language in LANGUAGES:
+            numbers = [int(one.split("/")[1]) for one in ids if one.startswith(f"{language}/")]
+            if numbers:
+                found = asked(context, [questions[number][language] for number in numbers])
+                keyed.update({f"{language}/{number}": dict(answer, topic=questions[number]["topic"])
+                              for number, answer in zip(numbers, found)})
+
+    units = [(f"{language}/{number}", (language, one["topic"])) for language in LANGUAGES
+             for number, one in enumerate(questions)]
+    scores, summary = read(context, units, measure,
+                           lambda ids: scores_of({one: keyed[one] for one in ids}, topics))
+    answers = {language: [keyed[key] for key, _ in units if key in keyed and key.startswith(f"{language}/")]
+               for language in LANGUAGES}
+    data = {"questions": len(questions), "chance": 0.25, "languages": {}, "reading": summary}
+    lines = [f"{len(questions)} questions, each in French and in English. {described(summary)} choice: the right answer is the "
              "likeliest of four (chance 25%); written: the model writes it.", "",
              "| | " + " | ".join(f"{language} choice | {language} written" for language in LANGUAGES) + " |",
              "| --- |" + " --- | --- |" * len(LANGUAGES)]
@@ -147,6 +169,10 @@ def run(context) -> Result:
         row, ranks = [], []
         for language in LANGUAGES:
             found = [one for one in answers[language] if topic is None or one["topic"] == topic]
+            if not found:
+                row += ["", ""]
+                ranks += ["", "", "", ""]
+                continue
             figures = {"choice": share(found, "chosen"), "written": share(found, "written"),
                        "margin": statistics.fmean(one["margin"] for one in found), **first_tokens(found)}
             data["languages"].setdefault(language, {})[topic or "all"] = figures
@@ -158,4 +184,4 @@ def run(context) -> Result:
         ranked.append(f"| {topic or '**all**'} | " + " | ".join(ranks) + " |")
     data["answers"] = answers
     lines += ranked
-    return Result(data, "\n".join(lines), tuple(scores_of(answers, topics)))
+    return Result(data, "\n".join(lines), tuple(scores))

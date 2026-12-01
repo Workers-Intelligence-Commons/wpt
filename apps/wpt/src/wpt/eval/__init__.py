@@ -33,7 +33,11 @@ cannot work there refuses the evaluation before any test runs.
 
 Each result goes to MODEL_FOLDER/evals/<name>.json, or, for a test run
 once a split, to evals/<name>.dev.json and evals/<name>.test.json, and the
-model card (README.md) is written again to show it. Then the run writes
+model card (README.md) is written again to show it. Every test reads its
+items in one seeded order, by batches, and stops once its figures are
+reliable enough (wpt.eval.sequential): beside the reference, once each gap
+is decided; alone, once each error is well below the seed spread. Then
+the run writes
 the report (wpt.eval.report): the table of every score of the folder's
 results, Markdown in evals/report/report.md and JSON in
 evals/report/report.json, and prints where. With --reference FOLDER, a
@@ -118,6 +122,9 @@ class Context:
     telemetry: Telemetry = field(default_factory=Telemetry.off)  # the run's record, for a test's own events
     split: str = "dev"  # the part of the held-out text and of the probes measured (SPLITS)
     shared: dict = field(default_factory=dict)  # what the tests of one run read once (wpt.eval.held_out)
+    name: str = ""  # the result being measured: the test's name, with its split for a test run once a split
+    reference: Path | None = None  # --reference: the model the gaps are decided against (wpt.eval.sequential)
+    seeds: list = field(default_factory=list)  # --seeds: the runs of other seeds whose spread is measured
 
 
 def built_in_names() -> list[str]:
@@ -158,6 +165,7 @@ def run_eval(context, eval_, named: bool = True) -> list[dict]:
 def _run_once(context, module, test, path, file_name, split, named) -> dict:
     """One result of the test: of context.split when split is given, of no split otherwise."""
     name = test if split is None else f"{test}.{split}"
+    context.name = name
     file_sha256 = sha256_file(path)
     telemetry = context.telemetry
     with telemetry.span("eval", name=name, file=file_name, file_sha256=file_sha256):
@@ -294,6 +302,7 @@ def main(argv=None):
                         find(eval_)  # an unknown test stops the run before any other has run
                     context = open_context(args.model, dock, telemetry)
                     context.shared["kernels"] = args.kernels
+                    context.reference, context.seeds = args.reference, list(args.seeds)
                     telemetry.input(weights=weights, corpus=corpus_id(context.provenance))
                 with telemetry.span("gpu_worker.model"), Remote(args.model, environ, telemetry.log, args.kernels) as model:
                     context.model, context.device = model, model.device

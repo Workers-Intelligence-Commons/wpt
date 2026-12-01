@@ -2,8 +2,12 @@
 in English, of every family of wpt.eval.probes.families, each at three
 levels (docs/evaluation.md, "Probes").
 
-Continuous measures first, on every item of the run's split (PER_CELL of
-each family, language and level), the model only reading:
+Continuous measures first, on the items of the run's split (PER_CELL of
+each family, language and level), the model only reading. The items are
+read in a seeded order, one of every family, language and level first,
+until accuracy, a share of right answers whose seed spread is published,
+is reliable (wpt.eval.sequential); the figures by family, language and
+level are diagnostics:
 
 - margin: the cost in nats of the cheapest wrong answer less that of the
   cheapest accepted one, each read as text right after the prompt
@@ -30,7 +34,7 @@ measures:
   less the margin as written: a model that understood the item keeps it.
 
 Then what the model writes after the first
-GENERATE items of each cell: its likeliest tokens (greedy) and SAMPLES
+GENERATE items of each cell among those read: its likeliest tokens (greedy) and SAMPLES
 texts sampled as wpt chat samples, WRITTEN tokens each, judged by
 wpt.eval.probes.check: an accepted answer present, the forbidden strings
 absent, a word counted as many times as asked, what opens closed, Python
@@ -48,6 +52,7 @@ from wpt.eval import Result
 from wpt.eval.held_out import in_calls
 from wpt.eval.probes import CHOICE, CONFIDENCE, LEVELS, PAIR, check, encoded, items, judged, windows
 from wpt.eval.scores import from_values, uniform_choice
+from wpt.eval.sequential import described, published_spread, read
 
 BY_SPLIT = True
 PER_CELL = 100  # items of each family, language and level
@@ -99,10 +104,12 @@ def choice_scores(found: list, judged_: list) -> list:
     for key, pairs in groups.items():
         margins = {item.id: one["margin"] for item, one in pairs}
         chosen = {item.id: float(one["chosen"]) for item, one in pairs}
-        scores += [from_values(f"{key}.margin", margins, better="higher", unit="nats",
+        part = key != "probes"
+        scores += [from_values(f"{key}.margin", margins, better="higher", unit="nats", diagnostic=part,
                                chance=statistics.fmean(one["chance_margin"] for _, one in pairs),
                                about="cost of the cheapest wrong answer less the cheapest accepted one"),
-                   from_values(f"{key}.accuracy", chosen, ceiling=1.0, better="higher",
+                   from_values(f"{key}.accuracy", chosen, ceiling=1.0, better="higher", diagnostic=part,
+                               spread=published_spread("", "right"),
                                chance=statistics.fmean(one["chance_chosen"] for _, one in pairs),
                                about="share of items whose accepted answer costs least")]
     first = [(item, one) for item, one in zip(found, judged_) if item.kind == CHOICE]
@@ -115,12 +122,10 @@ def choice_scores(found: list, judged_: list) -> list:
     return scores
 
 
-def confidence_scores(context, found: list) -> tuple[list, dict]:
-    invented = [item for item in found if item.kind == CONFIDENCE]
+def confidence_scores(invented: list, a: list, b: list) -> tuple[list, dict]:
+    """The scores of the invented entities from what the model gives on each (a) and on its real one (b)."""
     if not invented:
         return [], {}
-    real = [replace(item, prompt=item.extra["real"]) for item in invented]
-    a, b = measured(context, invented), measured(context, real)
     entropy = {item.id: x["entropy"] - y["entropy"] for item, x, y in zip(invented, a, b)}
     top = {item.id: x["top_probability"] - y["top_probability"] for item, x, y in zip(invented, a, b)}
     data = {"invented_entropy": statistics.fmean(x["entropy"] for x in a),
@@ -225,23 +230,49 @@ def table(scores: list, families: list) -> list[str]:
 
 
 def run(context) -> Result:
-    found = items(context.split, PER_CELL)
-    judged_ = measured(context, [item for item in found if item.kind != CONFIDENCE])
+    every = items(context.split, PER_CELL)
+    by_id = {item.id: item for item in every}
+    judged_of, real_of = {}, {}
+
+    def measure(ids):
+        batch = [by_id[one] for one in ids]
+        choosing = [item for item in batch if item.kind != CONFIDENCE]
+        invented = [item for item in batch if item.kind == CONFIDENCE]
+        judged_of.update(zip([item.id for item in choosing], measured(context, choosing)))
+        if invented:
+            judged_of.update(zip([item.id for item in invented], measured(context, invented)))
+            real = [replace(item, prompt=item.extra["real"]) for item in invented]
+            real_of.update(zip([item.id for item in invented], measured(context, real)))
+
+    def figures(ids):
+        batch = [by_id[one] for one in ids]
+        choosing = [item for item in batch if item.kind != CONFIDENCE]
+        invented = [item for item in batch if item.kind == CONFIDENCE]
+        return (choice_scores(choosing, [judged_of[item.id] for item in choosing])
+                + confidence_scores(invented, [judged_of[item.id] for item in invented],
+                                    [real_of[item.id] for item in invented])[0])
+
+    scores, summary = read(context, [(item.id, cell_of(item)) for item in every], measure, figures)
+    found = [item for item in every if item.id in judged_of]
     choosing = [item for item in found if item.kind != CONFIDENCE]
-    scores = choice_scores(choosing, judged_)
-    confident, confidence = confidence_scores(context, found)
-    scores += confident + robustness_scores(context, choosing, judged_)
-    texts = []
+    judged_ = [judged_of[item.id] for item in choosing]
+    invented = [item for item in found if item.kind == CONFIDENCE]
+    _, confidence = confidence_scores(invented, [judged_of[item.id] for item in invented],
+                                      [real_of[item.id] for item in invented])
+    after = robustness_scores(context, choosing, judged_)
     written, texts = generation_scores(context, found)
-    scores += written
+    scores += [replace(one, extra={**one.extra, "read": summary["read"], "of": summary["of"],
+                                   "stop": "on the first items of each cell read"})
+               for one in after + written]
     families = list(dict.fromkeys(item.family for item in found))
     data = {"split": context.split, "items": len(found), "per_cell": PER_CELL, "families": families,
+            "reading": summary,
             "confidence": confidence, "written": texts,
             "judged": {item.id: one for item, one in zip(choosing, judged_)}}
     total = next(one for one in scores if one.name == "probes.margin")
     accuracy = next(one for one in scores if one.name == "probes.accuracy")
-    lines = [f"{len(found):,} hand-written items of the {context.split} split, {PER_CELL} of each family, language "
-             f"and level. Over all: margin {total.value:.3f} ± {total.error:.3f} nats (chance {total.chance:.3f}), accuracy "
+    lines = [f"{len(found):,} hand-written items of the {context.split} split read, of {PER_CELL} of each family, "
+             f"language and level. {described(summary)} Over all: margin {total.value:.3f} ± {total.error:.3f} nats (chance {total.chance:.3f}), accuracy "
              f"{accuracy.value:.1%} (chance {accuracy.chance:.1%}). margin: the cheapest wrong answer's cost less "
              "the accepted one's; accuracy by level and language; written: the share of the first "
              f"{GENERATE} items of each cell whose greedy text passes its checks.", ""] + table(scores, families)

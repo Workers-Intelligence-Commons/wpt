@@ -27,7 +27,12 @@ letters), drawn at random. Two measures:
   probability of the first token of the value followed by a period, at the
   place where the answer starts.
 
-Every score's items are the prompts, by measure and number.
+Every score's items are the prompts, by measure and number. The prompts
+are drawn once from SEED, then read in a seeded order, one of each
+measure, language and kind first, until gain (a difference of losses,
+whose seed spread is taken as the validation loss's), tokens, choice and
+written (shares of right answers, whose seed spread is published) are
+reliable (wpt.eval.sequential).
 """
 
 import math
@@ -37,6 +42,7 @@ import statistics
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values
+from wpt.eval.sequential import described, published_spread, read
 
 SEED = 0
 PROMPTS = 200  # of each measure, and of each kind of stated value
@@ -76,21 +82,16 @@ def written_after(model, prompts: list[list[int]], steps: int) -> list[list[int]
     return [found[number] for number in range(len(prompts))]
 
 
-def sequences(context, words: list[int], draw) -> dict:
+def sequences(context, drawn: list[list[int]]) -> list[dict]:
+    """For each sequence drawn: the mean cost of its words the first and the third time, and the share of its
+    second half the model writes back after it twice and its first half."""
     half = SEQUENCE // 2
-    drawn = [draw.sample(words, SEQUENCE) for _ in range(PROMPTS)]
     costs = context.model.losses([[Tokenizer.END] + one * 3 for one in drawn])
-    # the loss at index i is the cost of the window's token i + 1: the first copy's are 0 to SEQUENCE - 1
-    gains = [float(cost[:SEQUENCE].mean()) - float(cost[2 * SEQUENCE:].mean()) for cost in costs]
-    found = {"prompts": PROMPTS, "first_nats": sum(float(cost[:SEQUENCE].mean()) for cost in costs) / PROMPTS,
-             "repeated_nats": sum(float(cost[2 * SEQUENCE:].mean()) for cost in costs) / PROMPTS, "gains": gains,
-             "tokens": None, "whole": None, "right": None}
     written = context.model.greedy([[Tokenizer.END] + one * 2 + one[:half] for one in drawn], SEQUENCE - half)
-    right = [sum(a == b for a, b in zip(tokens, one[half:])) for tokens, one in zip(written, drawn)]
-    found |= {"tokens": sum(right) / (PROMPTS * (SEQUENCE - half)),
-              "whole": sum(count == SEQUENCE - half for count in right) / PROMPTS,
-              "right": [count / (SEQUENCE - half) for count in right]}
-    return found
+    # the loss at index i is the cost of the window's token i + 1: the first copy's are 0 to SEQUENCE - 1
+    return [{"first": float(cost[:SEQUENCE].mean()), "third": float(cost[2 * SEQUENCE:].mean()),
+             "right": sum(a == b for a, b in zip(tokens, one[half:])) / (SEQUENCE - half)}
+            for cost, tokens, one in zip(costs, written, drawn)]
 
 
 def writes(text: str, value: str) -> bool:
@@ -101,16 +102,16 @@ def writes(text: str, value: str) -> bool:
     return text.startswith(value) and not text[len(value):len(value) + 1].isalnum()
 
 
-def stated(context, sentences: list[str], values: list[list[bytes]]) -> dict:
-    """values: for each prompt, the stated value then 3 others of its kind,
-    each as it follows the sentence (a space first). Every sentence ends the
+def stated(context, asked: list[tuple[str, list[bytes]]]) -> list[dict]:
+    """For each (sentence, values): the stated value then 3 others of its
+    kind, each as it follows the sentence (a space first). Every sentence ends the
     value with a period, which the tokenizer may join to the value's last
     letters or digits, so each value is scored followed by that period, cut
-    as the prompt cuts the stated one."""
+    as the prompt cuts the stated one. Each prompt's margin, whether the model writes the value, and the rank and
+    probability of the value's first token."""
     tokenizer, model = context.tokenizer, context.model
     prompts, windows, longest = [], [], 0
-    for number, four in enumerate(values):
-        sentence = sentences[number % len(sentences)]
+    for sentence, four in asked:
         prompt = [Tokenizer.END] + tokenizer.encode(sentence.format(four[0].decode()).encode())
         prompts.append(prompt)
         ended = [tokenizer.encode(value + b".") for value in four]
@@ -119,69 +120,108 @@ def stated(context, sentences: list[str], values: list[list[bytes]]) -> dict:
     costs = model.losses(windows)
     ranks = model.ranks(windows[::4])
     written = written_after(model, prompts, longest + MORE)
-    chosen = right = 0
-    first_ranks, first_probabilities, margins, rights = [], [], [], []
-    for number, prompt in enumerate(prompts):
-        four = [float(costs[4 * number + choice][len(prompt) - 1:].sum()) for choice in range(4)]
-        chosen += four.index(min(four)) == 0
-        margins.append(min(four[1:]) - four[0])
-        if written is not None:
-            rights.append(writes(tokenizer.decode(written[number]).decode("utf-8", "replace"),
-                                 values[number][0].decode()))
-            right += rights[-1]
-        first_ranks.append(int(ranks[number][len(prompt) - 1]))
-        first_probabilities.append(math.exp(-float(costs[4 * number][len(prompt) - 1])))
-    return {"prompts": len(prompts), "choice": chosen / len(prompts),
-            "written": right / len(prompts) if written is not None else None, "margins": margins,
-            "rights": rights, "first_rank": statistics.median(first_ranks),
-            "first_probability": statistics.fmean(first_probabilities)}
+    found = []
+    for number, (prompt, (_, four)) in enumerate(zip(prompts, asked)):
+        cost = [float(costs[4 * number + choice][len(prompt) - 1:].sum()) for choice in range(4)]
+        found.append({"margin": min(cost[1:]) - cost[0],
+                      "right": writes(tokenizer.decode(written[number]).decode("utf-8", "replace"),
+                                      four[0].decode()),
+                      "rank": int(ranks[number][len(prompt) - 1]),
+                      "probability": math.exp(-float(costs[4 * number][len(prompt) - 1]))})
+    return found
+
+
+def drawn_items(words: list[int], tokenizer) -> dict:
+    """Every prompt of the test, drawn from SEED in a fixed order: {id: ("sequence", words) or ("stated", sentence,
+    values)}, the ids sequence/n and language/kind/n."""
+    draw = random.Random(SEED)
+    found = {f"sequence/{n}": ("sequence", draw.sample(words, SEQUENCE)) for n in range(PROMPTS)}
+    for language, sentences in SENTENCES.items():
+        kinds = {"word": [[tokenizer.decode([token]) for token in draw.sample(words, 4)] for _ in range(PROMPTS)],
+                 "number": [[f" {number}".encode() for number in draw.sample(range(1000, 10000), 4)]
+                            for _ in range(PROMPTS)]}
+        for kind, values in kinds.items():
+            found |= {f"{language}/{kind}/{n}": ("stated", sentences[n % len(sentences)], four)
+                      for n, four in enumerate(values)}
+    return found
+
+
+def scores_of(results: dict) -> list:
+    """The scores of the prompts measured ({id: figures})."""
+    right = published_spread("", "right")
+    sequence = {key[len("sequence/"):]: one for key, one in results.items() if key.startswith("sequence/")}
+    said = {key: one for key, one in results.items() if not key.startswith("sequence/")}
+    scores = []
+    if sequence:
+        scores += [from_values("copying.sequence.gain", {n: one["first"] - one["third"] for n, one in sequence.items()},
+                               chance=0.0, better="higher", unit="nats", spread=published_spread("nats", "loss"),
+                               about="a word's cost the first time it is read less the third time"),
+                   from_values("copying.sequence.tokens", {n: one["right"] for n, one in sequence.items()},
+                               ceiling=1.0, better="higher", spread=right,
+                               about="share of the second half written back")]
+    if said:
+        scores += [from_values("copying.stated.margin", {key: one["margin"] for key, one in said.items()}, chance=0.0,
+                               better="higher", unit="nats", about="cheapest other value's cost less the stated one's"),
+                   from_values("copying.stated.choice", {key: float(one["margin"] > 0) for key, one in said.items()},
+                               chance=0.25, ceiling=1.0, better="higher", spread=right,
+                               about="share where the stated value is the likeliest of 4"),
+                   from_values("copying.stated.written", {key: float(one["right"]) for key, one in said.items()},
+                               ceiling=1.0, better="higher", spread=right,
+                               about="share where the likeliest tokens write the stated value")]
+    return scores
 
 
 def run(context) -> Result:
-    draw = random.Random(SEED)
     words = whole_words(context.tokenizer)
     data = {"seed": SEED, "words": len(words), "chance": 0.25}
     if len(words) < FEWEST_WORDS:
         return Result(data, f"The vocabulary holds {len(words)} tokens that are one whole word, fewer than the "
                             f"{FEWEST_WORDS} the test needs: nothing measured.")
-    data["sequence"] = found = sequences(context, words, draw)
-    scores = [from_values("copying.sequence.gain", {str(n): gain for n, gain in enumerate(found["gains"])},
-                          chance=0.0, better="higher", unit="nats",
-                          about="a word's cost the first time it is read less the third time")]
-    if found["right"] is not None:
-        scores.append(from_values("copying.sequence.tokens", {str(n): x for n, x in enumerate(found["right"])},
-                                  ceiling=1.0, better="higher", about="share of the second half written back"))
-    writing = ("" if found["tokens"] is None else
-               f"After it twice, then its first half, the model writes {found['tokens']:.0%} of the second half's "
-               f"tokens, and the whole of it for {found['whole']:.0%} of the sequences. ")
-    lines = [f"{found['prompts']} sequences of {SEQUENCE} words drawn from {len(words):,}, written three times. "
-             f"{writing}A word of a sequence costs {found['first_nats']:.2f} nats the first time it is read and "
-             f"{found['repeated_nats']:.2f} the third time.", "",
-             f"A value stated in a sentence and asked for in the next, {PROMPTS} prompts of each kind. choice: the "
-             "stated value, followed by the sentence's period, is the likeliest of four (chance 25%); written: the "
-             "text the model writes is the value, ended there; first token: the median rank (1: the likeliest) and "
-             "the mean probability of the value's first token, as the prompt cuts it, where the answer starts.", "",
-             "| | choice | margin | written | first token's rank | first token's probability |",
-             "| --- | --- | --- | --- | --- | --- |"]
+    asked = drawn_items(words, context.tokenizer)
+    results = {}
+
+    def measure(ids):
+        drawn = [key for key in ids if asked[key][0] == "sequence"]
+        if drawn:
+            results.update(zip(drawn, sequences(context, [asked[key][1] for key in drawn])))
+        said = [key for key in ids if asked[key][0] == "stated"]
+        if said:
+            results.update(zip(said, stated(context, [asked[key][1:] for key in said])))
+
+    units = [(key, key.rsplit("/", 1)[0]) for key in asked]
+    scores, summary = read(context, units, measure, lambda ids: scores_of({key: results[key] for key in ids}))
+    data["reading"] = summary
+    sequence = [one for key, one in results.items() if key.startswith("sequence/")]
+    lines = []
+    if sequence:
+        whole = sum(one["right"] == 1 for one in sequence) / len(sequence)
+        tokens = statistics.fmean(one["right"] for one in sequence)
+        data["sequence"] = {"prompts": len(sequence), "tokens": tokens, "whole": whole,
+                            "first_nats": statistics.fmean(one["first"] for one in sequence),
+                            "repeated_nats": statistics.fmean(one["third"] for one in sequence)}
+        lines += [f"{len(sequence)} sequences of {SEQUENCE} words drawn from {len(words):,}, written three times. "
+                  f"After it twice, then its first half, the model writes {tokens:.0%} of the second half's tokens, "
+                  f"and the whole of it for {whole:.0%} of the sequences. A word of a sequence costs "
+                  f"{data['sequence']['first_nats']:.2f} nats the first time it is read and "
+                  f"{data['sequence']['repeated_nats']:.2f} the third time.", ""]
+    lines += [f"A value stated in a sentence and asked for in the next. {described(summary)} choice: the "
+              "stated value, followed by the sentence's period, is the likeliest of four (chance 25%); written: the "
+              "text the model writes is the value, ended there; first token: the median rank (1: the likeliest) and "
+              "the mean probability of the value's first token, as the prompt cuts it, where the answer starts.", "",
+              "| | prompts | choice | margin | written | first token's rank | first token's probability |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
     data["stated"] = {}
-    margins, rights = {}, {}
-    for language, sentences in SENTENCES.items():
-        kinds = {"word": [[context.tokenizer.decode([token]) for token in draw.sample(words, 4)]
-                          for _ in range(PROMPTS)],
-                 "number": [[f" {number}".encode() for number in draw.sample(range(1000, 10000), 4)]
-                            for _ in range(PROMPTS)]}
-        data["stated"][language] = found = {kind: stated(context, sentences, values) for kind, values in kinds.items()}
-        for kind, one in found.items():
-            margins |= {f"{language}/{kind}/{n}": x for n, x in enumerate(one["margins"])}
-            rights |= {f"{language}/{kind}/{n}": float(x) for n, x in enumerate(one["rights"])}
-            written = "" if one["written"] is None else f"{one['written']:.0%}"
-            lines.append(f"| {language}, {kind} | {one['choice']:.0%} | {statistics.fmean(one['margins']):.2f} | "
-                         f"{written} | {one['first_rank']:g} | {one['first_probability']:.3f} |")
-    scores += [from_values("copying.stated.margin", margins, chance=0.0, better="higher", unit="nats",
-                           about="cheapest other value's cost less the stated one's"),
-               from_values("copying.stated.choice", {key: float(x > 0) for key, x in margins.items()}, chance=0.25,
-                           ceiling=1.0, better="higher", about="share where the stated value is the likeliest of 4")]
-    if rights:
-        scores.append(from_values("copying.stated.written", rights, ceiling=1.0, better="higher",
-                                  about="share where the likeliest tokens write the stated value"))
+    for language in SENTENCES:
+        for kind in ("word", "number"):
+            found = [one for key, one in results.items() if key.startswith(f"{language}/{kind}/")]
+            if not found:
+                continue
+            one = {"prompts": len(found), "choice": statistics.fmean(x["margin"] > 0 for x in found),
+                   "margin": statistics.fmean(x["margin"] for x in found),
+                   "written": statistics.fmean(x["right"] for x in found),
+                   "first_rank": statistics.median(x["rank"] for x in found),
+                   "first_probability": statistics.fmean(x["probability"] for x in found)}
+            data["stated"].setdefault(language, {})[kind] = one
+            lines.append(f"| {language}, {kind} | {one['prompts']} | {one['choice']:.0%} | {one['margin']:.2f} | "
+                         f"{one['written']:.0%} | {one['first_rank']:g} | {one['first_probability']:.3f} |")
     return Result(data, "\n".join(lines), tuple(scores))

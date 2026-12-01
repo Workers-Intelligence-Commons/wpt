@@ -81,11 +81,38 @@ def test_each_split_is_read_once_and_kept_for_the_tests_of_the_run(tmp_path, mon
     context = context_of(made("abcdefghij", "€klmnopq"), 5, "dev", tmp_path)
     dev = reading(context)
     read = len(context.model.windows)
-    assert reading(context) is dev and len(context.model.windows) == read  # the same split: not read again
+    again = reading(context)
+    assert len(context.model.windows) == read  # the same split: not read again
+    assert again.token.tolist() == dev.token.tolist() and again.loss.tolist() == dev.loss.tolist()
     context.split = "test"
     test = reading(context)
     assert test.split == "test" and len(context.model.windows) > read
     assert not set(dev.chunk.tolist()) & set(test.chunk.tolist())
+
+
+def test_chunks_read_in_batches_give_each_token_the_figures_of_one_pass_over_the_split(tmp_path, monkeypatch):
+    monkeypatch.setattr(held_out, "CHUNK_BYTES", 4)
+    found = made("abcdefghijklmnop", "€klmnopqrstu", "vwxyz0123456789")
+
+    class ByPlace(OneBitEach):
+        """Each token costs its place in its window, so a token read in another window would cost otherwise."""
+
+        def measures(self, windows):
+            self.windows += windows
+            return [{"loss": np.arange(1, len(window), dtype=float), "rank": np.ones(len(window) - 1, int),
+                     "entropy": np.zeros(len(window) - 1), "top_probability": np.ones(len(window) - 1)}
+                    for window in windows]
+
+    whole = Context(tmp_path, ByPlace(5), BYTES, "cpu", {}, "", split="dev")
+    whole.shared["texts"] = found
+    once = reading(whole)
+    batched = Context(tmp_path, ByPlace(5), BYTES, "cpu", {}, "", split="dev")
+    batched.shared["texts"] = found
+    chunks = [one for one, _ in held_out.reader(batched).units()]
+    reading(batched, chunks[::2])  # every other chunk first, then the rest
+    again = reading(batched, chunks)
+    for name in ("token", "loss", "position", "window", "chunk"):
+        assert getattr(again, name).tolist() == getattr(once, name).tolist()
 
 
 def test_bits_per_byte_is_every_measured_token_s_bits_over_the_text_s_bytes(tmp_path):

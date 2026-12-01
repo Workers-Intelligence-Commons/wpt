@@ -29,8 +29,12 @@ chat starts one. Measures, for each format:
   probability of the answer's first token, the answer read after a space
   right after the prompt.
 
-The same figures are given for each kind of answer, whatever the format.
-Every score's items are the items, by number.
+The same figures are given for each format and each kind of answer, as
+diagnostics. Every score's items are the items, by number. The items are
+read in a seeded order, one of every format first, until choice, greedy
+and sampled, shares of right answers whose seed spread is published, are
+reliable (wpt.eval.sequential); each item's sampled line is drawn from a
+generator seeded with SEED and the item's number.
 """
 
 import math
@@ -42,6 +46,7 @@ from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
+from wpt.eval.sequential import described, published_spread, read
 
 SEED = 0
 PROMPTS = 50  # of each format
@@ -186,13 +191,14 @@ def first_line(tokenizer, tokens: list[int]) -> str:
     return tokenizer.decode(tokens).decode("utf-8", "replace").split("\n")[0]
 
 
-def written(context, prompts: list[list[int]], stops: list[int], generator: int, *, temperature, top_k) -> list[str]:
+def written(context, prompts: list[list[int]], stops: list[int], seeds: list[int], *, temperature,
+            top_k) -> list[str]:
     """The first line the model writes after each prompt, through a writer
-    of one row that stops at a line break or after WRITTEN tokens."""
+    of one row that stops at a line break or after WRITTEN tokens, its draws from a generator of its seed."""
     found = []
-    for prompt in prompts:
+    for prompt, seed in zip(prompts, seeds):
         writer = context.model.writer(prompt, 1, temperature=temperature, top_k=top_k, stops=stops,
-                                      generator=generator)
+                                      generator=context.model.generator(seed))
         found.append(first_line(context.tokenizer, writer.write({}, {0: WRITTEN})[0]))
     return found
 
@@ -214,14 +220,19 @@ def scores_of(found: list[dict]) -> list:
     groups |= {f"answer_from_context.{kind}": [one for one in found if one["kind"] == kind]
                for kind in dict.fromkeys(one["kind"] for one in found)}
     scores = []
+    right = published_spread("", "right")
     for name, rows in groups.items():
+        if not rows:
+            continue
+        part = name != "answer_from_context"
         keyed = {str(one["number"]): one for one in rows}
         scores += [from_values(f"{name}.margin", {key: one["margin"] for key, one in keyed.items()},
                                chance=statistics.fmean(one["chance"]["margin"] for one in keyed.values()),
-                               better="higher", unit="nats", about="cheapest wrong value's cost less the answer's"),
+                               better="higher", unit="nats", diagnostic=part,
+                               about="cheapest wrong value's cost less the answer's"),
                    from_values(f"{name}.choice", {key: float(one["chosen"]) for key, one in keyed.items()},
                                chance=statistics.fmean(one["chance"]["chosen"] for one in keyed.values()),
-                               ceiling=1.0, better="higher",
+                               ceiling=1.0, better="higher", diagnostic=part, spread=right,
                                about="share of items where the answer costs least")]
         if name == "answer_from_context":
             scores += [from_values(f"{name}.first_rank", {key: math.log2(one["rank"]) for key, one in keyed.items()},
@@ -233,40 +244,50 @@ def scores_of(found: list[dict]) -> list:
         for kind in ("greedy", "sampled"):
             values = {key: float(one[kind]) for key, one in keyed.items() if one.get(kind) is not None}
             if len(values) > 1:
-                scores.append(from_values(f"{name}.{kind}", values, ceiling=1.0, better="higher",
-                                          about=f"share of items whose {kind} line gives the answer"))
+                scores.append(from_values(f"{name}.{kind}", values, ceiling=1.0, better="higher", diagnostic=part,
+                                          spread=right, about=f"share of items whose {kind} line gives the answer"))
     return scores
 
 
-def run(context) -> Result:
+def measure(context, found: list[dict], numbers: list[int], stops: list[int]) -> None:
+    """Judge the items numbers of found, each item's figures added to it."""
     tokenizer, model = context.tokenizer, context.model
-    found = items(random.Random(SEED))
-    prompts = [[Tokenizer.END] + tokenizer.encode(one["prompt"].encode()) for one in found]
-    windows = [prompt + tokenizer.encode(f" {value}".encode()) for prompt, one in zip(prompts, found)
+    batch = [found[number] for number in numbers]
+    prompts = [[Tokenizer.END] + tokenizer.encode(one["prompt"].encode()) for one in batch]
+    windows = [prompt + tokenizer.encode(f" {value}".encode()) for prompt, one in zip(prompts, batch)
                for value in [one["answer"]] + one["wrong"]]
     every = WRONG + 1
     costs, ranks = model.losses(windows), model.ranks(windows[::every])
-    stops, generator = line_breaks(tokenizer), model.generator(SEED)
-    likeliest = written(context, prompts, stops, generator, temperature=1.0, top_k=1)  # only the likeliest
-    drawn = written(context, prompts, stops, generator, temperature=TEMPERATURE, top_k=TOP_K)
-    for number, (prompt, one) in enumerate(zip(prompts, found)):
+    likeliest = written(context, prompts, stops, [SEED] * len(prompts), temperature=1.0, top_k=1)  # the likeliest
+    drawn = written(context, prompts, stops, [SEED + number for number in numbers], temperature=TEMPERATURE,
+                    top_k=TOP_K)
+    for at, (number, prompt, one) in enumerate(zip(numbers, prompts, batch)):
         # the loss and the rank at index len(prompt) - 1 are those of the answer's first token
-        cost = [float(costs[every * number + choice][len(prompt) - 1:].sum()) for choice in range(every)]
-        chance = uniform_choice([len(windows[every * number + choice]) - len(prompt) for choice in range(every)], 1,
-                                math.log(context.model.config.vocab_size))
+        cost = [float(costs[every * at + choice][len(prompt) - 1:].sum()) for choice in range(every)]
+        chance = uniform_choice([len(windows[every * at + choice]) - len(prompt) for choice in range(every)], 1,
+                                math.log(model.config.vocab_size))
         one.update(number=number, margin=min(cost[1:]) - cost[0], chosen=cost[0] < min(cost[1:]), chance=chance,
-                   rank=int(ranks[number][len(prompt) - 1]),
-                   probability=math.exp(-float(costs[every * number][len(prompt) - 1])))
-        one.update(greedy_line=likeliest[number], sampled_line=drawn[number],
-                   greedy=answers(likeliest[number], one), sampled=answers(drawn[number], one))
+                   rank=int(ranks[at][len(prompt) - 1]),
+                   probability=math.exp(-float(costs[every * at][len(prompt) - 1])))
+        one.update(greedy_line=likeliest[at], sampled_line=drawn[at],
+                   greedy=answers(likeliest[at], one), sampled=answers(drawn[at], one))
+
+
+def run(context) -> Result:
+    every = items(random.Random(SEED))
+    stops = line_breaks(context.tokenizer)
+    scores, summary = read(context, [(str(number), one["format"]) for number, one in enumerate(every)],
+                           lambda ids: measure(context, every, [int(one) for one in ids], stops),
+                           lambda ids: scores_of([every[int(one)] for one in ids]))
+    found = [one for one in every if "number" in one]
     formats = {name: figures([one for one in found if one["format"] == name])
                for name in dict.fromkeys(one["format"] for one in found)}
     kinds = {kind: figures([one for one in found if one["kind"] == kind])
              for kind in dict.fromkeys(one["kind"] for one in found)}
     data = {"seed": SEED, "temperature": TEMPERATURE, "top_k": TOP_K, "written": WRITTEN, "formats": formats,
-            "kinds": kinds, "items": found}
+            "kinds": kinds, "items": found, "reading": summary}
     lines = [f"A short text states a fact, or two of one kind, and a question asks for one in other words; "
-             f"{PROMPTS} items made from templates for each format. greedy and sampled: the share of items whose "
+             f"{PROMPTS} items made from templates for each format, {described(summary)} greedy and sampled: the share of items whose "
              "answer the model writes on the line after the prompt, taking the likeliest token or sampling as wpt "
              f"chat does (temperature {TEMPERATURE}, the {TOP_K} likeliest tokens); rank and probability: the median "
              "rank (1: the likeliest) and the mean probability of the answer's first token right after the prompt.",
@@ -279,4 +300,4 @@ def run(context) -> Result:
         sampled = "" if one["sampled"] is None else f"{one['sampled']:.0%}"
         lines.append(f"| {name} | {one['margin']:.2f} | {one['choice']:.0%} | {greedy} | {sampled} | "
                      f"{one['rank']:g} | {one['probability']:.3f} |")
-    return Result(data, "\n".join(lines), tuple(scores_of(found)))
+    return Result(data, "\n".join(lines), tuple(scores))

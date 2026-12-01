@@ -52,11 +52,14 @@ Its texts form one stream of bytes, cut into chunks of 64 KiB. A token
 belongs to the chunk of its first byte, so two models of different
 vocabularies read the same chunks, and a chunk is the item two models are
 paired on. A chunk is of the dev or the test split by a hash of its
-number. Each text holding a token of the split is read as training reads
-a document, from its start, END first, in windows of the model's context
-that each start on the last token of the window before. One pass gives
-every token's loss, rank, entropy and likeliest token's probability
-(`model.measures`).
+number. A chunk's tokens are read as training reads a document: their
+text from its start, END first, in windows of the model's context that
+each start on the last token of the window before, so a token's context
+is the same whichever chunks are read. One pass gives every token's
+loss, rank, entropy and likeliest token's probability
+(`model.measures`). The chunks are read in one order shared by every test
+of the held-out text, each chunk once a run, as far as the test that
+needs the most asks.
 
 A corpus the depot built under `corpora/`, or one whose order leaves the
 held-out part out, has no held-out part. The tests of the held-out text
@@ -89,9 +92,57 @@ A result holds, beside its `data` and `text`, its scores
 
 The error of a ratio comes from the spread of its items. The seed spread,
 how much the score moves between two runs of one order with other seeds,
-is not in the result: the report gives it when the runs of other seeds
-are named, and says unknown otherwise
-([knowledge/run-to-run-spread.md](knowledge/run-to-run-spread.md)).
+is measured from the runs of other seeds when `--seeds` names them;
+otherwise it is the published figure of
+[knowledge/run-to-run-spread.md](knowledge/run-to-run-spread.md) where
+one fits the score, which the test gives it
+(`wpt.eval.sequential.published_spread`): 0.01 nats per token for a mean
+of losses (bits per byte converted at the tokens per byte read), 2 points
+for a share of right answers. Any other score's seed spread is unknown.
+
+## How many items a test reads
+
+Every test reads its items in one seeded order, by batches, and stops
+once its figures are reliable enough (`wpt.eval.sequential`). Items are
+whatever the test is made of: chunks of the held-out text, probes,
+prompts. The order puts one item of every stratum first (a family and
+language, a share and language), then spreads the rest so every first
+part of it holds each stratum in its share. The seed is fixed, so a model
+and its reference read the same items in the same order, and the result
+records it. Each split is read the same way and apart.
+
+After each batch, one rule decides for every score that is no diagnostic
+and has a known seed spread s, its decisive scores:
+
+- at chance or at ceiling: stop once the confidence interval around the
+  value lies within s of chance or of the ceiling;
+- beside a reference (`--reference`): stop once the gap paired on the
+  items both read is decided, its confidence interval excluding 0
+  (significant) or lying within s of 0 (smaller than what another seed
+  gives). The reference's items bound what can be paired: a gap still
+  undecided when the reference's items run out stops there, and says so;
+- alone: stop once the standard error is a third of s at most. A second
+  run then differs by sqrt(s² + (s/3)²) ≈ 1.05 s, so more items would
+  change what the figure tells by 5% of the seed spread at most.
+
+Before any of these, a floor of 50 items, at which the standard error is
+itself known to about 10%, and one item of every stratum; at most, every
+item. The intervals are a confidence sequence (the normal mixture of
+Robbins, as in Waudby-Smith et al., *Time-uniform central limit theory*,
+2021): they hold the true value at every batch at once with probability
+95%, so looking after each batch is valid, which a z test repeated after
+each batch is not. A test stops when all its decisive scores may stop; a
+score with no known seed spread decides nothing and is read as far, and
+a test with none reads every item. Each score's row says how many items
+it read, out of how many, and why the reading stopped. `health`, a
+diagnostic, reads a fixed number of windows.
+
+One model's figure on items drawn from a few million tokens moves with the
+items far more than with the seed (the loss of a model on its held-out
+text has a standard error of about 0.025 bits per byte from its chunks,
+against a seed spread of about 0.005), so a model measured alone usually
+reads every item; beside a reference, the items' own spread cancels in
+the paired gap, and a gap is decided on far fewer.
 
 ## The report
 
@@ -108,9 +159,10 @@ other seeds, from which the seed spread of each score is worked out.
 report, for each score, the reference's value and the
 gap between the two, paired on the items both hold: each model's
 deviation from its own value is compared item by item, so what an item's
-difficulty adds to both cancels. The row gives the gap's error, the
-p-value of a z test on it, the gap in seed spreads when the spread is
-known, and whether the gap stays significant after the Benjamini-Hochberg
+difficulty adds to both cancels. The row gives the gap's error, a p-value
+that stays valid however often the gap was looked at while reading
+(`wpt.eval.sequential.anytime_p`), the gap in seed spreads when the
+spread is known, and whether the gap stays significant after the Benjamini-Hochberg
 correction over every score that is not a diagnostic (a false discovery
 rate of 5%). A score whose test file, split or held-out text differs
 between the two models is shown and not compared.
@@ -126,7 +178,7 @@ the measure; the architecture; the optimizer and the step settings; the
 budgets (parameters, parameters used by one token, plain tokens read,
 training compute per token and in all, with the difference in percent);
 a learning rate left unchanged while the architecture or the optimizer
-changed; the seed, and a run-to-run spread left unknown; fewer tokens read
+changed; the seed, and a run-to-run spread not measured; fewer tokens read
 than the stages asked for; loss spikes or a loss that climbed back in the
 last stage; no printed training lines to read them from; the scores at
 floor for either model; and the tests either model did not measure, and
@@ -178,6 +230,9 @@ def run(context):
   what the model's experts, attention heads and Engram do while it reads
   them; all in token ids, and it holds no tensors on this machine;
 - `split`, `dev` or `test`, for a test that runs once for each;
+- `name`, the result being measured, and `reference` and `seeds`, the
+  folders `--reference` and `--seeds` name, which
+  `wpt.eval.sequential.read` reads to decide when to stop;
 - `shared`, what the tests of one run read once: the held-out text and
   its reading;
 - `device`: where the model runs, in words;
@@ -199,6 +254,13 @@ reason, so the model card shows no figure for it, and the run goes on; a
 test named refuses the model as any failure does, and the run stops. Any
 other exception a test raises stops the run, and the results already
 written stay.
+
+A test of many items reads them through `wpt.eval.sequential.read(context, units,
+measure, figures)`: `units` are its items' ids with their strata,
+`measure(ids)` measures a batch, and `figures(ids)` gives the scores of
+the items read so far; a score gets its published seed spread from
+`published_spread`, and the figures that only explain the others are
+diagnostics.
 
 A test is plain code, not an order file, so it can measure whatever the
 question needs. The result file records the test file's sha256, the
@@ -245,8 +307,8 @@ read as text right after its prompt; the margin is what the cheapest
 wrong answer costs less what the cheapest accepted one costs, in nats.
 An item is of the dev or the test split by a hash of its prompt and
 answers, and the same split gives the same items on every run. The
-model writes after the first items of each family,
-language and level, and what it writes is checked: an accepted answer
+figures by family, language and level are diagnostics. The model writes
+after the first items read of each family, language and level, and what it writes is checked: an accepted answer
 present, the forbidden strings absent, a word written exactly as many
 times as the item says, what opens closed, Python that parses, the
 language and the genre kept.

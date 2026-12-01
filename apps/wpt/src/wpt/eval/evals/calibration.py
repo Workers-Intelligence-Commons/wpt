@@ -16,6 +16,11 @@ Scores:
 - entropy_less_loss: the mean entropy of the model's distribution less the
   mean loss of the right token, in nats; a calibrated model's are equal
   on average, a model too sure of itself has the lower entropy.
+
+The chunks are read in the order every test of the held-out text shares
+(wpt.eval.held_out.read_held_out), until entropy_less_loss, a mean of
+losses whose seed spread is the validation loss's, is reliable; the
+others have no known seed spread and are read as far.
 """
 
 import hashlib
@@ -24,8 +29,9 @@ import math
 import numpy as np
 
 from wpt.eval import Result
-from wpt.eval.held_out import reading
+from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import Score, from_items
+from wpt.eval.sequential import described, published_spread
 
 BY_SPLIT = True
 BINS = 15
@@ -71,16 +77,15 @@ def figures(read) -> list:
             from_items("calibration.top_1", read.chunk_items(right, ones), better="higher", ceiling=1.0,
                        about="how often the likeliest token is the right one"),
             from_items("calibration.entropy_less_loss", read.chunk_items(read.entropy - read.loss, ones),
-                       unit="nats", about="mean entropy of the distribution less the mean loss (below 0: too sure)")]
+                       unit="nats", spread=published_spread("nats", "loss"), about="mean entropy of the distribution less the mean loss (below 0: too sure)")]
 
 
 def run(context) -> Result:
-    read = reading(context)
-    scores = figures(read)
+    scores, read, summary = read_held_out(context, figures)
     lines = ["Calibration on the held-out text: the expected calibration error of the likeliest token (0: "
              "calibrated), its overconfidence (mean probability less how often it is right), how often it is right, "
-             "and the mean entropy less the mean loss (below 0: too sure of itself).", "",
+             "and the mean entropy less the mean loss (below 0: too sure of itself). " + described(summary), "",
              "| | value | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores if one.value is not None]
-    return Result({"split": read.split, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
+    return Result({"split": read.split, "reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
                   tuple(scores))

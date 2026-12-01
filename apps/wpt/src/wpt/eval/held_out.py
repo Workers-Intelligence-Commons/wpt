@@ -4,12 +4,15 @@
     texts(context)     the texts measured: the held-out part of the model's corpus (or of its
                        start's), each with its share, language, tokens and bytes, cut into
                        chunks of CHUNK_BYTES; NotMeasured when the corpus has none
-    reading(context)   every figure of wpt_worker.evaluation.MEASURES of every token of the
-                       texts of context.split, each text read from its start in windows of the
-                       model's context
+    reader(context)    the split's chunks, measured as the tests ask for them: every figure of
+                       wpt_worker.evaluation.MEASURES of every token of a chunk, its texts read
+                       from their start in windows of the model's context
+    reading(context, chunk_ids)          those chunks' tokens measured (every chunk when None)
+    read_held_out(context, figures)      a test's scores read chunk by chunk until reliable
+                                         (wpt.eval.sequential), in the order every test shares
 
 Both are kept in context.shared, so the tests of one run read the texts
-once and the model once a split.
+once and each chunk once a split.
 
 The texts form one stream of bytes, in the order of their document ids. Chunk n is
 bytes n CHUNK_BYTES to (n + 1) CHUNK_BYTES of that stream, and a token
@@ -17,8 +20,9 @@ belongs to the chunk of its first byte: chunks are the items two models
 are paired on, whatever their vocabularies, since both read the same
 bytes. A chunk is of the dev split or of the test split by its number
 (split_of); a run measures the tokens of its split's chunks only, reading
-every text that holds one of them whole from its start, so a token's
-context is the same in either split.
+the windows of its texts that hold them, each text read from its start,
+so a token's context is the same in either split and whichever chunks
+are read.
 
 Each text is read as training reads a document: END, its tokens, the END
 that closes it, in windows of block_size + 1 tokens from its first token,
@@ -40,6 +44,7 @@ from wpt_tokenizer import Tokenizer
 
 from . import NotMeasured
 from .corpus import held_out_part
+from .sequential import read
 from .text import language
 
 CHUNK_BYTES = 1 << 16  # bytes of the stream a chunk holds
@@ -144,62 +149,119 @@ def windows_of(length: int, block_size: int) -> list[tuple[int, int]]:
     return [(start, min(start + block_size + 1, length)) for start in range(0, length - 1, block_size)]
 
 
-def reading(context) -> Reading:
-    """Every token of the split's chunks, measured (the module's docstring)."""
-    key = ("reading", context.split)
-    if key in context.shared:
-        return context.shared[key]
-    found = texts(context)
-    block = context.model.config.block_size
-    columns = {name: [] for name in ("text", "window", "chunk", "position", "token", "bytes", "loss", "rank", "entropy",
-                                     "top_probability")}
-    chunks_seen = set()
-    pending, pending_tokens, windows_read = [], 0, 0
+COLUMNS = ("text", "window", "chunk", "position", "token", "bytes", "loss", "rank", "entropy", "top_probability")
 
-    def send():
-        measured = context.model.measures([window for window, _ in pending])
-        for (_, meta), figures in zip(pending, measured):
-            number, window, keep, positions, tokens, sizes, chunk = meta
-            for name, values in (("text", np.full(keep.sum(), number)), ("window", np.full(keep.sum(), window)),
-                                 ("chunk", chunk[keep]),
-                                 ("position", positions[keep]), ("token", tokens[keep]), ("bytes", sizes[keep])):
-                columns[name].append(values)
-            for name in ("loss", "rank", "entropy", "top_probability"):
-                columns[name].append(np.asarray(figures[name])[keep])
 
-    for number, text in enumerate(found.texts):
-        stream = np.concatenate([[Tokenizer.END], text.tokens])
-        sizes = np.concatenate([[0], text.bytes])
-        offsets = text.start + np.concatenate([[0], np.cumsum(sizes)[:-1]])  # each token's first byte
-        chunk = offsets // CHUNK_BYTES
-        inside = np.array([split_of(int(n)) == context.split for n in range(int(chunk.min()), int(chunk.max()) + 1)])
-        wanted = inside[chunk - chunk.min()]
-        wanted[0] = False  # the first END has no loss
-        if not wanted.any():
-            continue
-        chunks_seen.update(int(n) for n in chunk[wanted])
-        for start, end in windows_of(len(stream), block):
-            keep = wanted[start + 1:end]
-            if not keep.any():
+class Reader:
+    """The held-out text of one split, measured chunk by chunk as the tests ask for chunks: the windows that hold
+    a chunk's tokens (the module's docstring), each window measured once a run, whichever chunk asked for it
+    first, and every token of the split it holds kept for every test of the run."""
+
+    def __init__(self, context, found: Texts):
+        self.context, self.texts = context, found
+        self.block = context.model.config.block_size
+        self.windows = []  # (text number, start, end) of every window holding a token of the split
+        self.chunk_windows = {}  # chunk number -> the windows holding its tokens
+        self.stratum = {}  # chunk number -> (share, language) of the text of its first token
+        self.streams = []  # per text: (stream, sizes, chunk of each token), None when no token is of the split
+        self.measured = {}  # window -> {column: array} of the tokens of the split it holds
+        for number, text in enumerate(found.texts):
+            stream = np.concatenate([[Tokenizer.END], text.tokens])
+            sizes = np.concatenate([[0], text.bytes])
+            offsets = text.start + np.concatenate([[0], np.cumsum(sizes)[:-1]])  # each token's first byte
+            chunk = offsets // CHUNK_BYTES
+            inside = np.array([split_of(int(n)) == context.split
+                               for n in range(int(chunk.min()), int(chunk.max()) + 1)])
+            wanted = inside[chunk - chunk.min()]
+            wanted[0] = False  # the first END has no loss
+            if not wanted.any():
+                self.streams.append(None)
                 continue
-            windows_read += 1
-            meta = (number, windows_read, keep, np.arange(1, end - start), stream[start + 1:end], sizes[start + 1:end],
-                    chunk[start + 1:end])
-            pending.append(([int(one) for one in stream[start:end]], meta))
+            self.streams.append((stream, sizes, chunk, wanted))
+            for n in np.unique(chunk[wanted]):
+                self.stratum.setdefault(int(n), (text.share, text.language))
+            for start, end in windows_of(len(stream), self.block):
+                keep = wanted[start + 1:end]
+                if not keep.any():
+                    continue
+                for n in np.unique(chunk[start + 1:end][keep]):
+                    self.chunk_windows.setdefault(int(n), []).append(len(self.windows))
+                self.windows.append((number, start, end))
+
+    def units(self) -> list[tuple[str, tuple]]:
+        """(chunk id, its stratum) of every chunk of the split."""
+        return [(f"chunk:{n}", self.stratum[n]) for n in sorted(self.chunk_windows)]
+
+    def measure(self, chunk_ids) -> None:
+        """Measure the windows of these chunks not measured yet, sent about CALL_TOKENS tokens at a time."""
+        needed = {w for one in chunk_ids for w in self.chunk_windows[int(one.split(":")[1])]} - set(self.measured)
+        pending, pending_tokens = [], 0
+
+        def send():
+            figures = self.context.model.measures([window for window, _ in pending])
+            for (_, meta), measured in zip(pending, figures):
+                number, window, start, end = meta
+                stream, sizes, chunk, keep_split = self.streams[number]
+                keep = keep_split[start + 1:end]
+                count = int(keep.sum())
+                one = {"text": np.full(count, number), "window": np.full(count, window),
+                       "chunk": chunk[start + 1:end][keep], "position": np.arange(1, end - start)[keep],
+                       "token": stream[start + 1:end][keep], "bytes": sizes[start + 1:end][keep]}
+                for name in ("loss", "rank", "entropy", "top_probability"):
+                    one[name] = np.asarray(measured[name])[keep]
+                self.measured[window] = one
+
+        for window in sorted(needed):
+            number, start, end = self.windows[window]
+            stream = self.streams[number][0]
+            pending.append(([int(one) for one in stream[start:end]], (number, window, start, end)))
             pending_tokens += end - start
             if pending_tokens >= CALL_TOKENS:
                 send()
                 pending, pending_tokens = [], 0
-    if pending:
-        send()
-    joined = {name: (np.concatenate(values) if values else np.zeros(0)) for name, values in columns.items()}
-    result = Reading(found, joined["text"].astype(np.int64), joined["window"].astype(np.int64), joined["chunk"].astype(np.int64),
-                     joined["position"].astype(np.int64), joined["token"].astype(np.int64),
-                     joined["bytes"].astype(np.int64), joined["loss"].astype(np.float64),
-                     joined["rank"].astype(np.int64), joined["entropy"].astype(np.float64),
-                     joined["top_probability"].astype(np.float64), context.split, block, len(chunks_seen))
-    context.shared[key] = result
-    return result
+        if pending:
+            send()
+
+    def reading(self, chunk_ids=None) -> "Reading":
+        """The Reading of these chunks (every chunk of the split when None), measuring those not measured yet."""
+        ids = [f"chunk:{n}" for n in sorted(self.chunk_windows)] if chunk_ids is None else list(chunk_ids)
+        self.measure(ids)
+        numbers = {int(one.split(":")[1]) for one in ids}
+        windows = sorted({w for n in numbers for w in self.chunk_windows[n]})
+        joined = {name: (np.concatenate([self.measured[w][name] for w in windows]) if windows else np.zeros(0))
+                  for name in COLUMNS}
+        keep = np.isin(joined["chunk"], list(numbers)) if windows else np.zeros(0, bool)
+        kinds = {"loss": np.float64, "entropy": np.float64, "top_probability": np.float64}
+        columns = {name: joined[name][keep].astype(kinds.get(name, np.int64)) for name in COLUMNS}
+        return Reading(self.texts, **columns, split=self.context.split, block_size=self.block, chunks=len(numbers))
+
+
+def reader(context) -> Reader:
+    """The split's Reader, made once a run and split."""
+    key = ("reader", context.split)
+    if key not in context.shared:
+        context.shared[key] = Reader(context, texts(context))
+    return context.shared[key]
+
+
+def reading(context, chunk_ids=None) -> Reading:
+    """Every token of these chunks of the split (all of them when None), measured (the module's docstring)."""
+    return reader(context).reading(chunk_ids)
+
+
+def read_held_out(context, figures):
+    """Read the held-out text of the split by chunks in the order shared by every test of the held-out text
+    (wpt.eval.sequential.read): figures(reading) gives the test's scores. (scores, the last reading, the
+    reading's summary)."""
+    found = reader(context)
+    last = {}
+
+    def scored(ids):
+        last["reading"] = found.reading(ids)
+        return figures(last["reading"])
+
+    scores, summary = read(context, found.units(), found.measure, scored, key=f"held_out.{context.split}")
+    return scores, last["reading"], summary
 
 
 def bits(nats):

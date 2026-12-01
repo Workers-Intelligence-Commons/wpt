@@ -11,8 +11,12 @@ kind of text has its place, each after the start of a document
 (Tokenizer.END). After each, the
 model writes CONTINUATION tokens greedily (its likeliest tokens) and
 SAMPLES texts sampled as wpt chat samples (wpt_inference.TEMPERATURE and
-TOP_K, a generator seeded with SEED), each up to the end of a document.
-The figures, all deterministic counts, are named continuations.openings.*
+TOP_K, a generator seeded with SEED and the prompt's number), each up to
+the end of a document. The prompts are read in a seeded order, a share
+and language at a time, until self_loss and the dependences, means of
+losses whose seed spread is taken as the validation loss's, are reliable
+(wpt.eval.sequential); the other figures have no known seed spread and
+are read as far. The figures, all deterministic counts, are named continuations.openings.*
 after the openings and continuations.* after the held-out texts, where the
 same figures worked out on the text's true continuation are the human
 reference of each score:
@@ -52,6 +56,7 @@ from wpt.eval import NotMeasured, Result
 from wpt.eval.held_out import CHUNK_BYTES, in_calls, split_of, texts
 from wpt.eval.probes.openings import openings
 from wpt.eval.scores import from_values
+from wpt.eval.sequential import described, published_spread, read
 from wpt.eval.text import distinct, first_repeat, genre, language, names, python_parses, repeated, years
 
 BY_SPLIT = True
@@ -111,9 +116,8 @@ def costs(context, prompts: list[list[int]], continuations: list[list[int]]) -> 
             for loss, prompt, continuation in zip(losses, prompts, continuations)]
 
 
-def dependence(context, prompts, continuations) -> list[dict]:
-    """For each continuation, early and late: its cost after the next prompt less after its own."""
-    swapped = prompts[1:] + prompts[:1]
+def dependence(context, prompts, swapped, continuations) -> list[dict]:
+    """For each continuation, early and late: its cost after the swapped prompt less after its own."""
     own, other = costs(context, prompts, continuations), costs(context, swapped, continuations)
     found = []
     for a, b in zip(own, other):
@@ -140,6 +144,7 @@ ABOUT = {"repeated": "share of runs of 4 tokens seen earlier in the continuation
          "distinct": "share of distinct runs of 4 tokens across one prompt's samples"}
 UNITS = {"end_at": "tokens", "self_loss": "nats", "dependence_early": "nats", "dependence_late": "nats",
          "new_years": "per 1,000 tokens"}
+LOSSES = ("self_loss", "dependence_early", "dependence_late")  # means of losses: the validation loss's spread
 
 
 @dataclass
@@ -153,74 +158,102 @@ class Prompted:
     truth: list | None
 
 
-def continued(context, prefix: str, found: list) -> tuple[list, list, list]:
-    """(scores, figures of each prompt, the greedy text of the first prompts) of the figures of the module's
-    docstring after each prompt of found, named prefix.kind.figure."""
+def measure(context, found: list, numbers: list) -> dict:
+    """{number: {"rows": {kind: figures}, "sampled": [bodies]}} of the prompts numbers of found: what the model
+    writes after each (greedy, and SAMPLES samples from a generator seeded with SEED and the prompt's number, so
+    a prompt's samples do not depend on the others read), each kind's figures, and the dependence of each
+    continuation on its prompt (its cost after the next prompt of found less after its own)."""
     decode = context.tokenizer.decode
-    prompts = [[Tokenizer.END] + one.prompt for one in found]
-    greedy = [None] * len(prompts)
-    for length in sorted({len(one) for one in prompts}):  # the model writes after prompts of one length at a time
-        numbers = [number for number, one in enumerate(prompts) if len(one) == length]
-        for number, written in zip(numbers, context.model.greedy([prompts[number] for number in numbers],
-                                                                  CONTINUATION)):
+    prompts = {number: [Tokenizer.END] + found[number].prompt for number in numbers}
+    greedy = {}
+    for length in sorted({len(one) for one in prompts.values()}):  # the model writes after prompts of one length
+        same = [number for number in numbers if len(prompts[number]) == length]
+        for number, written in zip(same, context.model.greedy([prompts[number] for number in same], CONTINUATION)):
             greedy[number] = cut(written)
-    generator = context.model.generator(SEED)
-    sampled = []
-    for prompt in prompts:
-        writer = context.model.writer(prompt, SAMPLES, temperature=TEMPERATURE, top_k=TOP_K, stops=[Tokenizer.END],
-                                      generator=generator)
+    sampled = {}
+    for number in numbers:
+        writer = context.model.writer(prompts[number], SAMPLES, temperature=TEMPERATURE, top_k=TOP_K,
+                                      stops=[Tokenizer.END], generator=context.model.generator(SEED + number))
         rows = writer.write({}, {row: CONTINUATION for row in range(SAMPLES)})
-        sampled.append([cut(rows[row]) for row in range(SAMPLES)])
-    kinds = {"greedy": greedy} | {f"sample{row}": [many[row] for many in sampled] for row in range(SAMPLES)}
-    if found and found[0].truth is not None:
-        kinds = {"true": [one.truth for one in found]} | kinds
-    per = {}  # kind -> list of figure dicts, one per prompt
+        sampled[number] = [cut(rows[row]) for row in range(SAMPLES)]
+    kinds = {"greedy": greedy} | {f"sample{row}": {n: many[row] for n, many in sampled.items()}
+                                  for row in range(SAMPLES)}
+    if found[0].truth is not None:
+        kinds = {"true": {number: found[number].truth for number in numbers}} | kinds
+    others = [[Tokenizer.END] + found[(number + 1) % len(found)].prompt for number in numbers]
+    result = {number: {"rows": {}, "sampled": [per_body(one) for one in sampled[number]],
+                       "greedy": decode(per_body(greedy[number])).decode("utf-8", "replace")} for number in numbers}
     for kind, continuations in kinds.items():
-        rows = []
-        for one, prompt, continuation in zip(found, prompts, continuations):
-            prompt_text = decode(prompt[1:]).decode("utf-8", "replace")
-            rows.append(figures(continuation, decode, prompt_text, one.language, genre(prompt_text)))
-        body = [per_body(one) for one in continuations]
-        for row, extra in zip(rows, dependence(context, prompts, body)):
+        body = [per_body(continuations[number]) for number in numbers]
+        extras = dependence(context, [prompts[number] for number in numbers], others, body)
+        for number, extra in zip(numbers, extras):
+            prompt_text = decode(prompts[number][1:]).decode("utf-8", "replace")
+            row = figures(continuations[number], decode, prompt_text, found[number].language, genre(prompt_text))
             row.update({key: value for key, value in extra.items() if value is not None})
-        per[kind] = rows
+            result[number]["rows"][kind] = row
+    return result
+
+
+def scores_of(prefix: str, found: list, measured: dict, numbers: list) -> list:
+    """The scores of the prompts numbers, named prefix.kind.figure. self_loss and the dependences are means of
+    losses, decisive with the validation loss's seed spread; the other figures have no known seed spread."""
+    per = {kind: [measured[number]["rows"][kind] for number in numbers]
+           for kind in measured[numbers[0]]["rows"]} if numbers else {}
+    read = [found[number] for number in numbers]
     scores = []
     for name in ABOUT:
         if name == "distinct":
             continue
-        human = {one.id: row[name] for one, row in zip(found, per.get("true", [])) if name in row}
+        human = {one.id: row[name] for one, row in zip(read, per.get("true", [])) if name in row}
         human_value = statistics.fmean(human.values()) if human else None
-        greedy_values = {one.id: row[name] for one, row in zip(found, per["greedy"]) if name in row}
+        greedy_values = {one.id: row[name] for one, row in zip(read, per["greedy"]) if name in row}
         sampled_values = {}
-        for number, one in enumerate(found):
-            values = [per[f"sample{row}"][number][name] for row in range(SAMPLES)
-                      if name in per[f"sample{row}"][number]]
+        for index, one in enumerate(read):
+            values = [per[f"sample{row}"][index][name] for row in range(SAMPLES) if name in per[f"sample{row}"][index]]
             if values:
                 sampled_values[one.id] = statistics.fmean(values)
         better = "higher" if name in ("language", "genre", "python") else None
+        spread = published_spread("nats", "loss") if name in LOSSES else None
         for kind, values in (("sampled", sampled_values), ("greedy", greedy_values)):
             if len(values) > 1:
                 scores.append(from_values(f"{prefix}.{kind}.{name}", values, human=human_value, better=better,
-                                          unit=UNITS.get(name, ""), about=ABOUT[name]))
-    spread = {one.id: distinct([per_body(text) for text in many], 4) for one, many in zip(found, sampled)}
-    spread = {key: value for key, value in spread.items() if value is not None}
-    if len(spread) > 1:
-        scores.append(from_values(f"{prefix}.sampled.distinct", spread, better="higher", about=ABOUT["distinct"]))
+                                          unit=UNITS.get(name, ""), spread=spread, about=ABOUT[name]))
+    spread_ = {one.id: distinct(measured[number]["sampled"], 4) for one, number in zip(read, numbers)}
+    spread_ = {key: value for key, value in spread_.items() if value is not None}
+    if len(spread_) > 1:
+        scores.append(from_values(f"{prefix}.sampled.distinct", spread_, better="higher", about=ABOUT["distinct"]))
     by_language = defaultdict(dict)
-    for number, one in enumerate(found):
+    for index, one in enumerate(read):
         by_language[one.language][one.id] = statistics.fmean(
-            per[f"sample{row}"][number]["repeated"] for row in range(SAMPLES))
+            per[f"sample{row}"][index]["repeated"] for row in range(SAMPLES))
     for name, values in sorted(by_language.items()):
         if len(values) > 1:
-            truth = [row["repeated"] for one, row in zip(found, per.get("true", [])) if one.language == name]
+            truth = [row["repeated"] for one, row in zip(read, per.get("true", [])) if one.language == name]
             scores.append(from_values(f"{prefix}.sampled.repeated.{name}", values,
-                                      human=statistics.fmean(truth) if truth else None,
+                                      human=statistics.fmean(truth) if truth else None, diagnostic=True,
                                       about=f"{ABOUT['repeated']}, texts in {name}"))
-    rows = [{"id": one.id, "share": one.share, "language": one.language, **{kind: per[kind][number] for kind in per}}
-            for number, one in enumerate(found)]
-    shown = [{"id": one.id, "share": one.share, "greedy": decode(per_body(greedy[number])).decode("utf-8", "replace")}
-             for number, one in enumerate(found[:4])]
-    return scores, rows, shown
+    return scores
+
+
+def continued(context, prefix: str, found: list) -> tuple[list, list, list, dict]:
+    """(scores, figures of each prompt read, the greedy text of the first prompts read, the reading's summary)
+    after the prompts of found, read in a seeded order a share and language at a time until reliable
+    (wpt.eval.sequential)."""
+    number_of = {one.id: number for number, one in enumerate(found)}
+    measured = {}
+
+    def batch(ids):
+        if ids:
+            measured.update(measure(context, found, [number_of[one] for one in ids]))
+
+    scores, summary = read(context, [(one.id, (one.share, one.language)) for one in found], batch,
+                           lambda ids: scores_of(prefix, found, measured, [number_of[one] for one in ids]),
+                           key=f"{context.name}.{prefix}")
+    numbers = list(measured)  # in the order read
+    rows = [{"id": found[n].id, "share": found[n].share, "language": found[n].language, **measured[n]["rows"]}
+            for n in numbers]
+    shown = [{"id": found[n].id, "share": found[n].share, "greedy": measured[n]["greedy"]} for n in numbers[:4]]
+    return scores, rows, shown, summary
 
 
 def table(prefix: str, scores: list) -> list[str]:
@@ -241,12 +274,14 @@ def run(context) -> Result:
     encode = context.tokenizer.encode
     written = [Prompted(one.id, one.genre, one.language, encode(one.text.encode("utf-8")), None)
                for one in openings(context.split, OPENINGS)]
-    scores, rows, shown = continued(context, "continuations.openings", written)
+    scores, rows, shown, summary = continued(context, "continuations.openings", written)
     data = {"split": context.split, "continuation": CONTINUATION, "samples": SAMPLES, "seed": SEED,
-            "temperature": TEMPERATURE, "top_k": TOP_K, "openings": rows, "openings_shown": shown}
+            "temperature": TEMPERATURE, "top_k": TOP_K, "openings": rows, "openings_shown": shown,
+            "reading": summary}
     lines = [f"After {len(written)} openings written by hand ({context.split} split, wpt.eval.probes.openings), the "
              f"model writes {CONTINUATION} tokens greedily and {SAMPLES} sampled texts (temperature {TEMPERATURE}, "
-             f"the {TOP_K} likeliest tokens, seed {SEED}); no true continuation.", ""] + table(
+             f"the {TOP_K} likeliest tokens, seed {SEED} and the prompt's number); no true continuation. "
+             + described(summary), ""] + table(
                  "continuations.openings", scores)
     try:
         held = prompts_of(texts(context), context.split)
@@ -259,12 +294,12 @@ def run(context) -> Result:
         return Result(data, "\n".join(lines), tuple(scores))
     found = [Prompted(text.id, text.share, text.language, text.tokens[:PROMPT].tolist(),
                       text.tokens[PROMPT:PROMPT + CONTINUATION].tolist()) for text in held]
-    more, rows, shown = continued(context, "continuations", found)
+    more, rows, shown, held_summary = continued(context, "continuations", found)
     # the held-out texts are named by id: their prompts are not kept
-    data |= {"held_out": {"measured": True}, "prompts": len(found), "prompt_tokens": PROMPT, "texts": rows,
+    data |= {"held_out": {"measured": True, "reading": held_summary}, "prompts": len(found), "prompt_tokens": PROMPT, "texts": rows,
              "shown": shown}
     lines += ["", f"After the first {PROMPT} tokens of {len(found)} held-out texts of the {context.split} split, the "
-                  "same; the author's true continuation is the human reference.", ""] + table("continuations", more)
+                  "same; the author's true continuation is the human reference. " + described(held_summary), ""] + table("continuations", more)
     return Result(data, "\n".join(lines), tuple(scores + more))
 
 

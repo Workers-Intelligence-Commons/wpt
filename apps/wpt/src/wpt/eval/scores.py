@@ -38,7 +38,9 @@ class Score:
     statistic on the true text where there is one; better, "higher",
     "lower" or None (closer to human, or neither); unit; diagnostic, a
     figure shown to explain the others and never a criterion of a
-    decision; about, one line on what it measures."""
+    decision; about, one line on what it measures; spread, its seed
+    spread as docs/knowledge/run-to-run-spread.md gives it
+    (wpt.eval.sequential.published_spread), None when it gives none."""
     name: str
     value: float | None
     error: float | None = None
@@ -50,13 +52,15 @@ class Score:
     unit: str = ""
     diagnostic: bool = False
     about: str = ""
+    spread: float | None = None
     extra: dict = field(default_factory=dict)
 
     def record(self) -> dict:
         """What a result file keeps of it: every field, the mark included."""
         return {"name": self.name, "value": self.value, "error": self.error, "chance": self.chance,
                 "ceiling": self.ceiling, "human": self.human, "better": self.better, "unit": self.unit,
-                "diagnostic": self.diagnostic, "about": self.about, "mark": mark(self), **self.extra,
+                "diagnostic": self.diagnostic, "about": self.about, "mark": mark(self), "spread": self.spread,
+                **self.extra,
                 "items": self.items}
 
 

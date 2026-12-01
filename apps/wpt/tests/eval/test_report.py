@@ -64,7 +64,7 @@ def test_two_runs_of_one_order_that_differ_in_their_loops_are_told_apart_by_that
     budget = [entry["text"] for entry in note if entry["kind"] == "budget"]
     assert len(budget) == 2 and all(text.startswith("Training FLOPs") for text in budget)
     assert any("not tuned again" in entry["text"] for entry in note)
-    assert any("run-to-run spread is unknown" in entry["text"] for entry in note)
+    assert any("run-to-run spread is not measured" in entry["text"] for entry in note)
 
 
 @pytest.mark.parametrize("change, kind", [
@@ -115,13 +115,15 @@ def test_a_score_of_another_test_file_is_shown_and_not_compared(tmp_path):
 
 def test_the_seed_spread_of_a_score_comes_from_the_runs_of_other_seeds(tmp_path):
     items = {f"p{n}": [float(n), 1.0] for n in range(4)}
+    # the reference and two other seeds of its order: 0, 0.2 and 0.4 above the items; the model 1 above them
     shifted = [{key: [a + shift, b] for key, (a, b) in items.items()} for shift in (0.0, 0.2, 0.4)]
-    model, *seeds = [folder(tmp_path, f"s{n}", None, [score("probes.margin", one)]) for n, one in enumerate(shifted)]
-    reference = folder(tmp_path, "r", None, [score("probes.margin", {k: [a - 1, b] for k, (a, b) in items.items()})])
+    reference, *seeds = [folder(tmp_path, f"s{n}", None, [score("probes.margin", one)])
+                         for n, one in enumerate(shifted)]
+    model = folder(tmp_path, "m", None, [score("probes.margin", {k: [a + 1, b] for k, (a, b) in items.items()})])
     row = rows(model, reference, seeds)[0]
-    assert row["seed_spread"] == pytest.approx(0.2)
+    assert row["seed_spread"] == pytest.approx(0.2) and row["spread_from"] == "seeds"
     assert row["z_seeds"] == pytest.approx(1.0 / (0.2 * math.sqrt(2)))
-    assert not any("spread is unknown" in entry["text"] for entry in differences(model, reference, seeds_known=True))
+    assert not any("not measured" in entry["text"] for entry in differences(model, reference, seeds_known=True))
 
 
 def test_a_folder_with_no_scores_has_a_report_that_says_so(tmp_path):

@@ -212,8 +212,9 @@ def differences(model, reference, seeds_known: bool = False) -> list[dict]:
     if a["seed"] != b["seed"]:
         note.append(_entry("seed", f"Seed {_shown(a['seed'])} against {_shown(b['seed'])}."))
     if not seeds_known:
-        note.append(_entry("seed", "One run of each: the run-to-run spread is unknown, so a gap is not known to be "
-                                   "larger than what another seed gives (docs/knowledge/run-to-run-spread.md)."))
+        note.append(_entry("seed", "One run of each: the run-to-run spread is not measured; the published "
+                                   "figures of docs/knowledge/run-to-run-spread.md stand in where one fits, and "
+                                   "elsewhere a gap is not known to be larger than what another seed gives."))
     for one in (a, b):
         for number, step in enumerate(one["steps"], 1):
             if step["asked"] and step["learned"] is not None and step["learned"] < FEWER * step["asked"]:

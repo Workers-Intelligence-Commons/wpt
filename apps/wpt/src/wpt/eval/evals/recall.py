@@ -8,15 +8,19 @@ its loss at its first occurrence less its loss at its second, in nats: 0
 for a model that does not look back, the more the better. The pairs are
 grouped by the distance between the two occurrences, in tokens: 1-64,
 65-512, 513-4,096 and past 4,096, so the figure says how far back the
-model still finds what it read. Each pair is counted in the chunk of its
-second occurrence.
+model still finds what it read, as diagnostics. Each pair is counted in
+the chunk of its second occurrence. The chunks are read in the order
+every test of the held-out text shares (wpt.eval.held_out.read_held_out),
+until the gain, a difference of losses whose seed spread is taken as the
+validation loss's, is reliable.
 """
 
 import numpy as np
 
 from wpt.eval import Result
-from wpt.eval.held_out import reading
+from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import from_items
+from wpt.eval.sequential import described, published_spread
 
 BY_SPLIT = True
 COMMON = 1000
@@ -63,21 +67,20 @@ def figures(read) -> list:
 
     everything = np.ones(len(gain), bool)
     scores.append(from_items("recall.gain", items(everything), unit="nats", better="higher", chance=0.0,
-                             about="loss of a rare token at its first occurrence less at its second, same window"))
+                             spread=published_spread("nats", "loss"), about="loss of a rare token at its first occurrence less at its second, same window"))
     for low, high in DISTANCES:
         mask = (distance >= low) & ((distance <= high) if high else True)
         scores.append(from_items(f"recall.gain.{low}-{high or 'up'}", items(mask), unit="nats", better="higher",
-                                 chance=0.0, about=f"the same, the occurrences {low} to {high or 'more'} tokens apart"))
+                                 chance=0.0, diagnostic=True, about=f"the same, the occurrences {low} to {high or 'more'} tokens apart"))
     return scores
 
 
 def run(context) -> Result:
-    read = reading(context)
-    scores = figures(read)
+    scores, read, summary = read_held_out(context, figures)
     lines = [f"A token outside the {COMMON} commonest, read again in the same window: its loss the first time less "
              "its loss the second time, in nats (0: the model does not take it up), by the distance between the "
-             "two.", "", "| distance | gain | error |", "| --- | --- | --- |"]
+             "two. " + described(summary), "", "| distance | gain | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name.split('recall.gain')[1].lstrip('.') or 'all'} | {one.value:.3f} | {one.error or 0:.3f} |"
               for one in scores if one.value is not None]
-    return Result({"split": read.split, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
+    return Result({"split": read.split, "reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
                   tuple(scores))

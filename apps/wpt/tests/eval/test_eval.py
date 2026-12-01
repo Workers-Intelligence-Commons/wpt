@@ -375,6 +375,10 @@ def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_w
         assert data["reason"].startswith("no held-out part in this corpus") and reason in data["reason"]
         assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
     assert records["continuations.dev"]["data"]["held_out"]["measured"] is False  # the openings alone
+    # every score but health's, a diagnostic of a fixed reading, says how many items it read and why it stopped
+    for record in records.values():
+        for one in record["scores"] if record["test"] != "health" else []:
+            assert 0 < one["read"] <= one["of"] and one["stop"], (record["name"], one["name"])
     card = (trained.folder / "README.md").read_text()
     shown = card[card.index("### bits_per_byte.dev"):card.index("Data: [evals/bits_per_byte.dev.json]")]
     assert "Not measured: " in shown and reason in shown and "bits per byte" not in shown
