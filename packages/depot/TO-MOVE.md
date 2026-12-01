@@ -28,3 +28,7 @@ now, so that every link is mended when it moves.
   `depot/api.py`, `freight/job.py`, `freight`'s `pyproject.toml` and a
   test helper of `wpt` (`apps/wpt/tests/support/corpus_build.py`) point
   to it.
+- `docs/depot-web.md`, how the public depot's web app is served: its
+  containers, limits and host, with `deploy/depot-web/`. `README.md`,
+  `docs/architecture.md`, `docs/data-selection.md`, `docs/licenses.md` and
+  the files of `deploy/depot-web/` point to it.
