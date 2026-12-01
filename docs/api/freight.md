@@ -157,7 +157,7 @@ setting `FREIGHT_SANDBOX` names (`freight.sandbox`):
   bubblewrap only, by choice.
 
 Either way the program's address space, processor time, file sizes and open
-files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). `sandbox()`,
+files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). `sandbox`,
 or `freight sandbox`, runs a probe in the configured sandbox and says
 whether it is confined: no network, no file of the machine it was not
 handed. A job whose sandbox cannot run fails.
@@ -200,7 +200,7 @@ and checks it against the depot (its snapshot, change and digest) and the
 dock (its inputs). A request whose delivery the dock holds, fresh, is a job
 done at once, its answer that delivery's note. `Refused` for a request that
 cannot be met; `Busy` when a job of the same key is queued or running,
-which `jobs()` lists by its `key`; `Unsafe` as [Who may send a
+which `jobs` lists by its `key`; `Unsafe` as [Who may send a
 request](#who-may-send-a-request) says.
 
 `wait(job, home=, seconds=)` gives the job's state once it ended, or after
@@ -227,7 +227,7 @@ noted, corpora}`, the depot's mark now, the erasures' ids, the keys of the
 deliveries marked stale and of those whose note took an erasure in, and
 the ids of the corpora under `corpora/` marked stale.
 
-`sandbox()` runs the probe of [The sandbox](#the-sandbox): what it said,
+`sandbox` runs the probe of [The sandbox](#the-sandbox): what it said,
 `confined` when it is. `SandboxUnavailable` when the sandbox cannot run a
 program or does not confine it.
 

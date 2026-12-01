@@ -256,8 +256,7 @@ They run unmodified next to WPT and are not linked into it.
 ### The live view's backend (`deploy/otel-lgtm/`, not part of WPT)
 
 `deploy/otel-lgtm/compose.yaml` runs Grafana's `grafana/otel-lgtm` image
-next to WPT, unmodified, as a separate program that only receives data
-([observability.md](observability.md)); WPT neither links nor
+next to WPT, unmodified, as a separate program that only receives data; WPT neither links nor
 distributes it. Its license, from the image's own labels
 (`org.opencontainers.image.licenses`), and those of what it bundles, at
 the versions its Dockerfile pins for that release (GitHub's reading of
@@ -280,8 +279,7 @@ A new image version needs this table checked again.
 ### The machines' images (`deploy/manager/`, `deploy/gpu-worker/`, not part of WPT)
 
 The wpt manager's image and the gpu worker's container run WPT's code from
-the checkout on public images, unmodified, pinned by their digests
-([machines.md](machines.md)); WPT neither links nor distributes them. The
+the checkout on public images, unmodified, pinned by their digests; WPT neither links nor distributes them. The
 manager's image also installs SkyPilot, a separate program its code runs
 as a command, at a pinned version. A new digest or version needs this
 table checked again.
@@ -756,8 +754,7 @@ public, and is not verified; the form says so before anyone confirms.
   itself, `put back under review`, followed by the person's reason when
   one is given. A text already under review is left out and reported.
   A depot that may hold such a decision is of format 8 or newer, so code
-  that does not know the decision refuses it
-  ([architecture.md](architecture.md), "Format").
+  that does not know the decision refuses it.
 - `depot relicense ID ... --license L ...` (or "Change licenses" beside
   a text on the Texts page, and "Change their licenses" in the review of an
   admission) changes the licenses of texts as a new revision of each, their

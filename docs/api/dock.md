@@ -100,8 +100,7 @@ A result is kept under the fingerprint of what made it,
 
 ### Run records
 
-Each command writes the record of its run under `runs/<run>/`
-([observability.md](../observability.md)): files written whole, and files
+Each command writes the record of its run under `runs/<run>/`: files written whole, and files
 added to line by line, by several processes at once if need be.
 
 | Call | What it does |

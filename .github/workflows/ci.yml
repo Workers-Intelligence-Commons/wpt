@@ -1,4 +1,4 @@
-# The checks of docs/architecture.md#checks, on every push and pull request:
+# The checks, on every push and pull request:
 # ci/all.py, the script anyone runs, compared with the last green commit.
 name: ci
 

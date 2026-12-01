@@ -2,8 +2,7 @@
 
 This document covers what WPT trains on: the texts of a depot, the tags
 that group them, the snapshots that fix which texts a model may read, and
-the corpus the freight delivers for a model order's data section from a snapshot. How a depot stores them is in
-[architecture.md](architecture.md), "The depot"; which licenses a text may
+the corpus the freight delivers for a model order's data section from a snapshot. Which licenses a text may
 carry and how decisions work is in [licenses.md](licenses.md).
 
 ## Texts
@@ -54,8 +53,7 @@ decision changes that status and makes no revision.
 A text's content is stored apart, as content versions numbered 1, 2,
 3..., each with the change number it was made at. A content version never
 changes but by an erasure, which cuts its passages from every version. Each content version is stored as the ordered
-list of its parts, so a text of any size is one text
-([architecture.md](architecture.md), "Contents").
+list of its parts, so a text of any size is one text.
 
 Its licenses change only through `depot relicense`, which starts its
 decisions over ([licenses.md](licenses.md), "Who decides").
@@ -80,8 +78,7 @@ language Firefox's detector finds in the text, else the one a tag names.
 Nothing of it is saved: it is never content, data or training material.
 
 The plain texts of many texts change at once through `depot
-content-file FILE`, or `POST /api/texts/content`
-([architecture.md](architecture.md), "Two interfaces"). FILE holds one
+content-file FILE`, or `POST /api/texts/content`. FILE holds one
 JSON object per line, one line per text,
 
     {"id": "my-depot-17", "text": "The text as its source publishes it.", "was": 1}
@@ -118,8 +115,7 @@ counting, so the text keeps its status
 once, as on an add.
 
 The credits of many texts change at once through `depot credits-file
-FILE`, or `POST /api/texts/credits` ([architecture.md](architecture.md),
-"Two interfaces"). FILE holds one JSON object per line, one line per text,
+FILE`, or `POST /api/texts/credits`. FILE holds one JSON object per line, one line per text,
 
     {"id": "my-depot-17", "title": "owner/repo/src/main.py", "authors": ["Ann Lee"]}
 
@@ -216,8 +212,7 @@ such as `machine-made` 0.03 or `source-rank` 4. Each score also records the
 content version of the text it was made from. A text has at most one score
 of each name, and a text without scores has none at all.
 
-Scores change through `depot scores FILE`, or `POST /api/texts/scores`
-([architecture.md](architecture.md), "Two interfaces"). One change covers
+Scores change through `depot scores FILE`, or `POST /api/texts/scores`. One change covers
 many texts: FILE holds one JSON object per line, one line per text,
 
     {"id": "my-depot-17", "scores": [{"name": "source-rank", "value": 4, "content_version": 1}], "remove": ["old-rank"]}
@@ -303,8 +298,7 @@ be read as it was at any change number, which a snapshot names.
 notice, tags and credits; `depot show ID` shows it with its decisions
 and revisions, and `--from N --characters M` shows one passage of a plain
 text of any size; `depot sql "SELECT ..."` answers any read query over
-the depot's tables. `depot web` does the same as pages
-([architecture.md](architecture.md), "Two interfaces").
+the depot's tables. `depot web` does the same as pages.
 
 Duplicate texts are kept. Nothing judges a text's content: people decide
 on it ([licenses.md](licenses.md), "Who decides").
@@ -438,7 +432,7 @@ it runs as a job of the heavy lane, one at a time
 ([depot-web.md](depot-web.md), "Jobs and downloads"), and reads the change
 current when it ends, which its page then shows. Making one reads no text: its
 texts come from the index of the admitted texts and its summary from the
-depot's counts ([architecture.md](architecture.md), "Snapshots"), so it
+depot's counts, so it
 stores a fraction of a byte a text and reads several hundred thousand
 texts a second.
 `depot snapshot list` lists them and `depot snapshot show NAME`
@@ -770,7 +764,7 @@ size of a model family: a request whose parts are written as texts by
 training reads once it has made their tokens ("Tokens at training time") ([api/freight.md](api/freight.md)). The depot builds no corpus. The
 order names this depot, or the upstream it follows, by its public address,
 and a snapshot of it by name. A rented GPU machine only reads the corpus
-and trains ([machines.md](machines.md)). The request carries the order's
+and trains. The request carries the order's
 data section: the snapshot (its name, and the change number and digest it
 reads, which the freight checks), the parts of the section in order, each
 with its code and settings (see "The parts of a corpus"). A corpus names

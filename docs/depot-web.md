@@ -3,8 +3,7 @@
 `deploy/depot-web/` serves `depot web` for one depot at
 https://depot.workers-intelligence-commons.org, on one host with Docker,
 behind Cloudflare's proxy. Anyone who reaches it reads and changes the
-depot through every route, with no login ([architecture.md](architecture.md),
-"Two interfaces"); the limits below only slow each address down.
+depot through every route, with no login; the limits below only slow each address down.
 
 ## The containers
 
@@ -183,8 +182,7 @@ Let's Encrypt's challenges must reach port 80 over plain HTTP.
 6. Name what backs the depot up. Every write leaves a change file in
    `wpt-depot.sqlite.waiting/` until `depot backup` sends it to the
    dock, and the app sends none by itself, so without one of these the
-   folder grows until the disk fills
-   ([architecture.md](architecture.md), "Backups"):
+   folder grows until the disk fills:
    - a timer on the host, as `DEPOT_USER`, runs `depot backup` from
      a checkout whose `.env` names the dock, with `DEPOT` set to the
      depot's file;
@@ -236,5 +234,5 @@ docker compose up -d --build
 | `DEPOT_USER` | `uid:gid` the app runs as; default `1000:1000` |
 | `DOCK` | the dock that keeps the backups, the Translate button's models and the corpora built before the freight, which `depot upgrade` reads (`s3://BUCKET/PREFIX`); unset, the Translate button has no model |
 | `DOCK_ACCESS_KEY_ID`, `DOCK_SECRET_ACCESS_KEY` | a key that reads and writes that dock |
-| `DOCK_ENDPOINT_URL`, `DOCK_REGION`, `DOCK_SESSION_TOKEN` | optional, as for any dock ([architecture.md](architecture.md), "The dock") |
+| `DOCK_ENDPOINT_URL`, `DOCK_REGION`, `DOCK_SESSION_TOKEN` | optional, as for any dock |
 | `CERTBOT_EMAIL` | the address Let's Encrypt writes to about the certificate; required |

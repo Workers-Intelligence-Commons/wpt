@@ -16,8 +16,7 @@ the freight that prepares a vocabulary and a corpus from it, of the dock
 that keeps what machines made, the code that trains, evaluates and runs
 the model, and the families of the models. The depot, the freight and the
 dock are meant to serve other models and other kinds of data too, and to
-move to a repository of their own
-([architecture](docs/architecture.md), "The parts"). No checkpoint has been published yet.
+move to a repository of their own. No checkpoint has been published yet.
 
 ## How it works
 
@@ -125,19 +124,19 @@ the same command with `--resume` continues.
 | share data and runs between machines | `DOCK=s3://bucket/prefix` (any S3-compatible service) |
 | move a run to another machine | `--run NAME`: the checkpoint lives on the dock; `--run NAME --resume` there |
 | use several GPUs | `--strategy ddp --processes N`, on the gpu worker's machine |
-| train on another machine's GPUs | a gpu worker on each machine (`deploy/gpu-worker/compose.yaml`, with `compose.nvidia.yaml` or `compose.amd.yaml` for GPUs), their keys in `WPT_GPU_WORKERS` ([machines](docs/machines.md)) |
-| rent the GPUs | `WPT_GPU_WORKERS=N` and `WPT_RENTAL_GPUS` for `wpt manager`, which rents N gpu workers through SkyPilot (as one cluster in one request), replaces a lost one and gives them back at the end ([machines](docs/machines.md)) |
-| train on a built corpus in one command | `docker compose up`, with `COMPOSE_FILE=deploy/manager/compose.yaml` and `WPT_ORDER` set in `.env`; then `wpt copy-out NAME runs/NAME` ([machines](docs/machines.md)) |
+| train on another machine's GPUs | a gpu worker on each machine (`deploy/gpu-worker/compose.yaml`, with `compose.nvidia.yaml` or `compose.amd.yaml` for GPUs), their keys in `WPT_GPU_WORKERS` |
+| rent the GPUs | `WPT_GPU_WORKERS=N` and `WPT_RENTAL_GPUS` for `wpt manager`, which rents N gpu workers through SkyPilot (as one cluster in one request), replaces a lost one and gives them back at the end |
+| train on a built corpus in one command | `docker compose up`, with `COMPOSE_FILE=deploy/manager/compose.yaml` and `WPT_ORDER` set in `.env`; then `wpt copy-out NAME runs/NAME` |
 | teach the model to chat | conversations in a new snapshot, its corpus made, and a family whose `steps` add `answer-as-assistant` after `read-text`: `wpt train FAMILY:SIZE CORPUS_ID --out runs/chat`, then `wpt chat runs/chat --chat` ([training](docs/training.md)) |
 | teach the model to finish tasks as an agent | tasks in a new snapshot, its corpus made, their images in `data/images/` locked with `wpt agent lock-image NAME` and built with `wpt agent build-image NAME`, and an order whose `steps` hold `finish-tasks` (needs Docker; [training](docs/training.md)) |
 | teach the agent to reach the same result with fewer tokens | `finish-tasks-with-less-writing` after `finish-tasks` in the order's `steps`: it trains on the same tasks ([training](docs/training.md)) |
 | train long windows on a small GPU | nothing: each stage whose pass does not fit the GPU's memory takes fewer windows per pass while a pass holds at least 16,384 tokens, then runs its layers again in the backward pass instead of keeping their values, then takes fewer windows per pass, then runs one window in segments; `--recompute` runs the layers again in every stage, `--no-recompute` in none, and with either the passes run as `--micro-batch` and `--segment` say |
 | train without `torch.compile` | `--no-compile`: the passes over whole text windows, compiled by default on a CUDA device (an NVIDIA or AMD GPU) with Triton and a C++ compiler, run uncompiled ([training](docs/training.md), "Compiling the passes") |
-| add texts, conversations and tasks, decide on them, tag them and make snapshots, in a browser | `depot web` (needs Bun and `git submodule update --init`), then http://127.0.0.1:8410/ (this machine only; another one reaches it through an SSH tunnel, Tailscale, or a proxy in front of it ([depot-web](docs/depot-web.md))); the same through the `depot` commands ([architecture](docs/architecture.md), "Two interfaces") |
+| add texts, conversations and tasks, decide on them, tag them and make snapshots, in a browser | `depot web` (needs Bun and `git submodule update --init`), then http://127.0.0.1:8410/ (this machine only; another one reaches it through an SSH tunnel, Tailscale, or a proxy in front of it ([depot-web](docs/depot-web.md))); the same through the `depot` commands |
 
 Every option also comes from the environment (`--micro-batch` is
 `WPT_MICRO_BATCH`), and `--help` lists them all. Details:
-[training](docs/training.md), [architecture](docs/architecture.md).
+[training](docs/training.md).
 
 ## Contributing
 
@@ -150,7 +149,6 @@ settle alone are listed for legal review in
 ## Documentation
 
 - [Charter](https://workers-intelligence-commons.org/en/charter)
-- [Architecture](docs/architecture.md)
 - [Licenses and what the corpus accepts](docs/licenses.md)
 - [Questions for legal review, in English and French](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html)
 - [Data selection: texts, tags, snapshots, corpora](docs/data-selection.md)
@@ -161,10 +159,8 @@ settle alone are listed for legal review in
 - [Model architecture: the research it comes from and the families that size it](docs/model.md)
 - [Training and repeatability](docs/training.md)
 - [Knowledge: what sizes a model, the evidence and what is open](docs/knowledge/)
-- [Machines for training: the wpt manager, gpu workers, sandboxes](docs/machines.md)
 - [The public depot web app: its containers, limits and host](docs/depot-web.md)
 - [Evaluation](docs/evaluation.md)
-- [Observability: the record of every run, and its live view](docs/observability.md)
 - [Chat format: conversations as JSON, turned into tokens by a template](docs/chat-format.md)
 - [Output notice and attribution](docs/output-notice.md)
 - [Publishing models: releases, names, where](docs/publishing.md)

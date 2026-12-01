@@ -23,12 +23,14 @@ now, so that every link is mended when it moves.
   whose license is clear enters, and none is the output of another
   company's model. They are written today in `README.md` and
   `docs/licenses.md`.
-- `docs/api/depot.md`, the contract of `depot.api`. `README.md`,
-  `docs/architecture.md`, the docstrings of `depot/__init__.py` and
+- `docs/api/depot.md`, the contract of `depot.api`. `README.md`, the docstrings of `depot/__init__.py` and
   `depot/api.py`, `freight/job.py`, `freight`'s `pyproject.toml` and a
   test helper of `wpt` (`apps/wpt/tests/support/corpus_build.py`) point
   to it.
 - `docs/depot-web.md`, how the public depot's web app is served: its
   containers, limits and host, with `deploy/depot-web/`. `README.md`,
-  `docs/architecture.md`, `docs/data-selection.md`, `docs/licenses.md` and
+  `docs/data-selection.md`, `docs/licenses.md` and
   the files of `deploy/depot-web/` point to it.
+- What `docs/architecture.md` said of the depot and of the dock (its
+  sections "The depot" and "The dock"), to write again in each: the file
+  is removed, and it is in the history at commit 2dbab4dc30.

@@ -60,8 +60,7 @@ written into its delivery note and does not make it stale.
 A depot may also hold tokenizer recipes and the vocabularies they trained,
 which it keeps and never writes: no command or page of the depot
 makes, edits, trains or imports one, and a clone and a pull carry them
-with the rest of its rows ([architecture.md](architecture.md), "Following
-an upstream"). A tokenizer recipe is a revised row (`tokenizers_revisions`):
+with the rest of its rows. A tokenizer recipe is a revised row (`tokenizers_revisions`):
 its name, its sample (the snapshot whose plain texts trained its
 vocabulary, and the kinds it read) or, for a revision written before
 snapshots, a dataset, `sample_bytes`, `vocab_size` and a note, its
