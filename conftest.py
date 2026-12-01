@@ -93,11 +93,15 @@ def routing():
             a near tie, where the whole pass's k-th and (k+1)-th biased scores
             lie no farther apart than two scores each moved by ROUNDING, plus
             ARITHMETIC; the caller compares outputs only before that position."""
-            gaps, hooks = {}, []
+            gaps, hooks, loops = {}, [], {}
             for experts in (m for m in model.modules() if isinstance(m, Experts) and not m.hashed):
+                def which(_, args, kwargs, experts=experts):  # the pass it routes for: Experts.forward's loop
+                    loops[experts] = kwargs.get("loop", args[5] if len(args) > 5 else 0)
+
                 def gap(_, __, logits, experts=experts):
                     top = torch.topk(torch.sigmoid(logits.float()) + experts.bias, experts.k + 1).values
-                    gaps.setdefault(experts, []).append(top[:, experts.k - 1] - top[:, experts.k])  # one per pass
+                    gaps[experts, loops[experts]] = top[:, experts.k - 1] - top[:, experts.k]
+                hooks.append(experts.register_forward_pre_hook(which, with_kwargs=True))
                 hooks.append(experts.router.register_forward_hook(gap))
             recorded = Routes()
             try:
@@ -110,7 +114,7 @@ def routing():
             for (experts, loop), chosen in recorded.chosen.items():
                 known = routes.replay((experts, loop), len(text))
                 differ = (chosen.sort(-1).values != known.sort(-1).values).any(-1)
-                assert (gaps[experts][loop][differ] <= 2 * cls.ROUNDING + cls.ARITHMETIC).all(), \
+                assert (gaps[experts, loop][differ] <= 2 * cls.ROUNDING + cls.ARITHMETIC).all(), \
                     "a token whose routing is clear went to other experts"
                 if differ.any():
                     position = int(differ.nonzero()[0])

@@ -1172,8 +1172,8 @@ in `test_kernels.py` (the rows an exact layer weighs most) and
 `test_model.py` (the experts the biased scores name).
 
 A test that reads text through the generation cache and compares the result
-with the whole text (`test_cache.py`, `test_sampling.py`) records the
-cache's routes, reads the text whole recording its own
+with the whole text (`test_cache.py`, `test_loops.py`, `test_sampling.py`)
+records the cache's routes, reads the text whole recording its own
 (`routing.first_difference`), and accepts a position whose routes differ
 only when the whole pass's k-th and (k+1)-th biased scores lie within two
 ROUNDING plus ARITHMETIC of each other. It then compares scores or tokens
