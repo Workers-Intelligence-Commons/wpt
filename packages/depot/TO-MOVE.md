@@ -19,3 +19,7 @@ now, so that every link is mended when it moves.
 - The skill `depot-sources` (`.agents/skills/depot-sources`), with
   `.github/ISSUE_TEMPLATE/source-proposal.yml`.
 - The part of `CONTRIBUTING.md` on adding texts and sources.
+- Two rules of WPT that the association's charter does not hold: only data
+  whose license is clear enters, and none is the output of another
+  company's model. They are written today in `README.md` and
+  `docs/licenses.md`.

@@ -28,8 +28,7 @@ format, the structure and everything the build puts around the content.
 Still open:
 
 - the legal effect of a license on weights is not settled; a lawyer reviews
-  it before weights are published, and the commitment is written in the
-  [charter](charter.md).
+  it before weights are published.
 
 ## Dependencies
 
@@ -505,7 +504,7 @@ it.
 
 | License (SPDX) | Why it is allowed | What to check |
 | --- | --- | --- |
-| `CC-BY-SA-4.0` | Creative Commons declared GPLv3 a BY-SA-compatible license for BY-SA 4.0, one way only (<https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/>), and AGPL section 13 accepts GPLv3 works (maintainer's decision alone) | a grey zone: allowed until legal review says otherwise ([LEGAL-QUESTIONS.html](../LEGAL-QUESTIONS.html), D1); CC BY-SA before 4.0 is refused; the credit is the same as for CC BY 4.0 |
+| `CC-BY-SA-4.0` | Creative Commons declared GPLv3 a BY-SA-compatible license for BY-SA 4.0, one way only (<https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/>), and AGPL section 13 accepts GPLv3 works (maintainer's decision alone) | a grey zone: allowed until legal review says otherwise ([LEGAL-QUESTIONS.html](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html), D1); CC BY-SA before 4.0 is refused; the credit is the same as for CC BY 4.0 |
 
 Facts gathered for the legal review:
 
@@ -688,7 +687,7 @@ when it is:
   volunteers wrote for a project are refused when only the project that
   collected them states their license and the terms the volunteers
   accepted grant none. They stay in the depot as a reference until legal
-  review answers ([LEGAL-QUESTIONS.html](../LEGAL-QUESTIONS.html), E7).
+  review answers ([LEGAL-QUESTIONS.html](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html), E7).
 - **A legislature's public-domain record of its debates** comes in as its
   floor debates only. An item that holds a block the record marks as
   taken from another publication stays out whole, since the record marks
@@ -837,7 +836,7 @@ license change, a content change or a put back, which the policy
 recognises, so a person's decision with such a reason is refused.
 
 A license question the maintainer cannot settle alone goes into
-[LEGAL-QUESTIONS.html](../LEGAL-QUESTIONS.html), the page for legal
+[LEGAL-QUESTIONS.html](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html), the page for legal
 review, in English and French: the current choice, the reasons and
 evidence, and the question. Until a lawyer answers, the current choice
 applies. An answer is written under its question with its date and who

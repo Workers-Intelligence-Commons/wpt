@@ -6,8 +6,9 @@ one of the projects of Workers' Intelligence Commons, which works on
 artificial intelligence in general, whatever its form: intelligence is a
 means of production, and it should stay a common good that anyone can use,
 host, modify and improve. Anyone may serve WPT, for money too; whoever serves a
-modified version must share it. The principles are in the
-[charter](docs/charter.md).
+modified version must share it. The principles are in the association's
+[constitution](https://workers-intelligence-commons.org/en/constitution)
+and [charter](https://workers-intelligence-commons.org/en/charter).
 
 This repository is everything needed to build a WPT model from nothing:
 the code of the depot that holds the texts and the decisions on them, of
@@ -142,14 +143,14 @@ Every commit is signed off (`git commit -s`), and `uv run ci/all.py` runs the
 checks your change touches before you push; see
 [CONTRIBUTING.md](CONTRIBUTING.md). License questions the project cannot
 settle alone are listed for legal review in
-[LEGAL-QUESTIONS.html](LEGAL-QUESTIONS.html).
+[LEGAL-QUESTIONS.html](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html).
 
 ## Documentation
 
-- [Charter](docs/charter.md)
+- [Charter](https://workers-intelligence-commons.org/en/charter)
 - [Architecture](docs/architecture.md)
 - [Licenses and what the corpus accepts](docs/licenses.md)
-- [Questions for legal review, in English and French](LEGAL-QUESTIONS.html)
+- [Questions for legal review, in English and French](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html)
 - [Erasure requests](docs/erasure.md)
 - [Data selection: texts, tags, snapshots, corpora](docs/data-selection.md)
 - [The depot's api: what code outside the depot asks of it](docs/api/depot.md)

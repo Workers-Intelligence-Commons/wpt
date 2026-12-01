@@ -215,7 +215,7 @@ decision)" tag (only "maintainer's decision alone" stays, for a license
 choice with no outside ruling) or an account of earlier versions. Rules
 are general: they name no source and no example, so they hold for any
 number of texts. Dates that belong to the content stay, such as an
-author's death date or a lawyer's answer in `LEGAL-QUESTIONS.html`.
+author's death date or a lawyer's answer in [LEGAL-QUESTIONS.html](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html).
 
 ## Code
 
