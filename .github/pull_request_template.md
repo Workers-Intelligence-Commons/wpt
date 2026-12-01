@@ -4,8 +4,8 @@
 
 ## Part it touches
 
-<!-- One or more: sources and data rules, tokenizer, corpus build, training,
-evaluation, generation and chat, web interface, model architecture,
+<!-- One or more: depot, freight, dock, or in WPT: model orders, corpus,
+tokenizer, model, training, evaluation, generation and chat; knowledge;
 documentation. -->
 
 ## Checks
@@ -21,6 +21,8 @@ documentation. -->
 <!-- Only for a pull request that changes the model or its training. -->
 
 Measurements (the run record's folder, the eval results, before and after):
+
+What it taught, written in `docs/knowledge` (the file and the statement):
 
 Do earlier weights still load, and give the same output? If not, what must be
 trained again:
