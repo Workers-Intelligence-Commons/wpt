@@ -242,7 +242,7 @@ default). The rows go into parts of at most a million rows; the note's
 `items` gives their count as `texts`, and its id covers the files and the
 parts. A fresh delivery of that key stays as it is. Some docks hold
 vocabularies a depot's tokenizer recipes trained as deliveries adopted so
-([tokenizer.md](../tokenizer.md), "A vocabulary in an order"); outside
+([tokenizer.md](../tokenizer.md)); outside
 the tests, nothing in the repository calls `adopt`.
 
 `settings_home(home)` and `settings_dock(dock)` give the freight's home
