@@ -10,7 +10,7 @@ erasure reached. It reads the depot only through `depot.api`
 The freight holds no rule on what a corpus takes. Which texts a part
 takes, how many, in which order and the form they are written in are the
 business of the part's code: its selection, which this document describes,
-and its preparation ([preparation.md](preparation.md)). The freight gives
+and its preparation. The freight gives
 the mechanism, such as which texts earlier parts took, never the policy.
 
 `freight.api` is what code outside the freight asks of it, and the only
@@ -96,8 +96,7 @@ them out only when its code says so.
 ## A part's selection
 
 The freight runs a part's selection as a program in the sandbox and talks
-to it on its standard input and output, one line of JSON a message
-([preparation.md](preparation.md), "The format"). The program asks; the
+to it on its standard input and output, one line of JSON a message. The program asks; the
 freight answers each question in order. The freight starts the part's
 preparation first, so a selection may ask for weights.
 

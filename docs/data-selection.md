@@ -768,8 +768,7 @@ cut in every revision ([erasure.md](erasure.md)).
 `wpt build-resources FAMILY:SIZE` asks the freight for the corpus of a
 size of a model family: a request whose parts are written as texts by
 `wpt-texts`, which the freight delivers on the dock (`DOCK`), what
-training reads once it has made their tokens ("Tokens at training time") ([api/freight.md](api/freight.md),
-[api/preparation.md](api/preparation.md)). The depot builds no corpus. The
+training reads once it has made their tokens ("Tokens at training time") ([api/freight.md](api/freight.md)). The depot builds no corpus. The
 order names this depot, or the upstream it follows, by its public address,
 and a snapshot of it by name. A rented GPU machine only reads the corpus
 and trains ([machines.md](machines.md)). The request carries the order's

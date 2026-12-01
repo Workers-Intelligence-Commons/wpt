@@ -54,8 +54,7 @@ the sample's bytes, balanced by tag with the section's `alpha`, as a
 corpus fills its shares ([data-selection.md](data-selection.md), "Shares",
 "Balancing by tag" and "Filling a part").
 The delivery on the dock holds `vocabulary.json`, and its items tables
-list the texts it read, in that order ([api/freight.md](api/freight.md),
-[api/preparation.md](api/preparation.md), "wpt-vocabulary"). An erasure is
+list the texts it read, in that order ([api/freight.md](api/freight.md)). An erasure is
 written into its delivery note and does not make it stale.
 
 A depot may also hold tokenizer recipes and the vocabularies they trained,
