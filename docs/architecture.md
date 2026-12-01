@@ -1372,6 +1372,13 @@ with no spill into the machine's memory, depends on PyTorch and the GPU's
 driver: `uv run packages/wpt-utils/tests/check_memory_cap.py` checks it,
 by hand, on a machine with a CUDA GPU, after a change of either.
 
+How fast a loop KV model trains through each attention form, and whether
+its attention through the Triton kernels gives the PyTorch form's results
+at the window lengths it trains on, depend on the GPU: `uv run
+packages/wpt-model/tests/check_loop_kv_kernels.py` measures and compares
+them, by hand, on the GPU that trains such models, after a change of the
+attention kernels or of Triton.
+
 ### How the tests run
 
 None needs a server: the S3 test runs against moto, which answers S3 requests

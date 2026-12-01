@@ -1,9 +1,9 @@
 """What the Triton kernels do beyond the shapes test_kernels.py compares:
 a generation cache's pass, whose rows sit at different places and may sit
 past the table's last row, with keys and values that are halves of a
-layer's entries; and the choice of rows through several counting passes
-and among equal scores. Both against the PyTorch form, on a GPU where
-Triton runs."""
+layer's entries, with and without a loop KV pass's own keys and values;
+and the choice of rows through several counting passes and among equal
+scores. Both against the PyTorch form, on a GPU where Triton runs."""
 
 import importlib
 
@@ -34,15 +34,19 @@ def relative_error(got, expected):
     return float((got.float() - expected.float()).abs().max() / expected.float().abs().max())
 
 
-def assert_chosen_alike(q, k, positions, chosen, expected):
+def assert_chosen_alike(q, k, positions, chosen, expected, own_k=None):
     """chosen has expected's shape and its -1s in the same places, and
     every row it chose is one the reference weighs within 1e-2 (in log) of
     its own last choice, since BF16 scores may order near ties another
-    way."""
+    way. own_k: a loop KV pass's own keys, whose scores join each
+    denominator in place of the query's own row, or None."""
     N = k.shape[1]
     z = torch.einsum("bthc,bnc->bthn", q.float(), k.float()) * q.shape[-1] ** -0.5
-    z = z.masked_fill(torch.arange(N, device=q.device) > positions[..., None, None], float("-inf"))
-    score = (z - z.logsumexp(-1, keepdim=True)).amax(2)  # (B, T, N): each row's largest log-weight
+    last = positions if own_k is None else positions - 1
+    z = z.masked_fill(torch.arange(N, device=q.device) > last[..., None, None], float("-inf"))
+    if own_k is not None:
+        z = torch.cat([z, torch.einsum("bthc,btc->bth", q.float(), own_k.float())[..., None] * q.shape[-1] ** -0.5], -1)
+    score = (z - z.logsumexp(-1, keepdim=True))[..., :N].amax(2)  # (B, T, N): each row's largest log-weight
     kth = score.gather(-1, expected.clamp(min=0)).masked_fill(expected < 0, float("inf")).amin(-1)
     picked = score.gather(-1, chosen.clamp(min=0)).masked_fill(chosen < 0, float("inf"))
     assert chosen.shape == expected.shape and ((chosen >= 0) == (expected >= 0)).all()
@@ -50,10 +54,13 @@ def assert_chosen_alike(q, k, positions, chosen, expected):
 
 
 @needs_triton
-def test_a_generation_pass_gives_the_pytorch_result():
+@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
+def test_a_generation_pass_gives_the_pytorch_result(own):
     # three rows of a cache at different places, the last one's later
     # queries past the table (padding), reading the halves of an entries
-    # table as keys and values: outputs, chosen rows and gradients match
+    # table as keys and values, and with own a loop KV pass's own keys and
+    # values, the halves of its own entries: outputs, chosen rows and
+    # gradients match
     device = select_device()
     generator = torch.Generator().manual_seed(0)
     B, T, H, c, N, top_k, window = 3, 4, 4, 128, 400, 64, 16
@@ -65,16 +72,19 @@ def test_a_generation_pass_gives_the_pytorch_result():
     k, v = entries[..., :c], entries[..., c:]
     sink = torch.randn(H, generator=generator).to(device).requires_grad_()
     positions = torch.tensor([[396, 397, 398, 399], [100, 101, 102, 103], [398, 399, 400, 401]], device=device)
+    mine = rand(B, T, 2 * c) if own else None
+    pair = None if mine is None else (mine[..., :c], mine[..., c:])
+    leaves = (q, entries, sink, *(() if mine is None else (mine,)))
     results = []
     for form in (KERNELS, pytorch_kernels):
-        out, chosen = form.exact_attention(q, k, v, positions, c ** -0.5, top_k, window)
-        sparse = form.sparse_attention(q, k, v, sink, chosen, positions, c ** -0.5, window)
+        out, chosen = form.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, pair)
+        sparse = form.sparse_attention(q, k, v, sink, chosen, positions, c ** -0.5, window, pair)
         weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1)).to(device)
-        grads = torch.autograd.grad(((out.float() + sparse.float()) * weights).sum(), (q, entries, sink))
+        grads = torch.autograd.grad(((out.float() + sparse.float()) * weights).sum(), leaves)
         results.append((out, chosen, sparse, grads))
     (out, chosen, sparse, grads), (out_, chosen_, sparse_, grads_) = results
     assert relative_error(out, out_) < 1e-2 and relative_error(sparse, sparse_) < 1e-2
-    assert_chosen_alike(q, k, positions, chosen, chosen_)
+    assert_chosen_alike(q, k, positions, chosen, chosen_, None if pair is None else pair[0])
     assert all(relative_error(a, b) < 1e-2 for a, b in zip(grads, grads_))
 
 
@@ -140,30 +150,33 @@ def only(monkeypatch, path):
     monkeypatch.setattr(KERNELS, "_CHOSEN", {})
 
 
-def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator):
+def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own=None):
     """The Triton sparse attention's output and gradients within 1e-2 of the PyTorch form's, over the rows
     the PyTorch exact layer chooses; the sink's within 3e-2, a sum over every query of a product read from
-    the BF16 output, which both paths compute alike."""
+    the BF16 output, which both paths compute alike. own: a loop KV pass's own keys and values, or None."""
     c = q.shape[-1]
     with torch.no_grad():
-        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window)
+        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, own)
     weights = torch.randn(q.shape, generator=generator).to(q.device)
+    leaves = (q, k, v, sink, *(own or ()))
     results = []
     for form in (KERNELS, pytorch_kernels):
-        out = form.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window)
-        results.append((out, *torch.autograd.grad((out.float() * weights).sum(), (q, k, v, sink))))
+        out = form.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window, own)
+        results.append((out, *torch.autograd.grad((out.float() * weights).sum(), leaves)))
     errors = [relative_error(a, b) for a, b in zip(*results)]
-    assert max(errors[:4]) < 1e-2 and errors[4] < 3e-2, errors
+    assert max(errors[:4] + errors[5:]) < 1e-2 and errors[4] < 3e-2, errors
 
 
 @needs_triton
+@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
 @pytest.mark.parametrize("path", ["rows", pytest.param("tiles", marks=needs_tiles)])
 @pytest.mark.parametrize("B, T, N, H, top_k, window", [(2, 300, 300, 4, 16, 32), (2, 700, 700, 2, 64, 128),
                                                        (1, 900, 900, 3, 1024, 128), (2, 200, 450, 4, 64, 16)])
-def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window):
+def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window, own):
     # both paths the forward and backward passes choose between, each made the only one: by rows, where each
     # query reads its chosen rows, and by tiles, every pair it may see masked by the rows it chose; a pass of
-    # the table's last queries too (N > T), as a segment of a window reads
+    # the table's last queries too (N > T), as a segment of a window reads; with own, a loop KV pass's own keys
+    # and values
     device = select_device()
     only(monkeypatch, path)
     generator = torch.Generator().manual_seed(4)
@@ -175,7 +188,8 @@ def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H
     q, k, v = rand(B, T, H, c), rand(B, N, c), rand(B, N, c)
     sink = torch.randn(H, generator=generator).to(device).requires_grad_()
     positions = (N - T + torch.arange(T, device=device)).expand(B, T)
-    assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator)
+    own = (rand(B, T, c), rand(B, T, c)) if own else None
+    assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own)
 
 
 @needs_triton

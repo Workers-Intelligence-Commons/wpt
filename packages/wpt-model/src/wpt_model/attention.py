@@ -52,7 +52,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .carry import Entries, Tail
-from .kernels import exact_attention, exact_attention_own, kernels, sparse_attention, sparse_attention_own
+from .kernels import exact_attention, kernels, sparse_attention
 from .layers import EPS
 from .sequence import WHOLE
 
@@ -199,42 +199,35 @@ class WindowAttention(nn.Module):
     def forward(self, x, sequence=WHOLE, memory=None):
         """(B, T, D) -> (B, T, D). sequence: where these tokens sit in the
         window (sequence.py). memory: in a pass after the first of a loop KV
-        model, the pass before's output at these tokens (B, T, D), which the
-        later tokens read (recall)."""
+        model, the pass before's output at these tokens (B, T, D): each query
+        then reads the keys and values the Memory makes of it at its WINDOW -
+        1 tokens before, and its own key and value, made of x, in place of its
+        own row."""
         positions = sequence.positions(x.shape[1], x.device)
-        if memory is not None:
-            return self.recall(x, memory, sequence, positions)
         entries = self.entries(x, positions)
+        if memory is None:
+            name, made, own = "window", entries, None
+        else:  # Loop KV (docs/model.md, "Loop KV"): the Memory's keys and values before, its own at the token
+            name, made, own = "memory", self.memory(memory, positions), entries
         c = self.head_dim
         q = self.queries(x, positions)
         start = sequence.start
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda
-                and not torch.compiler.is_compiling() and kernels(x.device) is not None):
+                and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
             # the kernels read token p's key at row p of their table: the pass's own entries from the text's
             # start, else the WINDOW - 1 entries before them too, the positions counted from that table's first row
             if start == 0:
-                sequence.before(self, "window", entries)  # what the pass passes on, recorded
-                table = entries
+                sequence.before(self, name, made)  # what the pass passes on, recorded
+                table = made
             else:
-                table = sequence.joined(self, "window", entries)
+                table = sequence.joined(self, name, made)
             rows = positions - start + (table.shape[1] - x.shape[1])
             chosen = positions.new_empty((x.shape[0], x.shape[1], 0))
-            o = sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5, WINDOW)
+            o = sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5, WINDOW, own)
         else:
-            table = sequence.joined(self, "window", entries)
-            o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5)
-        return self.output(o, x)
-
-    def recall(self, x, memory, sequence, positions):
-        """Loop KV (docs/model.md, "Loop KV"): each query reads the keys and
-        values the Memory makes of memory at its WINDOW - 1 tokens before,
-        and its own key and value, made of x, in place of its own row; in
-        PyTorch, on every device."""
-        c = self.head_dim
-        own, made = self.entries(x, positions), self.memory(memory, positions)
-        table = sequence.joined(self, "memory", made)
-        o = window_attention(self.queries(x, positions), table[..., :c], table[..., c:], self.sink, positions,
-                             c ** -0.5, (own[..., :c], own[..., c:]))
+            table = sequence.joined(self, name, made)
+            o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5,
+                                 None if own is None else (own[..., :c], own[..., c:]))
         return self.output(o, x)
 
 
@@ -277,29 +270,21 @@ class ExactAttention(nn.Module):
         q = self.q_norm(self.q(x).view(B, T, H, c))
         new = torch.cat([self.k_norm(self.k(source)), self.v(source)], -1)
         if memory is not None:
-            o, handoff = sequence.outside(self._recall, q, self.memory(memory), new, positions)
+            o, handoff = sequence.outside(self._attend, q, self.memory(memory), positions, new)
         else:
             o, handoff = sequence.outside(self._attend, q, new, positions)
         return self.out(o.flatten(2)), handoff
 
-    def _recall(self, sequence, q, made, own, positions):
-        """_attend, in a pass after the first of a loop KV model: made, the
-        Memory's keys and values of these tokens; own, their own."""
-        c = self.head_dim
-        table = sequence.everything(self, "memory", made)
-        keys, values = table[..., :c], table[..., c:]
-        o, chosen = exact_attention_own(q, keys, values, own, positions, c ** -0.5, TOP_K if self.chooses else 0,
-                                        WINDOW)
-        return o, (keys, values, chosen, own)
-
-    def _attend(self, sequence, q, new, positions):
+    def _attend(self, sequence, q, new, positions, own=None):
         """(the attention's output, what the sparse layers read): the work
-        whose shapes follow the number of tokens read so far."""
+        whose shapes follow the number of tokens read so far. own: in a pass
+        after the first of a loop KV model, these tokens' own keys and
+        values, new then being the Memory's."""
         c = self.head_dim
-        table = sequence.everything(self, "entries", new)
+        table = sequence.everything(self, "entries" if own is None else "memory", new)
         keys, values = table[..., :c], table[..., c:]
-        o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, TOP_K if self.chooses else 0, WINDOW)
-        return o, (keys, values, chosen)
+        o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, TOP_K if self.chooses else 0, WINDOW, own)
+        return o, (keys, values, chosen) + (() if own is None else (own,))
 
 
 class SparseAttention(nn.Module):
@@ -333,9 +318,6 @@ class SparseAttention(nn.Module):
         the number of tokens read so far. The handoff of a pass after the
         first of a loop KV model also holds the exact layer's own key and
         value at each query's token, read in place of its row."""
-        if len(handoff) == 4:
-            keys, values, chosen, own = handoff
-            return sparse_attention_own(q, keys, values, self.sink, own, chosen, positions, self.head_dim ** -0.5,
-                                        WINDOW), None
-        keys, values, chosen = handoff
-        return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW), None
+        keys, values, chosen, *own = handoff
+        return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
+                                *own), None

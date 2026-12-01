@@ -158,7 +158,7 @@ import torch
 import triton
 import triton.language as tl
 
-from .pytorch_kernels import chosen_columns, inverse
+from .pytorch_kernels import chosen_columns, inverse, own_gradients, reads
 
 NAME = "Triton"
 LOG2E = tl.constexpr(1.4426950408889634)  # scores are kept in base 2 inside the kernels, for exp2
@@ -232,50 +232,69 @@ def _table(x):
 
 # -- exact attention --
 
-def exact_attention(q, k, v, positions, scale, top_k, window):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None):
     """pytorch_kernels.exact_attention's result."""
-    return _Exact.apply(q, k, v, positions, scale, top_k, window)
+    return _Exact.apply(q, k, v, positions, scale, top_k, window, *(own or (None, None)))
 
 
 class _Exact(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, positions, scale, top_k, window):
-        q, k, v, positions = q.contiguous(), _table(k), _table(v), positions.contiguous()
-        out, lse, top = _exact_forward(q, k, v, positions, scale)
-        chosen = _choose(q, k, positions, lse, top, scale, top_k, window)
-        ctx.save_for_backward(q, k, v, positions, out, lse)
+    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v):
+        q, k, v = q.contiguous(), _table(k), _table(v)
+        own = None if own_k is None else (own_k.contiguous(), own_v.contiguous())
+        last = reads(positions, own).contiguous()  # the last row each query reads of the table
+        out, lse, top = _exact_forward(q, k, v, last, scale, own)
+        # with own, a query's last row is the one before its own, so its chosen rows end window - 1 rows before
+        # that one: window rows before its own, as without own
+        chosen = _choose(q, k, last, lse, top, scale, chosen_columns(top_k, window, k.shape[1]),
+                         window - (own is not None))
+        ctx.save_for_backward(q, k, v, last, out, lse, *(own or ()))
         ctx.scale = scale
         ctx.mark_non_differentiable(chosen)
         return out, chosen
 
     @staticmethod
     def backward(ctx, d_out, _d_chosen):
-        q, k, v, positions, out, lse = ctx.saved_tensors
-        dq, dk, dv = _exact_backward(q, k, v, positions, out, lse, d_out.contiguous(), ctx.scale)
-        return dq, dk, dv, None, None, None, None
+        q, k, v, last, out, lse, *own = ctx.saved_tensors
+        d_out = d_out.contiguous()
+        delta = (d_out.float() * out.float()).sum(-1)  # (B, T, H): sum_j p_j dp_j, the own column's included
+        share, d_own = _own_part(q, own, d_out, lse, delta, ctx.scale)
+        dq, dk, dv = _exact_backward(q, k, v, last, lse, delta, d_out, ctx.scale, share)
+        return dq, dk, dv, None, None, None, None, *d_own
 
 
-def _exact_forward(q, k, v, positions, scale):
+def _own_part(q, own, d_out, lse, delta, scale):
+    """The own column's part of a backward pass (pytorch_kernels.own_gradients):
+    (its share of dq in FP32 without the scale, or None; (d_own_k, d_own_v),
+    or (None, None) without own)."""
+    if not own:
+        return None, (None, None)
+    share, d_own_k, d_own_v = own_gradients(q, *own, d_out, lse, delta, scale)
+    return share, (d_own_k.to(own[0].dtype), d_own_v.to(own[1].dtype))
+
+
+def _exact_forward(q, k, v, positions, scale, own):
     B, T, H, c = q.shape
     N = k.shape[1]
     out = torch.empty_like(q)
     lse = torch.empty(B, T, H, dtype=torch.float32, device=q.device)
     top = torch.empty_like(lse)
     shape = _heads(H, c)
+    own_k, own_v = own or (q, q)  # unread without own
     grid = lambda meta: (triton.cdiv(T, meta["ROWS"] // shape["HP"]), B)
-    _exact_forward_kernel[grid](q, k, v, positions, out, lse, top, scale * LOG2E.value, T, N, k.stride(0),
-                                k.stride(1), v.stride(0), v.stride(1), _size_class(T), **shape)
+    _exact_forward_kernel[grid](q, k, v, own_k, own_v, positions, out, lse, top, scale * LOG2E.value, T, N,
+                                k.stride(0), k.stride(1), v.stride(0), v.stride(1), _size_class(T),
+                                OWN=own is not None, **shape)
     return out, lse, top
 
 
-def _choose(q, k, positions, lse, top, scale, top_k, window):
-    """Each query's top_k rows among those at least window tokens back, by
-    their largest weight over the heads: (B, T, K), -1 for none, K =
-    chosen_columns(top_k, window, N). top (B, T, H): the forward pass's
-    running maximum of each head's scores, in natural logs."""
+def _choose(q, k, positions, lse, top, scale, K, window):
+    """Each query's K rows among those at least window tokens before its
+    position, by their largest weight over the heads: (B, T, K), -1 for
+    none. top (B, T, H): the forward pass's running maximum of each head's
+    scores, in natural logs, or anything above it."""
     B, T, H, c = q.shape
     N = k.shape[1]
-    K = chosen_columns(top_k, window, N)
     chosen = torch.empty(B, T, K, dtype=torch.long, device=q.device)
     if K == 0:
         return chosen
@@ -288,10 +307,10 @@ def _choose(q, k, positions, lse, top, scale, top_k, window):
     return chosen
 
 
-def _exact_backward(q, k, v, positions, out, lse, d_out, scale):
+def _exact_backward(q, k, v, positions, lse, delta, d_out, scale, share=None):
+    """(dq, dk, dv); share: the own column's share of dq (_own_part), or None."""
     B, T, H, c = q.shape
     N = k.shape[1]
-    delta = (d_out.float() * out.float()).sum(-1)  # (B, T, H): sum_j p_j dp_j
     reach = positions.cummax(1).values.contiguous()  # (B, T): the farthest row any query up to t sees
     dq = torch.zeros(B, T, H, c, dtype=torch.float32, device=q.device)  # FP32, the atomic additions' sum
     dk = torch.empty(B, N, c, dtype=k.dtype, device=k.device)
@@ -300,7 +319,12 @@ def _exact_backward(q, k, v, positions, out, lse, d_out, scale):
     _exact_backward_kernel[lambda meta: (triton.cdiv(N, meta["KEYS"]), B)](
         q, k, v, d_out, lse, delta, positions, reach, dq, dk, dv, qk_scale, scale, T, N, k.stride(0),
         k.stride(1), v.stride(0), v.stride(1), _size_class(T), **shape)
-    return (dq * scale).to(q.dtype), dk, dv
+    return (_with_share(dq, share) * scale).to(q.dtype), dk, dv
+
+
+def _with_share(dq, share):
+    """An FP32 dq without the scale, the own column's share added when there is one."""
+    return dq if share is None else dq + share
 
 
 @triton.jit
@@ -339,18 +363,30 @@ def _forward_tile(q, acc, m, l, k_ptr, v_ptr, b, n0, N, p, qk_scale, stride_kb, 
     z = tl.dot(q, tl.trans(k)) * qk_scale
     if MASKED:
         z = tl.where((n[None, :] <= p[:, None]) & (n[None, :] < N), z, float("-inf"))
-    m_new = tl.maximum(m, tl.max(z, 1))  # every row reads row 0 in its first tile, so m_new is finite
+    m_new = tl.maximum(m, tl.max(z, 1))  # every row reads row 0 in its first tile, or starts from its own column
     alpha = tl.exp2(m - m_new)
     w = tl.exp2(z - m_new[:, None])
     v = _load_keys(v_ptr, b, n, N, stride_vb, stride_vn, C, CP)
     return acc * alpha[:, None] + tl.dot(w.to(v.dtype), v), m_new, l * alpha + tl.sum(w, 1)
 
 
+@triton.jit
+def _own_rows(ptr, b, t, valid, T, C: tl.constexpr, CP: tl.constexpr):
+    """The (ROWS, CP) own key or value (B, T, C) of each row's query, in FP32, 0 where none."""
+    d = tl.arange(0, CP)
+    return tl.load(ptr + (b * T + t)[:, None] * C + d[None, :], mask=valid[:, None] & (d[None, :] < C),
+                   other=0.0).to(tl.float32)
+
+
 @triton.autotune(configs=_FORWARD, key=["H", "C", "size"], prune_configs_by=_PRUNE, cache_results=True)
 @triton.jit
-def _exact_forward_kernel(q_ptr, k_ptr, v_ptr, pos_ptr, out_ptr, lse_ptr, top_ptr, qk_scale, T, N, stride_kb, stride_kn,
-                          stride_vb, stride_vn, size, H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr,
-                          CP: tl.constexpr, ROWS: tl.constexpr, KEYS: tl.constexpr):
+def _exact_forward_kernel(q_ptr, k_ptr, v_ptr, own_k_ptr, own_v_ptr, pos_ptr, out_ptr, lse_ptr, top_ptr, qk_scale, T,
+                          N, stride_kb, stride_kn, stride_vb, stride_vn, size, H: tl.constexpr, HP: tl.constexpr,
+                          C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr, KEYS: tl.constexpr,
+                          OWN: tl.constexpr):
+    """OWN: the online softmax starts from each query's own key and value
+    (pytorch_kernels.py), its first column, so a query that reads no row
+    of the table still has a finite maximum."""
     QT: tl.constexpr = ROWS // HP
     b = tl.program_id(1).to(tl.int64)
     t0 = (tl.num_programs(0) - 1 - tl.program_id(0)) * QT  # the last queries, which see the most rows, first
@@ -358,9 +394,14 @@ def _exact_forward_kernel(q_ptr, k_ptr, v_ptr, pos_ptr, out_ptr, lse_ptr, top_pt
     q = _load_rows(q_ptr, b, t, h, valid, T, H, C, CP)
     end = tl.minimum(tl.max(tl.where(valid, p, 0)) + 1, N)
     full = tl.minimum(tl.min(tl.where(valid, p, N)) + 1, N) // KEYS * KEYS  # tiles every row sees whole
-    m = tl.full([ROWS], float("-inf"), tl.float32)
-    l = tl.zeros([ROWS], tl.float32)
-    acc = tl.zeros([ROWS, CP], tl.float32)
+    if OWN:
+        m = tl.sum(q.to(tl.float32) * _own_rows(own_k_ptr, b, t, valid, T, C, CP), 1) * qk_scale
+        l = tl.full([ROWS], 1.0, tl.float32)
+        acc = _own_rows(own_v_ptr, b, t, valid, T, C, CP)
+    else:
+        m = tl.full([ROWS], float("-inf"), tl.float32)
+        l = tl.zeros([ROWS], tl.float32)
+        acc = tl.zeros([ROWS, CP], tl.float32)
     for n0 in range(0, full, KEYS):
         acc, m, l = _forward_tile(q, acc, m, l, k_ptr, v_ptr, b, n0, N, p, qk_scale, stride_kb, stride_kn, stride_vb,
                                   stride_vn, C, CP, KEYS, False)
@@ -623,63 +664,71 @@ def _exact_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_
 
 # -- sparse attention --
 
-def sparse_attention(q, k, v, sink, idx, positions, scale, window):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None):
     """pytorch_kernels.sparse_attention's result."""
-    return _Sparse.apply(q, k, v, sink, idx, positions, scale, window)
+    return _Sparse.apply(q, k, v, sink, idx, positions, scale, window, *(own or (None, None)))
 
 
 class _Sparse(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, sink, idx, positions, scale, window):
-        q, k, v, idx, positions = q.contiguous(), _table(k), _table(v), idx.contiguous(), positions.contiguous()
-        inputs = (q, k, v, sink.contiguous(), idx, positions, scale, window)
+    def forward(ctx, q, k, v, sink, idx, positions, scale, window, own_k, own_v):
+        q, k, v, idx = q.contiguous(), _table(k), _table(v), idx.contiguous()
+        own = None if own_k is None else (own_k.contiguous(), own_v.contiguous())
+        # with own, a query's window reads the window - 1 rows up to the one before its own
+        last, window = reads(positions, own).contiguous(), window - (own is not None)
+        inputs = (q, k, v, sink.contiguous(), idx, last, scale, window, own)
         out, lse = _faster(_FORWARD_PATHS, q, k, idx, inputs)(*inputs)
-        ctx.save_for_backward(q, k, v, sink, idx, positions, out, lse)
+        ctx.save_for_backward(q, k, v, sink, idx, last, out, lse, *(own or ()))
         ctx.scale, ctx.window = scale, window
         return out
 
     @staticmethod
     def backward(ctx, d_out):
-        q, k, v, sink, idx, positions, out, lse = ctx.saved_tensors
+        q, k, v, sink, idx, last, out, lse, *own = ctx.saved_tensors
         d_out = d_out.contiguous()
-        delta = (d_out.float() * out.float()).sum(-1)  # (B, T, H): sum_j p_j dp_j
-        inputs = (q, k, v, d_out, idx, positions, lse, delta, ctx.scale, ctx.window)
+        delta = (d_out.float() * out.float()).sum(-1)  # (B, T, H): sum_j p_j dp_j, the own column's included
+        share, d_own = _own_part(q, own, d_out, lse, delta, ctx.scale)
+        inputs = (q, k, v, d_out, idx, last, lse, delta, ctx.scale, ctx.window, share)
         dq, dk, dv = _faster(_BACKWARD_PATHS, q, k, idx, inputs)(*inputs)
         d_sink = -((sink.float() - lse).exp() * delta).sum((0, 1))  # the sink carries no value
-        return dq, dk, dv, d_sink.to(sink.dtype), None, None, None, None
+        return dq, dk, dv, d_sink.to(sink.dtype), None, None, None, None, *d_own
 
 
-def _forward_by_rows(q, k, v, sink, idx, positions, scale, window):
+def _forward_by_rows(q, k, v, sink, idx, positions, scale, window, own):
     """The sparse forward pass one program per query, over its chosen rows
-    and its window (the module's docstring). (out, lse)."""
+    and its window (the module's docstring), with own's column
+    (pytorch_kernels.py) unless it is None. (out, lse)."""
     B, T, H, c = q.shape
     out = torch.empty_like(q)
     lse = torch.empty(B, T, H, dtype=torch.float32, device=q.device)
-    _sparse_forward_kernel[(B * T,)](q, k, v, sink, idx, positions, out, lse, scale * LOG2E.value, T, k.shape[1],
-                                     idx.shape[-1], window, k.stride(0), k.stride(1), v.stride(0), v.stride(1),
-                                     _rows_class(idx.shape[-1]), **_heads(H, c, 8))
+    own_k, own_v = own or (q, q)  # unread without own
+    _sparse_forward_kernel[(B * T,)](q, k, v, sink, own_k, own_v, idx, positions, out, lse, scale * LOG2E.value, T,
+                                     k.shape[1], idx.shape[-1], window, k.stride(0), k.stride(1), v.stride(0),
+                                     v.stride(1), _rows_class(idx.shape[-1]), OWN=own is not None, **_heads(H, c, 8))
     return out, lse
 
 
-def _forward_by_tiles(q, k, v, sink, idx, positions, scale, window):
+def _forward_by_tiles(q, k, v, sink, idx, positions, scale, window, own):
     """The sparse forward pass in tiles over every (query, row) pair a
-    query may see, each pair kept by the bit mask of the rows it reads.
-    (out, lse)."""
+    query may see, each pair kept by the bit mask of the rows it reads,
+    with own's column unless it is None. (out, lse)."""
     B, T, H, c = q.shape
     N = k.shape[1]
     mask = inverse(idx, ("mask", N), lambda: _choice_mask(idx, N))
     out = torch.empty_like(q)
     lse = torch.empty(B, T, H, dtype=torch.float32, device=q.device)
     shape = _heads(H, c)
+    own_k, own_v = own or (q, q)  # unread without own
     _tile_forward_kernel[lambda meta: (triton.cdiv(T, meta["ROWS"] // shape["HP"]), B)](
-        q, k, v, sink, positions, mask, out, lse, scale * LOG2E.value, T, N, triton.cdiv(N, 32), window, k.stride(0),
-        k.stride(1), v.stride(0), v.stride(1), _size_class(max(T, N)), **shape)
+        q, k, v, sink, own_k, own_v, positions, mask, out, lse, scale * LOG2E.value, T, N, triton.cdiv(N, 32), window,
+        k.stride(0), k.stride(1), v.stride(0), v.stride(1), _size_class(max(T, N)), OWN=own is not None, **shape)
     return out, lse
 
 
-def _by_rows(q, k, v, d_out, idx, positions, lse, delta, scale, window):
+def _by_rows(q, k, v, d_out, idx, positions, lse, delta, scale, window, share):
     """The sparse backward pass row by row: the window rows in tiles, then
-    each query over its chosen rows (the module's docstring). (dq, dk, dv)."""
+    each query over its chosen rows (the module's docstring). (dq, dk, dv).
+    share: the own column's share of dq (_own_part), or None."""
     B, T, H, c = q.shape
     N = k.shape[1]
     reach = positions.cummax(1).values.contiguous()  # (B, T): the farthest row any query up to t sees
@@ -694,6 +743,8 @@ def _by_rows(q, k, v, d_out, idx, positions, lse, delta, scale, window):
         window, *strides, **shape)
     _window_queries_backward_kernel[lambda meta: (triton.cdiv(T, meta["ROWS"] // shape["HP"]), B)](
         q, k, v, d_out, lse, delta, positions, near_dq, qk_scale, T, N, window, *strides, **shape)
+    if share is not None:
+        near_dq += share
     dq = torch.empty_like(q)
     scatter = H > GATHER_HEADS  # near_dk and near_dv then receive the chosen rows' shares too
     _sparse_queries_backward_kernel[(B * T,)](q, k, v, d_out, idx, lse, delta, near_dq, dq, near_dk, near_dv,
@@ -709,11 +760,11 @@ def _by_rows(q, k, v, d_out, idx, positions, lse, delta, scale, window):
     return dq, dk, dv
 
 
-def _by_tiles(q, k, v, d_out, idx, positions, lse, delta, scale, window):
+def _by_tiles(q, k, v, d_out, idx, positions, lse, delta, scale, window, share):
     """The sparse backward pass in tiles over every (query, row) pair a
     query may see, each pair kept by a bit mask of the rows it reads, in one
     kernel as exact attention's backward pass (the module's docstring).
-    (dq, dk, dv)."""
+    (dq, dk, dv). share: the own column's share of dq, or None."""
     B, T, H, c = q.shape
     N = k.shape[1]
     mask = inverse(idx, ("mask", N), lambda: _choice_mask(idx, N))
@@ -725,7 +776,7 @@ def _by_tiles(q, k, v, d_out, idx, positions, lse, delta, scale, window):
     _tile_backward_kernel[lambda meta: (triton.cdiv(N, meta["KEYS"]), B)](
         q, k, v, d_out, lse, delta, positions, reach, mask, dq, dk, dv, qk_scale, scale, T, N, triton.cdiv(N, 32),
         window, k.stride(0), k.stride(1), v.stride(0), v.stride(1), _size_class(max(T, N)), **shape)
-    return (dq * scale).to(q.dtype), dk, dv
+    return (_with_share(dq, share) * scale).to(q.dtype), dk, dv
 
 
 _FORWARD_PATHS = (_forward_by_rows, _forward_by_tiles)
@@ -843,12 +894,14 @@ def _query_columns(ptr, row, H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr,
 
 @triton.autotune(configs=_SPARSE, key=["H", "C", "rows"], cache_results=True)
 @triton.jit(do_not_specialize=["rows"])
-def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, idx_ptr, pos_ptr, out_ptr, lse_ptr, qk_scale, T, N, K,
-                           window, stride_kb, stride_kn, stride_vb, stride_vn, rows, H: tl.constexpr, HP: tl.constexpr,
-                           C: tl.constexpr, CP: tl.constexpr, BLOCK: tl.constexpr):
+def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, own_k_ptr, own_v_ptr, idx_ptr, pos_ptr, out_ptr, lse_ptr,
+                           qk_scale, T, N, K, window, stride_kb, stride_kn, stride_vb, stride_vn, rows,
+                           H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, BLOCK: tl.constexpr,
+                           OWN: tl.constexpr):
     """One query: its tiles are (rows, heads) and its sums (CP, HP), the
     heads as the matrix products' last dimension, where the matrix units'
-    smallest tile is narrowest."""
+    smallest tile is narrowest. OWN: its own key and value join the
+    denominator and the output at the end, as the sink does."""
     row = tl.program_id(0).to(tl.int64)
     b = row // T
     p = tl.load(pos_ptr + row)
@@ -871,9 +924,18 @@ def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, idx_ptr, pos_ptr, out_
     heads, d = tl.arange(0, HP), tl.arange(0, CP)
     sink = tl.load(sink_ptr + heads, mask=heads < H, other=0.0) * LOG2E
     top = tl.maximum(m, sink)
+    if OWN:
+        own_k = tl.load(own_k_ptr + row * C + d, mask=d < C, other=0.0).to(tl.float32)
+        mine = tl.sum(q.to(tl.float32) * own_k[:, None], 0) * qk_scale  # (HP,)
+        top = tl.maximum(top, mine)
     kept = tl.exp2(m - top)
     total = l * kept + tl.exp2(sink - top)  # the sink joins the denominator
+    if OWN:
+        total += tl.exp2(mine - top)
     out = acc * (kept / total)[None, :]
+    if OWN:
+        own_v = tl.load(own_v_ptr + row * C + d, mask=d < C, other=0.0).to(tl.float32)
+        out += own_v[:, None] * (tl.exp2(mine - top) / total)[None, :]
     tl.store(out_ptr + (row * H + heads)[None, :] * C + d[:, None], out.to(out_ptr.dtype.element_ty),
              mask=(heads[None, :] < H) & (d[:, None] < C))
     tl.store(lse_ptr + row * H + heads, (top + tl.log2(total)) * LN2, mask=heads < H)
@@ -1143,15 +1205,16 @@ def _tile_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_p
 
 @triton.autotune(configs=_TILE_QUERIES, key=["H", "C", "size"], prune_configs_by=_PRUNE, cache_results=True)
 @triton.jit
-def _tile_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, pos_ptr, mask_ptr, out_ptr, lse_ptr, qk_scale, T, N, W, window,
-                         stride_kb, stride_kn, stride_vb, stride_vn, size, H: tl.constexpr, HP: tl.constexpr,
-                         C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr, KEYS: tl.constexpr):
+def _tile_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, own_k_ptr, own_v_ptr, pos_ptr, mask_ptr, out_ptr, lse_ptr,
+                         qk_scale, T, N, W, window, stride_kb, stride_kn, stride_vb, stride_vn, size, H: tl.constexpr,
+                         HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr, KEYS: tl.constexpr,
+                         OWN: tl.constexpr):
     """A sparse layer's output for one tile of queries: an online softmax
     over every block of keys up to its latest query, the pairs it does not
-    read masked (_seen_bits), the sink added to the denominator at the end.
-    The tiles of the last queries first. A block whose pairs are all masked
-    adds nothing and is computed all the same (the module's docstring says
-    why)."""
+    read masked (_seen_bits), the sink, and with OWN each query's own key
+    and value, added at the end. The tiles of the last queries first. A
+    block whose pairs are all masked adds nothing and is computed all the
+    same (the module's docstring says why)."""
     QT: tl.constexpr = ROWS // HP
     b = tl.program_id(1).to(tl.int64)
     t0 = (tl.num_programs(0) - 1 - tl.program_id(0)) * QT
@@ -1177,10 +1240,18 @@ def _tile_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, pos_ptr, mask_ptr, out_p
         m = m_new
     sink = tl.load(sink_ptr + h, mask=h < H, other=0.0) * LOG2E
     top = tl.maximum(m, sink)
+    if OWN:
+        mine = tl.sum(q.to(tl.float32) * _own_rows(own_k_ptr, b, t, valid, T, C, CP), 1) * qk_scale
+        top = tl.maximum(top, mine)
     kept = tl.exp2(m - top)
     total = l * kept + tl.exp2(sink - top)  # the sink joins the denominator
+    if OWN:
+        total += tl.exp2(mine - top)
+    out = acc * (kept / total)[:, None]
+    if OWN:
+        out += _own_rows(own_v_ptr, b, t, valid, T, C, CP) * (tl.exp2(mine - top) / total)[:, None]
     d = tl.arange(0, CP)
     rows = (b * T + t) * H + h
-    tl.store(out_ptr + rows[:, None] * C + d[None, :], (acc * (kept / total)[:, None]).to(out_ptr.dtype.element_ty),
+    tl.store(out_ptr + rows[:, None] * C + d[None, :], out.to(out_ptr.dtype.element_ty),
              mask=valid[:, None] & (d[None, :] < C))
     tl.store(lse_ptr + rows, (top + tl.log2(total)) * LN2, mask=valid)

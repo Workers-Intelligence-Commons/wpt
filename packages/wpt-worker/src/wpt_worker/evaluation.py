@@ -155,7 +155,7 @@ def run(spec, link, work: Path) -> int:
         say(capped)
     if device.type == "cuda" or named:  # decided once, before the model loads (docs/model.md, "Attention")
         try:
-            chosen = kernels(device, named)
+            chosen = kernels(device, named, loop_kv=config.loop_kv)
         except KernelUnavailable as error:
             say(f"KernelUnavailable: {error}", ERROR)
             return REFUSED

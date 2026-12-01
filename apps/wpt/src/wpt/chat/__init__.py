@@ -148,6 +148,11 @@ def main(argv=None):
     # ValueError: a vocabulary of another tokenizer version, or a DrafterMismatch
     except (TokenizerMismatch, ValueError) as error:
         sys.exit(f"{type(error).__name__}: {error}")
+    if model.config.loop_kv:  # the form decided must compute its passes after the first (docs/model.md, "Loop KV")
+        try:
+            kernels(device, loop_kv=True)
+        except KernelUnavailable as error:
+            sys.exit(f"KernelUnavailable: {error}")
     model.eval()
     if drafter is None:
         if args.scheduler_costs:

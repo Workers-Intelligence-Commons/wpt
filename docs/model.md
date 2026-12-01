@@ -175,18 +175,18 @@ each take `--kernels` (or `WPT_KERNELS`) to name it: `triton`, `tilelang`
 or `pytorch`. Unnamed, Triton runs where it is installed, since it is the
 faster of the two (1.45 to 1.64 times on an RTX 4090 at width 512),
 else TileLang where it is installed on an NVIDIA GPU under Linux, else the
-PyTorch form. The attention of a loop KV model's passes after the first
-runs in the PyTorch form whatever the form decided ("Loop KV"). The
-training and the evaluation `wpt manager` runs on rented machines name
-`triton` unless its settings name the form. A form named after the decision
-must be the one decided. A kernel form that cannot work stops the run with
-its reason, never a switch to another form: one named but not installed,
-TileLang named off an NVIDIA GPU under Linux, kernels named on a machine
-with no GPU, TileLang without `nvcc` (on `PATH`, or under `CUDA_HOME` or
-`CUDA_PATH`), a TileLang or Triton that fails to import, or a kernel that
-does not compile or run on this GPU (each is compiled and run once, forward
-and backward, on a small input). A failure inside a later call is an error,
-never a switch to the PyTorch form.
+PyTorch form. The training and the evaluation `wpt manager` runs on
+rented machines name `triton` unless its settings name the form. A form
+named after the decision must be the one decided. A kernel form that
+cannot work stops the run with its reason, never a switch to another form:
+one named but not installed, TileLang named off an NVIDIA GPU under Linux,
+kernels named on a machine with no GPU, TileLang without `nvcc` (on
+`PATH`, or under `CUDA_HOME` or `CUDA_PATH`), a TileLang or Triton that
+fails to import, a kernel that does not compile or run on this GPU (each
+is compiled and run once, forward and backward, on a small input), or
+TileLang for a loop KV model, whose passes after the first it does not
+compute ("Loop KV"). A failure inside a later call is an error, never a
+switch to the PyTorch form.
 
 Tests check the PyTorch form against the formulas, and each kind of layer
 against HySparse2's formulas one token at a time. The tests of a kernel
@@ -577,12 +577,17 @@ prompts one pass per token.
 
 What this costs and leaves out, open to review:
 
-- The attention of the passes after the first, which reads the own key
-  and value as one more column of its softmax, runs in the PyTorch form
-  on every device (`pytorch_kernels.exact_attention_own` and
-  `sparse_attention_own`, the window layers through `window_attention`):
-  the GPU kernels do not compute it. Training's recorded CUDA graphs
-  and generation's (`read_graphs.py`) are off for a loop KV model.
+- The attention of the passes after the first reads the own key and
+  value as one more column of its softmax, in the form decided
+  ("Attention"). The Triton kernels start the exact layer's online
+  softmax from that column and add it at the end of the sparse and
+  window layers' with the sink; the table's rows are those up to the one
+  before the query's own. The column's part of the backward pass runs in
+  PyTorch, from the forward pass's softmax denominators, and the
+  kernels' backward passes over the table run as they do without it.
+  The TileLang kernels do not compute it, and a loop KV model with them
+  stops with that reason. Training's recorded CUDA graphs and
+  generation's (`read_graphs.py`) are off for a loop KV model.
 - Within one call of several tokens the passes run one after the other:
   a draft verified by the model costs one pass per drafted token, so
   speculative decoding saves no pass. The drafter is trained on the

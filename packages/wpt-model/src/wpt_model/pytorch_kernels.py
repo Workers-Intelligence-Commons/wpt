@@ -25,6 +25,19 @@ chosen at, so the GPU kernels invert a tensor of indices once (inverse).
 Each operation is differentiable in its floating-point inputs and returns
 its output in q's dtype.
 
+Both operations also take own, (own_k, own_v) each (B, T, c) in q's dtype,
+or None: a loop KV model's passes after the first (docs/model.md, "Loop
+KV"). Each query then reads the rows before its own position and, in place
+of its own row, own's key and value at its token: one more column of its
+softmax. A sparse query's window then reads the window - 1 rows before
+its own. The exact layer's choice stays among the rows at least `window`
+tokens back, by weights whose denominator holds the own column. Every form
+computes the own column's part of the backward pass the same way, in
+PyTorch (own_gradients): the table's rows' part reads the forward pass's
+lse and delta over every column, so a form's kernels compute it as they
+do without own, reading the rows up to the one before each query's own.
+The TileLang form computes no own column (kernels.py).
+
 A row's weight for a query is its softmax probability in one head, and a
 row's score is its largest weight over the heads: HySparse's group-wise
 maximum, where MQA makes every head one group. Selection compares the
@@ -96,20 +109,69 @@ def inverse(idx, settings, make):
     return held[1][settings]
 
 
+def reads(positions, own):
+    """The last row of the table each query reads: its own, or with own the one before."""
+    return positions if own is None else positions - 1
+
+
+def own_gradients(q, own_k, own_v, d_out, lse, delta, scale):
+    """The own column's part of the backward pass (the module's docstring),
+    in FP32, from q and d_out (B, T, H, c), own_k and own_v (B, T, c), and
+    the forward pass's lse and delta (B, T, H), both over every column:
+    (its share of dq without the scale, d_own_k, d_own_v)."""
+    q, own_k, own_v, d_out = q.float(), own_k.float(), own_v.float(), d_out.float()
+    p = (torch.einsum("bthc,btc->bth", q, own_k) * scale - lse).exp()
+    dz = p * (torch.einsum("bthc,btc->bth", d_out, own_v) - delta)
+    return (dz[..., None] * own_k[:, :, None], torch.einsum("bth,bthc->btc", dz, q) * scale,
+            torch.einsum("bth,bthc->btc", p, d_out))
+
+
+def _with_own(lse, q, own, part, scale):
+    """The log of the softmax denominator of part's queries q (B, R, H, c):
+    the table's lse (B, R, H), and with own their own keys' scores too."""
+    if own is None:
+        return lse
+    return torch.logaddexp(lse, torch.einsum("brhc,brc->brh", q, own[0][:, part]) * scale)
+
+
+def _own_share(q, own, part, lse, scale):
+    """The own values' share of the output of part's queries q, 0 without own."""
+    if own is None:
+        return 0
+    p = (torch.einsum("brhc,brc->brh", q, own[0][:, part]) * scale - lse).exp()
+    return p[..., None] * own[1][:, part, None]
+
+
+def _own_backward(dq, q, own, d_out, lse, delta, scale):
+    """(d_own_k, d_own_v), (None, None) without own; with own, adds its share to dq."""
+    if own is None:
+        return None, None
+    share, d_own_k, d_own_v = own_gradients(q, *own, d_out, lse, delta, scale)
+    dq += share * scale
+    return d_own_k, d_own_v
+
+
+def _cast(grads, given):
+    return tuple(None if grad is None else grad.to(x.dtype) for grad, x in zip(grads, given))
+
+
 class _Exact(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, positions, scale, top_k, window):
+    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v):
         B, T, H, c = q.shape
-        given, dtype = (q, k, v), q.dtype
+        given, dtype = (q, k, v, own_k, own_v), q.dtype
         q, k, v = q.float(), k.float(), v.float()
+        own = None if own_k is None else (own_k.float(), own_v.float())
+        last = reads(positions, own)
         out, lse = q.new_empty(B, T, H, c), q.new_empty(B, T, H)
         K = chosen_columns(top_k, window, k.shape[1])
         chosen = torch.full((B, T, K), -1, dtype=torch.long, device=q.device)
         for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
-            z = _scores(q[:, part], k, positions[:, part], scale, seen)
-            lse[:, part] = torch.logsumexp(z, -1)
+            z = _scores(q[:, part], k, last[:, part], scale, seen)
+            lse[:, part] = _with_own(torch.logsumexp(z, -1), q[:, part], own, part, scale)
             log_p = z - lse[:, part, :, None]
-            out[:, part] = torch.einsum("brhn,bnc->brhc", log_p.exp(), v[:, :seen])
+            out[:, part] = (torch.einsum("brhn,bnc->brhc", log_p.exp(), v[:, :seen])
+                            + _own_share(q[:, part], own, part, lse[:, part], scale))
             if K:
                 score = log_p.amax(2)  # (B, R, seen): each row's largest log-weight over the heads
                 near = torch.arange(seen, device=q.device) > positions[:, part, None] - window
@@ -124,27 +186,31 @@ class _Exact(torch.autograd.Function):
     @staticmethod
     def backward(ctx, d_out, _d_chosen):
         *given, positions, out, lse = ctx.saved_tensors
-        q, k, v = (x.float() for x in given)
+        q, k, v = (x.float() for x in given[:3])
+        own = None if given[3] is None else (given[3].float(), given[4].float())
+        last = reads(positions, own)
         B, T, H, c = q.shape
         d_out = d_out.float()
         delta = (d_out * out).sum(-1)  # (B, T, H): sum_j p_j dp_j
         dq, dk, dv = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v)
         for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
-            z = _scores(q[:, part], k, positions[:, part], ctx.scale, seen)
+            z = _scores(q[:, part], k, last[:, part], ctx.scale, seen)
             p = (z - lse[:, part, :, None]).exp()
             dp = torch.einsum("brhc,bnc->brhn", d_out[:, part], v[:, :seen])
             dz = p * (dp - delta[:, part, :, None]) * ctx.scale
             dq[:, part] = torch.einsum("brhn,bnc->brhc", dz, k[:, :seen])
             dk[:, :seen] += torch.einsum("brhn,brhc->bnc", dz, q[:, part])
             dv[:, :seen] += torch.einsum("brhn,brhc->bnc", p, d_out[:, part])
-        return *(grad.to(x.dtype) for grad, x in zip((dq, dk, dv), given)), None, None, None, None
+        d_own = _own_backward(dq, q, own, d_out, lse, delta, ctx.scale)
+        return *_cast((dq, dk, dv), given), None, None, None, None, *_cast(d_own, given[3:])
 
 
-def exact_attention(q, k, v, positions, scale, top_k, window):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None):
     """(output (B, T, H, c), the chosen rows (B, T, K)): K =
     chosen_columns(top_k, window, N), -1 where a query has fewer rows
-    `window` tokens back. The rows are in no particular order."""
-    return _Exact.apply(q, k, v, positions, scale, top_k, window)
+    `window` tokens back. The rows are in no particular order. own: (own_k,
+    own_v) or None (the module's docstring)."""
+    return _Exact.apply(q, k, v, positions, scale, top_k, window, *(own or (None, None)))
 
 
 def _window(positions, window, N):
@@ -174,18 +240,21 @@ def _scatter_add(table_grad, idx, values):
 
 class _Sparse(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, sink, idx, scale):
+    def forward(ctx, q, k, v, sink, idx, scale, own_k, own_v):
         B, T, H, c = q.shape
-        given, dtype = (q, k, v, sink), q.dtype
+        given, dtype = (q, k, v, sink, own_k, own_v), q.dtype
         q, k, v, sink = q.float(), k.float(), v.float(), sink.float()
+        own = None if own_k is None else (own_k.float(), own_v.float())
         out, lse = q.new_empty(B, T, H, c), q.new_empty(B, T, H)
         rows = _rows(B, idx.shape[-1], max(c, H))
         for start in range(0, T, rows):
             part = slice(start, start + rows)
             z = torch.einsum("brhc,brkc->brhk", q[:, part], _gather(k, idx[:, part])) * scale
             z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
-            lse[:, part] = torch.logaddexp(torch.logsumexp(z, -1), sink)  # the sink joins the denominator
-            out[:, part] = torch.einsum("brhk,brkc->brhc", (z - lse[:, part, :, None]).exp(), _gather(v, idx[:, part]))
+            both = _with_own(torch.logsumexp(z, -1), q[:, part], own, part, scale)
+            lse[:, part] = torch.logaddexp(both, sink)  # the sink joins the denominator
+            out[:, part] = (torch.einsum("brhk,brkc->brhc", (z - lse[:, part, :, None]).exp(), _gather(v, idx[:, part]))
+                            + _own_share(q[:, part], own, part, lse[:, part], scale))
         ctx.save_for_backward(*given, idx, out, lse)
         ctx.scale = scale
         return out.to(dtype)
@@ -193,7 +262,8 @@ class _Sparse(torch.autograd.Function):
     @staticmethod
     def backward(ctx, d_out):
         *given, idx, out, lse = ctx.saved_tensors
-        q, k, v, sink = (x.float() for x in given)
+        q, k, v, sink = (x.float() for x in given[:4])
+        own = None if given[4] is None else (given[4].float(), given[5].float())
         B, T, H, c = q.shape
         d_out = d_out.float()
         delta = (d_out * out).sum(-1)  # (B, T, H): sum_j p_j dp_j
@@ -211,140 +281,14 @@ class _Sparse(torch.autograd.Function):
             _scatter_add(dk, idx[:, part], torch.einsum("brhk,brhc->brkc", dz, q[:, part]))
             _scatter_add(dv, idx[:, part], torch.einsum("brhk,brhc->brkc", p, d_out[:, part]))
         d_sink = -((sink - lse).exp() * delta).sum((0, 1))  # the sink carries no value
-        return *(grad.to(x.dtype) for grad, x in zip((dq, dk, dv, d_sink), given)), None, None
+        d_own = _own_backward(dq, q, own, d_out, lse, delta, ctx.scale)
+        return *_cast((dq, dk, dv, d_sink), given), None, None, *_cast(d_own, given[4:])
 
 
-def sparse_attention(q, k, v, sink, idx, positions, scale, window):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None):
     """The output (B, T, H, c) over each query's rows idx (B, T, K) and its
-    last window tokens."""
-    rows = torch.cat([idx, _window(positions, window, k.shape[1])], -1)
-    return _Sparse.apply(q, k, v, sink, rows, scale)
-
-
-# Loop KV (docs/model.md, "Loop KV"): in a pass after the first, a query reads the table's rows of the tokens before
-# it, made from the pass before's output, and in place of its own row the key and value its layer makes at its own
-# token, own_k and own_v (B, T, c): one more column of its softmax. Only this form computes it, on every device.
-
-
-def _with_own(z, q, own_k, scale):
-    """(the table's scores z (B, R, H, n) and the own key's (B, R, H)), and
-    the log of their softmax denominator (B, R, H), the own key a column of
-    its own."""
-    mine = torch.einsum("brhc,brc->brh", q, own_k) * scale
-    return mine, torch.logaddexp(torch.logsumexp(z, -1), mine)
-
-
-class _ExactOwn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, q, k, v, own_k, own_v, positions, scale, top_k, window):
-        B, T, H, c = q.shape
-        given, dtype = (q, k, v, own_k, own_v), q.dtype
-        q, k, v, own_k, own_v = q.float(), k.float(), v.float(), own_k.float(), own_v.float()
-        out, lse = q.new_empty(B, T, H, c), q.new_empty(B, T, H)
-        K = chosen_columns(top_k, window, k.shape[1])
-        chosen = torch.full((B, T, K), -1, dtype=torch.long, device=q.device)
-        for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
-            z = _scores(q[:, part], k, positions[:, part] - 1, scale, seen)  # the rows before the query's own
-            mine, lse[:, part] = _with_own(z, q[:, part], own_k[:, part], scale)
-            log_p = z - lse[:, part, :, None]
-            out[:, part] = (torch.einsum("brhn,bnc->brhc", log_p.exp(), v[:, :seen])
-                            + (mine - lse[:, part]).exp()[..., None] * own_v[:, part, None])
-            if K:
-                score = log_p.amax(2)
-                near = torch.arange(seen, device=q.device) > positions[:, part, None] - window
-                score = score.masked_fill(near, float("-inf"))
-                best, index = score.topk(min(K, seen), -1)
-                chosen[:, part, :index.shape[-1]] = index.masked_fill(best == float("-inf"), -1)
-        ctx.save_for_backward(*given, positions, out, lse)
-        ctx.scale = scale
-        ctx.mark_non_differentiable(chosen)
-        return out.to(dtype), chosen
-
-    @staticmethod
-    def backward(ctx, d_out, _d_chosen):
-        *given, positions, out, lse = ctx.saved_tensors
-        q, k, v, own_k, own_v = (x.float() for x in given)
-        d_out = d_out.float()
-        delta = (d_out * out).sum(-1)
-        dq, dk, dv = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v)
-        d_own_k, d_own_v = torch.empty_like(own_k), torch.empty_like(own_v)
-        B, T, H, c = q.shape
-        for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
-            z = _scores(q[:, part], k, positions[:, part] - 1, ctx.scale, seen)
-            p = (z - lse[:, part, :, None]).exp()
-            mine = torch.einsum("brhc,brc->brh", q[:, part], own_k[:, part]) * ctx.scale
-            p_own = (mine - lse[:, part]).exp()
-            dz = p * (torch.einsum("brhc,bnc->brhn", d_out[:, part], v[:, :seen]) - delta[:, part, :, None]) * ctx.scale
-            dz_own = p_own * ((d_out[:, part] * own_v[:, part, None]).sum(-1) - delta[:, part]) * ctx.scale
-            dq[:, part] = torch.einsum("brhn,bnc->brhc", dz, k[:, :seen]) + dz_own[..., None] * own_k[:, part, None]
-            dk[:, :seen] += torch.einsum("brhn,brhc->bnc", dz, q[:, part])
-            dv[:, :seen] += torch.einsum("brhn,brhc->bnc", p, d_out[:, part])
-            d_own_k[:, part] = torch.einsum("brh,brhc->brc", dz_own, q[:, part])
-            d_own_v[:, part] = torch.einsum("brh,brhc->brc", p_own, d_out[:, part])
-        grads = (dq, dk, dv, d_own_k, d_own_v)
-        return *(grad.to(x.dtype) for grad, x in zip(grads, given)), None, None, None, None
-
-
-def exact_attention_own(q, k, v, own_k, own_v, positions, scale, top_k, window):
-    """exact_attention's output and chosen rows, each query reading the rows
-    before its own position and own_k and own_v (B, T, c) in place of its
-    own row (Loop KV)."""
-    return _ExactOwn.apply(q, k, v, own_k, own_v, positions, scale, top_k, window)
-
-
-class _SparseOwn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, q, k, v, sink, own_k, own_v, idx, scale):
-        B, T, H, c = q.shape
-        given, dtype = (q, k, v, sink, own_k, own_v), q.dtype
-        q, k, v, sink, own_k, own_v = (x.float() for x in given)
-        out, lse = q.new_empty(B, T, H, c), q.new_empty(B, T, H)
-        rows = _rows(B, idx.shape[-1], max(c, H))
-        for start in range(0, T, rows):
-            part = slice(start, start + rows)
-            z = torch.einsum("brhc,brkc->brhk", q[:, part], _gather(k, idx[:, part])) * scale
-            z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
-            mine, both = _with_own(z, q[:, part], own_k[:, part], scale)
-            lse[:, part] = torch.logaddexp(both, sink)
-            out[:, part] = (torch.einsum("brhk,brkc->brhc", (z - lse[:, part, :, None]).exp(), _gather(v, idx[:, part]))
-                            + (mine - lse[:, part]).exp()[..., None] * own_v[:, part, None])
-        ctx.save_for_backward(*given, idx, out, lse)
-        ctx.scale = scale
-        return out.to(dtype)
-
-    @staticmethod
-    def backward(ctx, d_out):
-        *given, idx, out, lse = ctx.saved_tensors
-        q, k, v, sink, own_k, own_v = (x.float() for x in given)
-        B, T, H, c = q.shape
-        d_out = d_out.float()
-        delta = (d_out * out).sum(-1)
-        dq, dk, dv = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v)
-        d_own_k, d_own_v = torch.empty_like(own_k), torch.empty_like(own_v)
-        rows = _rows(B, idx.shape[-1], max(c, H))
-        for start in range(0, T, rows):
-            part = slice(start, start + rows)
-            keys, values = _gather(k, idx[:, part]), _gather(v, idx[:, part])
-            z = torch.einsum("brhc,brkc->brhk", q[:, part], keys) * ctx.scale
-            z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
-            p = (z - lse[:, part, :, None]).exp()
-            mine = torch.einsum("brhc,brc->brh", q[:, part], own_k[:, part]) * ctx.scale
-            p_own = (mine - lse[:, part]).exp()
-            dz = p * (torch.einsum("brhc,brkc->brhk", d_out[:, part], values) - delta[:, part, :, None]) * ctx.scale
-            dz_own = p_own * ((d_out[:, part] * own_v[:, part, None]).sum(-1) - delta[:, part]) * ctx.scale
-            dq[:, part] = torch.einsum("brhk,brkc->brhc", dz, keys) + dz_own[..., None] * own_k[:, part, None]
-            _scatter_add(dk, idx[:, part], torch.einsum("brhk,brhc->brkc", dz, q[:, part]))
-            _scatter_add(dv, idx[:, part], torch.einsum("brhk,brhc->brkc", p, d_out[:, part]))
-            d_own_k[:, part] = torch.einsum("brh,brhc->brc", dz_own, q[:, part])
-            d_own_v[:, part] = torch.einsum("brh,brhc->brc", p_own, d_out[:, part])
-        d_sink = -((sink - lse).exp() * delta).sum((0, 1))
-        grads = (dq, dk, dv, d_sink, d_own_k, d_own_v)
-        return *(grad.to(x.dtype) for grad, x in zip(grads, given)), None, None
-
-
-def sparse_attention_own(q, k, v, sink, own_k, own_v, idx, positions, scale, window):
-    """sparse_attention's output, each query reading its rows idx, the
-    window - 1 tokens before it and own_k and own_v (B, T, c) in place of
-    its own row (Loop KV)."""
-    rows = torch.cat([idx, _window(positions - 1, window - 1, k.shape[1])], -1)
-    return _SparseOwn.apply(q, k, v, sink, own_k, own_v, rows, scale)
+    last window tokens. own: (own_k, own_v) or None (the module's
+    docstring)."""
+    last, window = (positions, window) if own is None else (positions - 1, window - 1)
+    rows = torch.cat([idx, _window(last, window, k.shape[1])], -1)
+    return _Sparse.apply(q, k, v, sink, rows, scale, *(own or (None, None)))

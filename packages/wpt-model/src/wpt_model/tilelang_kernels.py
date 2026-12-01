@@ -925,10 +925,18 @@ class _Exact(torch.autograd.Function):
                 dkv[..., c:c + given].to(v_dtype), None, None, None, None)
 
 
-def exact_attention(q, k, v, positions, scale, top_k, window):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None):
     """pytorch_kernels.exact_attention's result; the chosen rows come back
-    sorted, -1 first."""
+    sorted, -1 first. own is not computed (_no_own)."""
+    _no_own(own)
     return _Exact.apply(q, k, v, positions, scale, top_k, window)
+
+
+def _no_own(own):
+    """These kernels compute no own column (pytorch_kernels.py): kernels.py
+    refuses a loop KV model with them before it calls them."""
+    if own is not None:
+        raise NotImplementedError("the TileLang kernels compute no own key and value (kernels.LOOP_KV)")
 
 
 class _Sparse(torch.autograd.Function):
@@ -994,6 +1002,7 @@ def _choosers(idx, pos, N, window, chosen_tiles):
     return starts, choosers
 
 
-def sparse_attention(q, k, v, sink, idx, positions, scale, window):
-    """pytorch_kernels.sparse_attention's result."""
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None):
+    """pytorch_kernels.sparse_attention's result. own is not computed (_no_own)."""
+    _no_own(own)
     return _Sparse.apply(q, k, v, sink, idx, positions, scale, window)

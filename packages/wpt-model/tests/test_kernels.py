@@ -20,18 +20,28 @@ from wpt_utils.device import select_device
 
 # -- the formulas, one query at a time --
 
-def exact_by_formula(q, k, v, positions, scale, top_k, window):
+def own_rows(k, v, own, b, t, p):
+    """The keys and values a query at position p reads: rows 0 .. p, or
+    with own rows 0 .. p - 1 and then its own key and value."""
+    if own is None:
+        return k[b, :p + 1], v[b, :p + 1]
+    return torch.cat([k[b, :p], own[0][b, t, None]]), torch.cat([v[b, :p], own[1][b, t, None]])
+
+
+def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None):
     """(output, the set of chosen rows of each query) of exact attention:
     softmax over rows 0 .. p, and the top_k rows among 0 .. p - window by
-    their largest weight over the heads."""
+    their largest weight over the heads. With own (own_k, own_v), its own
+    key and value in place of row p."""
     B, T, H, c = q.shape
     out = torch.zeros(B, T, H, c)
     chosen = [[set() for _ in range(T)] for _ in range(B)]
     for b in range(B):
         for t in range(T):
             p = int(positions[b, t])
-            weights = torch.softmax((q[b, t] @ k[b, :p + 1].T) * scale, -1)  # (H, p + 1)
-            out[b, t] = weights @ v[b, :p + 1]
+            keys, values = own_rows(k, v, own, b, t, p)
+            weights = torch.softmax((q[b, t] @ keys.T) * scale, -1)  # (H, p + 1)
+            out[b, t] = weights @ values
             far = p + 1 - window
             if far > 0:
                 score = weights[:, :far].amax(0)
@@ -39,19 +49,30 @@ def exact_by_formula(q, k, v, positions, scale, top_k, window):
     return out, chosen
 
 
-def sparse_by_formula(q, k, v, sink, idx, positions, scale, window):
+def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None):
     """Each query over its rows idx and its last window rows, with each
-    head's sink in the denominator."""
+    head's sink in the denominator. With own (own_k, own_v), its own key
+    and value in place of row p."""
     B, T, H, c = q.shape
     out = torch.zeros(B, T, H, c)
     for b in range(B):
         for t in range(T):
             p = int(positions[b, t])
-            rows = sorted({int(i) for i in idx[b, t] if i >= 0} | set(range(max(0, p - window + 1), p + 1)))
-            z = (q[b, t] @ k[b, rows].T) * scale  # (H, rows)
+            rows = sorted({int(i) for i in idx[b, t] if i >= 0}
+                          | set(range(max(0, p - window + 1), p + (own is None))))
+            keys, values = k[b, rows], v[b, rows]
+            if own is not None:
+                keys, values = torch.cat([keys, own[0][b, t, None]]), torch.cat([values, own[1][b, t, None]])
+            z = (q[b, t] @ keys.T) * scale  # (H, rows)
             denominator = z.exp().sum(-1) + sink.exp()
-            out[b, t] = (z.exp() / denominator[:, None]) @ v[b, rows]
+            out[b, t] = (z.exp() / denominator[:, None]) @ values
     return out
+
+
+def own_inputs(B, T, c, seed=7, dtype=torch.float32, device="cpu"):
+    """A loop KV pass's own keys and values (own_k, own_v), each (B, T, c)."""
+    generator = torch.Generator().manual_seed(seed)
+    return tuple(torch.randn(B, T, c, generator=generator).to(device, dtype).requires_grad_() for _ in range(2))
 
 
 def inputs(B=2, T=40, H=3, c=16, N=None, seed=0, dtype=torch.float32, device="cpu"):
@@ -67,19 +88,23 @@ def inputs(B=2, T=40, H=3, c=16, N=None, seed=0, dtype=torch.float32, device="cp
     return rand(B, T, H, c), rand(B, N, c), rand(B, N, c), rand(H), positions
 
 
-def test_exact_attention_and_its_gradients_follow_the_formula(monkeypatch):
+@pytest.mark.parametrize("own", [False, True])
+def test_exact_attention_and_its_gradients_follow_the_formula(monkeypatch, own):
     # in blocks of a few queries, so that the blocks' joins are exercised;
-    # the pass's queries are the table's last 30 of 50
+    # the pass's queries are the table's last 30 of 50; with own, each
+    # query's own key and value in place of its row (a loop KV pass)
     monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 3 * 50)
     q, k, v, _, positions = inputs(T=30, N=50)
-    out, chosen = pytorch_kernels.exact_attention(q, k, v, positions, 0.3, 5, 8)
-    expected, expected_chosen = exact_by_formula(q, k, v, positions, 0.3, 5, 8)
+    own = own_inputs(2, 30, 16) if own else None
+    out, chosen = pytorch_kernels.exact_attention(q, k, v, positions, 0.3, 5, 8, own)
+    expected, expected_chosen = exact_by_formula(q, k, v, positions, 0.3, 5, 8, own)
     assert torch.allclose(out, expected, atol=1e-5)
     assert chosen.shape == (2, 30, 5)
     assert [[set(row[row >= 0].tolist()) for row in query] for query in chosen] == expected_chosen
     weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1))
-    got = torch.autograd.grad((out * weights).sum(), (q, k, v))
-    want = torch.autograd.grad((expected * weights).sum(), (q, k, v))
+    leaves = (q, k, v, *(own or ()))
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
     assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(got, want))
 
 
@@ -93,20 +118,23 @@ def test_a_query_with_fewer_far_tokens_than_top_k_chooses_them_all():
         assert set(chosen[0, t][chosen[0, t] >= 0].tolist()) == set(range(max(0, t - 3)))
 
 
-def test_sparse_attention_and_its_gradients_follow_the_formula(monkeypatch):
+@pytest.mark.parametrize("own", [False, True])
+def test_sparse_attention_and_its_gradients_follow_the_formula(monkeypatch, own):
     monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 12 * 16)
     q, k, v, sink, positions = inputs(T=30, N=50)
+    own = own_inputs(2, 30, 16) if own else None
     generator = torch.Generator().manual_seed(2)
     # rows outside each query's window, -1 here and there
     idx = torch.stack([torch.stack([torch.randperm(int(p) - 4, generator=generator)[:6]
                                     if int(p) >= 10 else torch.full((6,), -1) for p in row]) for row in positions])
     idx[:, ::3, -2:] = -1
-    out = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, 0.3, 5)
-    expected = sparse_by_formula(q, k, v, sink, idx, positions, 0.3, 5)
+    out = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, 0.3, 5, own)
+    expected = sparse_by_formula(q, k, v, sink, idx, positions, 0.3, 5, own)
     assert torch.allclose(out, expected, atol=1e-5)
     weights = torch.randn(out.shape, generator=generator)
-    got = torch.autograd.grad((out * weights).sum(), (q, k, v, sink))
-    want = torch.autograd.grad((expected * weights).sum(), (q, k, v, sink))
+    leaves = (q, k, v, sink, *(own or ()))
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
     assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(got, want))
 
 
@@ -155,47 +183,78 @@ def written(operation, *args):
 
 
 @each_kernel
+@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
 @pytest.mark.parametrize("heads, width, T, top_k, window", SHAPES)
-def test_the_exact_attention_kernel_gives_the_pytorch_result(chosen, heads, width, T, top_k, window):
+def test_the_exact_attention_kernel_gives_the_pytorch_result(chosen, heads, width, T, top_k, window, own):
     # from BF16 inputs: the output and gradients within 1e-2 of their
     # largest value; each query chose as many rows as the reference, in any
     # order (pytorch_kernels.py), and every row the kernel chose is one the
     # reference weighs within 1e-2 (in log) of its own top_k-th, since BF16
-    # scores may order near ties another way
+    # scores may order near ties another way. With own, a loop KV pass's
+    # own keys and values in place of each query's row, and their gradients
     device = select_device()
     q, k, v, _, positions = inputs(B=2, T=T, H=heads, c=width, dtype=torch.bfloat16, device=device)
-    out, rows = written(chosen.exact_attention, q, k, v, positions, width ** -0.5, top_k, window)
+    own = own_inputs(2, T, width, dtype=torch.bfloat16, device=device) if own else None
+    leaves = (q, k, v, *(own or ()))
+    out, rows = written(chosen.exact_attention, q, k, v, positions, width ** -0.5, top_k, window, own)
     weights = torch.randn(out.shape, device=device, generator=torch.Generator(device).manual_seed(1))
-    got = torch.autograd.grad((out.float() * weights).sum(), (q, k, v))
-    expected, expected_rows = pytorch_kernels.exact_attention(q, k, v, positions, width ** -0.5, top_k, window)
-    want = torch.autograd.grad((expected.float() * weights).sum(), (q, k, v))
+    got = torch.autograd.grad((out.float() * weights).sum(), leaves)
+    expected, expected_rows = pytorch_kernels.exact_attention(q, k, v, positions, width ** -0.5, top_k, window, own)
+    want = torch.autograd.grad((expected.float() * weights).sum(), leaves)
     assert out.dtype == q.dtype and rows.shape == expected_rows.shape
     assert relative_error(out, expected) < 1e-2
     assert all(relative_error(a, b) < 1e-2 for a, b in zip(got, want))
     z = torch.einsum("bthc,bnc->bthn", q.float(), k.float()) * width ** -0.5
-    z = z.masked_fill(torch.arange(T, device=device) > positions[..., None, None], float("-inf"))
-    score = (z - z.logsumexp(-1, keepdim=True)).amax(2)  # (B, T, N): each row's largest log-weight
+    z = z.masked_fill(torch.arange(T, device=device) > positions[..., None, None] - int(own is not None), float("-inf"))
+    if own is not None:  # the own column joins each denominator
+        mine = torch.einsum("bthc,btc->bth", q.float(), own[0].float()) * width ** -0.5
+        z = torch.cat([z, mine[..., None]], -1)
+    score = (z - z.logsumexp(-1, keepdim=True))[..., :T].amax(2)  # (B, T, N): each row's largest log-weight
     kth = score.gather(-1, expected_rows.clamp(min=0)).masked_fill(expected_rows < 0, float("inf")).amin(-1)
     picked = score.gather(-1, rows.clamp(min=0)).masked_fill(rows < 0, float("inf"))
     assert ((rows >= 0).sum(-1) == (expected_rows >= 0).sum(-1)).all() and (picked >= kth[..., None] - 1e-2).all()
 
 
 @each_kernel
+@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
 @pytest.mark.parametrize("heads, width, T, top_k, window", SHAPES)
-def test_the_sparse_attention_kernel_gives_the_pytorch_result(chosen, heads, width, T, top_k, window):
+def test_the_sparse_attention_kernel_gives_the_pytorch_result(chosen, heads, width, T, top_k, window, own):
     # over the rows the reference chose, -1 among them, from BF16 inputs:
-    # the output and gradients within 1e-2 of their largest value
+    # the output and gradients within 1e-2 of their largest value; with
+    # own, a loop KV pass's own keys and values in place of each query's row
     device = select_device()
     q, k, v, sink, positions = inputs(B=2, T=T, H=heads, c=width, dtype=torch.bfloat16, device=device)
     sink = sink.detach().float().requires_grad_()
+    own = own_inputs(2, T, width, dtype=torch.bfloat16, device=device) if own else None
+    leaves = (q, k, v, sink, *(own or ()))
     with torch.no_grad():
-        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, width ** -0.5, top_k, window)
-    out = written(chosen.sparse_attention, q, k, v, sink, idx, positions, width ** -0.5, window)
+        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, width ** -0.5, top_k, window, own)
+    out = written(chosen.sparse_attention, q, k, v, sink, idx, positions, width ** -0.5, window, own)
     weights = torch.randn(out.shape, device=device, generator=torch.Generator(device).manual_seed(1))
-    got = torch.autograd.grad((out.float() * weights).sum(), (q, k, v, sink))
-    expected = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, width ** -0.5, window)
-    want = torch.autograd.grad((expected.float() * weights).sum(), (q, k, v, sink))
+    got = torch.autograd.grad((out.float() * weights).sum(), leaves)
+    expected = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, width ** -0.5, window, own)
+    want = torch.autograd.grad((expected.float() * weights).sum(), leaves)
     assert out.dtype == q.dtype and relative_error(out, expected) < 1e-2
+    assert all(relative_error(a, b) < 1e-2 for a, b in zip(got, want))
+
+
+@each_kernel
+@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
+def test_a_window_layer_s_attention_gives_the_pytorch_result(chosen, own):
+    # a window layer's: no chosen rows, each query its last 128 tokens, or
+    # with own the 127 before it and its own key and value (a loop KV pass)
+    device = select_device()
+    q, k, v, sink, positions = inputs(B=2, T=700, H=4, c=128, dtype=torch.bfloat16, device=device)
+    sink = sink.detach().float().requires_grad_()
+    own = own_inputs(2, 700, 128, dtype=torch.bfloat16, device=device) if own else None
+    leaves = (q, k, v, sink, *(own or ()))
+    idx = positions.new_empty((2, 700, 0))
+    out = written(chosen.sparse_attention, q, k, v, sink, idx, positions, 128 ** -0.5, 128, own)
+    weights = torch.randn(out.shape, device=device, generator=torch.Generator(device).manual_seed(1))
+    got = torch.autograd.grad((out.float() * weights).sum(), leaves)
+    expected = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, 128 ** -0.5, 128, own)
+    want = torch.autograd.grad((expected.float() * weights).sum(), leaves)
+    assert relative_error(out, expected) < 1e-2
     assert all(relative_error(a, b) < 1e-2 for a, b in zip(got, want))
 
 
@@ -253,7 +312,7 @@ def test_installed_kernels_that_cannot_work_stop_instead_of_falling_back(monkeyp
     monkeypatch.setattr(dispatch, "_installed", lambda name: True)  # both installed: Triton, the faster, is chosen
     monkeypatch.setitem(sys.modules, "wpt_model.triton_kernels", fake_kernels(RuntimeError("no image")))
     monkeypatch.delattr(wpt_model, "triton_kernels", raising=False)
-    monkeypatch.setattr(dispatch, "_try", lambda chosen, device: chosen.exact_attention())
+    monkeypatch.setattr(dispatch, "_try", lambda chosen, device, loop_kv: chosen.exact_attention())
     with pytest.raises(KernelUnavailable, match="Triton kernels do not run on this GPU: RuntimeError: no image"):
         kernels(gpu)
 
@@ -289,3 +348,27 @@ def test_named_kernels_that_cannot_work_stop_instead_of_another_form(monkeypatch
     assert kernels(gpu, "pytorch") is None and kernels(torch.device("cpu"), "pytorch") is None
     with pytest.raises(KernelUnavailable, match="the attention's form is pytorch in this process"):
         kernels(gpu, "triton")
+
+
+def test_a_loop_kv_model_with_the_tilelang_kernels_stops_with_the_reason(monkeypatch):
+    # docs/model.md, "Loop KV": the TileLang kernels compute no own key and
+    # value, so a loop KV model's attention that names them, or would get
+    # them unnamed, stops before any form is decided, never switching to
+    # another; once TileLang is decided, a loop KV call stops the same way.
+    # Stand-ins play the installed packages and an NVIDIA GPU under Linux
+    gpu = torch.device("cuda")
+    monkeypatch.setattr(dispatch, "_kernels", dispatch._UNDECIDED)
+    monkeypatch.setattr(dispatch, "_installed", lambda name: name == "tilelang")
+    monkeypatch.setattr(torch.version, "cuda", "13.0")
+    monkeypatch.setattr(sys, "platform", "linux")
+    refused = "TileLang kernels do not compute a loop KV model's passes after the first.*name triton or pytorch"
+    for form in ("tilelang", None):
+        with pytest.raises(KernelUnavailable, match=refused):
+            kernels(gpu, form, loop_kv=True)
+    assert dispatch._kernels is dispatch._UNDECIDED
+    tilelang = fake_kernels(RuntimeError("not called"))
+    monkeypatch.setattr(dispatch, "_kernels", tilelang)
+    monkeypatch.setattr(dispatch, "_form", "tilelang")
+    assert kernels(gpu) is tilelang
+    with pytest.raises(KernelUnavailable, match=refused):
+        kernels(gpu, loop_kv=True)

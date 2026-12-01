@@ -370,7 +370,7 @@ def _train(spec, link, dock, work, strategy, telemetry):
     named = options["kernels"]
     if strategy.device.type == "cuda" or named:  # decided once, before training (docs/model.md, "Attention")
         try:
-            chosen = kernels(strategy.device, named)
+            chosen = kernels(strategy.device, named, loop_kv=model_config.loop_kv)
         except KernelUnavailable as error:
             raise Refused(f"KernelUnavailable: {error}") from None
         log("attention: " + (f"{chosen.NAME} kernels" if chosen

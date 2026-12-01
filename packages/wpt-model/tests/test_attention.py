@@ -15,6 +15,7 @@ from wpt_model import kernels as dispatch
 from wpt_model.kernels import nvcc
 from wpt_utils.device import select_device
 from wpt_model.attention import ROPE_DIMS, WINDOW, ExactAttention, SparseAttention, WindowAttention
+from wpt_model.sequence import WHOLE
 
 CONFIG = ModelConfig(vocab_size=50, block_size=300, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=32,
                      attention_heads=4, attention_head_dim=64 + 16, n_experts=4, top_k=2, expert_width=8,
@@ -117,38 +118,51 @@ def gpu_form(name):
         pytest.skip(f"{name} does not import: {error}")
 
 
+@pytest.mark.parametrize("loop_kv", [False, True], ids=["", "loop_kv"])
 @pytest.mark.parametrize("form", ["tilelang", "triton"])
-def test_a_window_layer_through_the_kernels_is_as_close_to_the_exact_result_as_its_pytorch_form(monkeypatch, form):
+def test_a_window_layer_through_the_kernels_is_as_close_to_the_exact_result_as_its_pytorch_form(monkeypatch, form,
+                                                                                                 loop_kv):
     # a window layer on a GPU runs as sparse attention with no chosen rows, through either GPU form: a whole
     # pass of 300 tokens and the same text as two segments (the second reading the 127 entries before it),
     # in BF16 under autocast, at the head width 80 of CONFIG; against the layer in FP64, its output and every
     # gradient are within twice the distance of its PyTorch form under the same autocast, plus 1e-3 of the
-    # norm: the rounding that form makes
+    # norm: the rounding that form makes. With loop_kv, a loop KV pass after the first: the Memory's keys and
+    # values of the tokens before, made of another input, and the layer's own at each token
     module = gpu_form(form)
+    if loop_kv and form not in dispatch.LOOP_KV:
+        pytest.skip(f"the {module.NAME} kernels compute no loop KV pass (kernels.LOOP_KV)")
     device = select_device()
-    monkeypatch.setattr(attention, "kernels", lambda device, form=None: module)
-    monkeypatch.setattr(dispatch, "kernels", lambda device, form=None: module)
+    monkeypatch.setattr(attention, "kernels", lambda device, form=None, loop_kv=False: module)
+    monkeypatch.setattr(dispatch, "kernels", lambda device, form=None, loop_kv=False: module)
     torch.manual_seed(0)
-    layer = randomized(WindowAttention(CONFIG)).to(device)
+    config = ModelConfig(**{**CONFIG.__dict__, "loops": 1, "loop_kv": True}) if loop_kv else CONFIG
+    layer = randomized(WindowAttention(config)).to(device)
     x = torch.randn(2, 384, CONFIG.d_model, device=device)
+    memory = torch.randn(2, 384, CONFIG.d_model, device=device) if loop_kv else None
     direction = torch.randn(2, 384, CONFIG.d_model, device=device)
 
     def run(model, dtype, segments):
         model.zero_grad()
         inputs = x.to(dtype).requires_grad_()
+        made = None if memory is None else memory.to(dtype).requires_grad_()
+
+        def part(start, end, place):
+            return model(inputs[:, start:end], place, None if made is None else made[:, start:end])
+
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dtype != torch.float64):
             if segments:
                 first = WPT.carried(0, {})
-                head = model(inputs[:, :256], first)
-                out = torch.cat([head, model(inputs[:, 256:], WPT.carried(256, first.passed))], 1)
+                head = part(0, 256, first)
+                out = torch.cat([head, part(256, 384, WPT.carried(256, first.passed))], 1)
             else:
-                out = model(inputs)
+                out = part(0, 384, WHOLE)
         (out.double() * direction.double()).sum().backward()
-        return [out.detach().double(), inputs.grad.double(), *(p.grad.double() for p in model.parameters())]
+        return [out.detach().double(), inputs.grad.double(), *([] if made is None else [made.grad.double()]),
+                *(p.grad.double() for p in model.parameters())]
 
     def pytorch_form(*args):
         with monkeypatch.context() as patched:
-            patched.setattr(attention, "kernels", lambda device: None)
+            patched.setattr(attention, "kernels", lambda device, form=None, loop_kv=False: None)
             return run(*args)
 
     exact = pytorch_form(copy.deepcopy(layer).double(), torch.float64, False)
