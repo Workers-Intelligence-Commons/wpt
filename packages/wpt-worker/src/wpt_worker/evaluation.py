@@ -22,11 +22,17 @@ ready, and then answers until the manager ends it:
                                  the first (losses())
     model.ranks                  the rank of every token of several windows after the first
                                  among the model's scores at its place (ranks())
+    model.measures               every figure of MEASURES of every token of several windows
+                                 after the first, from one pass (measures())
+    model.health                 what the model's parts do while reading several windows:
+                                 the routed experts' choices, the attention's entropy, Engram's
+                                 share (wpt_worker.health)
     eval.end                     the manager is done: the job ends with code 0
 
 Served answers the same calls for a model in the caller's own process, with
 the names the manager's side has (config, device, generator, writer,
-greedy, losses and ranks): a test cannot tell where the model is.
+greedy, losses, ranks, measures and health): a test cannot tell where the
+model is.
 """
 
 import threading
@@ -43,8 +49,13 @@ from wpt_training.launch import REFUSED
 from wpt_utils.device import describe, keep_to_gpu_memory, select_device
 from wic_utils.lines import ERROR, say
 
+from . import health as inner
 from .job import call, download
 from .writing import LocalWriter, Writers, Writing
+
+# what measures() gives of each token, in this order: its loss in nats, its rank (1: no token scores higher), the
+# entropy in nats of the model's distribution at its place, and the probability of the likeliest token there
+MEASURES = ("loss", "rank", "entropy", "top_probability")
 
 
 class Served:
@@ -73,6 +84,12 @@ class Served:
 
     def ranks(self, windows: list[list[int]]) -> list[np.ndarray]:
         return ranks(self.model, windows)
+
+    def measures(self, windows: list[list[int]]) -> list[dict]:
+        return measures(self.model, windows)
+
+    def health(self, windows: list[list[int]]) -> dict:
+        return inner.health(self.model, windows)
 
 
 @torch.no_grad()
@@ -148,6 +165,24 @@ def ranks(model, windows: list[list[int]]) -> list[np.ndarray]:
         scores > scores.gather(1, tokens.unsqueeze(1))).sum(dim=1), np.int32)
 
 
+def _figures(scores, tokens):
+    """MEASURES of each token, from the scores at its place: (count, 4) float32."""
+    logs = torch.log_softmax(scores, dim=-1)
+    loss = -logs.gather(1, tokens.unsqueeze(1)).squeeze(1)
+    rank = 1 + (scores > scores.gather(1, tokens.unsqueeze(1))).sum(dim=1)
+    entropy = -(logs.exp() * logs).sum(dim=1)
+    top = logs.max(dim=1).values.exp()
+    return torch.stack([loss, rank.float(), entropy, top], dim=1)
+
+
+def measures(model, windows: list[list[int]]) -> list[dict]:
+    """For each window, {name: array} of each figure of MEASURES of each of
+    its tokens after the first (each_token): float32, the rank int32."""
+    found = each_token(model, windows, _figures, np.float32)
+    return [{name: (one.reshape(-1, len(MEASURES))[:, column].astype(np.int32 if name == "rank" else np.float32))
+             for column, name in enumerate(MEASURES)} for one in found]
+
+
 def run(spec, link, work: Path) -> int:
     config = ModelConfig(**spec["model"])
     device, named = select_device(), spec["kernels"]
@@ -190,12 +225,19 @@ def run(spec, link, work: Path) -> int:
     def ranked(header, body):
         return {}, b"".join(found.astype("<u4").tobytes() for found in ranks(model, windows_of(header, body)))
 
+    def measured(header, body):
+        found = measures(model, windows_of(header, body))
+        return {}, b"".join(one[name].astype("<f4").tobytes() for one in found for name in MEASURES)
+
+    def healthy(header, body):
+        return {"health": inner.health(model, windows_of(header, body))}, b""
+
     def end(header, body):
         done.set()
 
     with writing(model):
         link.handlers.update({"model.greedy": answer, "model.losses": scored, "model.ranks": ranked,
-                              "eval.end": end})
+                              "model.measures": measured, "model.health": healthy, "eval.end": end})
         call(link, "ready", device=where)
         link.serve(until=done.is_set)
     return 0

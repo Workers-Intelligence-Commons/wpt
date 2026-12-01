@@ -10,8 +10,15 @@ words, in one of the FORMATS of its language ("Question : … / Réponse :",
 Assistant:"). A document starts before the text (Tokenizer.END), as wpt
 chat starts one. Measures, for each format:
 
-- greedy and sampled: the share of items whose answer is in what the model
-  writes after the prompt, up to its first line break, at most WRITTEN
+- margin: what the cheapest of WRONG other values of the answer's kind
+  (the other fact first, when the text states two) costs the model right
+  after the prompt, after a space, less what the answer costs, in nats;
+  choice: the share of items where the answer costs least; the chance of
+  both is what a model that learned nothing gives, which prefers the
+  value of fewest tokens (wpt.eval.scores.uniform_choice);
+- greedy and sampled: the share of items
+  whose answer is in what the model writes after the prompt, up to its
+  first line break, at most WRITTEN
   tokens, through its generation cache (wpt_inference.Writer, one row an
   item, stopped at the first token that holds a line break): greedy takes
   the likeliest token each time (top_k 1), sampled draws as wpt chat does
@@ -23,6 +30,7 @@ chat starts one. Measures, for each format:
   right after the prompt.
 
 The same figures are given for each kind of answer, whatever the format.
+Every score's items are the items, by number.
 """
 
 import math
@@ -33,10 +41,12 @@ import statistics
 from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
+from wpt.eval.scores import from_values, uniform_choice
 
 SEED = 0
 PROMPTS = 50  # of each format
 WRITTEN = 12  # the most tokens written after a prompt
+WRONG = 3  # other values of the answer's kind each item is judged against
 
 FORMATS = {
     "fr": {"question": "Question : {}\nRéponse :", "chat": "Utilisateur : {}\nAssistant :"},
@@ -121,6 +131,21 @@ def slots(language: str, draw) -> dict:
             "color": draw.choice(pools["color"])}
 
 
+def others(slot: str, values: dict, other: str | None, language: str, draw) -> list[str]:
+    """WRONG values of the kind of the slot, none of them the answer: the text's other fact first, when it states
+    two."""
+    base = slot.removeprefix("other_")
+    pools = POOLS[language]
+    pool = {"year": lambda: str(draw.randint(1800, 2020)), "small": lambda: str(draw.randint(2, 30)),
+            "room": lambda: str(draw.randint(100, 999))}
+    found = [values[other]] if other else []
+    while len(found) < WRONG:
+        value = pool[base]() if base in pool else draw.choice(pools[base])
+        if value != values[slot] and value not in found:
+            found.append(value)
+    return found
+
+
 def items(draw) -> list[dict]:
     """PROMPTS items for each format of each language, each its own template and values."""
     found = []
@@ -131,7 +156,8 @@ def items(draw) -> list[dict]:
                 values = slots(language, draw)
                 found.append({"language": language, "format": f"{language}, {name}", "kind": kind,
                               "prompt": text.format(**values) + "\n\n" + form.format(question.format(**values)),
-                              "answer": values[answer], "other": values[other] if other else None})
+                              "answer": values[answer], "other": values[other] if other else None,
+                              "wrong": others(answer, values, other, language, draw)})
     return found
 
 
@@ -172,27 +198,67 @@ def written(context, prompts: list[list[int]], stops: list[int], generator: int,
 
 
 def figures(found: list[dict]) -> dict:
-    return {"prompts": len(found), "greedy": statistics.fmean(one["greedy"] for one in found),
-            "sampled": statistics.fmean(one["sampled"] for one in found),
+    written = [one for one in found if one.get("greedy") is not None]
+    return {"prompts": len(found), "margin": statistics.fmean(one["margin"] for one in found),
+            "choice": statistics.fmean(one["chosen"] for one in found),
+            "greedy": statistics.fmean(one["greedy"] for one in written) if written else None,
+            "sampled": statistics.fmean(one["sampled"] for one in written) if written else None,
             "rank": statistics.median(one["rank"] for one in found),
             "probability": statistics.fmean(one["probability"] for one in found)}
+
+
+def scores_of(found: list[dict]) -> list:
+    groups = {"answer_from_context": found}
+    groups |= {f"answer_from_context.{key}": [one for one in found if one["format"].replace(", ", "_") == key]
+               for key in dict.fromkeys(one["format"].replace(", ", "_") for one in found)}
+    groups |= {f"answer_from_context.{kind}": [one for one in found if one["kind"] == kind]
+               for kind in dict.fromkeys(one["kind"] for one in found)}
+    scores = []
+    for name, rows in groups.items():
+        keyed = {str(one["number"]): one for one in rows}
+        scores += [from_values(f"{name}.margin", {key: one["margin"] for key, one in keyed.items()},
+                               chance=statistics.fmean(one["chance"]["margin"] for one in keyed.values()),
+                               better="higher", unit="nats", about="cheapest wrong value's cost less the answer's"),
+                   from_values(f"{name}.choice", {key: float(one["chosen"]) for key, one in keyed.items()},
+                               chance=statistics.fmean(one["chance"]["chosen"] for one in keyed.values()),
+                               ceiling=1.0, better="higher",
+                               about="share of items where the answer costs least")]
+        if name == "answer_from_context":
+            scores += [from_values(f"{name}.first_rank", {key: math.log2(one["rank"]) for key, one in keyed.items()},
+                                   ceiling=0.0, better="lower", unit="log2 rank",
+                                   about="log2 of the rank of the answer's first token"),
+                       from_values(f"{name}.first_probability",
+                                   {key: one["probability"] for key, one in keyed.items()}, ceiling=1.0,
+                                   better="higher", about="probability of the answer's first token")]
+        for kind in ("greedy", "sampled"):
+            values = {key: float(one[kind]) for key, one in keyed.items() if one.get(kind) is not None}
+            if len(values) > 1:
+                scores.append(from_values(f"{name}.{kind}", values, ceiling=1.0, better="higher",
+                                          about=f"share of items whose {kind} line gives the answer"))
+    return scores
 
 
 def run(context) -> Result:
     tokenizer, model = context.tokenizer, context.model
     found = items(random.Random(SEED))
     prompts = [[Tokenizer.END] + tokenizer.encode(one["prompt"].encode()) for one in found]
-    windows = [prompt + tokenizer.encode(f" {one['answer']}".encode()) for prompt, one in zip(prompts, found)]
-    costs, ranks = model.losses(windows), model.ranks(windows)
+    windows = [prompt + tokenizer.encode(f" {value}".encode()) for prompt, one in zip(prompts, found)
+               for value in [one["answer"]] + one["wrong"]]
+    every = WRONG + 1
+    costs, ranks = model.losses(windows), model.ranks(windows[::every])
     stops, generator = line_breaks(tokenizer), model.generator(SEED)
-    likeliest = written(context, prompts, stops, generator, temperature=1.0, top_k=1)  # only the likeliest is drawn
+    likeliest = written(context, prompts, stops, generator, temperature=1.0, top_k=1)  # only the likeliest
     drawn = written(context, prompts, stops, generator, temperature=TEMPERATURE, top_k=TOP_K)
     for number, (prompt, one) in enumerate(zip(prompts, found)):
         # the loss and the rank at index len(prompt) - 1 are those of the answer's first token
-        one.update(greedy_line=likeliest[number], sampled_line=drawn[number],
-                   greedy=answers(likeliest[number], one), sampled=answers(drawn[number], one),
+        cost = [float(costs[every * number + choice][len(prompt) - 1:].sum()) for choice in range(every)]
+        chance = uniform_choice([len(windows[every * number + choice]) - len(prompt) for choice in range(every)], 1,
+                                math.log(context.model.config.vocab_size))
+        one.update(number=number, margin=min(cost[1:]) - cost[0], chosen=cost[0] < min(cost[1:]), chance=chance,
                    rank=int(ranks[number][len(prompt) - 1]),
-                   probability=math.exp(-float(costs[number][len(prompt) - 1])))
+                   probability=math.exp(-float(costs[every * number][len(prompt) - 1])))
+        one.update(greedy_line=likeliest[number], sampled_line=drawn[number],
+                   greedy=answers(likeliest[number], one), sampled=answers(drawn[number], one))
     formats = {name: figures([one for one in found if one["format"] == name])
                for name in dict.fromkeys(one["format"] for one in found)}
     kinds = {kind: figures([one for one in found if one["kind"] == kind])
@@ -204,9 +270,13 @@ def run(context) -> Result:
              "answer the model writes on the line after the prompt, taking the likeliest token or sampling as wpt "
              f"chat does (temperature {TEMPERATURE}, the {TOP_K} likeliest tokens); rank and probability: the median "
              "rank (1: the likeliest) and the mean probability of the answer's first token right after the prompt.",
-             "", "| | greedy | sampled | first token's rank | first token's probability |",
-             "| --- | --- | --- | --- | --- |"]
+             f"margin: the cheapest of {WRONG} wrong values' cost less the answer's, in nats; choice: the share "
+             "where the answer costs least.",
+             "", "| | margin | choice | greedy | sampled | first token's rank | first token's probability |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for name, one in list(formats.items()) + [(f"*{kind}*", one) for kind, one in kinds.items()]:
-        lines.append(f"| {name} | {one['greedy']:.0%} | {one['sampled']:.0%} | {one['rank']:g} | "
-                     f"{one['probability']:.3f} |")
-    return Result(data, "\n".join(lines))
+        greedy = "" if one["greedy"] is None else f"{one['greedy']:.0%}"
+        sampled = "" if one["sampled"] is None else f"{one['sampled']:.0%}"
+        lines.append(f"| {name} | {one['margin']:.2f} | {one['choice']:.0%} | {greedy} | {sampled} | "
+                     f"{one['rank']:g} | {one['probability']:.3f} |")
+    return Result(data, "\n".join(lines), tuple(scores_of(found)))

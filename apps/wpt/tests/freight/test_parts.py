@@ -31,7 +31,7 @@ from freight import api
 from freight.job import Job
 from wpt import resources
 from wpt.resources import main as build_resources
-from wpt.eval import BUILT_IN
+from wpt.eval import BUILT_IN, SPLITS, Context
 from wpt_corpus import corpora, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus.parts.shares import LEFT_OUT
@@ -215,29 +215,37 @@ def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_wha
 
 
 def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path):
-    other = Tokenizer.train([f"Geschichte {n}: der schnelle Fuchs. ".encode() * 40 for n in range(30)], vocab_size=700)
+    other = Tokenizer.train([f"Geschichte {n}: der schnelle Fuchs springt. ".encode() * 40 for n in range(30)],
+                            vocab_size=700)
     spec = importlib.util.spec_from_file_location("bits_per_byte_under_test", BUILT_IN / "bits_per_byte.py")
     bits_per_byte = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bits_per_byte)
 
     def one_nat_each(windows):
-        return [np.ones(len(window) - 1, dtype=np.float32) for window in windows]
+        return [{"loss": np.ones(len(window) - 1), "rank": np.ones(len(window) - 1, int),
+                 "entropy": np.zeros(len(window) - 1), "top_probability": np.ones(len(window) - 1)}
+                for window in windows]
 
-    found = []
     note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
-    for tokenizer in (cut.tokenizer, other):
-        context = SimpleNamespace(folder=tmp_path / "model", dock=cut.dock, tokenizer=tokenizer,
-                                  provenance={"deliveries": {"corpus": {"key": note["key"]}}},
-                                  model=SimpleNamespace(config=SimpleNamespace(block_size=16), losses=one_nat_each))
-        found.append(bits_per_byte.run(context).data)
-    # every byte of the same held-out texts, read in tokens of two vocabularies
+    found = {}
+    for name, tokenizer in (("own", cut.tokenizer), ("other", other)):
+        model = SimpleNamespace(config=SimpleNamespace(block_size=16, vocab_size=tokenizer.vocab_size),
+                                measures=one_nat_each)
+        for split in SPLITS:
+            context = Context(tmp_path / "model", model, tokenizer, "cpu",
+                              {"deliveries": {"corpus": {"key": note["key"]}}}, cut.dock, split=split)
+            found[name, split] = bits_per_byte.run(context).data
+    # the two splits together hold every byte of the same held-out texts, read in tokens of two vocabularies
     (held_out,) = [one for one in note["parts"] if one["name"] == "held_out"]
-    assert found[0]["bytes"] == found[1]["bytes"] == held_out["bytes"] > 0
-    assert found[0]["texts"] == found[1]["texts"] > 1 and found[0]["tokens"] != found[1]["tokens"]
-    assert {pool: one["bytes"] for pool, one in found[0]["by_share"].items()} == {
-        pool: one["bytes"] for pool, one in found[1]["by_share"].items()}
-    for data in found:  # one nat a token
-        assert data["bits_per_byte"] == pytest.approx(data["tokens"] / math.log(2) / data["bytes"])
+    for name in ("own", "other"):
+        assert sum(found[name, split]["bytes"] for split in SPLITS) == held_out["bytes"] > 0
+    for split in SPLITS:
+        own, theirs = found["own", split], found["other", split]
+        assert own["bytes"] == theirs["bytes"] and own["texts"] == theirs["texts"]
+        if own["bytes"]:  # a held-out part of one chunk holds nothing of the other split
+            assert own["tokens"] != theirs["tokens"]
+            for data in (own, theirs):  # one nat a token
+                assert data["figures"]["bits_per_byte"] == pytest.approx(data["tokens"] / math.log(2) / data["bytes"])
 
 
 @pytest.mark.parametrize("stop", [1, 3, 5])

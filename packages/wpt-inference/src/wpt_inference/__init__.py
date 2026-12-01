@@ -68,7 +68,7 @@ from wpt_model.carry import Tail
 from wpt_utils.device import processor_name
 
 DRAFT = 5  # draft tokens per row and step: the most DSpark's production drafter proposes (docs/model.md)
-TEMPERATURE, TOP_K = 0.8, 40  # the sampling a writer uses unless told otherwise: wpt chat's, and wpt eval's free_text
+TEMPERATURE, TOP_K = 0.8, 40  # the sampling a writer uses unless told otherwise: wpt chat's, and that of wpt eval's tests that sample
 COSTS_FILE = "scheduler-costs.json"  # a run's measured costs, in its record (costs_file, replayed_costs)
 
 

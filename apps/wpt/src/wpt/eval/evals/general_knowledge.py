@@ -6,11 +6,16 @@ French and in English, with three wrong answers of the same kind. A
 document starts before the sentence (Tokenizer.END), as wpt chat starts
 one. Measures, for each language and each topic:
 
+- margin: what the cheapest wrong answer costs the model after the
+  sentence (the sum over its tokens, in nats) less what the right one
+  costs;
 - choice: the answer is the one of the four that costs the model the
-  fewest nats after the sentence (the sum over its tokens); chance is 1 in
-  4;
-- written: the model's likeliest WRITTEN tokens after the sentence start
-  with the answer, case and the spaces before it aside;
+  fewest nats after the sentence;
+- the chance of both: what a model that learned nothing gives, which
+  prefers the answer of fewest tokens (wpt.eval.scores.uniform_choice);
+- written: the model's likeliest WRITTEN tokens
+  after the sentence start with the answer, case and the spaces before it
+  aside;
 - the answer's first token, right after the sentence: the median of its
   rank among the model's scores (1: the likeliest), the share of answers
   where it is the likeliest (top 1) and among the TOP likeliest (top 10),
@@ -19,7 +24,8 @@ one. Measures, for each language and each topic:
   close it comes.
 
 The answer follows the sentence after a space, except after an apostrophe
-("l'" automne).
+("l'" automne). Every score's items are the questions, by language and
+number.
 """
 
 import json
@@ -29,6 +35,7 @@ from pathlib import Path
 
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
+from wpt.eval.scores import from_values, uniform_choice
 
 QUESTIONS = Path(__file__).with_suffix(".json")
 LANGUAGES = ("fr", "en")
@@ -45,8 +52,8 @@ def asked(context, questions: list[dict]) -> list[dict]:
     """Each question's answer: whether the right one costs the fewest nats
     of the four, whether the model writes it, and the rank and probability
     of its first token. The model is asked once for every cost, once for
-    the ranks, and once for the writing of the sentences of each length
-    (greedy reads rows of one length)."""
+    the ranks, and, when the run writes, once for the writing of the
+    sentences of each length (greedy reads rows of one length)."""
     tokenizer = context.tokenizer
     prompts = [[Tokenizer.END] + tokenizer.encode(one["prompt"].encode()) for one in questions]
     windows = [ids + tokenizer.encode(joined(one["prompt"], answer).encode())
@@ -62,17 +69,50 @@ def asked(context, questions: list[dict]) -> list[dict]:
     answers = []
     for number, (ids, one) in enumerate(zip(prompts, questions)):
         costs = [float(found[4 * number + choice][len(ids) - 1:].sum()) for choice in range(4)]
-        text = tokenizer.decode(written[number]).decode("utf-8", errors="replace")
+        chance = uniform_choice([len(windows[4 * number + choice]) - len(ids) for choice in range(4)], 1,
+                                math.log(context.model.config.vocab_size))
+        text = tokenizer.decode(written[number]).decode("utf-8", errors="replace") if written else None
         # the loss and the rank at index len(ids) - 1 are those of the answer's first token
         answers.append({"prompt": one["prompt"], "answer": one["answer"], "chosen": costs.index(min(costs)) == 0,
-                        "written": text.strip().lower().startswith(one["answer"].lower()), "text": text,
-                        "rank": int(ranks[number][len(ids) - 1]),
+                        "margin": min(costs[1:]) - costs[0], "chance": chance,
+                        "written": None if text is None else text.strip().lower().startswith(one["answer"].lower()),
+                        "text": text, "rank": int(ranks[number][len(ids) - 1]),
                         "probability": math.exp(-float(found[4 * number][len(ids) - 1]))})
     return answers
 
 
-def share(found: list[dict], key: str) -> float:
-    return sum(one[key] for one in found) / len(found) if found else 0.0
+def share(found: list[dict], key: str) -> float | None:
+    values = [one[key] for one in found if one[key] is not None]
+    return sum(values) / len(values) if values else None
+
+
+def scores_of(answers: dict, topics: list) -> list:
+    """margin, choice, first token's rank (log2) and probability, and written when the run wrote, over all the
+    questions, by language and by topic."""
+    every = [(f"{language}/{number}", language, one) for language, found in answers.items()
+             for number, one in enumerate(found)]
+    groups = {"general_knowledge": every}
+    groups |= {f"general_knowledge.{language}": [x for x in every if x[1] == language] for language in LANGUAGES}
+    groups |= {f"general_knowledge.{topic}": [x for x in every if x[2]["topic"] == topic] for topic in topics}
+    found = []
+    for name, rows in groups.items():
+        found += [from_values(f"{name}.margin", {key: one["margin"] for key, _, one in rows},
+                              chance=statistics.fmean(one["chance"]["margin"] for _, _, one in rows),
+                              better="higher", unit="nats", about="cheapest wrong answer's cost less the right one's"),
+                  from_values(f"{name}.choice", {key: float(one["chosen"]) for key, _, one in rows},
+                              chance=statistics.fmean(one["chance"]["chosen"] for _, _, one in rows),
+                              ceiling=1.0, better="higher", about="share where the right answer is the likeliest of 4")]
+        if name == "general_knowledge":
+            found += [from_values(f"{name}.first_rank", {key: math.log2(one["rank"]) for key, _, one in rows},
+                                  ceiling=0.0, better="lower", unit="log2 rank",
+                                  about="log2 of the rank of the answer's first token"),
+                      from_values(f"{name}.first_probability", {key: one["probability"] for key, _, one in rows},
+                                  ceiling=1.0, better="higher", about="probability of the answer's first token")]
+        written = {key: float(one["written"]) for key, _, one in rows if one["written"] is not None}
+        if len(written) > 1:
+            found.append(from_values(f"{name}.written", written, ceiling=1.0, better="higher",
+                                     about="share where the likeliest tokens start with the answer"))
+    return found
 
 
 def first_tokens(found: list[dict]) -> dict:
@@ -107,13 +147,15 @@ def run(context) -> Result:
         row, ranks = [], []
         for language in LANGUAGES:
             found = [one for one in answers[language] if topic is None or one["topic"] == topic]
-            figures = {"choice": share(found, "chosen"), "written": share(found, "written"), **first_tokens(found)}
+            figures = {"choice": share(found, "chosen"), "written": share(found, "written"),
+                       "margin": statistics.fmean(one["margin"] for one in found), **first_tokens(found)}
             data["languages"].setdefault(language, {})[topic or "all"] = figures
-            row += [f"{figures['choice']:.0%}", f"{figures['written']:.0%}"]
+            row += [f"{figures['choice']:.0%}",
+                    "" if figures["written"] is None else f"{figures['written']:.0%}"]
             ranks += [f"{figures['rank']:g}", f"{figures['top_1']:.0%}", f"{figures[f'top_{TOP}']:.0%}",
                       f"{figures['probability']:.3f}"]
         lines.append(f"| {topic or '**all**'} | " + " | ".join(row) + " |")
         ranked.append(f"| {topic or '**all**'} | " + " | ".join(ranks) + " |")
     data["answers"] = answers
     lines += ranked
-    return Result(data, "\n".join(lines))
+    return Result(data, "\n".join(lines), tuple(scores_of(answers, topics)))

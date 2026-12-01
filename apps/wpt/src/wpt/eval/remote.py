@@ -17,6 +17,11 @@ tests, which hold the tokenizer, the dock and the sandboxes, run here.
         model.ranks(windows)                    the rank of each token of each window after its
                                                 first among the model's scores at its place
                                                 (wpt_worker.evaluation.ranks)
+        model.measures(windows)                 for each window, {name: array} of each figure of
+                                                wpt_worker.evaluation.MEASURES (loss, rank, entropy,
+                                                top_probability) of each token after its first, one pass
+        model.health(windows)                   what the model's parts do while reading the windows
+                                                (wpt_worker.health)
 
 kernels names what computes the model's attention there (one of
 wpt_model.kernels.FORMS, or None to choose): a form that cannot work on the
@@ -42,6 +47,7 @@ from wpt_model import ModelConfig, weight_files
 from wpt_model.checkpoint import CONFIG_NAME
 from wic_utils.lines import say
 from wpt_worker.link import LinkError
+from wpt_worker.evaluation import MEASURES
 from wpt_worker.manager import WORKERS, Files, NoCheckout, code_root, keys, start_workers
 from wpt_worker.writing import RemoteWriter, worker_generator
 
@@ -127,6 +133,26 @@ class Remote:
 
     def ranks(self, windows) -> list[np.ndarray]:
         return self._each_token("model.ranks", windows, "<u4", np.int32)
+
+    def measures(self, windows) -> list[dict]:
+        lengths = [len(window) for window in windows]
+        body = np.concatenate([np.asarray(window, dtype="<u4") for window in windows]).tobytes() if windows else b""
+        _, found = self.worker.call(self.channel, "model.measures", body, lengths=lengths)
+        values, start, parts = np.frombuffer(found, dtype="<f4"), 0, []
+        for length in lengths:
+            count, one = max(length - 1, 0), {}
+            for name in MEASURES:
+                part = values[start:start + count]
+                one[name] = part.astype(np.int32) if name == "rank" else part.astype(np.float32)
+                start += count
+            parts.append(one)
+        return parts
+
+    def health(self, windows) -> dict:
+        lengths = [len(window) for window in windows]
+        body = np.concatenate([np.asarray(window, dtype="<u4") for window in windows]).tobytes() if windows else b""
+        header, _ = self.worker.call(self.channel, "model.health", body, lengths=lengths)
+        return header["health"]
 
     def _each_token(self, name, windows, sent, dtype) -> list[np.ndarray]:
         """One number for each token of each window after its first, as the job's call name gives it."""

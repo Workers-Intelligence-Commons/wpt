@@ -10,11 +10,12 @@ from wpt import resources
 from wpt_corpus import tokens as tokenized
 from wpt_model import load_tokenizer
 from wpt_tokenizer import Tokenizer
-from wpt.eval import BUILT_IN, main
+from wpt.eval import BUILT_IN, main, probes
+from wpt.eval.probes import openings
+from wpt.eval.probes.families import FAMILIES
 from dock import api as dock_api
 from freight import deliveries
 from wpt_telemetry import FLUSH_THREAD
-from wic_utils.lines import bare
 
 
 def test_a_folder_whose_drafter_was_trained_against_other_weights_is_refused(trained):
@@ -148,23 +149,36 @@ def test_general_knowledge_asks_each_question_in_both_languages(trained, tmp_pat
     assert "| **all** |" in card and "| fr rank | fr top 1 | fr top 10 | fr probability |" in card
 
 
-def test_free_text_shows_what_the_model_writes_from_each_opening(trained, tmp_path):
-    # the built-in test, with fewer and shorter texts
-    test = tmp_path / "free_text.py"
-    test.write_text((BUILT_IN / "free_text.py").read_text(encoding="utf-8").replace("ROWS = 4", "ROWS = 2").replace(
-        "WRITTEN = 200", "WRITTEN = 30"), encoding="utf-8")
+def short_continuations(tmp_path):
+    """The built-in test continuations with few, short prompts and continuations."""
+    test = tmp_path / "continuations.py"
+    test.write_text((BUILT_IN / "continuations.py").read_text(encoding="utf-8").replace(
+        "PROMPT = 256", "PROMPT = 4").replace("CONTINUATION = 256", "CONTINUATION = 8").replace(
+        "SHORTEST = 16", "SHORTEST = 2").replace("SAMPLES = 4", "SAMPLES = 2").replace(
+        "OPENINGS = 96", "OPENINGS = 3"), encoding="utf-8")
+    return test
+
+
+def test_continuations_compare_what_the_model_writes_with_the_true_continuation(trained, tmp_path):
+    # the held-out part holds two short texts, in the test split (chunk 0)
+    test = short_continuations(tmp_path)
     main([str(trained.folder), str(test)])
-    data = json.loads((trained.folder / "evals" / "free_text.json").read_text())["data"]
-    assert set(data["languages"]) == {"fr", "en"}
-    for found in data["languages"].values():
-        assert len(found["texts"]) == 3 * 2 and all(one["tokens"] <= 30 for one in found["texts"])
-        assert 0 <= found["repeated"] <= 1 and 0 <= found["repeating"] <= 1
-    card = (trained.folder / "README.md").read_text()
-    assert "| fr |" in card
-    assert all(one["opening"] + one["text"] in card for found in data["languages"].values()
-               for one in found["texts"][::2])  # the first text of each opening
+    record = json.loads((trained.folder / "evals" / "continuations.test.json").read_text())
+    scores = {one["name"]: one for one in record["scores"]}
+    assert record["data"]["prompts"] == 2 and record["split"] == "test"
+    # each figure of what the model writes beside the same figure on the true continuation
+    for name in ("repeated", "language", "self_loss", "dependence_early"):
+        assert scores[f"continuations.sampled.{name}"]["human"] is not None
+        assert set(scores[f"continuations.greedy.{name}"]["items"]) == {text["id"] for text in record["data"]["texts"]}
+        # after the openings written here, the same figures, with no true continuation
+        assert scores[f"continuations.openings.sampled.{name}"]["human"] is None
+    assert all("prompt" not in one for one in record["data"]["shown"])  # held-out text stays out of the result
     main([str(trained.folder), str(test)])  # the seed gives the same texts again
-    assert json.loads((trained.folder / "evals" / "free_text.json").read_text())["data"] == data
+    assert json.loads((trained.folder / "evals" / "continuations.test.json").read_text())["data"] == record["data"]
+    # the dev split holds no held-out text: only the openings
+    dev = json.loads((trained.folder / "evals" / "continuations.dev.json").read_text())
+    assert dev["data"]["held_out"]["measured"] is False and len(dev["data"]["openings"]) == 3
+    assert all(one["name"].startswith("continuations.openings.") for one in dev["scores"])
 
 
 def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_path):
@@ -176,6 +190,7 @@ def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_
     assert list(data["formats"]) == ["fr, question", "fr, chat", "en, question", "en, chat"]
     assert len(data["items"]) == 12 and all("\n" not in one["greedy_line"] + one["sampled_line"]
                                             for one in data["items"])
+    assert all(len(one["wrong"]) == 3 and one["answer"] not in one["wrong"] for one in data["items"])
     assert all(0 <= one[key] <= 1 for one in data["formats"].values() for key in ("greedy", "sampled", "probability"))
     assert all(one["rank"] >= 1 for one in data["kinds"].values())
     assert "| en, chat |" in (trained.folder / "README.md").read_text()
@@ -208,23 +223,27 @@ def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(train
 
 
 def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(trained):
+    # the part's two short texts lie in chunk 0, of the test split
     main([str(trained.folder), "bits_per_byte"])
-    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())
     data, note = record["data"], trained.notes["corpus"]
     vocabulary = load_tokenizer(trained.folder)  # the tokens the test read, which it made into the dock's cache
     held = resources.held_out(note, tokenized.tokenized(dock_api.url(), note, Tokenizer.from_bytes(vocabulary),
                                                         hashlib.sha256(vocabulary).hexdigest(), ["held_out"])["held_out"])
     # every text of the held-out part, and its bytes as the depot's listing gives them
-    assert data["delivery"] == note["key"] and (data["texts"], data["bytes"]) == (held["texts"], held["bytes"]) == (
+    assert data["held_out"]["delivery"] == note["key"] and record["held_out"] == data["held_out"]
+    assert (data["texts"], data["bytes"]) == (held["texts"], held["bytes"]) == (
         2, sum(one["bytes"] for one in note["parts"] if one["name"] == "held_out"))
-    assert data["tokens"] == held["total_tokens"] and data["bits_per_byte"] > 0 and data["nats_per_token"] > 0
-    # in windows of the model's context, 16 tokens here, with the error the spread between them gives
-    assert data["block_size"] == 16 and data["windows"] == -(-data["tokens"] // 16) and data["texts_left_out"] == 0
-    assert 0 < data["bits_per_byte_error"] < data["bits_per_byte_spread"]
-    assert set(data["by_share"]) == {"en"} and data["by_share"]["en"]["bits_per_byte"] == pytest.approx(
-        data["bits_per_byte"])
-    assert f"{data['bits_per_byte']:.4f} ± {data['bits_per_byte_error']:.4f} bits per byte" in (
-        trained.folder / "README.md").read_text()
+    assert data["tokens"] == held["total_tokens"] and data["block_size"] == 16 and data["chunks"] == 1
+    scores = {one["name"]: one for one in record["scores"]}
+    whole = scores["bits_per_byte"]
+    assert whole["value"] > 0 and whole["items"] == {"chunk:0": [pytest.approx(whole["value"] * data["bytes"]),
+                                                                 data["bytes"]]}
+    assert scores["bits_per_byte.share.en"]["value"] == pytest.approx(whole["value"])
+    assert f"{whole['value']:.4f}" in (trained.folder / "README.md").read_text()
+    # the dev split holds none of it: nothing measured there
+    dev = json.loads((trained.folder / "evals" / "bits_per_byte.dev.json").read_text())
+    assert dev["split"] == "dev" and dev["data"]["bytes"] == 0 and "nothing measured" in dev["text"]
 
 
 def without_held_out(provenance, notes):
@@ -278,14 +297,15 @@ def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_th
     # the held-out part of a fine-tuning's own corpus, of another snapshot, could hold texts its start read: the
     # model is measured on its start's, along the chain of starts, the same figure as the start's weights give there
     main([str(trained.folder), "bits_per_byte"])
-    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
-    assert own["start"] is None and own["delivery"] == trained.notes["corpus"]["key"]
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())["data"]
+    assert own["held_out"]["start"] is None and own["held_out"]["delivery"] == trained.notes["corpus"]["key"]
     changed(trained, fine_tuning)
     main([str(trained.folder), "bits_per_byte"])
-    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())
     pocket = {"model": "pocket", "sha256": "p" * 64}
-    assert record["data"] == {**own, "start": pocket}
-    said = f"held-out texts of corpus delivery {own['delivery']}, the corpus of the start model pocket (weights sha256 "
+    assert record["data"] == {**own, "held_out": {**own["held_out"], "start": pocket}}
+    said = (f"held-out part of corpus delivery {own['held_out']['delivery']}, the corpus of the start model pocket "
+            "(weights sha256 ")
     assert said in record["text"] and said in (trained.folder / "README.md").read_text()
 
 
@@ -302,7 +322,7 @@ def test_bits_per_byte_refuses_a_start_s_held_out_part_after_a_model_that_learne
     with pytest.raises(SystemExit, match=f"EvalError: .*{whose} learned plain text of a corpus other than the one of "
                                          "its start model pocket"):
         main([str(trained.folder), "bits_per_byte"])
-    assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
+    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
 def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(trained):
@@ -319,7 +339,7 @@ def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(traine
     with pytest.raises(SystemExit, match=f"EvalError: .*the corpus delivery {note['key']}, the one its start model "
                                          "pocket learned from, is stale"):
         main([str(trained.folder), "bits_per_byte"])
-    assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
+    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
 @pytest.mark.parametrize("change, refused", [
@@ -330,22 +350,35 @@ def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(t
     changed(trained, change)
     with pytest.raises(SystemExit, match=f"EvalError: .*{refused}"):
         main([str(trained.folder), "bits_per_byte"])
-    assert not (trained.folder / "evals" / "bits_per_byte.json").exists()
+    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
 # one case of NO_HELD_OUT: each reason comes from the check the refusal test above runs for both, and a whole run
 # of every test is a minute on the CPU
 @pytest.mark.parametrize("change, reason", NO_HELD_OUT[1:2])
 def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_which_is_not_measured(
-        trained, change, reason):
+        trained, change, reason, monkeypatch):
     changed(trained, change)
+    # one probe of each language and level of two families: the full set is hours on the CPU
+    every, two = probes.items, {name: FAMILIES[name] for name in ("stated_rule", "secret_word")}
+    monkeypatch.setattr(probes, "items", lambda split, per_cell, families=None: every(split, 1, two))
+    written = openings.openings
+    monkeypatch.setattr(openings, "openings", lambda split, count: written(split, 2))
     main([str(trained.folder)])
     records = {path.stem: json.loads(path.read_text()) for path in (trained.folder / "evals").glob("*.json")}
-    assert set(records) == {"answer_from_context", "bits_per_byte", "copying", "free_text",
-                            "general_knowledge"}  # the run went on past it
-    data = records["bits_per_byte"]["data"]
-    assert data["measured"] is False and reason in data["reason"] and set(data) == {"measured", "reason"}
-    assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
+    by_split = ("bits_per_byte", "calibration", "context_curve", "continuations", "own_context", "probes", "recall")
+    assert set(records) == {"answer_from_context", "copying", "general_knowledge", "health"} | {
+        f"{name}.{split}" for name in by_split for split in ("dev", "test")}  # the run went on past them
+    for split in ("dev", "test"):
+        data = records[f"bits_per_byte.{split}"]["data"]
+        assert data["measured"] is False and set(data) == {"measured", "reason"}
+        assert data["reason"].startswith("no held-out part in this corpus") and reason in data["reason"]
+        assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
+    assert records["continuations.dev"]["data"]["held_out"]["measured"] is False  # the openings alone
     card = (trained.folder / "README.md").read_text()
-    shown = card[card.index("### bits_per_byte"):card.index("Data: [evals/bits_per_byte.json]")]
+    shown = card[card.index("### bits_per_byte.dev"):card.index("Data: [evals/bits_per_byte.dev.json]")]
     assert "Not measured: " in shown and reason in shown and "bits per byte" not in shown
+    # the report, written by every run, opens with the tests not measured
+    report = (trained.folder / "evals" / "report" / "report.md").read_text()
+    assert "bits_per_byte.dev, bits_per_byte.test" in report.split("## Scores")[0]
+    assert "| probes.dev | probes.margin (nats) |" in report

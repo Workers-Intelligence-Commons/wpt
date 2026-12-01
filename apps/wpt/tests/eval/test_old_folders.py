@@ -6,7 +6,8 @@ dataset; a folder trained on deliveries that names its order recipe_name
 and recipe (recipe-provenance.json), with a drafter whose trained_by
 names it recipe_name (recipe-drafter-provenance.json); a folder trained by
 an order file names no family or size, and its order's stages give their
-updates and batches by hand."""
+updates and batches by hand; a folder whose vocabulary delivery names its
+preparation and no parts."""
 
 import json
 import shutil
@@ -123,3 +124,16 @@ def test_a_folder_trained_by_an_order_file_before_families_loads_and_is_read_by_
     assert json.loads((folder / "evals" / "order_of.json").read_text())["data"]["order"] == "d"
     assert (folder / "provenance.json").read_bytes() == frozen  # never rewritten
     assert drafter.read_bytes() == frozen_drafter
+
+
+def test_a_vocabulary_delivery_that_names_its_preparation_and_no_parts_is_shown_in_the_card(trained):
+    # provenance.json as wpt train wrote it before a delivery's note listed its parts
+    path = trained.folder / "provenance.json"
+    provenance = json.loads(path.read_text())
+    vocabulary = provenance["deliveries"]["vocabulary"]
+    vocabulary.pop("parts", None)
+    vocabulary.pop("adopted", None)
+    vocabulary["preparation"] = {"name": "wpt-vocabulary", "version": "1", "settings": {"vocab_size": 300}}
+    path.write_text(json.dumps(provenance))
+    card = documents(trained.folder)["README.md"]
+    assert f"- Vocabulary: delivery `{vocabulary['key']}` (made by wpt-vocabulary)" in card

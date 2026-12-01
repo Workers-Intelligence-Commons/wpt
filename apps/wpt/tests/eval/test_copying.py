@@ -44,6 +44,7 @@ class Writes:
 
 
 class Context:
+
     def __init__(self, model):
         self.model, self.tokenizer = model, Tokenizer(MERGES)
 
