@@ -2,8 +2,7 @@
 
 This file asks one question: for a small model, how far the number of
 routed experts can go down, and whether passing the text through the same
-layers several times gives back what the experts gave. Its marks are
-defined in [README.md](README.md).
+layers several times gives back what the experts gave.
 
 ## Answer
 

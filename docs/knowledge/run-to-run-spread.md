@@ -2,8 +2,7 @@
 
 This file asks one question: how much the result of training changes when
 the same model is trained again with another random seed, what causes it,
-and which gap between two models one run of each can show. Its marks are
-defined in [README.md](README.md).
+and which gap between two models one run of each can show.
 
 ## Answer
 

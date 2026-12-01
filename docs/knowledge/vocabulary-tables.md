@@ -2,8 +2,7 @@
 
 This file asks one question: how a small model can spend fewer parameters
 on its input embedding and its output head, which are two separate tables
-in WPT, without lowering what its output can express. Its marks are defined
-in [README.md](README.md).
+in WPT, without lowering what its output can express.
 
 ## Answer
 

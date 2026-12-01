@@ -4,8 +4,7 @@ This file asks one question in two forms: whether a small model gains from
 imitating a larger model trained on the same corpus, and whether several
 small models, each trained on one domain, can be brought together into one
 general model of the same size. Every teacher is trained from scratch on
-the student's corpus: no model from outside is used. Its marks are defined
-in [README.md](README.md).
+the student's corpus: no model from outside is used.
 
 ## Answer
 

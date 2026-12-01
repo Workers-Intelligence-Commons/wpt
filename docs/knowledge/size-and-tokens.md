@@ -2,7 +2,7 @@
 
 This file answers one question: given a number of training tokens, how many
 parameters a model should have, and how many tokens a model needs before it
-shows a behaviour. Its marks are defined in [README.md](README.md).
+shows a behaviour.
 
 ## Answer
 

@@ -3,7 +3,7 @@
 This file asks one question: whether a small model does better when it
 reads bytes and learns, together with the rest of its weights, how to
 group them, than when it reads the tokens of a vocabulary fixed before
-training. Its marks are defined in [README.md](README.md).
+training.
 
 ## Answer
 

@@ -1,8 +1,7 @@
 # How should parameters be split between depth and width?
 
 This file answers one question: at a fixed number of parameters, how many
-layers and what width (`d_model`) a language model should have. Its marks
-are defined in [README.md](README.md).
+layers and what width (`d_model`) a language model should have.
 
 ## Answer
 

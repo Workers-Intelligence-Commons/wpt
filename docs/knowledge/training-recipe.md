@@ -4,8 +4,7 @@ This file asks one question: which choices of loss, optimizer, schedule
 and number of passes over the text change what a small model reaches, the
 model and the text staying the same. The size of an update is in
 [batch-and-updates.md](batch-and-updates.md), and learning from another
-model in [teachers-and-specialists.md](teachers-and-specialists.md). Its
-marks are defined in [README.md](README.md).
+model in [teachers-and-specialists.md](teachers-and-specialists.md).
 
 ## Answer
 

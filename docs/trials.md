@@ -55,4 +55,4 @@ result and do not rank two models: a count of right answers moves more
 between two runs of one order than the loss does.
 
 A result that holds for language models in general is written in
-[knowledge/](knowledge/README.md), in the file of its question.
+[knowledge/](knowledge/), in the file of its question.

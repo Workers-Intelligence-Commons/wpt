@@ -1,8 +1,7 @@
 # How wide must a model be for its vocabulary?
 
 This file answers one question: below which width (`d_model`) does a
-language model stop learning, and what sets that floor. Its marks are
-defined in [README.md](README.md).
+language model stop learning, and what sets that floor.
 
 ## Answer
 

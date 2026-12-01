@@ -3,7 +3,7 @@
 This file asks one question: for a small model, whether parameters placed
 in tables read by the last tokens, as WPT's Engram memory does
 (docs/model.md, "Engram memory"), are worth more than the same parameters
-in layers. Its marks are defined in [README.md](README.md).
+in layers.
 
 ## Answer
 

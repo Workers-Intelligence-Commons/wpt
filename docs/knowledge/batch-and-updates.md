@@ -2,8 +2,7 @@
 
 This file asks one question: for a fixed number of training tokens, how
 many tokens one update should read, and whether fewer tokens per update,
-so more updates, bring a lower loss or earlier abilities. Its marks are
-defined in [README.md](README.md).
+so more updates, bring a lower loss or earlier abilities.
 
 ## Answer
 

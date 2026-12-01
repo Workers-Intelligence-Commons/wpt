@@ -1,83 +1,89 @@
 ---
 name: wpt-knowledge
-description: How to use and extend docs/knowledge, the folder of what is known about building and training language models, transformers above all. Use it before choosing a model's shape, an order, a training setting or the next trial, to read what is already known; after a trial or a reading of papers, to write down what it showed; and whenever asked what is settled, what is open, or what to try at a given model size.
+description: Use after every trial, training run, evaluation or measured change to the model or its training, to write down what it taught, even when no question asked for it; after reading a paper; and before choosing a model's architecture, an order's values, a training setting or the next trial, to read what is already known.
 ---
 
 # The knowledge folder
 
-`docs/knowledge/` holds what is known about language models and how sure
-each piece is: statements proved, published, or measured, one file per
-question. It is about language models in general, transformers above all,
-not about WPT's code. Its [README](../../../docs/knowledge/README.md)
-defines what belongs there, the shape of a file and the marks; read it
-before writing.
+`docs/knowledge` holds what is known about machine learning, transformers
+above all, so that a choice about a model rests on what is known instead
+of a trial made again by hand.
+
+## What counts as knowledge
+
+A statement belongs here when:
+
+- it survives our code: it stays true if the code changes or drops what it
+  is about. It speaks of a principle (an idea of architecture, a training
+  method, a tool), not of our implementation of it;
+- it spares a trial: someone choosing a model's settings or architecture
+  can rely on it instead of running the trial again. It says under which
+  conditions it holds: the size, the amount of data, the kind of model;
+- it is a relation, a threshold or a law, not a reading of one machine: one
+  thing needs more tokens than another for the same loss, one tool is
+  often faster than another where both run, below some size a part is of
+  no use. A duration, a memory use or a figure from one run on our machine
+  stays out.
+
+Where there is no knowledge there is no file.
+
+## Every trial teaches something
+
+Something can nearly always be concluded from a trial, a run or a change
+to the model, even when it changed nothing and even when no question
+asked for it. Write it down every time. When no file asks the question it
+answers, the trial opens a question of its own.
+
+This is what makes every FLOP spent pay: a lesson that is not written is
+compute that will be spent again.
+
+## Ideas and open questions belong here too
+
+A trial often brings an idea: something that might solve the problem, or
+make the question narrower so that a different trial can be tried. Write
+it in the file of its question, under Open, as a hypothesis with what a
+trial would have to show. Once a trial answers it, its answer becomes
+knowledge of its own, in that file or in a file of its own.
 
 ## Reading it
 
-- Before a choice about a model or its training, read the file of that
-  question, and
-  [choices-by-size.md](../../../docs/knowledge/choices-by-size.md), which
-  gathers what every file says about size and lists the measures still to
-  make, with the sizes each needs.
-- A statement is as sure as its mark. A **hypothesis** is a reading, not a
-  result. A figure marked **unchecked** came through a summary of its
-  source: compare it with the source before a decision rests on it alone.
-- A measure made once says less than its number suggests:
-  [run-to-run-spread.md](../../../docs/knowledge/run-to-run-spread.md)
-  says how far two runs of one order differ and which gaps one run can
-  show.
-
-## What goes in
-
-A statement goes in when it would be true for someone else's language
-model on someone else's machine:
-
-- it follows from definitions or a derivation;
-- published sources measure it;
-- a measure made here shows a relation about models and data.
-
-A statement names the architecture it was measured on when it may not hold
-on another: "with routed experts", "with a lookup table read by the last
-tokens". A statement that holds only for one implementation stays out.
-
-What stays out: a speed, a memory use, a timing, anything whose value
-changes with the GPU or the commit; what the code or an order does today;
-an account of what the project did or in what order. Where there is no
-knowledge there is no file.
+Before a choice about a model or its training, read the file of that
+question and `choices-by-size.md`. A statement is as sure as its mark. A
+gap measured once says less than its number: `run-to-run-spread.md` says
+how far two runs of one order differ.
 
 ## Writing in it
 
-- **One question, one file.** Add to the file whose question the statement
-  answers. Make a file only for a question no file asks, and add it to the
-  README's list.
-- **After a trial**, write its result in the Answer of its question, with
-  its mark and the number of runs, the table of what was compared under
-  "Measured with WPT", and what the trial does not separate. Remove from
-  Open the measure it made, and add the measure it calls for.
-- **When a measure refutes a hypothesis**, replace the hypothesis. The
-  file says what is known, not what was believed.
-- **After reading papers**, name each source by title, year and arXiv id
-  or address, give the numbers a reader needs to judge it, and say what it
-  was not measured on: the sizes, the amount of text. Mark every figure
-  not compared with the source's own text **unchecked**. Put the sources
-  that speak against the answer beside those that speak for it.
-- **A relation with size** goes in the file of its question and, in one
-  line, in `choices-by-size.md`.
-- **An idea for a trial** is written as an open measure: what it would
-  train, against what, at which sizes, and what result would close the
-  question.
-- The machine and the commit of a measure made here are named once, to say
-  where it comes from. No statement depends on them.
-- Write as the rest of the repository does: the current state only, no
-  dates, no history, plain words (CONTRIBUTING.md, "Writing about the
-  project").
+One question, one file. Make a new file only for a question no file asks.
+Every file has these parts, in this order:
 
-## Before a comparison is written as a result
+1. **The question**, in its title and its first sentence.
+2. **Answer**: the statements the evidence supports, each with its mark.
+   An open question says so here.
+3. **Evidence**: what supports the answer and what speaks against it,
+   source by source. A published source is named by its title, its year
+   and its arXiv id or address. A measure of our own names the order's
+   values, how many runs support it, and the machine and commit it came
+   from; the statement does not depend on them.
+4. **Open**: what is not measured, and what a measure would need to show.
 
-- Compare two models at the end of training, on the same tokens, never at
-  an early update.
-- Read the gap in validation loss against the spread between two runs of
-  one order. A gap in a behavioural test, such as copying from the
-  context, needs more than one run of each model before it ranks them.
-- Say what differs between the two models besides the thing tested: the
-  number of parameters, the tokens per parameter, the compute per token.
+| Mark | Meaning |
+| --- | --- |
+| **proved** | It follows from definitions or a derivation. |
+| **measured here** | Measured with our code, with the number of runs that support it. |
+| **published, agreed** | Several independent published sources measure it. |
+| **published, one source** | One published source measures it. |
+| **hypothesis** | Our reading of the evidence. Nothing measures it directly. |
+
+A figure from a source is marked **unchecked** until it has been compared
+with the source's own text.
+
+- After a trial, write its result in the Answer with its mark and its
+  number of runs. Remove from Open what it measured, and add what it calls
+  for.
+- When a measure refutes a hypothesis, replace the hypothesis.
+- A gap between two models counts only beyond the spread between two runs
+  of one order, and the file says what else differs between them.
+- A relation with size also goes, in one line, in `choices-by-size.md`.
+- A document that takes a decision from a question names the file instead
+  of repeating its reasons.

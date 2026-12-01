@@ -4,7 +4,7 @@ This file asks one question: which choices of a model and of its training
 stay the same from a few million parameters to a few billion, which must
 change, and in which direction. It gathers what the other files of this
 folder say about size, and each line names the file that holds its
-evidence. Its marks are defined in [README.md](README.md).
+evidence.
 
 ## Answer
 

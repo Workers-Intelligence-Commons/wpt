@@ -3,8 +3,7 @@
 This file asks one question: whether a model trained with weights of 1 to 4
 bits, and more of them, beats a model of the same size in bytes with
 weights of 16 bits, and whether passing the text through the same layers
-several times gives back the precision the coarse weights lose. Its marks
-are defined in [README.md](README.md).
+several times gives back the precision the coarse weights lose.
 
 ## Answer
 

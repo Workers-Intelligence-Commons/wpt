@@ -2,8 +2,7 @@
 
 This file asks one question: which changes to the attention, to the
 feed-forward part or to the paths between layers make a small model better
-without adding parameters, and which are shown only on large models. Its
-marks are defined in [README.md](README.md).
+without adding parameters, and which are shown only on large models.
 
 ## Answer
 

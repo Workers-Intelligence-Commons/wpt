@@ -4,7 +4,6 @@ This file asks one question: when the text is fixed and compute is not,
 how many times a model should read it, at which size, and what in the
 training must change with the number of readings. How large a model
 should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
-Its marks are defined in [README.md](README.md).
 
 ## Answer
 
