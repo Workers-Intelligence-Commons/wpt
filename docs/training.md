@@ -1177,6 +1177,13 @@ Residuals query, an element near zero summed from much larger terms. A
 gradient lost at a segment's boundary (an earlier part's share of a later
 part's gradient left out) moves the gradients by 1.2e-2.
 
+A run that sets `ATEN_CPU_CAPABILITY` needs an inductor cache folder of its
+own (`TORCHINDUCTOR_CACHE_DIR`). The key of inductor's graph cache leaves out
+the CPU kernels it writes for, so a run that forces other kernels reads the
+code written for the processor's own, builds it for the forced ones, and its
+compiled passes fail: `test_model.py`'s compiled pass then indexes past an
+Engram table under `avx2`, and does not build under `default`.
+
 The drafter test (`test_sampling.py`) checks only that training works: the
 losses of a few steps are finite, every weight they reach changes, and the
 writer verifies the trained drafter's drafts. It does not ask that they be
