@@ -14,7 +14,7 @@ import torch.nn.functional as F
 from wpt_model import WPT, ModelConfig
 from wpt_model import attention, ttt
 from wpt_model import model as wpt_model
-from wpt_model.experts import BINS, WINDOW, Experts
+from wpt_model.experts import BINS, HASH_MULTIPLIER, WINDOW, Experts
 from wpt_model.ttt import END_OF_DOCUMENT
 from wpt_training import Strategy, TextMethod, parts
 from wpt_training.launch import launch
@@ -33,15 +33,59 @@ PASSES = MODEL["loops"] + 1
 CHUNK = 96  # crosses the segments of 128 and the slices of 128 and 256 at other places than their boundaries
 
 
+def hold_choices(setattr):
+    """Sets, through setattr(owner, name, value), every choice the model
+    makes by comparing two computed values to a rule no arithmetic moves:
+    each exact layer's rows by the query's position, each routed layer's
+    experts by the token's id. What the layers compute stays their own: an
+    exact layer's output, a router's scores, the experts' weights (the
+    scores of the experts the rule names), the balancing counts. In this
+    test's windows, some choices are decided by two values a few units of
+    FP32 rounding apart, and another processor's arithmetic decides them
+    the other way: an exact layer's row moves every later router score by
+    up to 5e-4 and the gradients by 1.2e-4 of the largest, a token's experts
+    the gradients by 2e-2, past every bound below (docs/training.md,
+    "Comparing routing in tests"). Held choices are the same in every
+    route, and the rows chosen still cross the segments and slices as the
+    exact layers' choices do; test_kernels.py and test_model.py check the
+    choices themselves."""
+    exact_attention, route = attention.exact_attention, Experts.route
+
+    def exact(q, k, v, positions, scale, top_k, window, own=None):
+        # K rows spread evenly over those at least `window` tokens before the query, all of them when fewer, -1 after
+        out, chosen = exact_attention(q, k, v, positions, scale, top_k, window, own)
+        K = chosen.shape[-1]
+        far = (positions.expand(chosen.shape[:2]) - window + 1).clamp(min=0)[..., None]  # rows far enough back
+        j = torch.arange(K, device=chosen.device)
+        return out, torch.where(j < far, torch.where(far >= K, j * far // K, j), -1)
+
+    def routed(experts, x, ids, collect=True, record=None, replay=None, loop=0):
+        # the k = 2 experts named by the token's hash, h and one of the n - 1 others: every pair of the 4 experts occurs
+        chosen, weights = route(experts, x, ids, collect, record, replay, loop)  # the scores counted for balancing
+        if experts.hashed or replay is not None:
+            return chosen, weights
+        n = experts.n
+        h = ids * HASH_MULTIPLIER % 2**32
+        chosen = torch.stack([h % n, (h + 1 + h // n % (n - 1)) % n], 1)[:, :experts.k]
+        with torch.autocast(x.device.type, enabled=False):
+            weights = torch.sigmoid(experts.router(x.float())).gather(1, chosen)
+        return chosen, weights / weights.sum(-1, keepdim=True)
+
+    setattr(attention, "exact_attention", exact)
+    setattr(Experts, "route", routed)
+
+
 @pytest.fixture(autouse=True)
 def few_chosen(monkeypatch):
     monkeypatch.setattr(attention, "TOP_K", TOP_K)
     monkeypatch.setattr(ttt, "CHUNK", CHUNK)
+    hold_choices(monkeypatch.setattr)
 
 
 # ROUNDING (2^-14, about 6.1e-5) and ARITHMETIC are the `routing` fixture's (conftest.py; docs/training.md, "Comparing
-# routing in tests"). Whole and in segments, on x86 CPUs, the scores here differ by up to 6e-8 at the first routed layer
-# and 7.6e-6 at the last.
+# routing in tests"). With the choices held (hold_choices), a window split across processes whose CPU kernels differ
+# from the whole window's (ATen's AVX-512, AVX2 or plain ones) gives scores within 1.2e-5 of the whole window's and
+# gradients within 7.8e-6 of the largest.
 
 
 LOOP_KV = {"loop_kv": True, "loop_losses": [1, 2]}  # docs/model.md, "Loop KV"
@@ -334,10 +378,11 @@ def test_the_validation_loss_is_the_mean_cross_entropy_of_every_next_token_score
 WORKER = '''
 import json, os, sys, torch
 sys.path.insert(0, sys.argv[2])
-from test_parts import CHUNK, TOP_K, counted_scores, model_and_window, results
+from test_parts import CHUNK, TOP_K, counted_scores, hold_choices, model_and_window, results
 from wpt_model import attention, ttt
 from wpt_training import TextMethod, load_strategy, parts
 attention.TOP_K, ttt.CHUNK = TOP_K, CHUNK
+hold_choices(setattr)
 _, strategy = load_strategy("split")
 model, x, y = model_and_window(int(sys.argv[3]), json.loads(sys.argv[6]))
 segment, model.recompute = int(sys.argv[4]), sys.argv[5] == "1"

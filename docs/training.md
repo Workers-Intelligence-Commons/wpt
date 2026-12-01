@@ -1148,6 +1148,29 @@ a token's bin may differ). A test of that comparison builds scores one unit
 of rounding apart, with an exact edge and a near tie, so the near-tie path
 runs the same on any processor.
 
+Those bounds hold only while both passes make every choice the same way:
+the rows each exact layer chooses and the experts each token goes to. A
+choice made the other way moves everything after it by far more than
+rounding. In the windows of `test_parts.py`, an exact layer's eighth and
+ninth rows for one query lie 9.5e-7 apart, and one x86 processor's own
+CPU kernels already choose them both ways (`ATEN_CPU_CAPABILITY=default`
+against `avx512`). That one row moves every later router score by up to
+2.9e-4 and the gradients by 1.2e-4 of the largest. A token sent to other
+experts moves the gradients by 2e-2, more than a gradient lost at a
+segment's boundary.
+
+So the tests of `test_parts.py` that compare a window in segments or split
+across processes with the whole window hold every such choice by a rule
+no arithmetic moves (`hold_choices`): each exact layer's rows by the
+query's position, each routed layer's experts by the token's id. The
+layers' outputs, the router scores, the experts' weights and the balancing
+counts stay the model's own, and the bounds above apply to them. Held this
+way, a window split across processes whose CPU kernels differ from the
+whole window's gives scores within 1.2e-5 of the whole window's and
+gradients within 7.8e-6 of the largest. The choices themselves are checked
+in `test_kernels.py` (the rows an exact layer weighs most) and
+`test_model.py` (the experts the biased scores name).
+
 A test that reads text through the generation cache and compares the result
 with the whole text (`test_cache.py`, `test_sampling.py`) records the
 cache's routes, reads the text whole recording its own
