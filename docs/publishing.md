@@ -38,9 +38,3 @@ learned from, and its model card. Training steps are not published as
 branches or separate repositories: the model card gives the steps, the
 repository commit and the corpus the model was trained on, so anyone can
 see exactly where it comes from.
-
-## Before a release
-
-The checklist in [output-notice.md](output-notice.md), "Before publishing
-weights", applies: OUTPUT-NOTICE reviewed by a lawyer, memorization
-measured on each model, and a stable address chosen for attribution.

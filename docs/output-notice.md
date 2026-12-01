@@ -73,57 +73,22 @@ of republishing but want to know what is in the model.
 ## The address
 
 Clauses 2 and 3 link to
-https://github.com/Workers-Intelligence-Commons/wpt, the repository
-under the project's organization. This link gets copied into outputs and
-can never be corrected there: if the repository moves again or a project
-domain is chosen, the notice changes for new outputs only. GitHub redirects a moved
-repository, but the old address can later be taken by someone else.
+https://github.com/Workers-Intelligence-Commons/wpt, the repository under
+the project's organization. The link is copied into outputs and can never
+be corrected there, so a change of address reaches new outputs only.
 
 ## Where to show it
 
-Almost nobody reads a license file: the information must appear where people
-look.
-
-- **The repository README**: links to OUTPUT-NOTICE.
-- **The repository NOTICE**: says where to find the notice of a given model.
-- **The model folder's CREDITS**: every text the model learned from, one
-  line per text, with its credit and licenses, then the notices and
-  license texts those lines name.
-- **The model folder's NOTICE**: the licenses, the corpus the model learned
-  from, the content of CREDITS, and the full output notice.
-- **Model card** (the model folder's README.md): the licenses at the top,
-  not the bottom.
-- **Weight file metadata**: each safetensors header carries `license`,
-  `output_license` and `notice` (the folder's NOTICE and the project's
-  address), so the licenses travel with a weight file even alone. Other
-  formats (GGUF key-value pairs) need the same when weights are converted.
-- **The tool serving the model**: `wpt chat` names the licenses and the
-  notice on its start line, and `wpt chat --about` prints the notice.
+Almost nobody reads a license file, so the notice appears where people
+look: the repository's README and NOTICE, the model folder's CREDITS,
+NOTICE and model card, the weight files' own metadata, so that the
+licenses travel with a weight file even alone, and the tool that serves
+the model. A conversion to another format carries the same metadata.
 
 ## One source of truth
 
-Each text of a depot holds its credits (title, authors, address), its
-licenses and its notice ([licenses.md](licenses.md), "Licenses and
-notices"). A corpus copies them into its own tables when the freight
-makes it ([data-selection.md](data-selection.md), "Corpora"), so it never
-depends on the depot afterwards. Training writes the model folder's CREDITS
-from the corpus's tables alone, one line per text the model's steps read
-(`wpt.train.notice`), and records the corpus in `provenance.json`; the
-model folder's NOTICE, model card and weight metadata are generated from
-the folder's own files, so they cannot contradict each other. They are
-generated when a model is trained, not checked by CI, because the
-repository holds no model. No public web page lists every text.
-
-## Before publishing weights
-
-- [ ] Have OUTPUT-NOTICE reviewed by a lawyer
-- [ ] Choose a stable domain name for the attribution address, or keep the
-      repository address
-- [ ] Measure memorization on the model to publish (`wpt eval` holds no such
-      measure, see [evaluation.md](evaluation.md))
-- [x] Check section 2, sections 15 and 16, and license compatibility in the
-      official AGPL text (section 7 also matters, see clause 1)
-- [x] Decide where the clauses live: OUTPUT-NOTICE
-- [x] Generate CREDITS, NOTICE, the model card block and the metadata from
-      the corpus's tables
-- [x] Show the notice in `wpt chat` (`--about`)
+Every piece of data in a depot holds its credits, its licenses and its
+notice. A corpus copies them when it is made, and training writes the
+model folder's credits from the corpus alone. Every other place the notice
+appears is generated from the model folder's own files, so none of them
+can contradict another.
