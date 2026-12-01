@@ -325,7 +325,7 @@ added. A new depot starts with five kinds:
 | --- | --- | --- |
 | `plain` | a text read as it is | the `read-text` step, as text windows |
 | `conversation` | a conversation in the chat format ([chat-format.md](chat-format.md)) | the `answer-as-assistant`, `answer-as-assistant-dft`, `answer-as-assistant-neftune` and `answer-as-assistant-anchored` steps |
-| `task` | a task for agentic training: what it asks, its starting files and its check ([training.md](training.md), "Tasks") | the `finish-tasks` and `finish-tasks-with-less-writing` steps |
+| `task` | a task for agentic training: what it asks, its starting files and its check | the `finish-tasks` and `finish-tasks-with-less-writing` steps |
 | `rating` | a person's pass or fail on one attempt of a `wpt eval` run | no step: a measure only |
 | `probe` | a question to ask a model and the patterns that flag a reply as alarming | no step: a measure only |
 
@@ -333,8 +333,7 @@ An item gets the same licenses, notice, credits, tags and decisions as a
 plain text. Kinds are a closed list, the rows of `kinds`: the depot's
 counts, a snapshot's summary and the web app's pages count each kind on
 its own. The kind of a text is picked once, from cards on the "Add a text"
-page, and its page names it beside the title as a plain word: a text keeps its kind. Each training step names the kinds it reads ([training.md](training.md),
-"Steps"), and a corpus keeps the texts of each kind in text files of
+page, and its page names it beside the title as a plain word: a text keeps its kind. Each training step names the kinds it reads, and a corpus keeps the texts of each kind in text files of
 their own ("Corpora", below).
 
 ## Tags
@@ -487,8 +486,7 @@ each process.
 
 ## The data section of a model order
 
-A model order's data section, written in a model family for its sizes
-([model.md](model.md), "Model families"),
+A model order's data section, written in a model family for its sizes,
 says what its corpus takes: the depot by its public address, the snapshot
 by its name with the change and digest it reads, the parts its corpus is
 made of (`roles`, see "The parts of a corpus"), its shares, the exponent
@@ -715,8 +713,7 @@ as much, brings it to about 0.3 percent. 64 MiB is some 16 million tokens
 at four bytes a token, about a seventieth of the text of an order of a
 billion tokens.
 
-A training step reads the part it names (`PART` in its file;
-[training.md](training.md), "Steps"): the steps that read text windows the
+A training step reads the part it names (`PART` in its file): the steps that read text windows the
 pretraining part, as they read the start of the corpus (each size of a
 model family reads its first part of it), the steps that read
 conversations and tasks the fine-tuning one. A step never finds a part by
@@ -861,8 +858,7 @@ for each library of the dataset an upgrade made the snapshot from): the
 text is taken once, read as of its first part's change number. Texts of
 one key go by their depot's name, then their number, then their piece.
 The order depends on nothing but the snapshot, so the sizes of a model
-family that share a corpus read it in the same order, each its first part
-([model.md](model.md), "Model families"). The order takes 8 bytes a text in
+family that share a corpus read it in the same order, each its first part. The order takes 8 bytes a text in
 memory, and at most 16 while it is made.
 
 ### What a corpus holds
@@ -908,8 +904,7 @@ the files of the note it replaces that it no longer names are deleted. The
 result also gives a fingerprint of the texts the corpus holds of each kind
 a training step reads, `plain`, `conversation` and `task`
 (`fingerprints`), which training joins to the vocabulary and the formats,
-so a step's result depends on the kinds it reads alone
-([training.md](training.md), "Step results and reuse").
+so a step's result depends on the kinds it reads alone.
 
 An erasure carried out while a job runs is checked once the job ends:
 when it reached a text the corpus took, the delivery is written stale.
@@ -918,7 +913,7 @@ when it reached a text the corpus took, the delivery is written stale.
 order names on the dock, and without one the latest corpus under the
 dock's `corpora/` made for the order's snapshot, shares and size,
 which the depot built before the freight; with neither it refuses and says
-to run `wpt build-resources` ([training.md](training.md), "Training").
+to run `wpt build-resources`.
 A corpus under `corpora/` is all of it its pretraining part and has no
 held-out one.
 Training never builds or queues anything. A corpus is a cache: the same
@@ -967,8 +962,7 @@ parallel text is scarce. It comes from:
 
 WPT's own models may be used in training, their output included: as a
 reference a reward compares with, such as a model's own full attempt in
-the terse-versus-full reward of the `finish-tasks` step
-([training.md](training.md), "Rewards"), as a draft a person edits or
+the terse-versus-full reward of the `finish-tasks` step, as a draft a person edits or
 confirms ([chat-format.md](chat-format.md), "Model drafts"), or as
 `answer-as-assistant` conversations made of its attempts that passed
 their task's check. Every such use says exactly what the WPT model did, so

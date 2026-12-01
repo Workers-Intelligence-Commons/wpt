@@ -57,7 +57,8 @@ exists under the id or address given.
   small shape on the same tokens with 32,768, 131,072 and 524,288 tokens
   per update, the learning rate chosen for each, and compares the loss, the
   copying test of `wpt eval` at equal tokens, and the time.
-- Whether the optimizer's settings (`by-part`, docs/training.md) must move
-  with the update's size, as the first source above finds for Adam.
+- Whether the optimizer's settings (NorMuon's and AdamW's, as WPT trains
+  with them) must move with the update's size, as the first source above
+  finds for Adam.
 - Whether long windows count as large updates for this question: the last
   source's law has the window's length in it.

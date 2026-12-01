@@ -91,8 +91,7 @@ and models).
 
 A model family (`data/orders/FAMILY.json`) holds everything that
 changes the models of its sizes: their data, architecture and training
-steps, written once, then a table of what varies between sizes
-([model.md](docs/model.md), "Model families"); `FAMILY:SIZE` names one
+steps, written once, then a table of what varies between sizes; `FAMILY:SIZE` names one
 size, and the command-line options only say how the hardware runs it.
 Its data section names the depot, the snapshot (its name, change number
 and digest) and the vocabulary (its sha256 and size, or the size and
@@ -127,16 +126,15 @@ the same command with `--resume` continues.
 | train on another machine's GPUs | a gpu worker on each machine (`deploy/gpu-worker/compose.yaml`, with `compose.nvidia.yaml` or `compose.amd.yaml` for GPUs), their keys in `WPT_GPU_WORKERS` |
 | rent the GPUs | `WPT_GPU_WORKERS=N` and `WPT_RENTAL_GPUS` for `wpt manager`, which rents N gpu workers through SkyPilot (as one cluster in one request), replaces a lost one and gives them back at the end |
 | train on a built corpus in one command | `docker compose up`, with `COMPOSE_FILE=deploy/manager/compose.yaml` and `WPT_ORDER` set in `.env`; then `wpt copy-out NAME runs/NAME` |
-| teach the model to chat | conversations in a new snapshot, its corpus made, and a family whose `steps` add `answer-as-assistant` after `read-text`: `wpt train FAMILY:SIZE CORPUS_ID --out runs/chat`, then `wpt chat runs/chat --chat` ([training](docs/training.md)) |
-| teach the model to finish tasks as an agent | tasks in a new snapshot, its corpus made, their images in `data/images/` locked with `wpt agent lock-image NAME` and built with `wpt agent build-image NAME`, and an order whose `steps` hold `finish-tasks` (needs Docker; [training](docs/training.md)) |
-| teach the agent to reach the same result with fewer tokens | `finish-tasks-with-less-writing` after `finish-tasks` in the order's `steps`: it trains on the same tasks ([training](docs/training.md)) |
+| teach the model to chat | conversations in a new snapshot, its corpus made, and a family whose `steps` add `answer-as-assistant` after `read-text`: `wpt train FAMILY:SIZE CORPUS_ID --out runs/chat`, then `wpt chat runs/chat --chat` |
+| teach the model to finish tasks as an agent | tasks in a new snapshot, its corpus made, their images in `data/images/` locked with `wpt agent lock-image NAME` and built with `wpt agent build-image NAME`, and an order whose `steps` hold `finish-tasks` (needs Docker) |
+| teach the agent to reach the same result with fewer tokens | `finish-tasks-with-less-writing` after `finish-tasks` in the order's `steps`: it trains on the same tasks |
 | train long windows on a small GPU | nothing: each stage whose pass does not fit the GPU's memory takes fewer windows per pass while a pass holds at least 16,384 tokens, then runs its layers again in the backward pass instead of keeping their values, then takes fewer windows per pass, then runs one window in segments; `--recompute` runs the layers again in every stage, `--no-recompute` in none, and with either the passes run as `--micro-batch` and `--segment` say |
-| train without `torch.compile` | `--no-compile`: the passes over whole text windows, compiled by default on a CUDA device (an NVIDIA or AMD GPU) with Triton and a C++ compiler, run uncompiled ([training](docs/training.md), "Compiling the passes") |
+| train without `torch.compile` | `--no-compile`: the passes over whole text windows, compiled by default on a CUDA device (an NVIDIA or AMD GPU) with Triton and a C++ compiler, run uncompiled |
 | add texts, conversations and tasks, decide on them, tag them and make snapshots, in a browser | `depot web` (needs Bun and `git submodule update --init`), then http://127.0.0.1:8410/ (this machine only; another one reaches it through an SSH tunnel, Tailscale, or a proxy in front of it ([depot-web](docs/depot-web.md))); the same through the `depot` commands |
 
 Every option also comes from the environment (`--micro-batch` is
-`WPT_MICRO_BATCH`), and `--help` lists them all. Details:
-[training](docs/training.md).
+`WPT_MICRO_BATCH`), and `--help` lists them all.
 
 ## Contributing
 
@@ -156,8 +154,6 @@ settle alone are listed for legal review in
 - [The freight's api: requests, deliveries and the `freight` command](docs/api/freight.md)
 - [The dock's api: find, fetch, put and the `dock` command](docs/api/dock.md)
 - [Tokenizer](docs/tokenizer.md)
-- [Model architecture: the research it comes from and the families that size it](docs/model.md)
-- [Training and repeatability](docs/training.md)
 - [Knowledge: what sizes a model, the evidence and what is open](docs/knowledge/)
 - [The public depot web app: its containers, limits and host](docs/depot-web.md)
 - [Evaluation](docs/evaluation.md)

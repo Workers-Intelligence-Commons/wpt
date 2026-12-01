@@ -14,8 +14,8 @@ it yet. The chat format decides which elements become tokens, so a later
 format can train on an element that an earlier one skipped, without
 recording anything again.
 
-Recording everything does not widen what may be recorded: the rules of
-[training.md](training.md) still apply to every element. An
+Recording everything does not widen what may be recorded: the rules on
+what may be trained on still apply to every element. An
 `assistant` message in a demonstration is written by a person, never by
 another company's model; it may start as a draft of a WPT model that the
 person then edits or confirms, and its metadata records that
@@ -73,7 +73,7 @@ person then edits or confirms, and its metadata records that
   `version` ([Recorded from a harness](#recorded-from-a-harness)).
 - `metadata`: optional. What identifies the conversation where it was
   recorded, as any JSON object: a training attempt's step, task, round
-  and score ([training.md](training.md), "Runs"). It is never
+  and score. It is never
   written as tokens.
 
 A conversation without any `metadata`, or whose messages hold none, stays
@@ -241,8 +241,7 @@ user turn that asks for its confidence, a number from 0 to 100 and nothing
 else, the same question for every task (`CONFIDENCE` in
 `wpt_agent/loop.py`, the one place it is written). The model's reply to it
 is read, divided by 100, and the loop builds the attempt's
-`metadata.answer`, which the task's check reads
-([training.md](training.md), "Scores"):
+`metadata.answer`, which the task's check reads:
 
 ```json
 {"answer": "calc.py adds instead of subtracting; fixed line 12.", "confidence": 0.8}
@@ -301,8 +300,7 @@ corpus takes each on its own, and nothing of one reaches the other.
 A conversation is never a plain text that the `read-text` step reads. A
 corpus keeps every conversation it takes from its snapshot as its JSON, in
 text files of their own; training makes their tokens in the chat format
-below, and the `answer-as-assistant` step reads them ([training.md](training.md), "The answer-as-assistant
-step").
+below, and the `answer-as-assistant` step reads them.
 
 ## The chat format
 
@@ -435,8 +433,7 @@ on each message, and `wpt chat --effort N` does the same.
 The `answer-as-assistant` steps train on the stored levels; each time a
 conversation goes into an update, with the probability of their
 environment's `default_levels` setting, every level of it is 50 instead,
-so the model learns to answer under both ([training.md](training.md),
-"The answer-as-assistant step").
+so the model learns to answer under both.
 
 ## Reading a reply
 

@@ -11,8 +11,8 @@ copyleft, never the reverse.
 The weights of WPT models are under AGPL-3.0-or-later too. Each model folder
 carries the license text (`LICENSE`), a `NOTICE` and a `CREDITS` naming
 every text the model learned from with its credit, and a model card; the
-weight files' headers name the licenses (see [training.md](training.md)). A
-model's drafter (`drafter/`, [model.md](model.md), "The drafter") is part of
+weight files' headers name the licenses. A
+model's drafter (`drafter/`) is part of
 its weights: the same license, the same header in its weight file. Its
 prompts are the beginnings of the plain texts the model read, which the
 same `CREDITS` already names, and it learns only from answers WPT's own
@@ -318,8 +318,7 @@ table checked again.
 The `finish-tasks` and `finish-tasks-with-less-writing` training steps
 run the model's
 commands in containers built on each machine from the Dockerfiles in
-`data/images/`
-([training.md](training.md), "Images"). Locking an image
+`data/images/`. Locking an image
 (`wpt agent lock-image`) records every package installed in it, with its
 version and its licenses, in `licenses.json` next to the image's
 `lock.json`. No limit applies to which licenses an image may hold: the

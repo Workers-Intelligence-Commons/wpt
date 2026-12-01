@@ -43,6 +43,18 @@ and which gap between two models one run of each can show.
   with the vocabulary: they are compared in bits per byte on the same
   bytes, every token's loss counted once over the bytes those tokens stand
   for. **proved**
+- A model predicts a token better the more of the text before it the
+  window holds, so two validation losses compare only on windows of one
+  length: a loss on longer windows is lower for the same model. One measure
+  here agrees: the model of 44.8M parameters reaches 2.79 on its last
+  stage's windows of 32,768 tokens and 3.10 on windows of 2,048 tokens of
+  the same corpus. **hypothesis**, with that one measure, which also
+  differs by the windows drawn
+- When the kept weights, or the update an early stop ends at, were chosen
+  by their loss on a held-out text, a later measure on that same text
+  (bits per byte included) is a little optimistic. Weights kept as an
+  average, or the last weights, chose nothing on it, and its measure is
+  fair. **proved**: a choice made on a measure biases that measure
 - So one run of each model shows a gap in validation loss when it is
   several times the spread between seeds, on the same windows: about 0.01
   nats from the one pair of runs measured here, 0.02 if the published

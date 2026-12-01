@@ -107,8 +107,7 @@ their kind's schema, added with `--kind KIND`
 
 - a conversation, in the chat format, for the `answer-as-assistant` step
   ([docs/chat-format.md](docs/chat-format.md));
-- a task, for the `finish-tasks` steps
-  ([docs/training.md](docs/training.md), "Tasks");
+- a task, for the `finish-tasks` steps;
 - a rating, your pass or fail on one attempt of a `wpt eval` run, a
   measure only that no training step reads;
 - a probe, a question to ask a model and the patterns that flag a reply
@@ -182,8 +181,7 @@ role) must say exactly what that model did. A conversation's `assistant`
 message that started as a WPT model's draft records it in its
 `metadata.draft` ([docs/chat-format.md](docs/chat-format.md), "Model
 drafts"), and the `finish-tasks` step's reward on a task's one-line form
-compares an attempt with the model's own attempt at the full form
-([docs/training.md](docs/training.md), "Rewards").
+compares an attempt with the model's own attempt at the full form.
 
 An AI assistant (a coding agent helping you) carries out only the work
 on the data that you direct: it sets the scores or other fields you
@@ -199,7 +197,7 @@ what it wrote. People write and add their texts themselves
 ## Training records
 
 Demonstrations and environment recordings are items of a depot, like any
-other text ([docs/training.md](docs/training.md), "Where records live"):
+other text:
 their licenses, credits, notice and decisions are the item's. Their shape
 is not settled yet; the code reads conversations and tasks, and the depot
 also holds ratings and probes.

@@ -43,6 +43,31 @@ loops at small sizes, and half against it.
   3.299, when each layer also reads its own key and value of the current
   token; without them it does no better than the model without loop,
   3.310 and 3.322 against 3.318. **published, one source**, one run each
+- When only the first layers loop, the layers after the loop do better
+  when each projects the earlier tokens' keys and values from the looped
+  half's normalized output than when each reads its own: by 0.014 to
+  0.021 at 113M. **published, one source**, one run each, **unchecked**
+- In loop KV, written one pass per token, each token's pass reads the
+  memory its earlier tokens made in their own pass, so the passes of
+  several new tokens run one after another. Checking a draft then costs
+  one pass per drafted token in sequence, and speculative decoding saves
+  no pass. **proved**: it follows from writing one pass per token, as
+  *Mixture-of-Loops Transformer* (Appendix B) defines it. Reading the
+  drafts with every pass at once, as training does, would give the scores
+  of the trained passes, not those of the writing.
+- A drafter trained on the features of the trained passes gets the same
+  features from writing one pass per token only as far as the unrolled
+  loop equals the trained passes: within 0.0002 to 0.0014 nats at 113M.
+  **hypothesis**, resting on that published gap; no drafter is measured on
+  loop KV.
+- In loop KV, a prompt read with every pass at once followed by tokens
+  written one pass per token gives those tokens what an unrolled loop
+  holding the prompt fixed gives. The prompt's tokens get the trained
+  passes and the written tokens the unrolled loop, so a token's scores
+  depend on whether it was in the prompt or written after it, so on where
+  the prompt ended. **proved**: a consequence of Corollary 2 of
+  *Mixture-of-Loops Transformer*, which the paper names MoL-Hybrid
+  decoding.
 - Run with more passes than it was trained with, a looped model does not
   lower its loss. With ordinary addition the loss rises by 0.25 to 0.45
   from 191M to 1.4B; with the decay above by 0.03 to 0.07.
@@ -95,7 +120,7 @@ loops at small sizes, and half against it.
   their number. Loops change the work per token, `loops + 1` times one
   pass, and not the parameters. Fewer experts and more loops is a smaller
   model that computes more. **proved**, by counting the parameters and the
-  passes of WPT's layers (docs/model.md, "Model families").
+  passes of WPT's layers, counted from the model's code.
 - The routed experts are the largest part of a small model's body, so the
   number of experts is the strongest lever on its size after the
   vocabulary. **proved**, by counting, for the shapes of the table below
@@ -122,7 +147,8 @@ automatic reader of the papers' pages. Each source exists on arXiv under
 its id, with the subject given here. Three sets of figures were compared
 with the papers' own text: those of *Ouro* on what the passes keep while
 writing, under "Measured with WPT", and all those of *Mixture-of-Loops
-Transformer* and *Loopback Transformer*.
+Transformer* and *Loopback Transformer*, except the gap between the
+"self" and "re-proj." decoders, marked **unchecked** where it stands.
 
 #### Mixtures of experts in small models
 
@@ -212,6 +238,11 @@ Transformer* and *Loopback Transformer*.
     values made from it: 3.279 to 3.300 in the forms that can be written
     one pass per token, 3.279 to 3.282 when each of the 6 layers has its
     own projections of that output, 3.273 at best.
+  - The layers after the half loop reading their own keys and values of
+    the earlier tokens (the "self" decoder) against projecting them from
+    the looped half's normalized output (the "re-proj." decoder, Eq. 6):
+    "self" is 0.014 to 0.021 worse (Table 2). **unchecked**: read through
+    WPT's documentation, not in the paper.
   - The loss weights of the two passes, on the form above (Table 3): 1 to
     1 gives 3.306 at the first pass and 3.279 at the last; 1 to 2 gives
     3.315 and 3.276; 1 to 4 gives 3.322 and 3.272. A weight of 0 on the
@@ -229,6 +260,11 @@ Transformer* and *Loopback Transformer*.
     values kept while writing are one pass's, as many as a model without
     loop of the same layers keeps, against one set per pass for a loop
     that passes its output on.
+  - What follows from Appendix B, for loop KV, by this file's reading: a
+    verification of k drafted tokens written one pass per token costs k
+    passes in sequence, and with a prompt read in parallel the written
+    tokens' scores depend on where the prompt ends. Neither is measured
+    in the paper.
   - At 700M (38 layers against 19 looped layers and 19 that read their
     output, 400B tokens, AdamW, one run each), the looped model reaches the
     standard model's final validation loss after 232.8B tokens, 1.7 times
@@ -431,7 +467,8 @@ of the earlier tokens:
 - Each pass of Ouro's training has its own loss: the output head reads
   every pass, and the loss weighs each pass's loss by a learned
   probability of stopping there, kept spread by an entropy term. WPT's loss
-  reads the last pass only (docs/model.md, "Loops").
+  reads the last pass only, unless the order gives each pass a weight
+  (`loop_losses`).
 
 So the paper's setting has what the measure above did not: a prompt read
 with each pass's own values, a loss on every pass, 4 passes, 1.4B
@@ -562,4 +599,6 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   leaves does not run the later passes.
 - The figures of the published sources above, to be compared with their
   texts, except those of *Ouro* on what the passes keep while writing and
-  those of *Mixture-of-Loops Transformer* and *Loopback Transformer*.
+  those of *Mixture-of-Loops Transformer* and *Loopback Transformer*; the
+  gap between the "self" and "re-proj." decoders of the first is still to
+  compare.

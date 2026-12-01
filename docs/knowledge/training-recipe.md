@@ -16,6 +16,14 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   than a well tuned AdamW: 1.4 times fewer at 130M, 1.1 times at 1.2B.
   Against a badly tuned AdamW the gap looks twice as large.
   **published, agreed**, **unchecked**
+- One source finds a much larger saving: Muon reaching AdamW's quality
+  with about 52% of the compute. The figures above and this one do not
+  agree, and neither is preferred here. **published, one source**,
+  **unchecked**
+- NorMuon with cautious weight decay, where an entry decays only where its
+  update and its weight have the same sign, lowers the loss of a 70M model
+  from 3.250 to 3.125 for about 3% more time. **published, one source**,
+  **unchecked**
 - When text is scarce, a weight decay tuned with the number of passes
   gains: 0.8 and 16 passes at 150M parameters on 200M tokens. How many
   passes, and the weight decay with them, are in
@@ -32,6 +40,13 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
 - Dropout, an order of the text from easy to hard, and losses built on
   linguistic rules do not help in the sources read. **published, agreed**,
   **unchecked**
+- An average of a model's last checkpoints raises the mean benchmark score
+  of a 430M model from 0.560 to 0.574. **published, one source**,
+  **unchecked**
+- A learning rate held at its peak, then dropped in steps (to 31.6% after
+  80% of the tokens and to 10% after 90%), ends as well as a cosine decay.
+  A run can be extended by going on from a checkpoint taken before the
+  first drop. **published, one source**, **unchecked**
 
 ## Evidence
 
@@ -48,8 +63,21 @@ exists under the id or address given.
   130M, about 1.3 up to 520M, 1.1 at 1.2B. Tuning only the learning rate
   of a weak AdamW gives up to 2 times.
 - arXiv 2505.02222 (2025). Muon needs 10% to 15% fewer tokens, from 100M.
+- *Moonlight: Muon at scale* (2025, arXiv 2502.16982). Muon reaches
+  AdamW's quality with about 52% of the compute. The size and the tokens
+  of the comparison were not read. Against arXiv 2509.02046 and arXiv
+  2505.02222 above, which find 1.1 to 1.4 times and 10% to 15%.
+- *IMU-1* (2026, arXiv 2602.02522). At 70M, NorMuon with cautious weight
+  decay lowers the loss from 3.250 to 3.125, for about 3% more time. The
+  baseline it is compared with was not read.
 - arXiv 2505.24788 (2025). No dropout gives a lower loss than dropout at
   160M and 1.4B.
+- *IMU-1* (2026, arXiv 2602.02522). Averaging the last checkpoints of a
+  430M model: mean benchmark score 0.560 without, 0.574 with. How many
+  checkpoints it averages, and how far apart, was not read.
+- *DeepSeek LLM* (2024, arXiv 2401.02954). The schedule by steps above
+  gives final results that match cosine decay; *mHC* (2025, arXiv
+  2512.24880) uses it too. The sizes and the gap were not read.
 
 ### Scarce text
 

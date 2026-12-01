@@ -16,7 +16,8 @@ layers and what width (`d_model`) a language model should have.
 - Past 20 to 30 layers a plain transformer gains little or loses. A model
   whose layers read earlier layers through more than one residual stream, as
   WPT's Attention Residuals do, keeps gaining with depth. **published, one
-  source**
+  source** for the measure; a second source reports the same direction
+  without figures read here, **unchecked**
 - Training time grows about linearly with depth at a fixed size.
   **published, one source**
 - A learning rate found at one depth does not carry to another depth, so a
@@ -57,6 +58,9 @@ All figures from published sources in this section are **unchecked**.
   width. The fit of its measures, ln(width) = 5.039 + 0.0555 × layers, gives
   about 22 layers at width 512 and 29 at 768. Measured with a vocabulary of
   2,000 and windows of 128 tokens.
+- *Attention Residuals* (2026, arXiv 2603.15031). The design prefers more,
+  narrower layers, from 194M to 528M active parameters. No shape or figure
+  was read.
 - *PanGu-π Pro* (2024, arXiv 2402.02791). At about 1B parameters: 40 layers
   42.02, 20 layers 41.19, 15 layers 37.57, 9 layers 35.46, on three tasks.
 

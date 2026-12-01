@@ -15,6 +15,11 @@ by two sources.
 - Paths from every earlier layer to each layer, weighted for each
   position, lower the perplexity by about 8% at 405M for 0.2% more
   parameters. Nothing under 400M. **published, one source**, **unchecked**
+- Each layer reading every earlier sublayer's output through a softmax
+  over depth (Attention Residuals) scores slightly above Manifold-
+  Constrained Hyper-Connections (mHC) from 194M to 528M active parameters;
+  its grouped form, which reads sums of consecutive groups, matches mHC.
+  **published, one source**, **unchecked**
 - Layers that keep a state from token to token, in place of attention, do
   not beat attention at an equal number of parameters in any source read
   under 200M. Mixed with attention they gain from 300M.
@@ -61,6 +66,10 @@ exists under the id or address given.
 - *MUDDFormer* (2025, arXiv 2502.12170). 405M, 7B tokens: perplexity 11.68
   to 10.77; fixed weights alone 11.44. 0.23% more parameters, 4% to 16%
   slower, 20% to 30% more memory. Sparse paths lose.
+- *Attention Residuals* (2026, arXiv 2603.15031). 194M to 528M active
+  parameters: the full form slightly above *mHC* (2025, arXiv 2512.24880),
+  the grouped form equal to it. The scores and the token budget were not
+  read.
 - arXiv 2512.17351 (2025). A convolution over 4 tokens before the
   attention and before the feed-forward part: 2 to 4 times deeper
   reasoning on built tasks for under 0.5% more parameters. Its runs on text

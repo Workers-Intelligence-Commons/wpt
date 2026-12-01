@@ -97,7 +97,7 @@ reads the delivery of that vocabulary the dock holds, the adopted one
 that sha256 whose key comes first. The key of each delivery comes from the
 order, the code `wpt-corpus` holds and the vocabulary's delivery on the
 dock (with its measure), so `wpt train ORDER` finds both on the dock with
-no depot and no freight at hand ([training.md](training.md), "Training").
+no depot and no freight at hand.
 
 A delivery is shown by what made it, never by a free name: `vocabulary
 16,384 · snapshot 2026-11-23T02-27-38Z · research-paper 35 / books 15 /

@@ -1,9 +1,9 @@
 # Does a parameter do more in a lookup table than in a layer?
 
 This file asks one question: for a small model, whether parameters placed
-in tables read by the last tokens, as WPT's Engram memory does
-(docs/model.md, "Engram memory"), are worth more than the same parameters
-in layers.
+in tables read by the last tokens, as WPT's Engram memory does (hashed
+tables of the last tokens' N-grams, added to a layer's input through a
+learned gate), are worth more than the same parameters in layers.
 
 ## Answer
 
@@ -11,6 +11,11 @@ The question is open at small sizes.
 
 - A table lowers the loss for almost no compute, gains most on facts, and
   works best early in the model. **published, agreed**
+- A table read by the last tokens' ids depends on nothing the layers
+  compute, so which rows a text needs is known before the model runs: the
+  tables can stay in the processor's memory and their rows be fetched
+  ahead to the GPU. **proved**, by the definition of the lookup; *Engram*
+  makes the same point.
 - The gain grows with the logarithm of the table's size: each 4 times more
   rows adds about the same small step. **published, agreed**
 - Per parameter a table is a poor trade: it pays per unit of compute and
@@ -67,6 +72,8 @@ exists under the id or address given.
   of the parameters not active per token; the best place is layer 2. With
   the table switched off, tests of facts keep 29% to 44% and reading tests
   81% to 93%.
+  Its lookups depend only on the input tokens, so its large tables can
+  stay in the processor's memory and be fetched ahead.
 - arXiv 2606.08347 (2026). 9 layers of width 512 and 18 of width 1,024, one
   seed. Bits per byte 1.251 to 1.209 with 26M of table at the small size,
   1.086 to 1.070 with 60M at the large one.
