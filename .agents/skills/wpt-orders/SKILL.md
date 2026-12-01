@@ -1,0 +1,28 @@
+---
+name: wpt-orders
+description: Use before changing a model family or model order (data/orders/), the code that reads them, or anything else under data/.
+---
+
+# Model orders
+
+## An order is a configuration
+
+A model order is the configuration of one model: what it takes from the
+depot, the values of its architecture's settings, and how it is trained.
+The architecture itself, and how training works, live in the code.
+
+A value belongs in an order when it can differ from one model to another:
+a size, an experiment, another mix of data. Anything that is the same for
+every model belongs in the code.
+
+## A family writes each value once
+
+A family holds the sizes of one model: what they share is written once,
+then a table gives what varies, one row per size. A value is in one place
+only, and no value is computed from another: each size's values are
+written in full.
+
+## data/ has one door
+
+Only the service layer (`wpt_orders/orders.py`) reads or writes `data/`.
+Other code asks it for documents and bytes, never for a path.
