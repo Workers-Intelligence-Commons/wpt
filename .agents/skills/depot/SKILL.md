@@ -1,0 +1,58 @@
+---
+name: depot
+description: Use before changing the depot's code: its tables, indexes, kinds, queries, services, commands or web app.
+---
+
+# Working on the depot
+
+## Everything has a person responsible and a license
+
+Every piece of content in the depot, text or not, carries:
+
+- its license, whose full text the depot holds;
+- the name and email of the person responsible for each change to it;
+- its credits: the authors of what was added. They are empty when the
+  person responsible made it alone, such as a conversation they wrote by
+  hand.
+
+The person responsible is always a human, never a model. When you make a
+change for the user, it is their name and email: ask them before using
+them, because they become public.
+
+A program never decides on a text: only a person admits or refuses it. Never
+write code that decides.
+
+## The depot is large
+
+A depot holds terabytes. Every way of reading it (by tag, score, length,
+license or anything else) is built for that size: an index, or a measure
+kept beside the rows, chosen as the best trade-off between the space it
+takes and the speed it gives.
+
+A table never exists only to serve one other query. A separate table
+exists because different queries read it, each asking something different.
+
+## Changing the depot's layout
+
+Any change to a table, a column, an index or the schema of a kind is a new
+format:
+
+- raise `FORMAT` and add the upgrade step from the format before, with its
+  test;
+- the step names the columns it reads and writes itself, never through the
+  current layout;
+- it touches only the tables its change concerns, and running it again
+  changes nothing.
+
+Every table has a primary key: the backups name each row by it.
+
+## Adding an operation
+
+An operation is a service in `depot`. The command and the web route only read
+the input, call the service and show the result: no rule lives in them, so
+the two cannot disagree.
+
+Work on the content gets both a command and a route. Administrative
+operations, on the whole depot or the machine (pull, upgrade, backup,
+restore, recount, the depot's maintainer, cancelling a job), are commands
+only.
