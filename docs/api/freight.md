@@ -113,8 +113,7 @@ The freight's first message:
 the plain tag sets with their texts, characters and bytes, so code reads
 what a snapshot holds without walking its rows: WPT's selections balance
 a part by tag from its plain tag sets, less what `earlier` says the
-earlier parts took, before they walk a row ([data-selection.md](../data-selection.md),
-"Balancing by tag"). `preparation` is the preparation's answer to its own
+earlier parts took, before they walk a row. `preparation` is the preparation's answer to its own
 start.
 
 | The program asks | The freight answers |

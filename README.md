@@ -149,7 +149,6 @@ settle alone are listed for legal review in
 - [Charter](https://workers-intelligence-commons.org/en/charter)
 - [Licenses and what the corpus accepts](docs/licenses.md)
 - [Questions for legal review, in English and French](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html)
-- [Data selection: texts, tags, snapshots, corpora](docs/data-selection.md)
 - [The depot's api: what code outside the depot asks of it](docs/api/depot.md)
 - [The freight's api: requests, deliveries and the `freight` command](docs/api/freight.md)
 - [The dock's api: find, fetch, put and the `dock` command](docs/api/dock.md)

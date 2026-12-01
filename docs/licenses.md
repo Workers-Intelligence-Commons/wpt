@@ -423,8 +423,7 @@ through Mark, so its built files hold that drawing.
 ## What the corpus accepts
 
 **When in doubt, it is not used.** A doubtful text stays under review. A
-text under review is in no snapshot, so no corpus reads it
-([data-selection.md](data-selection.md), "Snapshots").
+text under review is in no snapshot, so no corpus reads it.
 
 **The linking test.** A license is allowed only if, were the content code,
 a program under the project's license (AGPL-3.0-or-later) could statically
@@ -757,7 +756,7 @@ public, and is not verified; the form says so before anyone confirms.
 - `depot relicense ID ... --license L ...` (or "Change licenses" beside
   a text on the Texts page, and "Change their licenses" in the review of an
   admission) changes the licenses of texts as a new revision of each, their
-  ids kept ([data-selection.md](data-selection.md), "Texts"). Every new
+  ids kept. Every new
   license is one the depot holds. A snapshot made before goes on reading
   the revision it read. The change is a decision under review that carries the
   decider's declaration and a reason the depot writes itself, `licenses
@@ -767,7 +766,7 @@ public, and is not verified; the form says so before anyone confirms.
   change never only wipes its decisions.
 - `depot content ID FILE` (or saving a text's content on the Texts page) changes
   a text's content as a new content version and a new revision of it, its
-  id kept ([data-selection.md](data-selection.md), "Texts"). A snapshot
+  id kept. A snapshot
   made before goes on reading the revision it read, with its content. The
   change is a decision under review that carries the decider's
   declaration and a reason the depot writes itself, `content changed from
@@ -802,8 +801,7 @@ public, and is not verified; the form says so before anyone confirms.
 
 A snapshot and the depot's maintainer and takedown
 contact are made or changed with no declaration and no decision, since
-they decide nothing about a text ([data-selection.md](data-selection.md),
-"Snapshots").
+they decide nothing about a text.
 
 Anyone's decisions are appended. The depot keeps every decision on a text
 in order, and the app's policy (`depot.policy`), not the depot, says
@@ -815,8 +813,7 @@ count, a text is admitted when at least one admits it and none refuses it,
 and decisions under review count for neither. Only an admitted text
 enters a snapshot and trains. A snapshot keeps the revisions it read,
 whatever decision, put back, license change, content change or change of
-credits comes after ([data-selection.md](data-selection.md),
-"Snapshots"). A refused text
+credits comes after. A refused text
 stays in the depot as a reference: a decision never deletes a text.
 
 No program admits or refuses: every decision carries a person's
@@ -862,8 +859,20 @@ the license of the person who published it decides, and repositories are
 not filtered for signs of such tools.
 
 It does not cover work an AI assistant carries out on the data as a
-person directs it, nor a text's tags, which an AI assistant may choose
-([data-selection.md](data-selection.md), "Models in training"): what
+person directs it, nor a text's tags, which an AI assistant may choose: what
 enters the data is then what the person decided, or a tag that labels a
 text and adds nothing to it. The assistant never judges: it chooses no
 score by its own judgment and admits or refuses no text.
+
+WPT's own models may be used in training, their output included: as the
+reference a reward compares with, as a draft a person edits or confirms
+([chat-format.md](chat-format.md), "Model drafts"), or as conversations
+made of their attempts that passed their task's check. Every such use
+says what the WPT model did, so it is open to review.
+
+An AI assistant of another company may carry out work on the data that a
+person directs: set the fields that person decided, run the program the
+person chose, apply an edit the person described exactly, find texts and
+show them for review, sum up what a text says, or choose a text's tags.
+It writes no text into the data unless a person said exactly what to
+write, and a person reviews what it wrote.

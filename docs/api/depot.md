@@ -62,7 +62,7 @@ the snapshot in the depot's order, without content, one object at a time:
 
 The order is the order of the export keys of the texts' ids, and of the
 pieces' names for a plain text longer than a piece, which comes as its
-pieces (docs/data-selection.md, "Long texts"). The order and the cutting
+pieces. The order and the cutting
 into pieces belong to the depot: the same snapshot gives the same listing
 whatever asks, and an erasure that removed a text whole passes it by.
 

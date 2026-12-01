@@ -58,7 +58,7 @@ together.
 ## Adding a text
 
 A text is one piece of final training text, such as an article, a book or
-a repository ([docs/data-selection.md](docs/data-selection.md), "Texts").
+a repository.
 A repository is one text: all its files and its git history joined,
 each under a `=== path` line. Each record of a collection is its own
 text.
@@ -90,9 +90,8 @@ text.
    ```
 
    It joins the depot under review, with your declaration as its first
-   decision ("Decisions", below). Tags are free text; the tags in use and
-   their meanings are in [docs/data-selection.md](docs/data-selection.md),
-   "Tags". The "Add" page of `uv run depot web` does the same.
+   decision ("Decisions", below). Tags are free text; the tags in use are
+   on the "Tags" page of `depot web`. The "Add" page of `uv run depot web` does the same.
 
 The depot refuses a text that names a license it does not hold, and
 nothing is written.
@@ -102,8 +101,7 @@ nothing is written.
 Text you write for WPT is added the same way, under a license you choose
 (for example `CC0-1.0`), with yourself as its author. Conversations,
 tasks, ratings and probes are items: their content is JSON that matches
-their kind's schema, added with `--kind KIND`
-([docs/data-selection.md](docs/data-selection.md), "Items"):
+their kind's schema, added with `--kind KIND`:
 
 - a conversation, in the chat format, for the `answer-as-assistant` step
   ([docs/chat-format.md](docs/chat-format.md));
@@ -154,7 +152,7 @@ tag and its vocabulary. `depot snapshot new`, or
 the page "Snapshots" of `depot web`, which shows its cost first, makes
 a snapshot of the admitted texts; `wpt build-resources FAMILY:SIZE` asks the
 freight for that size's vocabulary and corpus, the depot reading no
-repository ([docs/data-selection.md](docs/data-selection.md)).
+repository.
 
 ## Changing a text
 
@@ -174,8 +172,7 @@ ask privately.
 
 No output of another company's model is accepted, in data or in
 training, and no synthetic data that a WPT model did not make. WPT's
-own models may be used in training, their output included
-([docs/data-selection.md](docs/data-selection.md), "Models in training").
+own models may be used in training, their output included.
 A contribution that uses a WPT model (to produce data, or in any training
 role) must say exactly what that model did. A conversation's `assistant`
 message that started as a WPT model's draft records it in its
@@ -191,8 +188,7 @@ sums up what a text says. It may also choose a text's tags. It never
 acts as a judge: it chooses no score by its own judgment, admits or
 refuses nothing, and does not decide what a text is worth. It writes no
 text into the data unless you said exactly what to write, and you review
-what it wrote. People write and add their texts themselves
-([docs/data-selection.md](docs/data-selection.md), "Models in training").
+what it wrote. People write and add their texts themselves.
 
 ## Training records
 

@@ -29,8 +29,11 @@ now, so that every link is mended when it moves.
   to it.
 - `docs/depot-web.md`, how the public depot's web app is served: its
   containers, limits and host, with `deploy/depot-web/`. `README.md`,
-  `docs/data-selection.md`, `docs/licenses.md` and
+  `docs/licenses.md` and
   the files of `deploy/depot-web/` point to it.
 - What `docs/architecture.md` said of the depot and of the dock (its
   sections "The depot" and "The dock"), to write again in each: the file
   is removed, and it is in the history at commit 2dbab4dc30.
+- What `docs/data-selection.md` said of texts, tags and snapshots (its
+  sections "Texts", "Tags" and "Snapshots"), to write again in the depot:
+  the file is removed, and it is in the history at commit 3619d1edbb.

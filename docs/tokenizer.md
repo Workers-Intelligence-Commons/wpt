@@ -51,8 +51,7 @@ snapshot, its shares and a sample in bytes, and the program
 `wpt-vocabulary` learns from the plain texts the freight chooses, read once
 in the order of the snapshot's listing. Each share fills its proportion of
 the sample's bytes, balanced by tag with the section's `alpha`, as a
-corpus fills its shares ([data-selection.md](data-selection.md), "Shares",
-"Balancing by tag" and "Filling a part").
+corpus fills its shares.
 The delivery on the dock holds `vocabulary.json`, and its items tables
 list the texts it read, in that order ([api/freight.md](api/freight.md)). An erasure is
 written into its delivery note and does not make it stale.
@@ -73,9 +72,7 @@ deliveries (below); the web app serves none of them.
 
 ### A vocabulary in an order
 
-The data section of a model family's size names its vocabulary in one of two forms
-([data-selection.md](data-selection.md), "The data section of a model
-order"):
+The data section of a model family's size names its vocabulary in one of two forms:
 
 - `{"size": N, "sample_bytes": B}`: a vocabulary of N entries learned on B
   bytes of the plain texts of the section's own snapshot, chosen with its
@@ -191,8 +188,7 @@ mean other tokens.
   id covers its sha256.
 - A corpus delivery holds texts and names no vocabulary: training makes
   its tokens with the order's vocabulary, kept in the dock's cache under a
-  key that covers the vocabulary's sha256 ([data-selection.md](data-selection.md),
-  "Tokens at training time").
+  key that covers the vocabulary's sha256.
 - Training reads the vocabulary of the order's vocabulary delivery (for a
   corpus of `corpora/`, the corpus's own), checked against its sha256, and
   writes it into the model folder as `vocabulary.json`, the name of the

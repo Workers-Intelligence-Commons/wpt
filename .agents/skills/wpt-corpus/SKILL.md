@@ -27,4 +27,4 @@ decides a corpus may come from elsewhere: not the machine, not the time,
 not a random draw that the snapshot and the code do not seed, not a
 source outside the snapshot.
 
-How the data is chosen is in the code and in docs/data-selection.md.
+How the data is chosen is in the code.

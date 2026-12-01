@@ -16,6 +16,13 @@ CONTRIBUTING.md. Take every rule from there and from nowhere else. A case
 they do not settle is a question for the maintainer, and the answer goes
 into the document that covers it.
 
+## What to look for
+
+Seek as many languages as possible, and parallel text for translation:
+public-domain works with their public-domain translations, texts
+published in several languages under an allowed license, and
+translations people add under their declaration.
+
 ## Prove the license, and ask about every doubt
 
 Prove the license from the source's own statements, and cite where each

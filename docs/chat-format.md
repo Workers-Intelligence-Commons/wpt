@@ -222,9 +222,7 @@ An excerpt stands in a `user` message, or in the content of a
 conversation teaches the model to quote.
 
 A conversation depends on every text it quotes, which it never declares:
-a corpus holds it only when it holds the passages it quotes
-([data-selection.md](data-selection.md), "Conversations that quote
-texts"). The licenses, credits and erasures of a quoted text reach the
+a corpus holds it only when it holds the passages it quotes. The licenses, credits and erasures of a quoted text reach the
 conversation.
 
 ## The answer
@@ -272,7 +270,7 @@ abstain: "I don't know" is never a way out that costs nothing.
 ## In a depot
 
 A conversation is a depot item of kind `conversation`, its content the
-object above ([data-selection.md](data-selection.md), "Items"). The depot
+object above. The depot
 checks it against the kind's JSON Schema when it is added
 (`packages/depot/src/depot/kinds/conversation.schema.json`): only
 an `assistant` message holds `thinking` or `tool_call` blocks, a
