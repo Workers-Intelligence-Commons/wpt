@@ -37,3 +37,6 @@ now, so that every link is mended when it moves.
 - What `docs/data-selection.md` said of texts, tags and snapshots (its
   sections "Texts", "Tags" and "Snapshots"), to write again in the depot:
   the file is removed, and it is in the history at commit 3619d1edbb.
+- The part of `docs/chat-format.md` on how a conversation is recorded
+  (from its start to "In a depot"), with the schema of the kind
+  `conversation`.

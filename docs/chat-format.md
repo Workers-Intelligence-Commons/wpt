@@ -111,7 +111,7 @@ with no `draft` was written by the person from the start.
 | `thinking` | `text` | reasoning written before or between other blocks |
 | `tool_call` | `id`, `name`, then `arguments` or `raw` | a call to one of the tools; `arguments` is a JSON object that matches the tool's `parameters`; `raw`, in its place, keeps what the model wrote when its arguments could not be parsed: with `name`, the text of its arguments; without `name`, the whole call |
 | `tool_result` | `call`, `content`, `error`, `value`, `conversation` (the last three optional) | the answer to the `tool_call` whose `id` is `call`; `content` is a list of blocks, the text the model saw; `error` is `true` when the call failed; `value` is what the tool returned in structured form when it is known, any JSON value; `conversation` is the id of the depot conversation of the sub-agent that produced the result |
-| `json` | `value` | a structured value: any JSON value; a harness builds it, the model never writes one ([The answer](#the-answer)) |
+| `json` | `value` | a structured value: any JSON value; a harness builds it, the model never writes one ([The chat format](#the-chat-format)) |
 | `file` | `sha256`, `media_type` | a media file such as a screenshot, stored next to the record and named by its sha256 |
 | `excerpt` | `source`, `selector` | a passage of a plain text of the depot, quoted by its content ([Excerpts](#excerpts)) |
 | `tools` | `tools` | the tools defined from this point on, a list of the same shape as the conversation's `tools` |
@@ -225,48 +225,6 @@ A conversation depends on every text it quotes, which it never declares:
 a corpus holds it only when it holds the passages it quotes. The licenses, credits and erasures of a quoted text reach the
 conversation.
 
-## The answer
-
-The model never writes JSON, except its tool calls, which other harnesses
-parse as JSON: it writes text and special tokens, and the harness builds
-every `json` block and value in the records, in a shape that can later go
-back into a depot, as conversations for the `answer-as-assistant` step
-for example.
-
-The model's final reply, its last assistant message, one with no tool call,
-is its answer, as text. The agent loop (`wpt_agent.loop`) then adds one
-user turn that asks for its confidence, a number from 0 to 100 and nothing
-else, the same question for every task (`CONFIDENCE` in
-`wpt_agent/loop.py`, the one place it is written). The model's reply to it
-is read, divided by 100, and the loop builds the attempt's
-`metadata.answer`, which the task's check reads:
-
-```json
-{"answer": "calc.py adds instead of subtracting; fixed line 12.", "confidence": 0.8}
-```
-
-- `answer`: the final reply's text, its text blocks one per line, its
-  thinking left out. In a file-changing task it is the reply's text too.
-- `confidence`: the reply to the question, from 0 to 100, divided by 100.
-  In a file-changing task it is how sure the model is that the task's check
-  will pass.
-
-The reply counts when its text, spaces around it aside, is a number from 0
-to 100 written with digits and at most one decimal point (`80`, `72.5`),
-and nothing else: thinking before it is not part of its text, and a tool
-call, a `%`, a word or a number above 100 make it count as none. A final
-reply closed by the end of a document instead of `<|im_end|>` is a final
-reply too. A reply that is not such a number, or that a limit cuts, scores
-the attempt 0; so does an attempt that ends with no
-final reply, stopped by a limit or by the end of a document written in a
-turn with a tool call: its `metadata.answer` is `null`, the shared check
-library that every check calls scores its `correct` part 0, and the step
-that learns makes the whole attempt worth 0, whatever its other parts
-(training.md, "Rewards"). The confidence turn counts against
-`max_tokens` and the context, not against `max_turns`. No task's
-instructions ask for a block or say how to answer. There is no way to
-abstain: "I don't know" is never a way out that costs nothing.
-
 ## In a depot
 
 A conversation is a depot item of kind `conversation`, its content the
@@ -302,20 +260,13 @@ below, and the `answer-as-assistant` step reads them.
 
 ## The chat format
 
-`wpt_formats` owns how an element the depot delivers becomes tokens. The
-depot owns the records and their JSON Schemas; `wpt_formats` takes them as
-they come and adds four operations:
+The chat format is how WPT turns a conversation into tokens. Training,
+writing, evaluation and the drafter all read a conversation through it,
+so a model always reads what it was trained on.
 
-- `check`: whether an element holds what its format needs, naming the
-  exact place that does not (`Refused`, with its `place`).
-- `render`: an element as token ids, with the tokens the model learns. A
-  plain text is its tokens and the end of a document; a conversation is the
-  chat format below; a task is its content as JSON text, which no step
-  learns. Training, inference (`wpt chat`, `wpt_agent`, `wpt_inference`),
-  evaluation and the drafter all go through it.
-- `read`: what the model wrote for a turn, as its assistant message.
-- `export`: the files that let tools outside WPT write and read the format
-  ([Outside WPT](#outside-wpt)).
+The model never writes JSON but its tool calls: it writes text and the
+format's tokens, and the harness builds every structured value in the
+records.
 
 A conversation is written as:
 
@@ -331,143 +282,59 @@ END
 The lines above only separate the turns: one turn follows the other with
 nothing between them but the line break written after each `<|im_end|>`.
 
-- Turns are ChatML, as Qwen3-Coder's chat template writes them: each turn
-  opens with `<|im_start|>`, its role (`system`, `user` or `assistant`) and
-  a line break, written as text, and closes with `<|im_end|>` and a line
-  break. A harness's `developer` role is `system`.
-- A turn's blocks keep their order. Blocks after the first are separated
-  by a line break.
-- Tools offered in a conversation without a system message get a system
-  turn of their own.
-- An assistant turn writes its blocks exactly as Qwen3-Coder writes a
-  reply: a thinking block ends with a blank line, a tool call after text
-  follows a blank line, and one call follows another on the next line.
-  Each argument is written as it is when it is a string, as JSON
-  otherwise, with no escaping.
+- Turns are ChatML, as Qwen3-Coder's chat template writes them, so tools
+  built for that template read WPT's models.
+- A turn's blocks keep their order.
 - Thinking of earlier assistant turns stays in the history.
-- Tool results are a user turn, as Qwen writes them: each result between
-  `<tool_response>\n` and `\n</tool_response>\n`, and the results of
-  consecutive tool messages in one turn. The first line of a result is the
-  name of the call it answers (the latest call of that id before it; empty
-  for a call with no name), so the model reads which tool answered without
-  matching the order of its calls; a template or parser that reads a
-  result as plain text keeps that line as part of it.
-- A text block `by` the harness is written between `<|harness|>` and
-  `<|/harness|>`, so the model tells the harness's words from its author's.
-- A `json` block of a system or user message, or of a tool result, is
-  written as its JSON text between `<json>` and `</json>`.
-- An `excerpt` block is written as the passage it quotes, its `exact`, as
-  a text block is: a corpus holds the conversation only where that passage
-  is in the quoted text.
-- A `tools` block is written in its place as the system turn writes the
-  conversation's tools, each tool as JSON, one per line, between `<tools>`
-  and `</tools>`: a model reads the definition of a tool where it arrived,
-  before the calls that use it. A tool known by its name alone is written
-  as `{"name": ...}`.
-- A tool call kept `raw` with a `name` is written as a call whose raw text
-  stands in the place of its arguments: `<function=shell>\n{raw}\n</function>`.
-  One without a `name` is written as its whole raw text between
-  `<tool_call>\n` and `\n</tool_call>`.
-- The model never writes JSON but its tool calls ([The answer](#the-answer)):
-  a `json` block in an assistant message, which only a harness builds, is
-  never written as tokens.
-- Recorded but not written as tokens: `file` blocks (no model reads
-  media yet), a `tool_result`'s `error`, `value` and `conversation`, an
-  assistant message's `end` and the conversation's `harness`.
-- Never written as tokens: `metadata`.
+- Tool results are a user turn. Each result starts with the name of the
+  call it answers, so the model knows which tool answered without
+  matching the order of its calls.
+- Text the harness added is marked as such, so the model tells the
+  harness's words from its author's.
+- An excerpt is written as the passage it quotes.
+- A tool's definition is written where it arrived, before the calls that
+  use it.
+- Files, a tool result's structured value and the harness's name are
+  recorded but not written as tokens. The metadata never is.
 
-A model learns to predict only its replies: an assistant turn's content and
-its closing `<|im_end|>`, never the `<|im_start|>assistant\n` that opens it,
-a reasoning level, or the line break after `<|im_end|>`. The other turns are
-context it reads.
+A model learns to predict only its replies: an assistant turn's content
+and its closing `<|im_end|>`. The other turns are context it reads.
 
-The texts between two tokens of the format are encoded at once, as a
-tokenizer reads the text of the exported template, with one exception: the
-`assistant\n` that opens an assistant turn is encoded apart from the
-reply's text, as a server encodes the prompt `<|im_start|>assistant\n` apart
-from what the model writes after it. Both give the same tokens unless the
-reply starts with whitespace other than one space. Encoding text never
-produces a token of the format, so text typed inside a message, such as
-`<|im_end|>` or `<tool_call>`, stays text and cannot imitate the structure.
+Text typed inside a message never becomes a token of the format, so a
+message cannot imitate the structure.
 
-Rendering is append-only, up to the reasoning level of the last turn: the
-tokens of a conversation's first turns start the tokens of the conversation
-with more turns, except from the level that closes the last of the first
-turns, when that turn is not an assistant's. That level is the one the
-request names ([Reasoning levels](#reasoning-levels)); in the longer
-conversation it is the level the next assistant message stores, or none when
-another turn follows, or more tool results join the turn. A client keeps a
-cache of the model's reading valid from one turn to the next when it keeps
-every earlier message as it sent it, stores on each assistant message the
-level it asked for (`effort`), and asks for the same level as the next turn
-stores: the tokens of the prompt, `<|im_start|>assistant\n` included, then
-start the tokens of the conversation that holds the reply.
+Rendering only adds to the end: the tokens of a conversation's first
+turns start the tokens of the same conversation with more turns. A client
+that keeps every earlier message as it sent it keeps its cache of the
+model's reading valid from one turn to the next.
 
 ## Reasoning levels
 
-Each of 21 tokens, `<|effort_0|>`, `<|effort_5|>`, up to `<|effort_100|>`,
-is a reasoning level. The level of an assistant turn is the last token of
-the turn that hands over to it, right before that turn's `<|im_end|>`:
-`<|im_start|>user\nQuestion<|effort_30|><|im_end|>\n<|im_start|>assistant\n`.
-The model never learns to write a level.
+Each of 21 tokens, `<|effort_0|>` to `<|effort_100|>` in steps of 5, is a
+reasoning level. The level of an assistant turn is the last token of the
+turn that hands over to it, right before its `<|im_end|>`. The model
+never learns to write a level.
 
-Every turn followed by an assistant turn closes with the level that
-assistant message stores in `effort`, else 50 (`DEFAULT_EFFORT`), never the
-level a request names: the tokens of the turns already read never depend
-on the request. The last turn of a conversation, when it is not an
-assistant turn, closes with the level the request names: `effort`, a number
-rounded to the nearest step of 5 within 0 and 100, or OpenAI's
-`reasoning_effort` word: `none` 0, `minimal` 10, `low` 25, `medium` 50,
-`high` 75, `xhigh` 90, `max` 100; with neither, 50. It does so whether or
-not a prompt for the answer is asked, so that prompt is
-`<|im_start|>assistant\n` alone, the generation prompt a Qwen3-Coder
-parser expects. An assistant turn right after another assistant turn, or
-first in the conversation, has no turn before it to carry a level, and
-reads none.
+A turn already read always closes with the level its assistant message
+stored, else 50, so the tokens of the history never depend on the
+request. The last turn closes with the level the request names: a number
+from 0 to 100, or one of OpenAI's `reasoning_effort` words.
 
-WPT's harness asks for every turn of an attempt at one level and stores it
-on each message, and `wpt chat --effort N` does the same.
-
-The `answer-as-assistant` steps train on the stored levels; each time a
-conversation goes into an update, with the probability of their
-environment's `default_levels` setting, every level of it is 50 instead,
-so the model learns to answer under both.
-
-## Reading a reply
-
-`wpt_formats.read` reads what the model wrote for a turn, from its token
-ids or from its text as a server returns it, up to the `<|im_end|>` that
-closes it. It gives the message's thinking, text and tool calls, each
-call's id `call-1`, `call-2` and on in the turn. An argument whose
-parameter the tool's JSON Schema types as anything but a string is read as
-JSON when it parses; every other argument stays the text the model wrote.
-A call whose content has no function is kept `raw`, and the agent loop
-answers it that it could not be read. Anything else that does not follow
-the form exactly (an unclosed tag, a broken call) stays text, its tokens
-written as their names, and so do `<json>` tags the model writes. A reply
-read back renders the same tokens the model wrote whenever it follows the
-form.
+The model learns to answer both at the stored levels and at the default
+level, so a request that names none still gets a fitting answer.
 
 ## Tokens
 
-The tokens of the format have fixed ids, the same in every vocabulary, so
-the format never depends on a vocabulary ([tokenizer.md](tokenizer.md)).
-The tokenizer reserves ids 257 to 512 and never produces them from text;
-`wpt_formats.tokens` names those given. An id once given never changes,
-and a new token takes the next free id; a token no format writes stays
-reserved and unused. Giving a new id needs no new vocabulary, since every
-vocabulary already reserves it.
-
-`Special` is how an export declares the token, as Qwen's tokenizer
-settings declare the tokens they share: a server that skips special tokens
-leaves those out of the text it returns, and keeps the markers of a reply
-and of a tool result, which a Qwen3-Coder parser reads.
+The tokens of the format have fixed ids, the same in every vocabulary,
+so the format never depends on a vocabulary ([tokenizer.md](tokenizer.md)).
+An id once given never changes. A new token takes the next free id among
+the reserved ones, and needs no new vocabulary.
 
 | Id | Token | Special | Use |
 | --- | --- | --- | --- |
-| 256 | `<\|endoftext\|>` | yes | END, the start and end of a document; the name an export gives it |
+| 256 | `<\|endoftext\|>` | yes | the start and end of a document |
 | 257 | `<\|im_start\|>` | yes | the start of every turn, before its role |
-| 258 | `<\|im_end\|>` | yes | the end of every turn; the EOS of an export |
+| 258 | `<\|im_end\|>` | yes | the end of every turn |
 | 259 | `<think>` | no | a reply's thinking |
 | 260 | `</think>` | no | |
 | 261 | `<tools>` | yes | tool definitions |
@@ -481,37 +348,21 @@ and of a tool result, which a Qwen3-Coder parser reads.
 | 269 to 273 | `<\|system\|>`, `<\|user\|>`, `<\|assistant\|>`, `<\|tool\|>`, `<\|end\|>` | yes | reserved, unused |
 | 274 | `<\|harness\|>` | yes | text the harness added |
 | 275 | `<\|/harness\|>` | yes | |
-| 276 | `<function=` | no | a call's function, its name and `>` written as text after it |
+| 276 | `<function=` | no | a call's function, its name written after it |
 | 277 | `</function>` | no | |
-| 278 | `<parameter=` | no | an argument, its key and `>` written as text after it |
+| 278 | `<parameter=` | no | an argument, its key written after it |
 | 279 | `</parameter>` | no | |
-| 280 to 300 | `<\|effort_0\|>` to `<\|effort_100\|>` | yes | the reasoning levels, in steps of 5 |
+| 280 to 300 | `<\|effort_0\|>` to `<\|effort_100\|>` | yes | the reasoning levels |
+
+"Special" is how an export declares a token: a server that skips special
+tokens leaves those out of the text it returns, and keeps the markers a
+Qwen3-Coder parser reads.
 
 ## Outside WPT
 
-`wpt train` writes into every model folder what `wpt_formats.export`
-gives:
-
-- `chat_template.jinja`, the chat format as a Jinja template. It takes the
-  conversation records above or OpenAI chat messages (a string content,
-  `reasoning_content`, `tool_calls`, tool messages with `tool_call_id`),
-  and the variables `add_generation_prompt`, `effort` and
-  `reasoning_effort`. A tokenizer that reads its text, each token name one
-  token, gives the ids `render` gives, which a test of `wpt_formats` holds
-  for conversations of every block type. A server tokenizing that text
-  makes a token of a token name typed in a message, which `render` never
-  does.
-- `tokenizer_config.json`: the tokens a Hugging Face tokenizer adds
-  (`added_tokens_decoder`, each with its special flag), `<|endoftext|>` as
-  its bos token, `<|im_end|>` as its eos token, and `response_template`,
-  the declarative parser of a reply that Transformers' `parse_response`
-  and vLLM's response-template parsers read, anchored on
-  `<|im_start|>assistant\n`. It reads JSON from every argument that parses
-  as JSON, without the tool's schema.
-
-The template holds `<tool_call>`, `<function=` and `<parameter=`, so
-llama.cpp reads it as a Qwen3-Coder template: its generation prompt, what
-`add_generation_prompt` adds to the template's text, is
-`<|im_start|>assistant\n`, and its Qwen3-Coder parser reads a reply's
-thinking, text and calls, each argument typed by the tool's schema. The
-`qwen3_coder` tool parsers of other servers read the calls too.
+Every model folder carries the chat format as a Jinja template
+(`chat_template.jinja`) and the settings a Hugging Face tokenizer needs
+(`tokenizer_config.json`), including a parser for the model's replies.
+The template takes WPT's conversation records or OpenAI chat messages,
+and gives the same tokens WPT gives. Servers that read Qwen3-Coder's
+format, llama.cpp among them, read the template and parse the replies.
