@@ -798,8 +798,7 @@ public, and is not verified; the form says so before anyone confirms.
   tags over a selection on the Texts page is the same, its reason `tags
   changed: added x; removed y`.
 - An erasure request is decided the same way, by
-  `depot decide admit|refuse --erasure ID` or on the "Erasures" page
-  ([erasure.md](erasure.md)).
+  `depot decide admit|refuse --erasure ID` or on the "Erasures" page.
 - A decision recorded on no text and no erasure request is either a
   problem reported on a library of a depot of format 12 or older, or a
   decision whose texts erasures removed since; its page says both and

@@ -35,5 +35,4 @@ declaration on it is yours.
 
 ## Erasure requests
 
-A request names its passages by place and gives its real reason
-([erasure.md](erasure.md)).
+A request names its passages by place and gives its real reason.

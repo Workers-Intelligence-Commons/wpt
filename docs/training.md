@@ -639,8 +639,8 @@ reads the smaller of its prefix and the corpus's tokens of plain text, from
 the start, and the run's record says how many it reads when that is fewer
 than it asks for. `wpt train` refuses a corpus that holds fewer tokens of
 plain text than `total_tokens` and was built at another size, and a corpus
-that is stale (an admitted erasure reached a text it was built from,
-[erasure.md](erasure.md), "What it covers") until it is made again (`wpt
+that is stale (an admitted erasure reached a text it was built from)
+until it is made again (`wpt
 build-resources`).
 
 ### Readings

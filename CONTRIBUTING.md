@@ -166,9 +166,10 @@ asks for its erasure. A snapshot keeps the revisions it read.
 ## Erasure requests
 
 Every erasure request is honored. Ask through `depot erase` or the
-text's "Ask to erase" on the Texts page of `depot web`, open a public
-issue, or use the repository's **Security** tab, **Report a
-vulnerability**, to ask privately. See [docs/erasure.md](docs/erasure.md).
+text's "Ask to erase" on the Texts page of `depot web`, on the erasures
+page of the public depot (https://depot.workers-intelligence-commons.org/#/erasures),
+or use the repository's **Security** tab, **Report a vulnerability**, to
+ask privately.
 
 ## Models and generated text
 

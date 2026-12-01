@@ -225,8 +225,7 @@ A conversation depends on every text it quotes, which it never declares:
 a corpus holds it only when it holds the passages it quotes
 ([data-selection.md](data-selection.md), "Conversations that quote
 texts"). The licenses, credits and erasures of a quoted text reach the
-conversation ([erasure.md](erasure.md), "What happens once it is
-admitted").
+conversation.
 
 ## The answer
 

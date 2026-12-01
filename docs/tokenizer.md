@@ -123,8 +123,7 @@ files of a model trained on it name it by its tokenizer recipe and version
 An erasure never makes a vocabulary delivery stale, adopted or learned: the
 freight writes it into the delivery's `erasures_since` and the delivery
 stays fresh, so every order and model that names the vocabulary keeps
-working and the merges learned from the erased text stay
-([erasure.md](erasure.md)). The corpus that holds the text is stale, and
+working and the merges learned from the erased text stay. The corpus that holds the text is stale, and
 `wpt build-resources` makes it again with the same vocabulary.
 
 ### Bytes per token
@@ -179,7 +178,7 @@ sha256 uses it:
   data, another size), an order asks for another one to learn. A change of
   the tokenizer's code asks for none: the vocabulary stays.
 - **Erasure does not reach a vocabulary**: merges learned from text that
-  was erased later stay in it (see [erasure.md](erasure.md)).
+  was erased later stay in it.
 
 The tokenizer's version is in `packages/wpt-tokenizer/rust/Cargo.toml`; a
 vocabulary file names it (see below). Bump it when a change makes the ids

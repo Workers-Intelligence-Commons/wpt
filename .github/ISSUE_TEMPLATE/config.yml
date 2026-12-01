@@ -1,8 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Erasure request
+    url: https://depot.workers-intelligence-commons.org/#/erasures
+    about: The data lives in the depot. Ask for an erasure on the depot that holds the text; this is the public depot's page.
   - name: Report privately (vulnerability, or a request that should not be public)
     url: https://github.com/Workers-Intelligence-Commons/wpt/security/advisories/new
-    about: Private vulnerability reporting. Use it for a security problem, or for an erasure request whose content should not be public (docs/erasure.md).
+    about: Private vulnerability reporting. Use it for a security problem, or for an erasure request whose content should not be public.
   - name: Contributing guide
     url: https://github.com/Workers-Intelligence-Commons/wpt/blob/main/CONTRIBUTING.md
     about: Sign-off, adding a source, erasure requests and the checks to run before a pull request.

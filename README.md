@@ -51,9 +51,11 @@ WPT hosts no data.
 - **Provenance travels with the model.** Every model folder carries a
   `NOTICE` and `CREDITS` naming each text it learned from, with its credit, and a
   `provenance.json` recording exactly what produced it.
-- **Erasure on request**: an admitted erasure cuts the passage from the
-  depot and drops every older state of it, so every later corpus is made
-  without it ([docs/erasure.md](docs/erasure.md)).
+- **Erasure on request.** The data lives in the depot, so an erasure is
+  asked there: on the public depot, at
+  https://depot.workers-intelligence-commons.org/#/erasures. An admitted
+  erasure cuts the passage from the depot and every older state of it,
+  so every later corpus is made without it.
 
 ## Quick start
 
@@ -151,7 +153,6 @@ settle alone are listed for legal review in
 - [Architecture](docs/architecture.md)
 - [Licenses and what the corpus accepts](docs/licenses.md)
 - [Questions for legal review, in English and French](https://github.com/Workers-Intelligence-Commons/wic-www/blob/main/LEGAL-QUESTIONS.html)
-- [Erasure requests](docs/erasure.md)
 - [Data selection: texts, tags, snapshots, corpora](docs/data-selection.md)
 - [The depot's api: what code outside the depot asks of it](docs/api/depot.md)
 - [The freight's api: requests, deliveries and the `freight` command](docs/api/freight.md)

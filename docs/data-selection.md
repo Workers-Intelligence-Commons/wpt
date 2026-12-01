@@ -38,7 +38,7 @@ means making it again from its origin.
 
 A text never changes by itself. A newer version of a work is another
 text, under review. An older one stays where it is until someone refuses
-it or asks for its erasure ([erasure.md](erasure.md)).
+it or asks for its erasure.
 
 Every change of a text but a decision on it or a change of its tags makes
 a new revision of it: a new row under the same id, with the next revision
@@ -53,8 +53,7 @@ decision changes that status and makes no revision.
 
 A text's content is stored apart, as content versions numbered 1, 2,
 3..., each with the change number it was made at. A content version never
-changes but by an erasure, which cuts its passages from every version
-([erasure.md](erasure.md)). Each content version is stored as the ordered
+changes but by an erasure, which cuts its passages from every version. Each content version is stored as the ordered
 list of its parts, so a text of any size is one text
 ([architecture.md](architecture.md), "Contents").
 
@@ -460,7 +459,7 @@ texts again.
 A snapshot is never changed, renamed nor removed. An erasure cuts its
 texts in place and removes a text whole without touching the snapshot:
 reading it skips the removed text and counts it, and its page says how
-many texts erasures reached since ([erasure.md](erasure.md)). A text
+many texts erasures reached since. A text
 refused after a snapshot stays in it.
 
 The page of a snapshot shows its name, its change, its digest with a copy
@@ -761,7 +760,7 @@ A snapshot names the change number it reads and the texts it holds, and a
 depot keeps every revision, so the same request on a snapshot chooses the
 same texts whatever its texts did since. Only an admitted erasure changes
 that choice: the texts it removes are gone, and the passages it cuts are
-cut in every revision ([erasure.md](erasure.md)).
+cut in every revision.
 
 ## Corpora
 

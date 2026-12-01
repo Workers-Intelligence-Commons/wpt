@@ -12,10 +12,10 @@ now, so that every link is mended when it moves.
   "Rules" and "Who decides". The rest of that file, the licenses of the
   third-party packages, stays in the repository: `wpt-code`, `NOTICE`
   and the `deploy/` files point to it.
-- `docs/erasure.md`, how an erasure is asked for and carried out. Linked
-  from `.github/ISSUE_TEMPLATE/erasure-request.yml` and `config.yml`,
-  `CONTRIBUTING.md`, `README.md`, `docs/` and
-  `packages/depot/src/depot/backup.py`.
+- How an erasure is asked for and what it covers, to write in the depot.
+  `docs/erasure.md` and the issue template `erasure-request.yml` are
+  removed; `config.yml` and `README.md` point to the public depot's
+  erasures page.
 - The skill `depot-sources` (`.agents/skills/depot-sources`), with
   `.github/ISSUE_TEMPLATE/source-proposal.yml`.
 - The part of `CONTRIBUTING.md` on adding texts and sources.

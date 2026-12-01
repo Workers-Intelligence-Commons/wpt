@@ -133,9 +133,8 @@ datasets (`libraries_revisions`, `memberships`, `pins`, `library_moves`,
 upgrade to format 13 reads them, to make snapshots of them
 (`depot/conversion.py`). What each table
 holds and the rules on it are in [data-selection.md](data-selection.md)
-(texts, items, tags, snapshots and corpora), [licenses.md](licenses.md)
-(licenses, notices and decisions) and [erasure.md](erasure.md)
-(erasures).
+(texts, items, tags, snapshots and corpora) and [licenses.md](licenses.md)
+(licenses, notices and decisions).
 
 **Ids.** Every id (of a text, a decision, a snapshot, an erasure or a
 notice) is the depot's name, a hyphen and a number: `my-depot-17`. The
@@ -724,7 +723,7 @@ waiting change files are deleted. Its next backup records again and sends
 a full copy.
 
 The app never cuts, erases or removes a backup. An erasure does not reach
-them ([erasure.md](erasure.md)). Backups on a schedule come from a timer
+them. Backups on a schedule come from a timer
 outside the app, such as this cron line:
 
     0 3 * * * cd /path/to/wpt && uv run depot backup
@@ -794,7 +793,7 @@ note, marked deleted. The corpora under `corpora/` stay readable by WPT
 (`wpt_corpus/corpora.py`). Only the freight marks them stale after an
 erasure, at its next check (`freight/erasures.py`, `freight/corpora.py`);
 the depot marks nothing on the dock, so one an erasure reached stays fresh
-until that check ([erasure.md](erasure.md), "What it covers"). Nothing
+until that check. Nothing
 writes a new one.
 
 Hashes do two jobs. Every read checks the bytes against their sha256: a
@@ -1205,7 +1204,7 @@ depot's maintainer or takedown contact are commands only: the server has no rout
 at an address a client gives. `POST /api/erasures/decisions` carries out
 an erasure in the depot alone: it marks nothing on the dock, and a corpus
 that holds the erased text stays fresh until the freight's next check
-marks it stale ([erasure.md](erasure.md), "What it covers"). No route
+marks it stale. No route
 reads a code repository: the depot lives apart from any, and builds no
 corpus.
 

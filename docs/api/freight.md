@@ -348,5 +348,4 @@ freight marks stale, at the same moments, every one whose texts table
 holds a text an erasure reached; WPT reads them itself, through the dock
 (`wpt_corpus.corpora`), and `freight.api` offers no call on them. The
 depot marks none of them, so a corpus an erasure reached stays fresh until
-the freight's next check marks it ([erasure.md](../erasure.md), "What it
-covers").
+the freight's next check marks it.
