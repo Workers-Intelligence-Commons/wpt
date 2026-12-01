@@ -1,6 +1,6 @@
 ---
 name: depot
-description: Use before changing the depot's code: its tables, indexes, kinds, queries, services, commands or web app.
+description: Use before changing the depot's code (its tables, indexes, kinds, queries, services, commands or web app), and before making any change to a depot's content on someone's behalf.
 ---
 
 # Working on the depot

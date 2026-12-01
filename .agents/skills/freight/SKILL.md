@@ -1,6 +1,6 @@
 ---
 name: freight
-description: Use before changing the freight's code, and when deciding whether something belongs to the freight or to the code a request sends it.
+description: Use before changing the freight's code, before running a long job on a snapshot of a depot, and when deciding whether something belongs to the freight or to the job's own code.
 ---
 
 # Working on the freight

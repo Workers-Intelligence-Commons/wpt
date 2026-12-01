@@ -1,6 +1,6 @@
 ---
 name: wpt-model
-description: Use before changing the network (its layers, attention, kernels, cache), the model folder it is shipped in, or how a model generates text.
+description: Use before changing the network (its layers, attention, kernels, cache) or the model folder it is shipped in.
 ---
 
 # Working on the model

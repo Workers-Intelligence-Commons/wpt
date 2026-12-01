@@ -1,6 +1,6 @@
 ---
 name: wpt-eval
-description: Use before writing or changing an evaluation of a trained model, or the framework that runs them (wpt eval).
+description: Use before writing or changing an evaluation of a trained model or the framework that runs them (wpt eval), and before comparing two models or drawing a conclusion from their results.
 ---
 
 # Evaluating a model

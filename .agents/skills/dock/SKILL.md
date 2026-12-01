@@ -1,6 +1,6 @@
 ---
 name: dock
-description: Use before changing the dock's code, adding a kind of dock, or writing code in another part that stores or reads something on the dock.
+description: Use before changing the dock's code or adding a kind of dock, and before writing code that stores or reads something on the dock, such as keeping a result so it is not computed again.
 ---
 
 # Working on the dock

@@ -1,6 +1,6 @@
 ---
 name: wpt-orders
-description: Use before changing a model family or model order (data/orders/), the code that reads them, or anything else under data/.
+description: Use before adding or changing a model family or order (data/orders/), a size or an experiment, when deciding whether a value belongs in an order or in the code, and before changing the code that reads anything under data/.
 ---
 
 # Model orders

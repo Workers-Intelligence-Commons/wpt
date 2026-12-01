@@ -1,6 +1,6 @@
 ---
 name: wpt-training
-description: Use before writing or changing training code: a step, a method, an environment, an optimizer, a strategy, or the runner.
+description: Use before writing or changing training code (a step, a method, an environment, an optimizer, a strategy, the runner), and before adding a new behavior to teach the model or a new way to train it.
 ---
 
 # Writing training code

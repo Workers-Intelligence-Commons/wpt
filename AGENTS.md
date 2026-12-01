@@ -44,5 +44,8 @@ training, generation, evaluation and agentic tasks.
 This file only gives the overall picture. How to work on each part lives
 in its own skill, so that working on one part never means reading about
 the others: work on the depot does not need the model's architecture, and
-work on evaluations does not need the depot. Load the skill of the part
-you work on.
+work on evaluations does not need the depot.
+
+Load the skill of every part your work touches, and any other skill whose
+description may apply. Mix and match them freely, even where they overlap:
+more context is better than less.
