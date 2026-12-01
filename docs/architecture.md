@@ -1424,6 +1424,15 @@ the available memory cannot be read, the cores alone decide, with no lane.
 The part prints the number, the lanes, the tests that decided them and the
 inputs.
 
+Before the tests, the part prints one line that names the machine: its
+processor, its cores, PyTorch's version, the CPU kernels PyTorch chose, and
+`ATEN_CPU_CAPABILITY` and `MKL_CBWR` when they are set. PyTorch chooses
+AVX-512, AVX2 or plain kernels by what the processor offers, or as
+`ATEN_CPU_CAPABILITY` says, and each rounds its own way, so a test that
+compares two computations within rounding may pass on one CI runner and
+fail on another. The project's Python prints the line, since `ci/`'s own
+Python has no PyTorch.
+
 A test marked `alone` is one that needs most of a machine's memory; no test
 carries the mark today. Such a test runs after the others and after the
 image build tests, one at a time, so that nothing runs beside it. A plain
@@ -1437,7 +1446,8 @@ that forces the CPU, every GPU hidden, and Triton blocked at startup in the
 project's Python. The last two go together, since a visible GPU under ROCm cannot
 start without Triton. CI always passes it. A run with `--cpu` shows what CI's
 software shows: the same tests collected, run and skipped. Only CI shows what
-depends on its machine: the timing of its 4 cores. A green run here is no promise
+depends on its machine: the timing of its 4 cores, and the CPU kernels its
+processor offers. A green run here is no promise
 of a green CI.
 
 ### In CI

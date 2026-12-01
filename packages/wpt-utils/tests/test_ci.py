@@ -224,6 +224,16 @@ def test_the_cpu_option_hides_the_gpu_and_forces_the_cpu_and_the_startup_file_is
     assert cpu["WPT_CPU"] == "1" and cpu["CUDA_VISIBLE_DEVICES"] == cpu["HIP_VISIBLE_DEVICES"] == ""
 
 
+def test_the_machine_line_names_the_processor_its_cores_and_the_cpu_kernels_pytorch_runs_with_their_settings(ci):
+    # the GitHub runners without AVX-512 round differently, and a log must say which runner it was
+    from wpt_utils.device import processor_name
+    env = {**ci.tests.environment(True), "ATEN_CPU_CAPABILITY": "default"}
+    env.pop("MKL_CBWR", None)
+    found = ci.tests.machine(env)
+    assert found.startswith(f"the machine: {processor_name()}, {os.cpu_count()} cores, ")
+    assert found.endswith(" DEFAULT CPU kernels (ATEN_CPU_CAPABILITY=default)")
+
+
 def test_the_sample_is_every_nth_test_in_collection_order(ci):
     ids = [f"t{i}.py::test_{i}" for i in range(10)]
     assert ci.tests.sample_of(ids, 4) == ["t0.py::test_0", "t4.py::test_4", "t8.py::test_8"]

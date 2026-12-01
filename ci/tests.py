@@ -30,6 +30,8 @@ are measured first in a sample (every SAMPLE_EVERY-th of them), run alone as a
 worker would; those the sample leaves run beside the lanes. A test
 marked alone, which needs most of a machine's memory, runs after the others,
 one at a time. The slowest tests and those that held the most are listed.
+Before the tests, one line names the machine (machine()), since PyTorch's CPU
+kernels, chosen by the processor, round differently.
 
 The image build tests (marked image_build) keep no record, since what they
 cover is not Python, and run beside the others, since their time goes to
@@ -73,6 +75,14 @@ IMAGE_CODE = ("packages/wpt-agent/src/wpt_agent/images.py", "packages/wpt-agent/
               "packages/wpt-orders/src/wpt_orders/schemas/image-licenses.schema.json")
 # whether an image's folder differs from the revision: only the service layer names the data folder
 IMAGES_DIFFER = "import sys; from wpt_orders import Orders; print(Orders('.').images_differ(sys.argv[1]))"
+# the settings that change which CPU kernels PyTorch runs, and so how they round
+KERNEL_SETTINGS = ("ATEN_CPU_CAPABILITY", "MKL_CBWR")
+# the machine the tests run on, as the project's Python sees it: ci's own Python has no PyTorch
+DESCRIBE_MACHINE = """import os, sys, torch
+from wpt_utils.device import processor_name
+settings = [f"{name}={os.environ[name]}" for name in sys.argv[1:] if os.environ.get(name)]
+print(f"the machine: {processor_name()}, {os.cpu_count()} cores, PyTorch {torch.__version__} runs its "
+      f"{torch.backends.cpu.get_cpu_capability()} CPU kernels" + (f" ({', '.join(settings)})" if settings else ""))"""
 
 
 def record_folder() -> Path:
@@ -143,6 +153,19 @@ def environment(cpu) -> dict[str, str]:
     path = os.pathsep.join(place for place in (str(STARTUP), ENVIRON.get("PYTHONPATH")) if place)
     env = {**ENVIRON, "PYTHONPATH": path, "WPT_CI_PYTHON": project_prefix()}
     return {**env, **NO_GPU, "WPT_CPU": "1"} if cpu else env
+
+
+def machine(env) -> str:
+    """The line that names the machine the tests run on under env: its
+    processor, its cores, the CPU kernels PyTorch chose (rounding differs
+    between them) and the KERNEL_SETTINGS that are set; a line that says
+    why when the project's Python cannot tell."""
+    found = subprocess.run([UV, "run", "python", "-c", DESCRIBE_MACHINE, *KERNEL_SETTINGS], cwd=ROOT, env=env,
+                           capture_output=True, text=True)
+    if found.returncode:
+        last = (found.stderr.strip().splitlines() or ["no output"])[-1]
+        return f"the machine cannot be described: {last}"
+    return found.stdout.strip()
 
 
 def collected(marks, chosen, env) -> list[str]:
@@ -288,6 +311,8 @@ def run(given) -> bool:
             narrowed = [*SELECT, "--testmon-nocollect"] if chosen == SELECT else []
             together, alone = collected(TOGETHER, narrowed, env), collected(ALONE, narrowed, env)
             say(f"{len(together) + len(alone)} tests chosen, {len(alone)} of them to run alone")
+            if together or alone:
+                say(machine(env))
             if together:
                 count, lanes, sizing = test_processes(together, env, recorded)
                 say(sizing)
