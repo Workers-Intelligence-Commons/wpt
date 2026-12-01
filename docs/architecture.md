@@ -1424,11 +1424,10 @@ the available memory cannot be read, the cores alone decide, with no lane.
 The part prints the number, the lanes, the tests that decided them and the
 inputs.
 
-A test marked `alone` needs most of a machine's memory: the two tests of
-`packages/wpt-inference/tests/test_sampling.py` that write thousands of rows
-in one batch. Such a test runs after the others and after the image build
-tests, one at a time, so that nothing runs beside it. A plain `uv run pytest`
-runs it with every other test.
+A test marked `alone` is one that needs most of a machine's memory; no test
+carries the mark today. Such a test runs after the others and after the
+image build tests, one at a time, so that nothing runs beside it. A plain
+`uv run pytest` runs it with every other test.
 
 ### The `--cpu` option
 
