@@ -102,8 +102,11 @@ for a share of right answers. Any other score's seed spread is unknown.
 
 ## How many items a test reads
 
-Every test reads its items in one seeded order, by batches, and stops
-once its figures are reliable enough (`wpt.eval.sequential`). Items are
+Every test reads its items in one seeded order (`wpt.eval.sequential`).
+A model measured alone reads every item: that full measurement is what a
+later comparison pairs with, and never runs again. Beside a reference
+(`--reference`), it reads by batches and stops once each gap is decided.
+Items are
 whatever the test is made of: chunks of the held-out text, probes,
 prompts. The order puts one item of every stratum first (a family and
 language, a share and language), then spreads the rest so every first
@@ -111,21 +114,16 @@ part of it holds each stratum in its share. The seed is fixed, so a model
 and its reference read the same items in the same order, and the result
 records it. Each split is read the same way and apart.
 
-After each batch, one rule decides for every score that is no diagnostic
-and has a known seed spread s, its decisive scores:
+Beside a reference, after each batch, one rule decides for every score
+that is no diagnostic and has a known seed spread s, its decisive scores:
+stop once the gap paired on the items both read is decided, its
+confidence interval excluding 0 (significant) or lying within s of 0
+(smaller than what another seed gives). The reference's per-item results
+come from its own result files; its items bound what can be paired, and a
+gap still undecided when they run out stops there, and says so. A
+reference measured alone holds every item.
 
-- at chance or at ceiling: stop once the confidence interval around the
-  value lies within s of chance or of the ceiling;
-- beside a reference (`--reference`): stop once the gap paired on the
-  items both read is decided, its confidence interval excluding 0
-  (significant) or lying within s of 0 (smaller than what another seed
-  gives). The reference's items bound what can be paired: a gap still
-  undecided when the reference's items run out stops there, and says so;
-- alone: stop once the standard error is a third of s at most. A second
-  run then differs by sqrt(s² + (s/3)²) ≈ 1.05 s, so more items would
-  change what the figure tells by 5% of the seed spread at most.
-
-Before any of these, a floor of 50 items, at which the standard error is
+Before it, a floor of 50 items, at which the standard error is
 itself known to about 10%, and one item of every stratum; at most, every
 item. The intervals are a confidence sequence (the normal mixture of
 Robbins, as in Waudby-Smith et al., *Time-uniform central limit theory*,
@@ -140,9 +138,11 @@ diagnostic, reads a fixed number of windows.
 One model's figure on items drawn from a few million tokens moves with the
 items far more than with the seed (the loss of a model on its held-out
 text has a standard error of about 0.025 bits per byte from its chunks,
-against a seed spread of about 0.005), so a model measured alone usually
-reads every item; beside a reference, the items' own spread cancels in
-the paired gap, and a gap is decided on far fewer.
+against a seed spread of about 0.005), so no early stop could make a model
+measured alone reliable to the seed spread: it reads every item. Nor does
+a score at chance or at ceiling stop early, since the model may yet be a
+reference. Beside a reference, the items' own spread cancels in the paired
+gap, and a gap is decided on far fewer.
 
 ## The report
 

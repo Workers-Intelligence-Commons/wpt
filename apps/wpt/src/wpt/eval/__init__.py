@@ -34,9 +34,8 @@ cannot work there refuses the evaluation before any test runs.
 Each result goes to MODEL_FOLDER/evals/<name>.json, or, for a test run
 once a split, to evals/<name>.dev.json and evals/<name>.test.json, and the
 model card (README.md) is written again to show it. Every test reads its
-items in one seeded order, by batches, and stops once its figures are
-reliable enough (wpt.eval.sequential): beside the reference, once each gap
-is decided; alone, once each error is well below the seed spread. Then
+items in one seeded order (wpt.eval.sequential): alone, every item;
+beside the reference, by batches until each gap is decided. Then
 the run writes
 the report (wpt.eval.report): the table of every score of the folder's
 results, Markdown in evals/report/report.md and JSON in

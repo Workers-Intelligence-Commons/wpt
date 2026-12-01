@@ -67,22 +67,22 @@ def context(tmp_path, reference=None):
     return SimpleNamespace(name="fake", reference=reference, seeds=[])
 
 
-def test_alone_a_score_is_read_until_its_error_is_a_third_of_its_seed_spread(tmp_path):
-    test = Fake(5000)  # an item's spread 0.1: the error is 0.1 / sqrt(n), a third of 0.02 after 225 items
+def test_alone_a_model_reads_every_item_whatever_its_scores(tmp_path):
+    # a model alone is the reference of later comparisons: its every item is read, once
+    test = Fake(5000)
     scores, summary = read(context(tmp_path), test.units(), test.measure, test.figures(0.02))
-    (score,) = scores
-    assert score.error <= 0.02 / 3
-    assert 190 <= summary["read"] <= 400  # the first batch past about 225, the error being itself estimated
-    assert score.extra["stop"] == "error a third of the seed spread or less" and score.extra["of"] == 5000
-    assert len(test.measured) == summary["read"] == len(set(test.measured))  # each item measured once
+    assert summary["read"] == 5000 and scores[0].extra["stop"] == sequential.ALONE
+    assert sorted(test.measured) == sorted(test.values)
 
 
-def test_a_test_whose_scores_have_no_known_seed_spread_reads_every_item(tmp_path):
+def test_beside_a_reference_a_test_whose_scores_have_no_known_seed_spread_reads_every_item(tmp_path):
     test = Fake(400)
-    scores, summary = read(context(tmp_path), test.units(), test.measure, test.figures(None))
+    write_reference(tmp_path, test, -0.05, 400)
+    scores, summary = read(context(tmp_path, tmp_path), test.units(), test.measure, test.figures(None))
     assert summary["read"] == 400 and scores[0].extra["stop"] == sequential.EVERY
     test = Fake(400)  # a diagnostic decides nothing either
-    _, summary = read(context(tmp_path), test.units(), test.measure, test.figures(0.5, diagnostic=True))
+    _, summary = read(context(tmp_path, tmp_path), test.units(), test.measure,
+                      test.figures(0.5, diagnostic=True))
     assert summary["read"] == 400
 
 
@@ -102,6 +102,7 @@ def test_beside_a_reference_a_clear_gap_is_decided_on_the_floor(tmp_path):
     write_reference(tmp_path, test, -0.05, 5000)  # the model is 0.05 higher on every item
     scores, summary = read(context(tmp_path, tmp_path), test.units(), test.measure, test.figures(0.01))
     assert summary["read"] == FLOOR and scores[0].extra["stop"] == "gap significant"
+    assert sorted(test.measured) == sorted(order(test.units(), f"{sequential.SEED}:fake")[:FLOOR])
 
 
 def test_beside_a_reference_no_gap_is_decided_once_surely_smaller_than_the_seed_spread(tmp_path):

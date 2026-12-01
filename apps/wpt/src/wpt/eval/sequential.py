@@ -1,37 +1,39 @@
 """How many items a test reads: every test reads its items in one seeded
-order, by batches, and after each batch one rule says whether the figures
-it has are reliable enough to stop (docs/evaluation.md, "How many items
-a test reads").
+order. A model measured alone reads every item: that full measurement is
+what a comparison pairs with. Beside a reference, it reads by batches,
+and after each batch one rule says whether each gap is decided
+(docs/evaluation.md, "How many items a test reads").
 
-    read(context, units, measure, figures)   read units until the test's decisive scores stop; the scores, each
-                                             with how many items it read, out of how many, and why it stopped
+    read(context, units, measure, figures)   read units, alone all of them, beside a reference until the test's
+                                             decisive gaps are decided; the scores, each with how many items it
+                                             read, out of how many, and why it stopped
     order(units, key)                        the order the units are read in, the same for every model
     stopped(score, spread, reference)        why a score may stop now, or None
     width(n)                                 the half-width of the confidence sequence, in standard errors
     anytime_p(gap, error, n)                 a p-value that stays valid however often the gap was looked at
     published_spread(score)                  the seed spread docs/knowledge/run-to-run-spread.md gives the score
 
-The rule, for each score that is no diagnostic and whose seed spread s is
-known (measured from the runs of other seeds named by --seeds, else the
-published figure):
+The rule, beside a reference (--reference), for each score that is no
+diagnostic and whose seed spread s is known (measured from the runs of
+other seeds named by --seeds, else the published figure): stop once the
+gap paired on the items both read is decided, its confidence sequence
+excluding 0 (significant) or lying within s of 0 (surely smaller than
+what another seed gives). The reference's items, from its own result
+files, bound what can be paired: a gap still undecided when they run out
+stops there.
 
-- at chance or at ceiling: stop once the confidence sequence around the
-  value lies within s of chance or of the ceiling;
-- beside a reference (--reference): stop once the gap paired on the items
-  both read is decided: its confidence sequence excludes 0 (significant),
-  or lies within s of 0 (surely smaller than what another seed gives);
-  the reference's items bound what can be paired;
-- alone: stop once the standard error is a third of s at most: a second
-  run would then differ by sqrt(s^2 + (s/3)^2) = 1.05 s, so reading more
-  items would change what the figure tells by 5% of the seed spread at
-  most.
+Before it, a floor: FLOOR items, so the standard error is itself known to
+about 10% (the relative error of an estimated standard deviation is 1 /
+sqrt(2 (n - 1))), and one item of every stratum (a family and language, a
+share and language). At most, every item. A score whose seed spread is
+unknown decides nothing: it is read as far as the test's decisive scores;
+a test with none reads every item.
 
-Before any of these, a floor: FLOOR items, so the standard error is
-itself known to about 10% (the relative error of an estimated standard
-deviation is 1 / sqrt(2 (n - 1))), and one item of every stratum (a
-family and language, a share and language). At most, every item. A score
-whose seed spread is unknown decides nothing: it is read as far as the
-test's decisive scores; a test with none reads every item.
+A model alone is not stopped early: its error, from the spread of its
+items, stays far above the seed spread (bits per byte: 0.025 on every
+chunk of a split against 0.0045), and the items' own spread cancels only
+in a paired gap. Nor is a score at chance or at ceiling: the model may
+yet be a reference, whose items a comparison pairs with.
 
 The confidence sequence is the normal mixture one (Robbins; Waudby-Smith
 et al., "Time-uniform central limit theory", 2021): with probability 1 -
@@ -54,11 +56,11 @@ from .scores import paired
 SEED = 0  # the order of the items; a model and its reference read the same items in the same order
 FLOOR = 50  # items read before any rule may stop, at least
 ALPHA = 0.05  # the confidence sequence's error rate
-SPREAD_SHARE = 1 / 3  # alone: the standard error, at most, as a share of the seed spread
 GROWTH = 1.25  # each batch makes the items read this many times more: at most a quarter more than needed
 LOSS_SPREAD = 0.01  # nats per token, the validation loss's seed spread (docs/knowledge/run-to-run-spread.md)
 RIGHT_SPREAD = 0.02  # a share of right answers' seed spread (docs/knowledge/run-to-run-spread.md)
 EVERY = "every item read"
+ALONE = "alone: every item read, the full measurement a comparison pairs with"
 FOLLOWED = "read as far as the test's decisive scores"
 
 
@@ -114,30 +116,19 @@ def order(units: list, key: str) -> list:
 
 def stopped(score, spread: float | None, reference: dict | None = None, reference_read: int | None = None,
             read: int = 0) -> str | None:
-    """Why the score may stop now (the module's rule), or None. reference: the reference's record of this score;
-    reference_read: the units the reference read; read: the units this model read."""
-    if spread is None or score.value is None or score.error is None:
+    """Why the score may stop now beside its reference (the module's rule), or None. reference: the reference's
+    record of this score; reference_read: the units the reference read; read: the units this model read."""
+    if spread is None or reference is None or not score.items or not reference.get("items"):
         return None
-    n = len(score.items) if score.items else read
-    if n < 2:
-        return None
-    w = width(n) * score.error
-    for name, bound in (("chance", score.chance), ("ceiling", score.ceiling)):
-        if bound is not None and abs(score.value - bound) + w < spread:
-            return f"surely within the seed spread of {name}"
-    if reference is not None and score.items and reference.get("items"):
-        gap = paired(score.items, reference["items"])
-        if gap is not None:
-            w_gap = width(gap["items"]) * gap["error"]
-            if abs(gap["gap"]) > w_gap:
-                return "gap significant"
-            if abs(gap["gap"]) + w_gap < spread:
-                return "gap surely smaller than the seed spread"
-        if reference_read is not None and read >= reference_read:
-            return f"undecided: the reference read only {reference_read} items"
-        return None
-    if score.error <= SPREAD_SHARE * spread:
-        return "error a third of the seed spread or less"
+    gap = paired(score.items, reference["items"])
+    if gap is not None:
+        w_gap = width(gap["items"]) * gap["error"]
+        if abs(gap["gap"]) > w_gap:
+            return "gap significant"
+        if abs(gap["gap"]) + w_gap < spread:
+            return "gap surely smaller than the seed spread"
+    if reference_read is not None and read >= reference_read:
+        return f"undecided: the reference read only {reference_read} items"
     return None
 
 
@@ -178,7 +169,7 @@ def read(context, units: list, measure, figures, key: str | None = None) -> tupl
     reference_scores = {one["name"]: one for one in (reference or {}).get("scores") or []}
     reference_read = _read_by(reference, key or name)
     done, scores, reasons = 0, [], {}
-    target = min(len(ids), max(FLOOR, strata))
+    target = min(len(ids), max(FLOOR, strata)) if context.reference is not None else len(ids)
     while True:
         measure(ids[done:target])
         done = target
@@ -198,7 +189,9 @@ def read(context, units: list, measure, figures, key: str | None = None) -> tupl
     annotated = []
     for score in scores:
         spread, source = _spread_of(score, measured_spreads)
-        if done >= len(ids):
+        if context.reference is None:
+            why = ALONE
+        elif done >= len(ids):
             why = EVERY
         else:
             why = reasons.get(score.name, FOLLOWED)
@@ -206,7 +199,7 @@ def read(context, units: list, measure, figures, key: str | None = None) -> tupl
                                                "spread": spread, "spread_from": source}))
     summary = {"seed": SEED, "order": key or name, "read": done, "of": len(ids), "strata": strata,
                "decisive": sorted(reasons) if done < len(ids) else [],
-               "why": "every decisive score stopped" if done < len(ids) else (
+               "why": ALONE if context.reference is None else "every decisive gap decided" if done < len(ids) else (
                    EVERY if any(not s.diagnostic and _spread_of(s, measured_spreads)[0] is not None for s in scores)
                    else "no score of the test has a known seed spread: every item read")}
     return annotated, summary
