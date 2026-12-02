@@ -1,7 +1,8 @@
 """WPT's reading of the corpora the dock keeps under corpora/, built
 before the freight delivered corpora: what each record says of its tokens
-and vocabulary. Nothing here builds or changes one: the freight marks them
-stale after an erasure (freight.corpora), and these readers only read the
+and vocabulary. Nothing here builds or changes one, and nothing marks one
+stale any more: the freight no longer knows them (docs/api/freight.md). A
+record marked stale before stays stale. These readers only read the
 dock.
 
 Each corpus is a folder corpora/<build key>/ of the dock (a corpus built

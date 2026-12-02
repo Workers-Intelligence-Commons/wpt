@@ -24,9 +24,10 @@ depot through every route, with no login; the limits below only slow each addres
   Compose passes it name the dock that keeps the backups, the Translate
   button's models, with a key that reads and writes it; without `DOCK`, the
   Translate button has no model. It applies no erasure to what the dock
-  holds, with or without `DOCK`: the freight's check does. It reads no
-  code repository, and builds no corpus and trains no vocabulary: the code
-  the freight runs does ([api/freight.md](api/freight.md)).
+  holds, with or without `DOCK`: the freight finds the deliveries an
+  erasure reached. It reads no code repository, and builds no corpus and
+  trains no vocabulary: the code the freight runs does
+  ([api/freight.md](api/freight.md)).
 - **nginx**: the reverse proxy, with the limits below. It takes the
   visitor's address from the `CF-Connecting-IP` header of a request that
   comes from one of Cloudflare's address ranges. It answers only for

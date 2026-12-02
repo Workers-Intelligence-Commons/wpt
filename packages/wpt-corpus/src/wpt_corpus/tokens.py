@@ -1,7 +1,7 @@
 """A corpus delivery's texts as tokens, made where training runs and kept
 in the dock's cache.
 
-A corpus delivery holds texts (wpt-texts, wpt_corpus.texts). Training reads
+A corpus delivery holds texts (wpt_corpus.writing, wpt_corpus.texts). Training reads
 token files (wpt_corpus.shards): each text file of a part becomes one token
 file of the same rows in the same order, every row rendered through the
 model's formats (wpt_formats.render, through wpt_corpus.encoding). What
@@ -21,6 +21,7 @@ cut short leaves no tokens.json, so the next one makes it again.
 
     tokenized(dock, note, tokenizer, vocabulary, parts, threads)   {part: what it holds as tokens}
     fingerprints(note, part, vocabulary)                            what a step reading a kind of the part reads
+    part_of(note, part)                                             what the corpus job said of a part
 
 What a part holds as tokens: {shards {kind: [{path, key, sha256, bytes,
 token_sha256, rows, tokens, sources}]}, starts {kind: {key, sha256,
@@ -53,11 +54,11 @@ def key(note: dict, vocabulary: str) -> str:
 
 
 def fingerprints(note: dict, part: str, vocabulary: str) -> dict:
-    """{kind: fingerprint} of what a training step reading that kind of the part reads: the texts the program
+    """{kind: fingerprint} of what a training step reading that kind of the part reads: the texts the job
     said, the vocabulary and the formats."""
-    (made,) = [one for one in note["parts"] if one["name"] == part]
+    made = part_of(note, part)
     return {kind: _hash([found, vocabulary, wpt_formats.fingerprint()])
-            for kind, found in made["result"]["fingerprints"].items()}
+            for kind, found in made["fingerprints"].items()}
 
 
 def tokenized(dock: str, note: dict, tokenizer, vocabulary: str, parts, threads: int = 4, log=lambda _: None) -> dict:
@@ -81,26 +82,32 @@ def tokenized(dock: str, note: dict, tokenizer, vocabulary: str, parts, threads:
     return found
 
 
+def part_of(note: dict, part: str) -> dict:
+    """What the corpus job said of the part of that name (wpt_corpus.writing.PartWriter.finish)."""
+    (made,) = [one for one in note["result"]["parts"] if one["name"] == part]
+    return made
+
+
 def _made(dock: str, note: dict, part: str, folder: str, tokenizer, threads: int) -> dict:
-    (made,) = [one for one in note["parts"] if one["name"] == part]
-    by_path = {(one.get("part"), one["path"]): one for one in note["files"]}
-    result = made["result"]
+    result = part_of(note, part)
+    by_path = {one["path"]: one for one in note["files"]}
     with tempfile.TemporaryDirectory(prefix="wpt-tokens-") as scratch:
         scratch = Path(scratch)
 
         def one(kind: str, file: dict) -> tuple[dict, np.ndarray]:
-            stored = by_path[(part, file["path"])]
-            local = scratch / file["path"]
+            stored = by_path[file["path"]]
+            name = file["path"].rpartition("/")[2]
+            local = scratch / name
             api.fetch_into(dock, stored["key"], local, stored["sha256"])
             rows = [(tokens(tokenizer, kind, content), source, document, pool, pass_)
                     for content, source, document, pool, pass_ in read_texts(local)]
             local.unlink()
-            out = scratch / f"tokens-{file['path']}"
+            out = scratch / f"tokens-{name}"
             digest = write_shard(out, rows)
             lengths = np.array([len(row[0]) for row in rows], dtype=np.uint64)
-            placed = api.put_from(dock, f"{folder}/{file['path']}", out)
+            placed = api.put_from(dock, f"{folder}/{name}", out)
             out.unlink()
-            return ({"path": file["path"], **placed, "token_sha256": digest, "rows": len(rows),
+            return ({"path": name, **placed, "token_sha256": digest, "rows": len(rows),
                      "tokens": int(lengths.sum()), "sources": file["sources"]}, lengths)
 
         shards, starts = {}, {}
@@ -113,7 +120,7 @@ def _made(dock: str, note: dict, part: str, folder: str, tokenizer, threads: int
                 starts[kind] = api.put(dock, f"{folder}/{kind}-starts.bin", first.tobytes())
         task_tokens = 0
         if result.get("tasks"):
-            stored = by_path[(part, result["tasks"]["path"])]
+            stored = by_path[result["tasks"]["path"]]
             for line in api.fetch(dock, stored["key"], stored["sha256"]).splitlines():
                 task_tokens += len(wpt_formats.render(tokenizer, json.loads(line)["content"], TASK).ids)
     plain = sum(one["tokens"] for one in shards.get("plain", []))

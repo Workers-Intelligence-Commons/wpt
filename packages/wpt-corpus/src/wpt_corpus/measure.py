@@ -1,7 +1,7 @@
 """How many bytes of plain text a token of a vocabulary stands for
-(docs/tokenizer.md, "Bytes per token"), and the program wpt-measure, which
-the freight runs to measure it for a vocabulary that holds no measure of
-its own.
+(docs/tokenizer.md, "Bytes per token"), which the vocabulary job measures
+on its sample and the measure job (wpt_corpus.jobs.measure) on a sample of
+its own, for a vocabulary that holds no measure.
 
     Sample               a bounded, evenly spread part of the plain texts fed to it, a block at a time
     Sample.add(content)  one more text
@@ -18,37 +18,12 @@ fed over the tokens they make as plain texts: the tokens of the kept
 blocks scaled to every byte fed, and the end of a document after each
 text. 64 MiB of blocks puts it within a fraction of a percent of what the
 whole of a large sample gives.
-
-wpt-measure takes one input, `vocabulary`, the folder of a vocabulary
-delivery that holds vocabulary.json, and no setting. It prepares plain
-texts only, weighs nothing and writes no file: it answers {sha256 (of the
-vocabulary file), bytes_per_token, texts, bytes, measured}. It measures
-every text at once, so a job cut short cannot go on: the program refuses a
-start that resumes, and the freight starts the job over. An erasure that
-reaches a text it read changes no measure that matters (on_erasure
-"note").
 """
 
-import hashlib
-import sys
-from pathlib import Path
-
 from wpt_formats.plain import boundary
-from wpt_tokenizer import Tokenizer
 
-from . import channel
-from .encoding import PLAIN
-
-NAME = "wpt-measure"
-VERSION = "1"  # raised whenever the same texts give another measure
 BUDGET = 64 * 1024 * 1024  # the most bytes of blocks a Sample keeps
 BLOCK = 64 * 1024  # about how many bytes a block holds
-VOCABULARY = "vocabulary"  # the one input
-FILE = "vocabulary.json"  # the vocabulary file of that input
-
-
-class Failed(Exception):
-    """The program cannot do its part: the reason goes to the freight."""
 
 
 def blocks(data: bytes, size: int = BLOCK):
@@ -97,55 +72,3 @@ class Sample:
         made = tokens * self.bytes / self.kept_bytes + self.texts  # every byte's tokens, and END after each text
         return {"bytes_per_token": round(self.bytes / made, 4), "texts": self.texts, "bytes": self.bytes,
                 "measured": {"bytes": self.kept_bytes, "tokens": tokens}}
-
-
-def wpt_measure():
-    """The program wpt-measure."""
-    sys.exit(run(sys.stdin.buffer, sys.stdout.buffer))
-
-
-def run(stdin, stdout) -> int:
-    """Answer the freight's messages read from stdin on stdout: the exit code."""
-    def send(message: dict):
-        channel.write(stdout, message)
-        stdout.flush()
-
-    try:
-        first = channel.read(stdin, channel.CONTENT)
-        if first is None:
-            return 0
-        data = _start(first[0])
-        tokenizer = Tokenizer.from_bytes(data)
-        send({"type": "ready", "name": NAME, "version": VERSION, "unit": None, "kinds": [PLAIN],
-              "weighs": False, "on_erasure": "note"})
-        sample = Sample()
-        while (found := channel.read(stdin, channel.CONTENT)) is not None:
-            message, content = found
-            if message["type"] == "end":
-                send({"type": "done", "result": {"sha256": hashlib.sha256(data).hexdigest(),
-                                                 **sample.measure(tokenizer)}})
-                return 0
-            if message["type"] != "take":
-                raise Failed(f"{NAME} weighs nothing and answers no {message['type']} message")
-            if message.get("kind") != PLAIN:
-                raise Failed(f"{NAME} measures plain texts only, not an item of kind {message.get('kind')}")
-            sample.add(content)
-            send({"type": "taken", "ref": message["ref"]})
-        return 0  # the freight closed the channel before end: it wants nothing more
-    except (Failed, channel.BadMessage, OSError, ValueError, KeyError) as error:
-        send({"type": "failed", "reason": f"{type(error).__name__}: {error}"})
-        return 1
-
-
-def _start(start: dict) -> bytes:
-    """The bytes of the vocabulary file the freight's start message names as the input VOCABULARY."""
-    if start["type"] != "start":
-        raise Failed(f"the first message is {start['type']}, not start")
-    if start.get("resume"):
-        raise Failed(f"{NAME} measures every text at once and cannot go on after a stop: start the job over")
-    if start.get("settings"):
-        raise Failed(f"no setting {', '.join(sorted(start['settings']))}: {NAME} takes none")
-    folder = (start.get("inputs") or {}).get(VOCABULARY)
-    if folder is None:
-        raise Failed(f"{NAME} measures the vocabulary of its input {VOCABULARY}, which the request names none of")
-    return (Path(folder) / FILE).read_bytes()

@@ -12,8 +12,8 @@ from wpt_formats import render, show
 from wpt_tokenizer import END, Tokenizer
 from depot import About, Depot, NewText, clone, ids, pull, snapshots
 from depot import order, pieces
-from freight import corpora
-from freight.corpora import mark_stale, records
+import corpus_marks as corpora
+from corpus_marks import mark_stale, records
 from wpt_corpus.corpora import find, fresh
 from wpt_corpus.corpora import rows as corpus_rows
 from corpus_build import build, build_key, census, task_text

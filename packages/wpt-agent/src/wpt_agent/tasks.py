@@ -39,7 +39,7 @@ commit (repository.fetch) and /work starts as the repository checked out
 at it, its .git folder included, with the task's files laid over it.
 
 A corpus keeps each of its tasks as one line of its tasks.jsonl,
-{"depot", "id", "content"} (wpt_corpus.programs); from_line reads one.
+{"depot", "id", "content"} (wpt_corpus.writing); from_line reads one.
 """
 
 import base64

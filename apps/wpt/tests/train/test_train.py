@@ -27,7 +27,7 @@ from wpt.train import InputError, DockCheckpoint, check_record, main
 from wpt.train.notice import model_notice
 from wpt_training import load_state
 from wic_utils.lines import bare
-from freight import corpora
+import corpus_marks as corpora
 from wpt_corpus import corpora as readers
 from wpt_corpus.shards import shard_file
 import dock_files
@@ -985,6 +985,7 @@ def test_a_dock_that_fails_while_the_last_corpus_is_found_refuses_the_run_in_one
         raise DockError("the bucket does not answer")
 
     monkeypatch.setattr(api, "delivery", failing)  # the run asks the dock for the deliveries the order names
+    monkeypatch.setattr(api, "deliveries_on", lambda dock=None: failing(None))
     with pytest.raises(SystemExit) as refused:
         main(["d:s"])
     assert refused.value.code == 2 and bare(capsys.readouterr().err) == "DockError: the bucket does not answer\n"

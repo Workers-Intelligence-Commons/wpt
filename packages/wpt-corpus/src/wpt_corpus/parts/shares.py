@@ -1,13 +1,14 @@
-"""WPT's rule for what a part of a corpus takes in a snapshot, run by a part's selection through its
-link to the freight (wpt_corpus.parts.link). The parts held_out, pretrain,
-finetune and sample call it with their own kinds, shares, size and alpha.
+"""WPT's rule for what a part of a job takes in a snapshot, read through
+what the part sees of it (wpt_corpus.parts.part.Part). The parts of a
+corpus, a vocabulary's sample and a measure's call it with their own
+kinds, shares, size and alpha.
 
-    take(link, kinds, shares, size, alpha)   choose the part's items, in order: what it says of itself
+    take(part, kinds, shares, size, alpha)   choose the part's items, in order: what it says of itself
 
 The rule:
 
-- the part takes only the kinds its preparation prepares, of those named,
-  and leaves out every text an earlier part took (the freight says which);
+- the part takes only the kinds its job prepares, of those named, and
+  leaves out every text an earlier part of the job took;
 - a plain text counts for the first share whose tag it has ([{tag, share}]
   in order), and one with none of their tags is left out; with no shares,
   every plain text is one pool;
@@ -25,7 +26,7 @@ The rule:
   wpt_corpus.parts.fill.Fill says, in the snapshot's order;
 - the bytes are those the rows give, and the bytes of each tag set the
   part may take come from the snapshot's summary, less what earlier parts
-  took (link.earlier);
+  took (part.earlier);
 - a conversation is taken once every plain text is chosen, and only when
   each passage its excerpts quote lies in a plain text this part took (in
   pieces it took, for a text taken as pieces) and its selector matches
@@ -48,7 +49,8 @@ KEPT_SETS = 10_000  # the tags of rows kept with their tag set, at most
 
 class Entry(NamedTuple):
     """A row of the snapshot as the rule reads it: tags a tuple, pool the index of its share (None: an item),
-    tagset the tag set it counts for in its share (tagset_of; None: an item)."""
+    tagset the tag set it counts for in its share (tagset_of; None: an item), revision and name as the listing
+    gives them."""
     id: str
     piece: int | None
     kind: str
@@ -56,6 +58,13 @@ class Entry(NamedTuple):
     bytes: int
     pool: int | None
     tagset: tuple | None
+    revision: int
+    name: str
+
+    def item(self, pool: str) -> dict:
+        """The item a part chooses: the entry, its pool the label of its share."""
+        return {"id": self.id, "piece": self.piece, "kind": self.kind, "tags": list(self.tags), "bytes": self.bytes,
+                "revision": self.revision, "name": self.name, "pool": pool}
 
 
 def tagset_of(tags, share: str | None) -> tuple:
@@ -65,11 +74,12 @@ def tagset_of(tags, share: str | None) -> tuple:
 
 
 def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
-    """Choose the part's items through link, as the module says: kinds the kinds it takes (None: every kind its
-    preparation prepares), shares [{tag, share}] (None or empty: none), size the most bytes it takes (None: no
-    limit), alpha the exponent of the balancing by tag. What it says of itself: {texts, left_out}."""
+    """Choose the part's items through link, the part (wpt_corpus.parts.part.Part), as the module says: kinds the
+    kinds it takes (None: every kind its job prepares), shares [{tag, share}] (None or empty: none), size the most
+    bytes it takes (None: no limit), alpha the exponent of the balancing by tag. What it says of itself: {texts,
+    left_out}."""
     shares = shares or None
-    prepared = set(link.preparation["kinds"])
+    prepared = set(link.kinds)
     taken = sorted(kind for kind in prepared if not kinds or kind in kinds)
     tags = [one["tag"] for one in shares] if shares else None
     census = _census(link, shares, taken)
@@ -82,7 +92,8 @@ def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
                 continue
             tagged = tuple(row["tags"] or ())
             if row["kind"] != PLAIN:
-                yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], None, None)
+                yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], None, None, row["revision"],
+                            row["name"])
                 continue
             pool = 0 if tags is None else next((at for at, tag in enumerate(tags) if tag in tagged), None)
             if pool is None:
@@ -92,7 +103,8 @@ def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
                 if len(known) >= KEPT_SETS:
                     known.clear()
                 tagset = known[pool, tagged] = tagset_of(tagged, None if tags is None else tags[pool])
-            yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], pool, tagset)
+            yield Entry(row["id"], row["piece"], row["kind"], tagged, row["bytes"], pool, tagset, row["revision"],
+                        row["name"])
 
     items = None  # every item, or the (id, piece) of those taken
     if size is not None:
@@ -104,7 +116,8 @@ def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
         budget = None
     fill = None if budget is None else Fill(_balanced(census["tagsets"], budget, alpha))
     took = {}  # id: the pieces taken (None: whole), for the conversations' quotes
-    held = []  # the conversations taken, checked once every plain text is chosen
+    revisions = {}  # id: the revision of a plain text taken, for the conversations' quotes
+    held = []  # the conversations taken (their entries), checked once every plain text is chosen
     found = {"texts": 0}
 
     def decide(batch):
@@ -114,14 +127,14 @@ def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
                 if items is not None and (one.id, one.piece) not in items:
                     continue
                 if one.kind == CONVERSATION:
-                    held.append(one.id)
+                    held.append(one)
                     continue
             elif fill is not None and not fill.take((one.pool, one.tagset), one.bytes):
                 continue
             if one.kind == PLAIN and keep_quoted:
                 took.setdefault(one.id, set()).add(one.piece)
-            out.append({"id": one.id, "piece": one.piece, "pool": tags[one.pool] if tags and one.kind == PLAIN
-                        else ""})
+                revisions[one.id] = one.revision
+            out.append(one.item(tags[one.pool] if tags and one.kind == PLAIN else ""))
         found["texts"] += len(out)
         link.choose(out)
 
@@ -136,7 +149,7 @@ def take(link, kinds=None, shares=None, size=None, alpha=ALPHA) -> dict:
             batch = []
     if batch:
         decide(batch)
-    found["left_out"] = _conversations(link, held, took, found)
+    found["left_out"] = _conversations(link, held, took, revisions, found)
     return found
 
 
@@ -256,14 +269,14 @@ def excerpts(conversation: dict):
                 yield from (inner for inner in block.get("content", []) if inner.get("type") == "excerpt")
 
 
-def _conversations(link, held: list[str], took: dict, found: dict) -> dict:
+def _conversations(link, held: list[Entry], took: dict, revisions: dict, found: dict) -> dict:
     """Choose the conversations held, in order, each only when every passage its excerpts quote lies in a plain
     text this part took and its selector matches exactly one place: {LEFT_OUT, UNMATCHED: how many were left
     out for each}."""
     left = {LEFT_OUT: 0, UNMATCHED: 0}
     for start in range(0, len(held), HELD):
         page = held[start:start + HELD]
-        raw = link.contents([{"id": one, "piece": None} for one in page])
+        raw = link.contents([one.item("") for one in page])
         quoted = [[(block["source"], block["selector"]) for block in excerpts(json.loads(one))] for one in raw]
         asked = {}
         for found_quotes in quoted:
@@ -274,7 +287,7 @@ def _conversations(link, held: list[str], took: dict, found: dict) -> dict:
         lying = {}
         for source, selectors in asked.items():
             pieced = None not in took[source]
-            places = link.matched(source, [json.loads(one) for one in selectors], pieced)
+            places = link.matched(source, revisions[source], [json.loads(one) for one in selectors], pieced)
             for selector, at in selectors.items():
                 lying[source, selector] = places[at]
         out = []
@@ -292,7 +305,7 @@ def _conversations(link, held: list[str], took: dict, found: dict) -> dict:
                     why = LEFT_OUT
                     break
             if why is None:
-                out.append({"id": text, "piece": None, "pool": ""})
+                out.append(text.item(""))
             else:
                 left[why] += 1
         found["texts"] += len(out)

@@ -4,7 +4,7 @@ model card, wpt eval) says the same and never rewrites a folder.
 
 A model trained on deliveries of the freight names, in `data`, the data section of its order: the
 depot's address, the snapshot's name, its change and digest; in
-`deliveries`, the key, id and preparation of its vocabulary's delivery and
+`deliveries`, the key, id and code of its vocabulary's delivery and
 of its corpus's; in `corpus`, the corpus delivery's id, key and rules; and
 `order_name` and `repository_commit`; a model trained by a size of a
 family also names its `family`, `size` and, for another run of the size,
@@ -20,7 +20,7 @@ weights and its whole provenance, so a chain of starts nests.
     corpus_id(provenance)      what names the corpus: its id, or its build key when the folder names no id
     corpus_label(provenance)   one sentence of what the model learned from, in any shape
     on_snapshot(provenance)    whether the folder names a snapshot (the two newer shapes)
-    deliveries(provenance)     {vocabulary, corpus: {key, id, preparation or adopted}}, {} for the older shapes
+    deliveries(provenance)     {vocabulary, corpus: {key, id, code (or parts, preparation, adopted)}}, {} for the older shapes
     order_name(named)          the order's name a provenance, or a drafter's trained_by, gives, under either key
     trained_by(provenance)     the family and size the model was trained by, or its order's name, for people
     order(provenance)          the order the model was trained by, under either key; {} without one
@@ -89,7 +89,8 @@ def order(provenance: dict) -> dict:
 
 def deliveries(provenance: dict) -> dict:
     """The deliveries the model learned from, by role (`vocabulary`,
-    `corpus`), each its key, id and preparation (or, for an adopted one,
+    `corpus`), each its key, id and the code that made it (in older folders,
+    its parts or preparation, or, for an adopted one,
     where it comes from); {} for a folder trained on a corpus the depot
     built, or before snapshots."""
     return provenance.get("deliveries") or {}

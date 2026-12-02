@@ -520,7 +520,7 @@ def _delivered(dock, given, data) -> dict | None:
     """The record of the corpus delivery of the dock whose id or key
     starts with given, None when none does. ValueError when several do."""
     found = [note for note in freight.deliveries_on(dock=dock)
-             if any(part["name"] == roles.PRETRAIN for part in note.get("parts") or [])
+             if any(part["name"] == roles.PRETRAIN for part in resources.parts_of(note))
              and (note["id"].startswith(given) or note["key"].startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
@@ -544,13 +544,12 @@ def _snapshot_corpus(dock, data) -> dict:
     """The record of the corpus an order's data part asks for (find_corpus)."""
     key = resources.corpus_key(data, dock)
     note = None if key is None else freight.delivery(key, dock=dock)
-    if note is not None and "stale" not in note and "deleted" not in note:
+    if note is not None and not resources.reached(note):
         return _record_of(dock, note, data)
     if note is not None:
-        raise InputError(f"corpus delivery {note['key']} of the order is "
-                         + (f"stale: the depot carried out the erasures {', '.join(note['stale']['erasures'])} on "
-                            "texts it holds" if "stale" in note else f"deleted: {note['deleted']['why']}")
-                         + f"; {BUILD}, which makes it again")
+        raise InputError(f"corpus delivery {note['key']} of the order was reached by the erasures "
+                         f"{', '.join(resources.reached(note))}, which deleted its files: name a newer snapshot in "
+                         f"the order and {BUILD}, which makes it again")
     legacy = _built(dock, data) if resources.vocabulary_named(data) else None
     if legacy is not None and not corpora.by_kind(legacy) and not {"stale", "deleted"} & legacy.keys():
         raise InputError(f"corpus {legacy['id']} does not list its token files by kind, which each training step "
@@ -598,7 +597,7 @@ def _same_build(record, data) -> bool:
     corpus delivery's vocabulary is the delivery the data part names (its
     sha256, or the key of the vocabulary it learns). A delivery has the
     parts of the data part (wpt_corpus.roles.corpus_parts), in order, each
-    with the same selection settings, sizes aside (_cut). A corpus
+    with the same settings, sizes aside (_cut). A corpus
     the depot built onto corpora/ is all of it the pretraining part: it has
     the data part's shares and takes plain texts."""
     snapshot = record["snapshot"]
@@ -608,7 +607,8 @@ def _same_build(record, data) -> bool:
             same_selection = (theirs["shares"] == corpora.canonical({"shares": data.get("shares")})["shares"]
                               and (not theirs["kinds"] or PLAIN in theirs["kinds"]))
         else:
-            same_selection = _cut(record["request"]["parts"]) == _cut(roles.corpus_parts(data, 1))  # sizes aside
+            same_selection = (_cut(record["request"]["settings"]["parts"])
+                              == _cut(roles.corpus_parts(data, 1)))  # sizes aside
     except (freight.Refused, corpora.Refused, roles.Refused, KeyError):
         return False
     if "delivery" in record:
@@ -624,11 +624,10 @@ def _same_build(record, data) -> bool:
 
 
 def _cut(parts: list[dict]) -> list[dict]:
-    """The names and selection settings of a request's parts, with the sizes training lets vary set aside (every
-    part's bytes; the held-out part's are the same for every corpus). The code of the parts is left out: a corpus
-    made by an earlier version of the same part code is the same corpus for training."""
-    return [{"name": one["name"], "settings": {key: value for key, value in one["selection"]["settings"].items()
-                                               if key not in ("bytes", "tokens")}} for one in parts]
+    """The settings of a corpus request's parts, with the sizes training lets vary set aside (every part's bytes;
+    the held-out part's are the same for every corpus). The code of the job is left out: a corpus made by an
+    earlier version of the same code is the same corpus for training."""
+    return [{key: value for key, value in one.items() if key not in ("bytes", "tokens")} for one in parts]
 
 
 def load_corpus(dock, record, order):

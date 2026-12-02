@@ -1,18 +1,13 @@
 [project]
 name = "wpt-corpus"
 version = "0.1.0"
-description = "WPT's preparations, the programs the freight runs (wpt-vocabulary, wpt-texts, wpt-measure), the text and token file formats, and the tokens training makes of a corpus"
+description = "WPT's jobs the freight runs (a corpus, its vocabulary, its measure), the text and token file formats, and the tokens training makes of a corpus"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.14"
 # wpt-tokenizer: the vocabulary; wpt-formats: an item as its tokens; dock: the files a corpus's record names (shards.py,
 # corpora.py);
 # wic-utils: the one sha256 of a file; pyarrow, numpy: the token file format (shards.py)
 dependencies = ["wpt-tokenizer", "wpt-formats", "dock", "wic-utils", "pyarrow>=21", "numpy>=2"]
-
-[project.scripts]
-wpt-vocabulary = "wpt_corpus.vocabulary:wpt_vocabulary"
-wpt-texts = "wpt_corpus.programs:wpt_texts"
-wpt-measure = "wpt_corpus.measure:wpt_measure"
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]

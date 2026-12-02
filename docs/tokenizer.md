@@ -30,9 +30,11 @@ sha256. It never changes:
   compactly.
 - A new vocabulary is asked for by an order, for a big change such as much
   more data or another size.
-- An erasure does not reach a vocabulary: merges learned from text erased
-  later stay in it. The corpus that held the text is made again, with the
-  same vocabulary.
+- An erasure that removes a text a vocabulary learned from reaches the
+  vocabulary's delivery: the freight deletes its files
+  ([api/freight.md](api/freight.md), "Erasures"), and an order then names
+  another vocabulary or learns one again. A model folder keeps its own
+  copy of its vocabulary.
 - A model never runs with another vocabulary than the one its weights
   name.
 
