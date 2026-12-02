@@ -1,350 +1,349 @@
 # The freight's api
 
-The freight is an executor tied to a depot. It reads a request, runs the
-code each part of the request sends on a snapshot of the depot, in a
-sandbox, and leaves what that code writes on the dock with a delivery
-note. It finds a delivery again by its key, and marks stale what an
-erasure reached. It reads the depot only through `depot.api`
-([depot.md](depot.md)).
+The freight runs a program on a snapshot of a depot and keeps what the
+program writes on the dock. A caller sends a request that holds the
+program's code, its settings, the snapshot, and earlier deliveries as
+inputs. The freight
+runs the code in a sandbox, answers what the code asks, and leaves on the
+dock the files the code wrote, a delivery note and a read log. The read
+log says what the code read of the depot, so the authors of everything a
+delivery holds can always be credited, and the freight finds every
+delivery an erasure reached.
 
-The freight holds no rule on what a corpus takes. Which texts a part
-takes, how many, in which order and the form they are written in are the
-business of the part's code: its selection, which this document describes,
-and its preparation. The freight gives
-the mechanism, such as which texts earlier parts took, never the policy.
+The freight knows nothing of what the code does. It has no notion of a
+corpus, a part, a weight or a conversation. What to read, what to keep
+and what to write are the code's choices.
 
 `freight.api` is what code outside the freight asks of it, and the only
 module of the package `freight` that code outside it imports. The command
-`freight` (`apps/freight`) is a controller over the same functions. A
-change to the module changes this document in the same commit.
-
-The dock is the one `dock.api` opens: `DOCK` names it.
+`freight` (`apps/freight`) is a controller over the same functions. The
+freight reads the depot only through `depot.api` ([depot.md](depot.md))
+and the dock only through `dock.api` ([dock.md](dock.md)). A change to
+the module or to the exchange changes this document in the same commit.
 
 ## Settings
 
-Each function takes the settings it needs as keyword arguments; one not
+Each function takes the settings it needs as keyword arguments. One not
 given is read from the environment, else from the `.env` file of the
-working folder:
+working folder.
 
 | Setting | What it names |
 | --- | --- |
-| `FREIGHT_HOME` (`home`) | the freight's own folder: its queue (`queue.sqlite`) and the work of its jobs (`work/<delivery key>/`), which nothing backs up |
+| `FREIGHT_HOME` (`home`) | the freight's own folder: its queue and the work of its jobs, which nothing backs up |
 | `DEPOT` (`depot`) | the depot it reads, by its address |
 | `DOCK` (`dock`) | the dock it delivers on, by its URL |
-| `FREIGHT_CAP` (`cap`) | the bytes its deliveries may take on the dock together; none by default |
-| `FREIGHT_SANDBOX` | the sandbox the code of a request runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
-| `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds a program of a request may take; three quarters of the machine's memory and no limit by default |
+| `FREIGHT_SANDBOX` | the sandbox the code runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
+| `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds the program may take; three quarters of the machine's memory and no limit by default |
 
 ## Rules of every call
 
-Every argument and every answer is a value JSON can carry, or a file's
-content as bytes. No call takes a function, and none hands out a
-connection, a row object or a path into the freight's own files, so each
-can become a route without its callers changing.
+Every argument and every answer is a value JSON can carry, or bytes. No
+call takes a function, and none hands out a connection, a row object or a
+path into the freight's own files. So each call can become a route
+without its callers changing. The same holds for every message between
+the freight and the program it runs.
 
 ## A request
+
+A request is a JSON object:
 
 ```json
 {
   "depot": "<the depot's public address>",
-  "snapshot": {"name": "<name>", "change": 32118, "digest": "<sha256>"},
-  "origin": {"repository_commit": "<the sender's commit>", "repository_dirty": false},
-  "parts": [
-    {
-      "name": "pretrain",
-      "selection": {"code": {"files": {"wpt_corpus/parts/entries.py": "..."},
-                             "entry": "wpt_corpus.parts.entries:pretrain"},
-                    "settings": {"shares": [{"tag": "books", "share": 1.0}], "alpha": 0.7,
-                                 "bytes": 4718592000}},
-      "preparation": {"code": {"files": {"...": "..."}, "entry": "wpt_corpus.programs:wpt_texts"},
-                      "settings": {},
-                      "inputs": {}}
-    }
-  ]
+  "snapshot": {"name": "<name>", "owner": "<depot>", "change": 32118, "digest": "<sha256>"},
+  "code": {"files": {"wpt_corpus/build.py": "..."}, "entry": "wpt_corpus.build:corpus"},
+  "settings": {"bytes": 4718592000},
+  "inputs": {"vocabulary": "<delivery key>"},
+  "origin": {"repository_commit": "<the sender's commit>", "repository_dirty": false}
 }
 ```
 
-- `snapshot`: the snapshot to choose in, its change number and digest
-  checked against the depot's; `owner`, the depot that made it, when it
-  is the upstream's (the depot asked by default).
+- `snapshot`: the snapshot the code reads. Its change number and digest
+  are checked against the depot's. `owner` is the depot that made the
+  snapshot, for a snapshot of the upstream; by default, the depot asked.
+- `code`: the program, as Python files and the function it runs. Each
+  path is relative and made of plain names. The files hold at most 8 MiB
+  in all. `entry` is `module:function`, a function that takes no
+  argument. The code imports any module of the freight's own Python
+  environment, and the files it sends come first.
+- `settings`: a JSON object the code reads. The freight never reads it.
+- `inputs`: earlier deliveries on the dock, each under a name the code
+  uses, by its key. None by default.
 - `origin`, optional: the commit of the checkout the request was sent
-  from (`repository_commit`) and whether it had uncommitted changes
-  (`repository_dirty`), each `null` when unknown, as a model's provenance
-  says them. The delivery note records it; the key never covers it, so the
-  same request sent from two commits of the same code is the same
-  delivery, and its note keeps the origin of the request that made it.
-  `wpt build-resources` fills it from its own checkout.
-- `parts`: the parts of the delivery, in the order they run, at least one.
-  A part's name is 1 to 64 letters, digits, `_` or `-`, each name once; its
-  files go under the folder of its name.
-- A part's `selection` is the code that chooses its items and the settings
-  that code reads; its `preparation` is the code that writes them, its
-  settings, and its `inputs`, each an earlier delivery by its key and one
-  of its parts by name (`null` for the whole delivery). The freight fetches
-  each input's files from the dock and hands the preparation a folder for
-  each, read only.
-- Code is `{"files": {path: text}, "entry": "module:function"}`: Python
-  files, each path relative and made of plain names, at most 8 MiB in all,
-  and the function the program runs, which takes no argument. The code
-  imports any module of the freight's own Python environment; the files it
-  sends come first.
+  from and whether it had uncommitted changes, each `null` when unknown.
+  The delivery note records it.
 
-Two parts may hold texts of the same kind; nothing in the freight ties a
-kind to a part. A part learns which texts earlier parts took, and leaves
-them out only when its code says so.
+## The delivery key
 
-## A part's selection
+The delivery key of a request is the SHA-256 of the canonical JSON of
+what decides the result. That is the code's SHA-256,
+the settings, the snapshot's change and digest, the inputs' keys by name,
+and the version of what the freight makes of what the code does
+(`FORMAT`). A code's SHA-256 covers its entry and every file, path and
+text, so any change to the code is another delivery.
 
-The freight runs a part's selection as a program in the sandbox and talks
-to it on its standard input and output, one line of JSON a message. The program asks; the
-freight answers each question in order. The freight starts the part's
-preparation first, so a selection may ask for weights.
+The key never covers the depot's address, the snapshot's name, the
+request's `origin` or the machine. So the same request lands under the
+same key wherever it runs, and a caller works the key out with no depot
+and no freight at hand.
 
-The freight's first message:
+`key(request)` gives the delivery key of a request, and
+`canonical(request)` gives the request in the form the key covers, its
+code checked.
+
+## The exchange with the code
+
+The freight runs the code as a program in the sandbox and talks to it on
+its standard input and output. Each message is one line of JSON in UTF-8,
+ended by a line feed. A message that carries bytes names their length in
+`bytes`, and exactly that many bytes follow the line. The program asks,
+and the freight answers each question in order.
+
+The freight's first message is `start`:
 
 ```json
-{"type": "start", "part": "pretrain", "parts": ["held_out", "pretrain", "finetune"],
- "earlier": ["held_out"], "settings": {},
+{"type": "start", "settings": {},
  "snapshot": {"name": "...", "owner": "...", "at_change": 32118, "digest": "...", "summary": {}},
- "preparation": {"unit": "bytes", "weighs": true, "kinds": ["plain", "conversation", "task"]}}
+ "inputs": {"vocabulary": {"key": "...", "files": [{"path": "vocabulary.json", "bytes": 1234}]}},
+ "threads": 8}
 ```
 
-`summary` is the snapshot's summary as the depot gives it, the kinds and
-the plain tag sets with their texts, characters and bytes, so code reads
-what a snapshot holds without walking its rows: WPT's selections balance
-a part by tag from its plain tag sets, less what `earlier` says the
-earlier parts took, before they walk a row. `preparation` is the preparation's answer to its own
-start.
+`summary` is the snapshot's summary as the depot gives it, so the code
+learns what the snapshot holds without walking its rows. `inputs` lists
+the files of each input. `threads` is how many threads the program may
+use.
 
-| The program asks | The freight answers |
+### Reading the snapshot
+
+The program reads the snapshot with `{"type": "depot", "call": C, "args":
+{...}}`. `call` is one of the read calls of `depot.api`, and `args` are
+its arguments except the depot and the snapshot, which the freight fills
+in. The answer is `{"type": "depot", "answer": ...}`, followed by bytes
+for a call that gives content.
+
+| Call | What the code gets |
 | --- | --- |
-| `{"type": "rows", "after", "limit", "kinds"}` | `{"type": "rows", "rows", "next", "more"}`: the next rows of the snapshot in the depot's order, after the place `after` (`null` for the first), of the kinds named (`null` for every kind), at most `limit`; each row `{key, owner, number, id, piece, name, revision, kind, tags, bytes, earlier}`, `earlier` the earlier part that took its text or `null`; `next` the place to ask after |
-| `{"type": "earlier"}` | `{"type": "earlier", "kinds", "plain_tagsets"}`: what earlier parts took, by kind and by plain tag set (sorted and joined by NUL), each `{texts, bytes}`, every row of a text one took counted |
-| `{"type": "contents", "items"}` | `{"type": "contents", "sizes", "bytes"}` followed by the contents of the items, in order, `sizes` the length of each |
-| `{"type": "weigh", "items"}` | `{"type": "weights", "weights"}`: the weight of each item in the preparation's unit, which the freight asks of the preparation and keeps for the item's take |
-| `{"type": "match", "id", "selectors", "pieced"}` | `{"type": "matched", "places"}`: where each quote selector matches in the text at the snapshot's revision (`depot.api.matched`) |
-| `{"type": "choose", "items"}` | nothing: the items, each `{id, piece, pool}`, join the part after those chosen before |
-| `{"type": "log", "level", "text"}` | nothing: a line of the job's log |
-| `{"type": "done", "result"}` | the end: `result` goes into the note |
+| `listing` | the next entries of the snapshot's listing after `after`, at most `limit` (65,536 at most), and the place to ask after |
+| `listing_size`, `sampled`, `texts`, `holds` | what `depot.api` gives for the snapshot |
+| `content`, `contents` | the content of texts of the snapshot, at most 4,096 entries a call |
+| `matched`, `quoted` | where quote selectors match in a text of the snapshot, and the texts a conversation quotes |
+| `credits` | the credits of texts of the snapshot |
+| `licenses`, `notices` | the licenses and notices named |
 
-An item is `{id, piece}`, as a row names it (`piece` `null` for a whole
-text); `pool` is a label the preparation gets with the item. A question
-names at most 4,096 items, and a page at most 65,536 rows. The freight
-refuses an item that is not a row it handed out, so no text outside the
-snapshot, and no other revision, reaches a delivery. `failed` with a
-`reason`, or an exit before `done`, fails the job.
+The freight refuses a text the snapshot does not hold and a revision that
+is not the one the snapshot reads. So no other state of the depot reaches
+a delivery. The code never reads the depot's tables.
 
-A job that goes on after a stop takes exactly the items the selection
-chose before: the chosen items are kept in the part's work folder with
-their SHA-256, and a selection that must run again and chooses other items
-fails the job. A selection's code therefore chooses the same items from
-the same snapshot and settings.
+### Reading an input
+
+`{"type": "input", "name": N, "path": P, "span": [start, end]}` gives the
+bytes of a file of the input `N`, from `start` to `end` excluded, or the
+whole file without `span`.
+
+### Writing a file of the delivery
+
+`{"type": "write", "path": P, "bytes": B}`, followed by the file's bytes,
+writes a file of the delivery under `files/`. Its path is relative and
+made of plain names. The answer is `{"type": "written", "sha256": ...}`.
+Each path is written once: a second write of the same path fails the job.
+
+### The store
+
+The store keeps values for the code during its job. `{"type": "put",
+"name": N, "value": V}` keeps a JSON value under a name, or bytes when the
+message names `bytes`. `{"type": "get", "name": N}` gives the value kept
+under that name, `null` when there is none. The store belongs to one job
+and is not kept on the dock.
+
+### Logging and ending
+
+The program ends the job with `done` or `failed`, and writes the job's
+log with `log`.
+
+| The program sends | What it means |
+| --- | --- |
+| `{"type": "log", "level": L, "text": T}` | a line of the job's log; `level` one of `DEBUG`, `INFO`, `WARNING`, `ERROR`; no answer |
+| `{"type": "done", "result": {...}}` | the end: `result` goes into the delivery note |
+| `{"type": "failed", "reason": R}` | the code cannot do its job, and the job fails with that reason |
+
+A program that exits before `done` or `failed`, or writes a line that is
+no message, fails the job.
+
+### Resuming
+
+A job stopped at any point resumes, up to the number of restarts [The queue](#the-queue) allows. The freight runs the program again
+from the start, and each call gets back the answer it got before, without
+the work being done twice. Once the program has made every call the
+stopped run made, the job goes on as if it had never stopped.
+
+So the code must make the same calls in the same order when it gets the
+same answers. A run that asks something other than what the stopped run
+asked at the same place fails the job. The code must also write the same
+files from the same settings, snapshot and inputs, so that a delivery
+made again is the same delivery.
+
+## The read log
+
+For each text revision the code read, the read log holds bit flags that
+say which fields the answers gave:
+
+| Flag | Set by |
+| --- | --- |
+| `listed` | `listing`, `sampled`, `texts`: the text's kind, tags and bytes |
+| `held` | `holds` |
+| `content` | `content`, `contents`, whole or in part |
+| `places` | `matched` |
+| `quotes` | `quoted` |
+| `credits` | `credits` |
+
+The log holds indexes into the depot only: the depot, the text and the
+revision. It never copies a credit or a license, because the exact
+credits are always found again in the depot from these indexes. It is
+kept compact, about one bit for each text revision of the depot and each
+flag.
+
+A delivery's log also holds the logs of the inputs the code read. When the
+code reads a file of an input, it has read everything that input read, so
+the input's whole log joins the delivery's.
+
+Everything in the log is credited, because the code declares nothing
+about what it kept of what it read.
 
 ## The sandbox
 
-Each program of a request, selection or preparation, runs in a sandbox the
-setting `FREIGHT_SANDBOX` names (`freight.sandbox`):
+The program runs in the sandbox the setting `FREIGHT_SANDBOX` names:
 
-- `bwrap`, the default: bubblewrap, in new namespaces of every kind (no
-  network at all), with an empty environment, every capability dropped,
-  the machine's system folders and the freight's own Python environment
-  read only, its code and its inputs read only, the one folder it writes
-  (a preparation's output) writable, a private `/tmp` and nothing else of
-  the machine. It dies with the freight.
+- `bwrap`, the default: bubblewrap, in new namespaces of every kind, so
+  with no network at all. Its environment is empty and every capability
+  dropped. It sees the machine's system folders and the freight's own
+  Python environment read only, its code read only, a private `/tmp`, and
+  nothing else of the machine. It dies with the freight.
 - `none`: the program runs as the freight's user with no confinement, its
-  environment emptied but for the search path. For a machine without
-  bubblewrap only, by choice.
+  environment emptied but for the search path. It runs only when the
+  setting names it, and is meant for a machine without bubblewrap.
 
-Either way the program's address space, processor time, file sizes and open
-files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). `sandbox`,
-or `freight sandbox`, runs a probe in the configured sandbox and says
-whether it is confined: no network, no file of the machine it was not
-handed. A job whose sandbox cannot run fails.
+Either way the program's address space, processor time, file sizes and
+open files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). A job
+whose sandbox cannot run fails.
 
-On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor profile
-`bwrap-userns-restrict` lets it make the user namespaces Ubuntu restricts
-for unprivileged programs.
+On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor
+profile `bwrap-userns-restrict` lets it make the user namespaces Ubuntu
+restricts for unprivileged programs.
 
 ## Who may send a request
 
 A request makes the freight run its code, so only the freight's own user
-sends one. The freight answers no route: a request reaches it only through
-`freight.api` or the command, run as its user, which write the queue's file
-in the freight's home. The queue makes that home readable and writable by
-its user alone, and refuses (`Unsafe`) a home or a queue file another user
-owns or may write. A route that takes requests from elsewhere will need its
-own authentication before it queues anything.
-
-## The delivery key
-
-`key(request)` gives the delivery key of a request: the SHA-256 of the
-canonical JSON of the snapshot's change and digest, each part in order
-(its name, the SHA-256 of its selection's code and its settings, the
-SHA-256 of its preparation's code, its settings and its inputs) and the
-version of what the freight makes of what the code writes
-(`freight.requests.FORMAT`). A code's SHA-256 covers its entry and every
-file, path and text, so any change to the code is another delivery. The
-key never covers the depot's address, the snapshot's name, the commit of
-the freight's code, the request's `origin` or the machine: the same
-request lands in the same folder wherever it runs, and a caller works
-the key out with no depot and no freight at hand. `canonical(request)`
-gives the request in the form the key covers, its code checked.
+sends one. The freight answers no route, so a request reaches it only
+through `freight.api` or the command, run as its user. The freight's home
+is readable and writable by its user alone, and the freight refuses
+(`Unsafe`) a home or a queue another user owns or may write. A route that
+takes requests from elsewhere needs its own authentication before it
+queues anything.
 
 ## The calls
 
-`request(request, home=, depot=, dock=, cap=)` queues a request and gives
-its job's state. It first marks what the erasures carried out since the
-last check did ([Erasures](#erasures)), then checks the request (its code)
-and checks it against the depot (its snapshot, change and digest) and the
-dock (its inputs). A request whose delivery the dock holds, fresh, is a job
-done at once, its answer that delivery's note. `Refused` for a request that
-cannot be met; `Busy` when a job of the same key is queued or running,
-which `jobs` lists by its `key`; `Unsafe` as [Who may send a
-request](#who-may-send-a-request) says.
+`request(request, home=, depot=, dock=)` queues a request and gives its
+job's state. It first looks for the erasures carried out since the last
+check ([Erasures](#erasures)). It then checks the request, checks its
+snapshot against the depot, and checks that the dock holds its inputs. A
+request whose delivery the dock holds is a job done at once, its answer
+that delivery's note. It refuses a request that cannot be met
+(`Refused`), a request when a job of the same key is queued or running
+(`Busy`), and a home or a queue as [Who may send a
+request](#who-may-send-a-request) says (`Unsafe`).
 
 `wait(job, home=, seconds=)` gives the job's state once it ended, or after
 `seconds`. While no other process runs the queue, this one runs it, the
 jobs queued before first.
 
 `work(home=, seconds=)` runs the queue until the process is stopped, or
-for `seconds`; a job running then goes on from its checkpoint when the
-queue runs again. `False` when another process runs the queue.
+for `seconds`. A job running when `work` stops resumes when the queue
+runs again. It gives `False` when another process runs the queue.
 
-`job(job)`, `jobs(limit=)` and `cancel(job)` give a job's state, every
-job queued or running followed by the latest that ended, and cancel one.
-A job's state is `{id, key, request, state, stages, progress, answer,
-problem, created, started, ended, restarts}`, its request with each code
-named by its SHA-256.
+`job(job)` gives a job's state, `jobs(limit=)` every job queued or running
+followed by the latest that ended, and `cancel(job)` cancels one. A job's
+state is `{id, key, request, state, answer, problem, created, started,
+ended, restarts}`, its request with the code named by its SHA-256.
 
 `delivery(key, dock=)` gives the note of the delivery of that key, `null`
-when the dock holds none; `deliveries_on(dock=)` every note, the last made
-first; `items(key, dock=)` the rows of its items tables, in order.
+when the dock holds none. `deliveries_on(dock=)` gives every note, the
+last made first.
 
-`check(home=, depot=, dock=)` marks what the erasures carried out since
-the last check did ([Erasures](#erasures)): `{mark, erasures, stale,
-noted, corpora}`, the depot's mark now, the erasures' ids, the keys of the
-deliveries marked stale and of those whose note took an erasure in, and
-the ids of the corpora under `corpora/` marked stale.
+`reads(key, dock=)` gives the read log of a delivery as a stream of
+entries `{depot, id, revision, flags}`, `flags` the names of the flags
+set.
 
-`sandbox` runs the probe of [The sandbox](#the-sandbox): what it said,
-`confined` when it is. `SandboxUnavailable` when the sandbox cannot run a
-program or does not confine it.
+`check(home=, depot=, dock=)` looks for the erasures carried out since
+the last check and gives `{mark, erasures, reached}`: the depot's mark
+now, the erasures' ids, and the keys of the deliveries they reached.
 
-`adopt(key, files, result, about, on_erasure=, items=, dock=)` puts files
-made elsewhere on the dock as the delivery of `key`, which starts with
-`ADOPTED` (`adopted-`): `files` maps a path under `files/` to its bytes, `result` is
-what a preparation would have answered, `about` what the note says of
-where they come from (`adopted`), `on_erasure` (`"stale"` by default, or
-`"note"`) what an erasure that reaches one of its items does, and `items`
-the rows of its items table in order, each an object with at least the
-`depot` and `id` of a text, which is how an erasure finds it (none by
-default). The rows go into parts of at most a million rows; the note's
-`items` gives their count as `texts`, and its id covers the files and the
-parts. A fresh delivery of that key stays as it is. Some docks hold
-vocabularies a depot's tokenizer recipes trained as deliveries adopted so
-([tokenizer.md](../tokenizer.md)); outside
-the tests, nothing in the repository calls `adopt`.
+`sandbox()`, or `freight sandbox`, runs a probe in the configured sandbox
+and gives what the probe said when the sandbox confines it: no network,
+and no file of the machine it was not handed. It refuses with `SandboxUnavailable` when the sandbox
+cannot run a program or does not confine it.
 
 `settings_home(home)` and `settings_dock(dock)` give the freight's home
-and the dock's URL, each the one given, else `FREIGHT_HOME` or `DOCK` from
-the settings.
+and the dock's URL, each the one given, else `FREIGHT_HOME` or `DOCK`
+from the settings.
 
 The module names what its calls refuse: `Refused`, `Busy`, `Unsafe`,
 `SandboxUnavailable`, and `SettingMissing` for a setting named nowhere.
 
 ## The queue
 
-The queue is the SQLite file `queue.sqlite` of the freight's home
-(`freight.jobs`). One process at a time runs it (the lock
-`worker.lock`), one job at a time, in the order the requests came, each
-job in a process of its own that has the whole machine. A job's state is
-`queued`, `running`, `done` (its answer, the delivery note), `refused`
-(the request cannot be met as it is), `failed` or `cancelled`. Each
-delivery key has at most one job queued or running. A job cut short goes
-on from its checkpoint when the queue runs again, at most three times. A
-cancelled job never runs; a running one's process is stopped.
+The queue lives in the freight's home. One process at a time runs it,
+one job at a time, in the order the requests came, each job in a process
+of its own that has the whole machine.
 
+A job's state is `queued`,
+`running`, `done` (its answer is the delivery note), `refused` (the
+request cannot be met as it is), `failed` or `cancelled`. Each delivery
+key has at most one job queued or running. A job cut short resumes when
+the queue runs again, at most three times. A cancelled job never runs,
+and a running one's process is stopped.
 
 ## A delivery on the dock
 
+A delivery lies on the dock under its key:
+
 ```
 deliveries/<delivery key>/
-    delivery.json              the delivery note, written last
-    code/<sha256>.json         each code the request sent
-    items/part-NNNNN.parquet   the items taken, in order, with their credits
-    licenses.parquet, notices.parquet
-    files/<part>/...           what each part's preparation wrote
+    delivery.json      the delivery note, written last
+    code.json          the code the request sent
+    reads              the read log
+    files/...          what the code wrote
 ```
 
-A failed job leaves no delivery note. A job uploads a preparation's files
-as it says them, with the items rows taken so far, and keeps a checkpoint;
-run again, it goes on from there.
+A failed job leaves no delivery note. Everything a job delivers stays on
+the dock, since the freight deletes no delivery.
 
 The delivery note holds:
 
 | Field | What it holds |
 | --- | --- |
 | `key` | the delivery key |
-| `id` | covers the key, the content hash of every file, the items rows, the licenses and the notices |
-| `depot`, `request` | the request, each code named by its SHA-256 and entry |
-| `origin` | `repository_commit` and `repository_dirty`: the checkout the request that made the delivery was sent from, `null` each when it said none |
-| `code` | each code the request sent, a file on the dock |
+| `id` | covers the key, the SHA-256 of every file and of the read log |
+| `depot`, `request` | the request, its code named by its SHA-256 and entry |
+| `origin` | the checkout the request that made the delivery was sent from, as the request said it |
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
-| `parts` | for each part, in order: its `name`; its `selection` (`code`, `settings`, and `result`, what the code answered with `done`); its `preparation` (`code`, `settings`, `inputs`, and the `version`, `unit` and `on_erasure` its `ready` gave); `result`, what the preparation answered with `done`; `items` (`texts`, `pieces`, the items taken by kind); `weight` in the preparation's unit (`null` for one with none) and `bytes` |
-| `files` | each file a preparation said: `part`, `path` (under `files/<part>/`), its `key`, `sha256` and `bytes` on the dock, and `said`, its `file` message as the program sent it |
-| `tables` | the items parts (`rows`, `text_bytes`, `fingerprint` each), `licenses`, `notices` |
-| `items` | `texts`, `pieces`, and the items taken by kind, over every part |
-| `erasures` | the erasures that had reached the snapshot |
-| `on_erasure` | what an erasure that reaches one of its items does: `note` when every part's preparation says `note`, else `stale` |
-| `erasures_since` | with `on_erasure` `note`, the erasures that reached one of its items since it was made |
-| `made_at`, `code_commit`, `format` | when, from which code of the freight, under which `FORMAT` |
-| `stale`, `deleted` | once an erasure reached it, or once its files are deleted |
-
-The items tables are the texts table of a corpus (`depot`, `id`,
-`revision`, `kind`, `title`, `authors`, `address`, `licenses`, `tags`,
-`notice`, `scores`, `piece`, `quotes`), then `bytes`, what the listing
-gives the item, `part`, its part's name, the fields of its `at`, and its
-`weight` in the preparation's unit (`null` for a preparation with none).
-They are how an erasure finds the deliveries that hold a text. A job holds
-a bounded number of the rows of the table part it is making in memory and
-the others in local files of its work folder until it writes it
-(`freight.job.SPILL_ROWS`), so a job whose preparation says its files late
-does not hold every row in memory.
-
-With a cap, a job that would pass it alone is refused before its first
-upload. Otherwise it makes room as it uploads, deleting a file at a time:
-first the files of a folder that holds no note (left by a job that failed),
-then those of a delivery whose deletion is not whole, then those of the
-delivery made least recently. A delivery whose files go is marked
-deleted. The cap never deletes an adopted delivery, which nothing can make
-again, nor a delivery that another one on the dock, or the one being made,
-names as an input: their files count, and stay.
-
-A request whose delivery the dock holds, fresh, is never run again. A
-stale delivery is made again into the same folder, and the files its note
-no longer names are deleted.
+| `inputs` | the key of each input, by name |
+| `result` | what the code answered with `done` |
+| `files` | each file the code wrote: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
+| `reads` | the read log's `key`, `sha256` and `bytes` on the dock, and how many text revisions it holds |
+| `erasures` | the erasures that reached the delivery since it was made, each with when the freight found it |
+| `made_at`, `format` | when the delivery was made, in UTC, and under which `FORMAT` |
 
 ## Erasures
 
-The depot marks no delivery. The freight asks the depot
-(`depot.api.erasures`) which erasures it carried out since the mark it
-saw last there, which the queue's file keeps, and writes what each did into
-the note of every delivery whose items hold a text it reached
-(`freight.erasures`). It asks before every job, before it answers a
-request, and whenever `check` runs, so a delivery is known stale only once
-the freight has asked.
+The freight finds which deliveries an erasure reached, since the depot
+marks no delivery. It asks the depot (`depot.api.erasures`) which
+erasures the depot carried out since the last mark the freight saw,
+which its home keeps. An erasure reaches a delivery when the
+delivery's read log holds a text the erasure removed or cut. The freight
+writes each erasure into the note of every delivery it reached. It asks
+before every job, before it answers a request, and whenever `check` runs,
+so a delivery is known to be reached only once the freight has asked.
 
-What an erasure does to a delivery is its note's `on_erasure`, which the
-program's `ready` gives: `stale`, the default, marks it stale, and an input
-or a request that names it is refused until the same request makes it
-again; `note` adds the erasure to its `erasures_since` and leaves it fresh,
-for what models keep using after an erasure, such as a vocabulary
-([tokenizer.md](../tokenizer.md)).
-
-The corpora the depot built before the freight stay under `corpora/` of
-the dock, each with its record `corpus.json` (`freight.corpora`). The
-freight marks stale, at the same moments, every one whose texts table
-holds a text an erasure reached; WPT reads them itself, through the dock
-(`wpt_corpus.corpora`), and `freight.api` offers no call on them. The
-depot marks none of them, so a corpus an erasure reached stays fresh until
-the freight's next check marks it.
+The freight decides nothing about a delivery an erasure reached, so the
+delivery stays on the dock, and whoever uses it reads its `erasures` and
+decides.
