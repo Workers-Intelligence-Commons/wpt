@@ -1,5 +1,5 @@
-"""The code a request sends the freight to run: a part's selection or its
-preparation (docs/api/freight.md, "A request").
+"""The code a request sends the freight to run (docs/api/freight.md, "A
+request").
 
 Code is {"files": {path: text}, "entry": "module:function"}: Python files
 by their path under the folder they are written into, and the function
@@ -10,6 +10,7 @@ its sandbox (freight.sandbox); the function speaks to the freight on its
 standard input and output.
 
     canonical(code)       the code in the form its digest covers; Refused for code that cannot run
+    plain_path(path)      whether a path is relative and made of plain names, as a file of code or of a delivery is
     digest(code)          the sha256 of the canonical code, which the delivery key covers
     write(code, folder)   the files written under folder
     BOOT                  the Python the program starts with: the folder on the path, then the entry called
@@ -44,9 +45,7 @@ def canonical(code) -> dict:
         raise Refused("code's files are {path: text}, at least one")
     total = 0
     for path, text in files.items():
-        parts = PurePosixPath(path).parts if isinstance(path, str) else ()
-        if not parts or path.startswith("/") or any(part in (".", "..") or not PART.fullmatch(part)
-                                                    for part in parts) or str(PurePosixPath(*parts)) != path:
+        if not plain_path(path):
             raise Refused(f"a file of code is named by a relative path of letters, digits, _, . and -: {path!r}")
         if not isinstance(text, str):
             raise Refused(f"the file {path} of code is not text")
@@ -56,6 +55,14 @@ def canonical(code) -> dict:
     if not isinstance(entry, str) or not ENTRY.fullmatch(entry):
         raise Refused(f"code's entry is module:function: {entry!r}")
     return {"files": dict(sorted(files.items())), "entry": entry}
+
+
+def plain_path(path) -> bool:
+    """Whether path is relative, made of names of letters, digits, _, . and -, none of them . or .., written as
+    POSIX writes it."""
+    parts = PurePosixPath(path).parts if isinstance(path, str) else ()
+    return bool(parts) and not path.startswith("/") and str(PurePosixPath(*parts)) == path \
+        and all(part not in (".", "..") and PART.fullmatch(part) for part in parts)
 
 
 def digest(code: dict) -> str:

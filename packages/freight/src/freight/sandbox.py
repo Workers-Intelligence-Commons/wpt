@@ -8,7 +8,7 @@ A sandbox turns a command into the command that runs it confined
 hands the program read-only is the Python the freight runs on: its
 interpreter, its standard library and the folders of its import path
 (environment), so code may import the libraries the freight's
-environment holds, and the folders the job names (the code, the inputs).
+environment holds, and the folders the job names (the code).
 Nothing else of the machine is visible: no home folder, no depot, no dock,
 no settings file.
 

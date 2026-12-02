@@ -1,12 +1,12 @@
 [project]
 name = "freight"
 version = "0.1.0"
-description = "The freight: runs the code a request sends, sandboxed, on a depot's snapshot and delivers what it writes on the dock"
+description = "The freight: runs a program on a snapshot of a depot, sandboxed, and keeps what it writes on the dock"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.14"
 # depot: the depot, read only through its api module (docs/api/depot.md); dock: the dock the deliveries are
-# put on; wic-utils: printed lines, the code's commit, the file lock, the settings file; pyarrow: the items tables
-dependencies = ["depot", "dock", "wic-utils", "pyarrow>=21"]
+# put on; wic-utils: printed lines, the file lock, the settings file; numpy: the arrays of the read log
+dependencies = ["depot", "dock", "wic-utils", "numpy>=2.5"]
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]

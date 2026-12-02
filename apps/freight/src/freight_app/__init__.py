@@ -10,16 +10,17 @@
     freight cancel ID               cancel a queued or running job
     freight deliveries              every delivery note on the dock, the last made first
     freight delivery KEY            one delivery's note
-    freight check                   mark what the erasures carried out since the last check did to the
-                                    deliveries (a job checks the same before it runs)
+    freight reads KEY               one delivery's read log, an entry a line
+    freight check                   apply the erasures carried out since the last check: delete the files of
+                                    each delivery whose read log holds a text one reached, and note it there
+                                    (a job checks the same before it runs)
     freight sandbox                 run a probe in the sandbox the code of a request runs in, and say whether
                                     it is confined (no network, no home folder)
 
 Settings (environment or .env): FREIGHT_HOME, the freight's own folder;
 DEPOT, the depot it reads; DOCK, the dock it delivers on;
-FREIGHT_CAP, the bytes its deliveries may take on the dock (none by
-default); FREIGHT_SANDBOX, FREIGHT_MEMORY, FREIGHT_CPU_SECONDS, the
-sandbox and its limits (docs/api/freight.md, "The sandbox"). Exit codes:
+FREIGHT_SANDBOX, FREIGHT_MEMORY, FREIGHT_CPU_SECONDS, the sandbox and its
+limits (docs/api/freight.md, "The sandbox"). Exit codes:
 1 refused or failed, 2 a wrong command line.
 """
 
@@ -54,7 +55,9 @@ def main(argv=None) -> int:
     commands.add_parser("deliveries", help="every delivery note")
     found = commands.add_parser("delivery", help="one delivery's note")
     found.add_argument("key")
-    commands.add_parser("check", help="mark stale what an erasure reached")
+    read = commands.add_parser("reads", help="one delivery's read log")
+    read.add_argument("key")
+    commands.add_parser("check", help="apply the erasures carried out since the last check")
     commands.add_parser("sandbox", help="check the sandbox the code of a request runs in")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
@@ -95,6 +98,9 @@ def main(argv=None) -> int:
                 say(f"the dock holds no delivery {args.key}", ERROR)
                 return 1
             _print(note)
+        elif args.command == "reads":
+            for entry in api.reads(args.key):
+                print(json.dumps(entry, ensure_ascii=False))
         elif args.command == "check":
             _print(api.check())
         elif args.command == "sandbox":

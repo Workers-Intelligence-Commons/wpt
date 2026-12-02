@@ -26,13 +26,23 @@ What makes the freight worth having is the orchestration around its jobs,
 which makes launching work on the depot easy:
 
 - a queue of jobs;
-- a small store the code can ask to keep values in, and read them back
-  later, such as what an earlier stage of the same job took;
+- a small store the code can ask to keep values in during its job, and
+  read them back later;
 - a job stopped at any point resumes where it was: the queue starts the
   right job again, and each call gets back the answer it got before.
 
 These stay generic. They serve any code, and none of them knows what the
 code is for.
+
+## What the code read is logged
+
+The freight logs every text revision the code read, and which fields of
+it, because it sees the reads and does not trust the code to declare
+them. So everything a delivery holds can be credited, and an erasure finds
+every delivery it reached. Reading an input counts as having read
+everything that input read. The log holds only indexes into the depot,
+never a credit or a license, since the depot gives them again from those
+indexes.
 
 ## A job runner, with a job runner's safety
 

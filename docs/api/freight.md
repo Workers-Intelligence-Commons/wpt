@@ -122,28 +122,34 @@ use.
 
 The program reads the snapshot with `{"type": "depot", "call": C, "args":
 {...}}`. `call` is one of the read calls of `depot.api`, and `args` are
-its arguments except the depot and the snapshot, which the freight fills
-in. The answer is `{"type": "depot", "answer": ...}`, followed by bytes
-for a call that gives content.
+its arguments, by their names there, except the depot and the snapshot,
+which the freight fills in. The answer is `{"type": "depot", "answer":
+...}`, followed by bytes for a call that gives content.
 
-| Call | What the code gets |
-| --- | --- |
-| `listing` | the next entries of the snapshot's listing after `after`, at most `limit` (65,536 at most), and the place to ask after |
-| `listing_size`, `sampled`, `texts`, `holds` | what `depot.api` gives for the snapshot |
-| `content`, `contents` | the content of texts of the snapshot, at most 4,096 entries a call |
-| `matched`, `quoted` | where quote selectors match in a text of the snapshot, and the texts a conversation quotes |
-| `credits` | the credits of texts of the snapshot |
-| `licenses`, `notices` | the licenses and notices named |
+| Call | Its args | What the code gets in `answer` |
+| --- | --- | --- |
+| `listing` | `after`, `limit` | `{entries, after}`: the next entries of the snapshot's listing after `after`, at most `limit` (4,096 by default, 65,536 at most), and the place to ask after, `null` once the listing ended |
+| `listing_size` | none | what `depot.api` gives for the snapshot |
+| `sampled` | `points` | the same |
+| `texts`, `holds` | `texts` | the same |
+| `content` | `text`, `revision`, `piece`, `span` | `null`, the content in the bytes |
+| `contents` | `asked` | the length of each entry's content, in order, the contents joined in the bytes; at most 4,096 entries a call |
+| `matched` | `text`, `revision`, `selectors`, `pieced` | where quote selectors match in a text of the snapshot |
+| `quoted` | `text`, `revision` | the texts a conversation quotes |
+| `credits` | `texts` | the credits of texts of the snapshot, each named `[id, revision]` |
+| `licenses`, `notices` | `named` | the licenses and notices named |
 
 The freight refuses a text the snapshot does not hold and a revision that
 is not the one the snapshot reads. So no other state of the depot reaches
-a delivery. The code never reads the depot's tables.
+a delivery. The code never reads the depot's tables. A call the freight
+refuses, or that the depot refuses, fails the job.
 
 ### Reading an input
 
 `{"type": "input", "name": N, "path": P, "span": [start, end]}` gives the
 bytes of a file of the input `N`, from `start` to `end` excluded, or the
-whole file without `span`.
+whole file without `span`. The answer is `{"type": "input"}`, followed by
+the bytes.
 
 ### Writing a file of the delivery
 
@@ -168,9 +174,11 @@ is not open, and a file still open when the program sends `done`.
 
 The store keeps values for the code during its job. `{"type": "put",
 "name": N, "value": V}` keeps a JSON value under a name, or bytes when the
-message names `bytes`. `{"type": "get", "name": N}` gives the value kept
-under that name, `null` when there is none. The store belongs to one job
-and is not kept on the dock.
+message names `bytes`, and is answered `{"type": "put"}`. `{"type": "get",
+"name": N}` gives the value kept under that name: `{"type": "get",
+"value": V}`, `V` being `null` when there is none, or `{"type": "get"}`
+followed by the bytes kept. The store belongs to one job and is not kept
+on the dock.
 
 ### Logging and ending
 
@@ -208,7 +216,7 @@ say which fields the answers gave:
 | Flag | Set by |
 | --- | --- |
 | `listed` | `listing`, `sampled`, `texts`: the text's kind, tags and bytes |
-| `held` | `holds` |
+| `held` | `holds`, for a text whose revision the snapshot still reads |
 | `content` | `content`, `contents`, whole or in part |
 | `places` | `matched` |
 | `quotes` | `quoted` |
@@ -220,10 +228,13 @@ credits are always found again in the depot from these indexes. It is
 kept compact, about one bit for each text revision of the snapshot and
 each flag.
 
-The freight numbers the text revisions of a snapshot by their place in
-the snapshot's listing order, which a snapshot fixes, and a revision's
-bits sit at its number. So the same reads of the same snapshot give the
-same log. An input's log keeps the numbering of its own snapshot.
+A text's id is the name of the depot that numbers it, a hyphen and its
+number, and a snapshot reads one revision of a text. So the log keeps, for
+each depot whose numbering the ids are in, the revision and the flags at
+each text's number, the numbers in order. The same reads of the same
+snapshot give the same log, and the depot's own numbers are dense, so a
+log that read most of a snapshot takes about nothing more once
+compressed. An input's log keeps its own snapshot apart.
 
 A delivery's log also holds the logs of the inputs the code read. When the
 code reads a file of an input, it has read everything that input read, so
@@ -358,9 +369,10 @@ The delivery note holds:
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
 | `inputs` | the key of each input, by name |
 | `result` | what the code answered with `done` |
-| `files` | each file the code wrote: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
+| `files` | each file the code wrote, by its path: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
+| `code` | the `key`, `sha256` and `bytes` of `code.json` on the dock |
 | `reads` | the read log's `key`, `sha256` and `bytes` on the dock, and how many text revisions it holds |
-| `erasures` | the erasures that reached the delivery, each its `id` and when the freight found it, in UTC |
+| `erasures` | the erasures that reached the delivery, each its `id` and `found_at`, when the freight found it, in UTC |
 | `made_at`, `format` | when the delivery was made, in UTC, and under which `FORMAT` |
 
 ## Erasures
@@ -372,7 +384,9 @@ which its home keeps. An erasure reaches a delivery when the
 delivery's read log holds a text the erasure removed or cut. The freight
 writes each erasure into the note of every delivery it reached. It asks
 before every job, before it answers a request, and whenever `check` runs,
-so a delivery is known to be reached only once the freight has asked.
+so a delivery is known to be reached only once the freight has asked. Once
+a job wrote its note, it also asks which erasures the depot carried out
+while the job ran.
 
 The freight deletes from the dock the files under `files/` of a delivery
 an erasure reached, since an erasure obliges whoever holds the text to

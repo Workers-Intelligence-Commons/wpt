@@ -23,10 +23,10 @@ depot through every route, with no login; the limits below only slow each addres
   to write in that folder. It reads no `.env` file. The dock settings
   Compose passes it name the dock that keeps the backups, the Translate
   button's models, with a key that reads and writes it; without `DOCK`, the
-  Translate button has no model. It marks no corpus stale, with or without
-  `DOCK`: the freight's check does. It reads no code repository, and
-  builds no corpus and trains no vocabulary: the freight does
-  ([api/freight.md](api/freight.md)).
+  Translate button has no model. It applies no erasure to what the dock
+  holds, with or without `DOCK`: the freight's check does. It reads no
+  code repository, and builds no corpus and trains no vocabulary: the code
+  the freight runs does ([api/freight.md](api/freight.md)).
 - **nginx**: the reverse proxy, with the limits below. It takes the
   visitor's address from the `CF-Connecting-IP` header of a request that
   comes from one of Cloudflare's address ranges. It answers only for
@@ -121,8 +121,8 @@ gives its texts a page at a time, each at its revision then.
 
 The depot lives apart from any code repository, and may serve models of
 other code. An order names a snapshot by its name, change and digest, which
-its page shows; the freight reads the snapshot through the depot's request
-module and makes the vocabulary and the corpus
+its page shows; the code the freight runs reads the snapshot through the
+depot's api module and makes the vocabulary and the corpus
 ([api/freight.md](api/freight.md)).
 
 ## Cloudflare's address ranges
