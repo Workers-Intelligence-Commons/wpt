@@ -55,6 +55,7 @@ from wpt_tokenizer import Tokenizer
 from .corpus import held_out_part
 from .sets import read
 from .text import language
+from .writing import Progress
 
 CHUNK_BYTES = 1 << 16  # bytes of the stream a chunk holds
 CALL_TOKENS = 1 << 16  # tokens sent to the model in one call, about
@@ -205,9 +206,11 @@ class Reader:
         """Measure the windows of these chunks not measured yet, sent about CALL_TOKENS tokens at a time."""
         needed = {w for one in chunk_ids for w in self.chunk_windows[int(one.split(":")[1])]} - set(self.measured)
         pending, pending_tokens = [], 0
+        progress = Progress(self.context, "reading the held-out text's windows", len(needed))
 
         def send():
             figures = self.context.model.measures([window for window, _ in pending])
+            progress.add(len(pending))
             for (_, meta), measured in zip(pending, figures):
                 number, window, start, end = meta
                 stream, sizes, chunk, kept = self.streams[number]
@@ -282,13 +285,20 @@ def bits(nats):
     return np.asarray(nats) / math.log(2)
 
 
-def in_calls(call, windows: list[list[int]], tokens: int = CALL_TOKENS) -> list:
-    """call(windows) for windows sent a group of about `tokens` tokens at a time, the answers in order."""
+def in_calls(call, windows: list[list[int]], tokens: int = CALL_TOKENS, progress=None) -> list:
+    """call(windows) for windows sent a group of about `tokens` tokens at a time, the answers in order;
+    progress (wpt.eval.writing.Progress), when given, counts the windows answered."""
     found, group, size = [], [], 0
     for window in windows:
         group.append(window)
         size += len(window)
         if size >= tokens:
             found += call(group)
+            if progress is not None:
+                progress.add(len(group))
             group, size = [], 0
-    return found + (call(group) if group else [])
+    if group:
+        found += call(group)
+        if progress is not None:
+            progress.add(len(group))
+    return found

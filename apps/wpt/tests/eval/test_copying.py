@@ -6,6 +6,7 @@ import importlib.util
 
 import numpy as np
 import pytest
+from wpt_telemetry import Telemetry
 
 from wpt.eval import BUILT_IN
 from wpt_tokenizer import Tokenizer
@@ -32,7 +33,7 @@ class Writes:
     def __init__(self, tokens):
         self.tokens, self.scored = tokens, []
 
-    def greedy(self, prompts, steps):
+    def written(self, prompts, steps, seeds=None, **sampling):
         return [self.tokens[:steps] for _ in prompts]
 
     def losses(self, windows):
@@ -47,6 +48,7 @@ class Context:
 
     def __init__(self, model):
         self.model, self.tokenizer = model, Tokenizer(MERGES)
+        self.telemetry, self.name = Telemetry.off(), "copying"
 
 
 def written(copying, text: bytes) -> float:

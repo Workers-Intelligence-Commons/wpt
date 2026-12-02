@@ -17,8 +17,9 @@ until the manager ends it:
     generator.new, writer.start, writer.write
                                  a seeded generator and the writers on the model
                                  (wpt_worker.writing)
-    model.greedy                 the tokens the model writes greedily after each of several
-                                 prompts of one length (greedy())
+    model.written                the tokens the model writes after each of several prompts,
+                                 side by side, greedily or each row from its own seed
+                                 (written())
     model.losses                 the next-token loss of every token of several windows after
                                  the first (losses())
     model.ranks                  the rank of every token of several windows after the first
@@ -32,7 +33,7 @@ until the manager ends it:
 
 Served answers the same calls for a model in the caller's own process, with
 the names the manager's side has (config, device, generator, writer,
-greedy, losses, ranks, measures and health): a test cannot tell where the
+written, losses, ranks, measures and health): a test cannot tell where the
 model is.
 """
 
@@ -62,7 +63,8 @@ class Served:
     """A model in this process: config (the model's config), device (a
     description of where it runs), generator() (a new seeded generator: its
     number), writer() (a writer on the model, as wpt_worker.writing.RemoteWriter
-    is one on a gpu worker's), greedy(), losses() and ranks()."""
+    is one on a gpu worker's), written(), losses(), ranks(), measures() and
+    health()."""
 
     def __init__(self, model):
         self.model, self.config = unrecorded(model), model.config
@@ -76,8 +78,9 @@ class Served:
         return LocalWriter(self.writers, prompt, rows, temperature=temperature, top_k=top_k, stops=stops,
                            routes=routes, generator=generator)
 
-    def greedy(self, prompts: list[list[int]], steps: int) -> list[list[int]]:
-        return greedy(self.model, prompts, steps)
+    def written(self, prompts: list[list[int]], steps: int, seeds=None, *, temperature=None, top_k=None,
+                stops=()) -> list[list[int]]:
+        return written(self.model, prompts, steps, seeds, temperature=temperature, top_k=top_k, stops=stops)
 
     def losses(self, windows: list[list[int]]) -> list[np.ndarray]:
         return losses(self.model, windows)
@@ -92,26 +95,73 @@ class Served:
         return inner.health(self.model, windows)
 
 
-def greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
-    """The tokens model writes after each of prompts (token lists of one
-    length), steps of them, always taking the likeliest, through the
-    model's generation cache (docs/model.md, "Generation"), as wpt chat
-    writes: the prompt read once, then each token alone. On a GPU, the
-    first prompt is written alone, and what it took at most sizes how many
-    are written together after it: as many as fit in half of the memory
-    free then (fitting)."""
-    if not prompts:
-        return []
+def written(model, prompts: list[list[int]], steps: int, seeds: list[int] | None = None, *, temperature=None,
+            top_k=None, stops=()) -> list[list[int]]:
+    """The tokens model writes after each of prompts (token lists of any
+    lengths, side by side as the rows of one generation cache, docs/model.md,
+    "Generation"): steps of them, a row ending at the first of stops it
+    writes, that token included. With seeds None, each token is the
+    likeliest (greedy); otherwise row i draws each token from
+    wpt_inference.probabilities(scores, temperature, top_k), with its own
+    generator seeded with seeds[i]: one uniform number per token, from a
+    generator on the CPU, placed on the cumulated probabilities. A row's
+    tokens so depend only on its prompt and seed, up to the rounding of a
+    pass that reads other rows beside it, on any device. A part that runs
+    out of the GPU's memory is written again in halves (fitting)."""
+    numbers = list(range(len(prompts)))
     device = next(model.parameters()).device
-    if device.type != "cuda":
-        return _greedy(model, prompts, steps)
-    torch.cuda.reset_peak_memory_stats(device)
-    held = torch.cuda.memory_allocated(device)
-    first = fitting(lambda part: _greedy(model, part, steps), prompts[:1], 1, device)
-    one = max(torch.cuda.max_memory_allocated(device) - held, 1)
-    free, _ = torch.cuda.mem_get_info(device)
-    rows = max(1, (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)) // 2 // one)
-    return first + fitting(lambda part: _greedy(model, part, steps), prompts[1:], rows, device)
+    return fitting(lambda part: _written(model, [prompts[n] for n in part], steps,
+                                         None if seeds is None else [seeds[n] for n in part],
+                                         temperature, top_k, stops), numbers, max(1, len(numbers)), device)
+
+
+@torch.no_grad()
+def _written(model, prompts, steps, seeds, temperature, top_k, stops) -> list[list[int]]:
+    """written() of prompts read in one cache: the prompts read first, as
+    each_token reads windows, at most LOSS_CHUNK tokens over the rows in one
+    pass, each row its own number of tokens; then one token for every row
+    still writing in each pass."""
+    from wpt_inference import probabilities
+
+    device = next(model.parameters()).device
+    if not prompts or steps <= 0:
+        return [[] for _ in prompts]
+    lengths, width = [len(prompt) for prompt in prompts], max(1, LOSS_CHUNK // len(prompts))
+    cache, last = model.new_cache(len(prompts)), None
+    for start in range(0, max(lengths), width):
+        counts = [min(max(length - start, 0), width) for length in lengths]
+        ids = torch.zeros(len(prompts), max(counts), dtype=torch.long, device=device)
+        for row, (prompt, count) in enumerate(zip(prompts, counts)):
+            if count:
+                ids[row, :count] = torch.tensor(prompt[start:start + count], dtype=torch.long)
+        scores, _ = model.extend(ids, cache, counts)
+        if last is None:
+            last = scores.new_zeros(len(prompts), scores.shape[-1])
+        ending = [row for row, length in enumerate(lengths) if start < length <= start + width]
+        if ending:  # the scores after a prompt's last token
+            index = torch.tensor(ending, device=device)
+            last[index] = scores[index, torch.tensor([lengths[row] - start - 1 for row in ending], device=device)]
+    drawn = None if seeds is None else torch.stack(
+        [torch.rand(steps, generator=torch.Generator().manual_seed(seed), dtype=torch.float64) for seed in seeds]
+    ).to(device)
+    stopping = torch.tensor(sorted(set(stops)), dtype=torch.long, device=device)
+    writing = torch.ones(len(prompts), dtype=torch.bool, device=device)
+    tokens = []
+    for step in range(steps):
+        if drawn is None:
+            token = last.argmax(dim=-1)
+        else:
+            cumulated = probabilities(last, temperature, top_k).double().cumsum(dim=-1)
+            where = (drawn[:, step] * cumulated[:, -1]).unsqueeze(1)
+            token = torch.searchsorted(cumulated, where, right=True).squeeze(1).clamp(max=last.shape[-1] - 1)
+        tokens.append(torch.where(writing, token, -1))
+        writing &= ~torch.isin(token, stopping)
+        if step + 1 == steps or not bool(writing.any()):
+            break
+        scores, _ = model.extend(token.unsqueeze(1), cache, writing.long())
+        last = scores[:, 0]
+    found = torch.stack(tokens, dim=1).tolist()
+    return [[token for token in row if token >= 0] for row in found]
 
 
 def unrecorded(model):
@@ -127,20 +177,6 @@ def unrecorded(model):
     would never be replayed."""
     model.read_graphs = None
     return model
-
-
-@torch.no_grad()
-def _greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
-    """The prompts read, then each token alone."""
-    ids = torch.tensor(prompts, device=next(model.parameters()).device)
-    cache, written = model.new_cache(len(prompts)), []
-    scores, _ = model.extend(ids, cache)
-    for step in range(steps):
-        token = scores[:, -1, :].argmax(dim=-1, keepdim=True)
-        written.append(token)
-        if step + 1 < steps:
-            scores, _ = model.extend(token, cache)
-    return torch.cat(written, dim=1).tolist() if written else [[] for _ in prompts]
 
 
 def fitting(run, items: list, rows: int, device) -> list:
@@ -277,7 +313,8 @@ def run(spec, link, work: Path) -> int:
     writing = Writing(link)
 
     def answer(header, body):
-        return {"tokens": greedy(model, header["prompts"], header["steps"])}, b""
+        return {"tokens": written(model, header["prompts"], header["steps"], header["seeds"],
+                                  temperature=header["temperature"], top_k=header["top_k"], stops=header["stops"])}, b""
 
     def windows_of(header, body):
         tokens, windows, start = np.frombuffer(body, dtype="<u4"), [], 0
@@ -303,7 +340,7 @@ def run(spec, link, work: Path) -> int:
         done.set()
 
     with writing(model):
-        link.handlers.update({"model.greedy": answer, "model.losses": scored, "model.ranks": ranked,
+        link.handlers.update({"model.written": answer, "model.losses": scored, "model.ranks": ranked,
                               "model.measures": measured, "model.health": healthy, "eval.end": end})
         call(link, "ready", device=where)
         link.serve(until=done.is_set)

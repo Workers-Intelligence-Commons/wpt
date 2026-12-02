@@ -34,7 +34,9 @@ measures:
 
 Then what the model writes after the first
 GENERATE items of each cell: its likeliest tokens (greedy) and SAMPLES
-texts sampled as wpt chat samples, WRITTEN tokens each, judged by
+texts sampled as wpt chat samples, each from a seed of SEED, the item's id
+and the sample's number (wpt.eval.writing.seed_of), WRITTEN tokens each,
+every prompt written side by side (wpt.eval.writing.written), judged by
 wpt.eval.probes.check: an accepted answer present, the forbidden strings
 absent, a word counted as many times as asked, what opens closed, Python
 that parses, the language and the genre kept.
@@ -48,8 +50,7 @@ of 0.008, and each family's figures, from about 190 items, an error near
 The ROBUST items of each cell read again, about 500 for each change, give
 its shift an error near 0.03 nats (it varies by 0.4 to 0.65 per item);
 the GENERATE items of each cell written after, about 230, give each
-share of passed checks an error near 0.03, the writing taking WRITTEN
-tokens one after the other for each.
+share of passed checks an error near 0.03.
 """
 
 import math
@@ -64,6 +65,7 @@ from wpt.eval.held_out import in_calls
 from wpt.eval.probes import CHOICE, CONFIDENCE, LEVELS, PAIR, check, encoded, items, judged, windows
 from wpt.eval.scores import from_values, uniform_choice
 from wpt.eval.sets import described, published_spread, read
+from wpt.eval.writing import Progress, seed_of, written
 
 PER_CELL = 32  # items of each family, language and level: the module's docstring says why that many
 ROBUST = 4  # items of each cell read again with a changed start
@@ -82,7 +84,7 @@ def measured(context, found: list) -> list[dict]:
         cut = windows(context.tokenizer, item)
         spans.append((len(every), cut))
         every += [window for window, _ in cut]
-    figures = in_calls(context.model.measures, every)
+    figures = in_calls(context.model.measures, every, progress=Progress(context, "reading windows", len(every)))
     size = math.log(context.model.config.vocab_size)
     return [{**judged(item, [(start, figures[first + number]) for number, (_, start) in enumerate(cut)]),
              **chance_of(item, [len(window) - start for window, start in cut], size)}
@@ -165,13 +167,7 @@ def robustness_scores(context, found: list, judged_: list) -> list:
 
 def written_after(context, prompts: list[list[int]]) -> list[list[int]]:
     """The model's likeliest WRITTEN tokens after each prompt, cut at the end of a document."""
-    lengths = defaultdict(list)
-    for number, prompt in enumerate(prompts):
-        lengths[len(prompt)].append(number)
-    found = {}
-    for numbers in lengths.values():
-        found |= dict(zip(numbers, context.model.greedy([prompts[number] for number in numbers], WRITTEN)))
-    return [cut(found[number]) for number in range(len(prompts))]
+    return [cut(one) for one in written(context, prompts, WRITTEN, what="greedy writing")]
 
 
 def cut(tokens) -> list[int]:
@@ -188,13 +184,10 @@ def generation_scores(context, found: list) -> tuple[list, list]:
     decode = context.tokenizer.decode
     prompts = [encoded(context.tokenizer, item.prompt) for item in picked]
     greedy = written_after(context, prompts)
-    generator = context.model.generator(SEED)
-    sampled = []
-    for prompt in prompts:
-        writer = context.model.writer(prompt, SAMPLES, temperature=TEMPERATURE, top_k=TOP_K, stops=[Tokenizer.END],
-                                      generator=generator)
-        rows = writer.write({}, {row: WRITTEN for row in range(SAMPLES)})
-        sampled.append([cut(rows[row]) for row in range(SAMPLES)])
+    rows = written(context, [prompt for prompt in prompts for _ in range(SAMPLES)], WRITTEN,
+                   [seed_of(SEED, item.id, row) for item in picked for row in range(SAMPLES)],
+                   temperature=TEMPERATURE, top_k=TOP_K, stops=[Tokenizer.END], what="sampled writing")
+    sampled = [[cut(one) for one in rows[SAMPLES * number:SAMPLES * (number + 1)]] for number in range(len(picked))]
     texts, by = [], defaultdict(dict)
     for item, one, many in zip(picked, greedy, sampled):
         text = decode(one).decode("utf-8", "replace")

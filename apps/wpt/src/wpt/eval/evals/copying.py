@@ -47,6 +47,7 @@ import statistics
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values
+from wpt.eval import writing
 from wpt.eval.sets import described, published_spread, read
 
 SEED = 0
@@ -75,24 +76,12 @@ def whole_words(tokenizer) -> list[int]:
     return found
 
 
-def written_after(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
-    """The tokens the model writes after each prompt; greedy reads rows of
-    one length, so the prompts of each length are asked together."""
-    lengths = {}
-    for number, ids in enumerate(prompts):
-        lengths.setdefault(len(ids), []).append(number)
-    found = {}
-    for numbers in lengths.values():
-        found |= dict(zip(numbers, model.greedy([prompts[number] for number in numbers], steps)))
-    return [found[number] for number in range(len(prompts))]
-
-
 def sequences(context, drawn: list[list[int]]) -> list[dict]:
     """For each sequence drawn: the mean cost of its words the first and the third time, and the share of its
     second half the model writes back after it twice and its first half."""
     half = SEQUENCE // 2
     costs = context.model.losses([[Tokenizer.END] + one * 3 for one in drawn])
-    written = context.model.greedy([[Tokenizer.END] + one * 2 + one[:half] for one in drawn], SEQUENCE - half)
+    written = writing.written(context, [[Tokenizer.END] + one * 2 + one[:half] for one in drawn], SEQUENCE - half)
     # the loss at index i is the cost of the window's token i + 1: the first copy's are 0 to SEQUENCE - 1
     return [{"first": float(cost[:SEQUENCE].mean()), "third": float(cost[2 * SEQUENCE:].mean()),
              "right": sum(a == b for a, b in zip(tokens, one[half:])) / (SEQUENCE - half)}
@@ -124,7 +113,7 @@ def stated(context, asked: list[tuple[str, list[bytes]]]) -> list[dict]:
         windows += [prompt + one for one in ended]
     costs = model.losses(windows)
     ranks = model.ranks(windows[::4])
-    written = written_after(model, prompts, longest + MORE)
+    written = writing.written(context, prompts, longest + MORE)
     found = []
     for number, (prompt, (_, four)) in enumerate(zip(prompts, asked)):
         cost = [float(costs[4 * number + choice][len(prompt) - 1:].sum()) for choice in range(4)]

@@ -19,10 +19,11 @@ chat starts one. Measures, for each format:
 - greedy and sampled: the share of items
   whose answer is in what the model writes after the prompt, up to its
   first line break, at most WRITTEN
-  tokens, through its generation cache (wpt_inference.Writer, one row an
-  item, stopped at the first token that holds a line break): greedy takes
-  the likeliest token each time (top_k 1), sampled draws as wpt chat does
-  (wpt_inference.TEMPERATURE and TOP_K, a generator seeded with SEED). The
+  tokens, through its generation cache (wpt.eval.writing.written, one row
+  an item, stopped at the first token that holds a line break): greedy
+  takes the likeliest token each time, sampled draws as wpt chat does
+  (wpt_inference.TEMPERATURE and TOP_K, a seed of SEED and the item's
+  number). The
   answer counts as a whole word, case aside, and when the text states two
   facts the line must not name the other one;
 - rank and probability: the median rank (1: the likeliest) and the mean
@@ -33,7 +34,7 @@ The same figures are given for each format and each kind of answer, as
 diagnostics. Every score's items are the items, by number. Every item is
 read (wpt.eval.sets); choice, greedy and sampled, shares of right
 answers, have the published seed spread; each item's sampled line is
-drawn from a generator seeded with SEED and the item's number.
+drawn from the seed SEED plus the item's number.
 
 Why PROMPTS of each format: a share varies by at most 0.5 from one item to
 the next, so the 200 items give each share an error of at most 0.035
@@ -51,6 +52,7 @@ from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
+from wpt.eval import writing
 from wpt.eval.sets import described, published_spread, read
 
 SEED = 0
@@ -196,16 +198,15 @@ def first_line(tokenizer, tokens: list[int]) -> str:
     return tokenizer.decode(tokens).decode("utf-8", "replace").split("\n")[0]
 
 
-def written(context, prompts: list[list[int]], stops: list[int], seeds: list[int], *, temperature,
-            top_k) -> list[str]:
-    """The first line the model writes after each prompt, through a writer
-    of one row that stops at a line break or after WRITTEN tokens, its draws from a generator of its seed."""
-    found = []
-    for prompt, seed in zip(prompts, seeds):
-        writer = context.model.writer(prompt, 1, temperature=temperature, top_k=top_k, stops=stops,
-                                      generator=context.model.generator(seed))
-        found.append(first_line(context.tokenizer, writer.write({}, {0: WRITTEN})[0]))
-    return found
+def written(context, prompts: list[list[int]], stops: list[int], seeds: list[int] | None = None, **sampling
+            ) -> list[str]:
+    """The first line the model writes after each prompt, every prompt
+    written side by side (wpt.eval.writing.written), each stopping at a line
+    break or after WRITTEN tokens: the likeliest tokens when seeds is None,
+    otherwise prompt i's drawn from seeds[i]."""
+    return [first_line(context.tokenizer, one) for one in writing.written(
+        context, prompts, WRITTEN, seeds, stops=stops, what="greedy writing" if seeds is None else "sampled writing",
+        **sampling)]
 
 
 def figures(found: list[dict]) -> dict:
@@ -263,7 +264,7 @@ def measure(context, found: list[dict], numbers: list[int], stops: list[int]) ->
                for value in [one["answer"]] + one["wrong"]]
     every = WRONG + 1
     costs, ranks = model.losses(windows), model.ranks(windows[::every])
-    likeliest = written(context, prompts, stops, [SEED] * len(prompts), temperature=1.0, top_k=1)  # the likeliest
+    likeliest = written(context, prompts, stops)
     drawn = written(context, prompts, stops, [SEED + number for number in numbers], temperature=TEMPERATURE,
                     top_k=TOP_K)
     for at, (number, prompt, one) in enumerate(zip(numbers, prompts, batch)):

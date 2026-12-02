@@ -10,8 +10,10 @@ taken in turn from each share and language so every kind of text has its
 place, each after the start of a document (Tokenizer.END): the same texts
 for every model. After each, the model writes CONTINUATION tokens
 greedily (its likeliest tokens) and SAMPLES texts sampled as wpt chat
-samples (wpt_inference.TEMPERATURE and TOP_K, a generator seeded with
-SEED and the prompt's number), each up to the end of a document. Every
+samples (wpt_inference.TEMPERATURE and TOP_K, each from a seed of SEED,
+the prompt's id and the sample's number: wpt.eval.writing.seed_of), each
+up to the end of a document, every prompt written side by side
+(wpt.eval.writing.written). Every
 prompt is read (wpt.eval.sets); self_loss and the dependences, means of
 losses, have the validation loss's seed spread, the other figures none
 known.
@@ -21,8 +23,7 @@ per prompt whose prompts differ by at most 0.5 (a share of 0 or 1 per
 prompt; measured on a 32M model: language 0.49, genre 0.41, repeated
 0.20, self_loss 0.56 nats), so 64 prompts give a share an error of at
 most 0.06 and repeated one of 0.025, and 32 openings 0.09 and 0.03: the
-order of magnitude of each, where most of the run's time goes to writing
-CONTINUATION tokens one after the other. The figures, all deterministic counts, are named continuations.openings.*
+order of magnitude of each. The figures, all deterministic counts, are named continuations.openings.*
 after the openings and continuations.* after the held-out texts, where the
 same figures worked out on the text's true continuation are the human
 reference of each score:
@@ -63,6 +64,7 @@ from wpt.eval.held_out import in_calls, long_enough, texts
 from wpt.eval.probes.openings import openings
 from wpt.eval.scores import from_values
 from wpt.eval.sets import described, published_spread, read
+from wpt.eval.writing import seed_of, written
 from wpt.eval.text import distinct, first_repeat, genre, language, names, python_parses, repeated, years
 
 PROMPTS = 64  # held-out texts: the module's docstring says why that many
@@ -165,22 +167,18 @@ class Prompted:
 
 def measure(context, found: list, numbers: list) -> dict:
     """{number: {"rows": {kind: figures}, "sampled": [bodies]}} of the prompts numbers of found: what the model
-    writes after each (greedy, and SAMPLES samples from a generator seeded with SEED and the prompt's number, so
-    a prompt's samples do not depend on the others read), each kind's figures, and the dependence of each
+    writes after each (greedy, and SAMPLES samples, each from a seed of SEED, the prompt's id and the sample's
+    number, so a prompt's samples do not depend on the others read), each kind's figures, and the dependence of each
     continuation on its prompt (its cost after the next prompt of found less after its own)."""
     decode = context.tokenizer.decode
     prompts = {number: [Tokenizer.END] + found[number].prompt for number in numbers}
-    greedy = {}
-    for length in sorted({len(one) for one in prompts.values()}):  # the model writes after prompts of one length
-        same = [number for number in numbers if len(prompts[number]) == length]
-        for number, written in zip(same, context.model.greedy([prompts[number] for number in same], CONTINUATION)):
-            greedy[number] = cut(written)
-    sampled = {}
-    for number in numbers:
-        writer = context.model.writer(prompts[number], SAMPLES, temperature=TEMPERATURE, top_k=TOP_K,
-                                      stops=[Tokenizer.END], generator=context.model.generator(SEED + number))
-        rows = writer.write({}, {row: CONTINUATION for row in range(SAMPLES)})
-        sampled[number] = [cut(rows[row]) for row in range(SAMPLES)]
+    asked = [prompts[number] for number in numbers]
+    greedy = {number: cut(one) for number, one in zip(numbers, written(context, asked, CONTINUATION,
+                                                                        what="greedy writing"))}
+    rows = written(context, [prompt for prompt in asked for _ in range(SAMPLES)], CONTINUATION,
+                   [seed_of(SEED, found[number].id, row) for number in numbers for row in range(SAMPLES)],
+                   temperature=TEMPERATURE, top_k=TOP_K, stops=[Tokenizer.END], what="sampled writing")
+    sampled = {number: [cut(one) for one in rows[SAMPLES * at:SAMPLES * (at + 1)]] for at, number in enumerate(numbers)}
     kinds = {"greedy": greedy} | {f"sample{row}": {n: many[row] for n, many in sampled.items()}
                                   for row in range(SAMPLES)}
     if found[0].truth is not None:
@@ -284,7 +282,7 @@ def run(context) -> Result:
             "reading": summary}
     lines = [f"After {len(written)} openings written by hand (wpt.eval.probes.openings), the "
              f"model writes {CONTINUATION} tokens greedily and {SAMPLES} sampled texts (temperature {TEMPERATURE}, "
-             f"the {TOP_K} likeliest tokens, seed {SEED} and the prompt's number); no true continuation. "
+             f"the {TOP_K} likeliest tokens, seeds of {SEED}, the prompt's id and the sample's number); no true continuation. "
              + described(summary), ""] + table(
                  "continuations.openings", scores)
     held = prompts_of(texts(context))

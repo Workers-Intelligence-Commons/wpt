@@ -23,7 +23,7 @@ The model is on a gpu worker (wpt.eval.remote, docs/machines.md,
 "Evaluation"): the first of WPT_GPU_WORKERS, or a local one; a test reaches
 it through the context only: context.model.config, .device (where it runs,
 in words), .generator(seed), .writer(prompt, rows, ...),
-.greedy(prompts, steps), .losses(windows), .ranks(windows),
+.written(prompts, steps, seeds, ...), .losses(windows), .ranks(windows),
 .measures(windows) and .health(windows). --kernels FORM (WPT_KERNELS:
 tilelang, triton or pytorch) names what computes the model's attention on
 the gpu worker, as for wpt train (docs/model.md, "Attention"); a form that

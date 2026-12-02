@@ -119,6 +119,15 @@ docstring gives its number and why. Two models are compared on the same
 set, where what an item's difficulty adds to both cancels in the paired
 gap.
 
+A test that writes writes after all its prompts side by side, as the rows
+of one generation cache: one pass of the model writes the next token of
+every row, where writing after one prompt at a time took a pass per
+token of each. A sampled text draws from its own seed, made of the test's
+seed, the item's id and the sample's number, so it does not depend on the
+other prompts written, beyond the rounding of a pass that reads them
+beside it. A long part of a test, reading or writing, logs a line each
+time another tenth of its items is done, with the seconds since it began.
+
 | Test | Its fixed set |
 | --- | --- |
 | `bits_per_byte`, `context_curve`, `recall`, `calibration` | 128 chunks of the held-out text, about 2.6 million tokens read in windows of 4.4 million, shared |
@@ -205,7 +214,11 @@ def run(context):
 
 - `model`: the model, which runs on a gpu worker: `model.config`,
   `model.generator(seed)`, `model.writer(prompt, rows, temperature=...,
-  top_k=..., stops=...)`, `model.greedy(prompts, steps)`,
+  top_k=..., stops=...)`, `model.written(prompts, steps, seeds,
+  temperature=..., top_k=..., stops=...)`, what it writes after many
+  prompts at once, greedily or each prompt from its own seed (a test calls
+  it through `wpt.eval.writing.written`, which asks it for 256 prompts at a
+  time and logs its progress),
   `model.losses(windows)`, the next-token loss in nats of each token of each
   window after its first, read with only the window's earlier tokens before
   it, `model.ranks(windows)`, the rank of each of those tokens among

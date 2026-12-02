@@ -10,8 +10,10 @@ tests, which hold the tokenizer, the dock and the sandboxes, run here.
         model.generator(seed)                   a new seeded generator there: its number
         model.writer(prompt, rows, *, temperature, top_k, stops, routes=False, generator=None)
                                                 a writer, as wpt_inference.Writer writes
-        model.greedy(prompts, steps)            the tokens written greedily after each of prompts,
-                                                token lists of one length
+        model.written(prompts, steps, seeds=None, *, temperature=None, top_k=None, stops=())
+                                                the tokens written after each of prompts, side by
+                                                side: the likeliest, or each row drawn from its own
+                                                seed (wpt_worker.evaluation.written)
         model.losses(windows)                   the next-token loss of each token of each window
                                                 after its first (wpt_worker.evaluation.losses)
         model.ranks(windows)                    the rank of each token of each window after its
@@ -123,9 +125,10 @@ class Remote:
         return RemoteWriter(self.worker, self.channel, prompt, rows, temperature=temperature, top_k=top_k,
                             stops=stops, routes=routes, generator=generator)
 
-    def greedy(self, prompts, steps):
-        header, _ = self.worker.call(self.channel, "model.greedy", prompts=[list(row) for row in prompts],
-                                     steps=steps)
+    def written(self, prompts, steps, seeds=None, *, temperature=None, top_k=None, stops=()):
+        header, _ = self.worker.call(self.channel, "model.written", prompts=[list(row) for row in prompts],
+                                     steps=steps, seeds=None if seeds is None else list(seeds),
+                                     temperature=temperature, top_k=top_k, stops=list(stops))
         return header["tokens"]
 
     def losses(self, windows) -> list[np.ndarray]:

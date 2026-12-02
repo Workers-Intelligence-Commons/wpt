@@ -41,6 +41,7 @@ from pathlib import Path
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
+from wpt.eval import writing
 from wpt.eval.sets import described, published_spread, read
 
 QUESTIONS = Path(__file__).with_suffix(".json")
@@ -58,20 +59,15 @@ def asked(context, questions: list[dict]) -> list[dict]:
     """Each question's answer: whether the right one costs the fewest nats
     of the four, whether the model writes it, and the rank and probability
     of its first token. The model is asked once for every cost, once for
-    the ranks, and, when the run writes, once for the writing of the
-    sentences of each length (greedy reads rows of one length)."""
+    the ranks, and, when the run writes, for the writing of the
+    sentences side by side (wpt.eval.writing.written)."""
     tokenizer = context.tokenizer
     prompts = [[Tokenizer.END] + tokenizer.encode(one["prompt"].encode()) for one in questions]
     windows = [ids + tokenizer.encode(joined(one["prompt"], answer).encode())
                for ids, one in zip(prompts, questions) for answer in [one["answer"]] + one["wrong"]]
     found = context.model.losses(windows)
     ranks = context.model.ranks(windows[::4])  # the right answer's windows
-    lengths = {}
-    for number, ids in enumerate(prompts):
-        lengths.setdefault(len(ids), []).append(number)
-    written = {}
-    for numbers in lengths.values():
-        written |= dict(zip(numbers, context.model.greedy([prompts[number] for number in numbers], WRITTEN)))
+    written = dict(enumerate(writing.written(context, prompts, WRITTEN)))
     answers = []
     for number, (ids, one) in enumerate(zip(prompts, questions)):
         costs = [float(found[4 * number + choice][len(ids) - 1:].sum()) for choice in range(4)]

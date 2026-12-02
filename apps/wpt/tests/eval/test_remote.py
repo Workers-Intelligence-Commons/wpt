@@ -31,17 +31,18 @@ def test_the_model_on_a_gpu_worker_writes_what_the_same_model_in_this_process_wr
     assert local.model.read_graphs is None  # no CUDA graph recorded: generation's shapes grow with every token
     with Remote(trained.folder, dict(os.environ)) as remote:
         assert remote.config == local.config and remote.device == local.device
-        assert remote.greedy(PROMPTS, 6) == local.greedy(PROMPTS, 6)
+        assert remote.written(PROMPTS, 6) == local.written(PROMPTS, 6)
+        settings = {"temperature": 0.8, "top_k": 40, "stops": [END]}
+        assert remote.written(PROMPTS, 6, [1, 2, 3], **settings) == local.written(PROMPTS, 6, [1, 2, 3], **settings)
         windows = [[END, *range(5, 30)], [END, 7]]  # the held-out-loss test's windows cross the link as token ids
         for far, near in zip(remote.losses(windows), local.losses(windows)):
             np.testing.assert_allclose(far, near, rtol=1e-6)
-        [written] = local.greedy([PROMPTS[0]], 4)
+        [written] = local.written([PROMPTS[0]], 4)
         windows.append(PROMPTS[0] + written)
         far, near = remote.ranks(windows), local.ranks(windows)
         assert [list(one) for one in far] == [list(one) for one in near]
         assert list(far[2][len(PROMPTS[0]) - 1:]) == [1] * 4  # a token written greedily is the likeliest
         assert all(len(one) == len(window) - 1 and one.min() >= 1 for one, window in zip(far, windows))
-        settings ={"temperature": 0.8, "top_k": 40, "stops": [END]}
         far = remote.writer(PROMPTS[0], 2, generator=remote.generator(7), **settings)
         near = local.writer(PROMPTS[0], 2, generator=local.generator(7), **settings)
         for _ in range(3):  # the generator goes on from where it was, one writer after the other
@@ -77,9 +78,32 @@ def test_windows_read_together_and_in_chunks_get_the_losses_and_ranks_each_gets_
         assert list(rank) == (1 + (scores > scores.gather(1, after[:, None])).sum(1)).tolist()
 
 
+def test_prompts_of_many_lengths_written_side_by_side_write_what_each_writes_alone(trained):
+    # greedy rows are each prompt's likeliest tokens; a sampled row draws from its own seed, so it writes the
+    # same tokens beside any others; a row ends at its first stop token, the others go on
+    model = load_model(trained.folder)
+    generator = torch.Generator().manual_seed(0)
+    prompts = [[END] + torch.randint(model.config.vocab_size, (n,), generator=generator).tolist()
+               for n in (0, 4, 1, 9, 4, 20)]
+    together = evaluation.written(model, prompts, 7)
+    assert together == [evaluation.written(model, [prompt], 7)[0] for prompt in prompts]
+    assert all(len(one) == 7 for one in together)
+    settings = {"temperature": 0.8, "top_k": 40, "stops": []}
+    seeds = [11, 12, 13, 14, 15, 16]
+    drawn = evaluation.written(model, prompts, 7, seeds, **settings)
+    assert drawn == [evaluation.written(model, [prompt], 7, [seed], **settings)[0]
+                     for prompt, seed in zip(prompts, seeds)]
+    assert drawn != evaluation.written(model, prompts, 7, [seed + 1 for seed in seeds], **settings)
+    assert evaluation.written(model, prompts, 7, seeds, temperature=1.0, top_k=1) == together  # one token left
+    stop = together[3][2]
+    stopped = evaluation.written(model, prompts, 7, stops=[stop])
+    for one, free in zip(stopped, together):
+        assert one == (free[:free.index(stop) + 1] if stop in free else free)
+
+
 def test_a_writer_stops_at_a_stop_token_and_at_its_limit(trained):
     with Remote(trained.folder, dict(os.environ)) as remote:
-        [free] = remote.greedy([PROMPTS[0]], 6)
+        [free] = remote.written([PROMPTS[0]], 6)
         stop = free[2]
         written = remote.writer(PROMPTS[0], 1, temperature=1.0, top_k=1, stops=[stop]).write({}, {0: 6})
         assert written == {0: free[:free.index(stop) + 1]}
@@ -141,7 +165,7 @@ def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_evaluation_
 
 def test_the_kernels_named_pytorch_are_carried_to_the_job_and_the_model_still_writes(trained):
     with Remote(trained.folder, dict(os.environ), kernels="pytorch") as remote:
-        assert remote.greedy(PROMPTS, 3) == Served(load_model(trained.folder)).greedy(PROMPTS, 3)
+        assert remote.written(PROMPTS, 3) == Served(load_model(trained.folder)).written(PROMPTS, 3)
 
 
 def test_a_part_that_runs_out_of_memory_is_run_again_in_halves_and_one_item_alone_fails_at_once():
