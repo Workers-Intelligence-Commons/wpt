@@ -5,7 +5,7 @@ code each part of the request sends on a snapshot of the depot, in a
 sandbox, and leaves what that code writes on the dock with a delivery
 note. It finds a delivery again by its key, and marks stale what an
 erasure reached. It reads the depot only through `depot.api`
-([depot.md](depot.md)).
+([api.md](../../packages/depot/docs/api.md)).
 
 The freight holds no rule on what a corpus takes. Which texts a part
 takes, how many, in which order and the form they are written in are the

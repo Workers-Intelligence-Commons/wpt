@@ -3,7 +3,7 @@ dock, part after part, each through the code the request sends
 (docs/api/freight.md).
 
 A job reads the depot only through its api module, by the depot's
-address (docs/api/depot.md): the snapshot's row, its listing, each text's
+address (packages/depot/docs/api.md): the snapshot's row, its listing, each text's
 content and credits, where a quote matches, the licenses and notices, and
 the erasures carried out. It reads the inputs a part's preparation names
 (earlier deliveries) from the dock. It holds no rule on what a part takes:

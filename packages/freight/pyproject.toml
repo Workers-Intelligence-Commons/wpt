@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "The freight: runs the code a request sends, sandboxed, on a depot's snapshot and delivers what it writes on the dock"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.14"
-# depot: the depot, read only through its api module (docs/api/depot.md); dock: the dock the deliveries are
+# depot: the depot, read only through its api module (packages/depot/docs/api.md); dock: the dock the deliveries are
 # put on; wic-utils: printed lines, the code's commit, the file lock, the settings file; pyarrow: the items tables
 dependencies = ["depot", "dock", "wic-utils", "pyarrow>=21"]
 
