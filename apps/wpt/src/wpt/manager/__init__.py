@@ -21,7 +21,8 @@ repository's root (an empty value counts as unset):
                       it is a run of this order whose model is not on the dock yet, else makes
                       a new name and writes it there, with the command to copy and paste that
                       copies its model out of the dock
-    WPT_EVALUATE      1: evaluate the model at the end (wpt eval); off by default
+    WPT_EVALUATE      a battery of wpt eval (pretraining or assistant): evaluate the model with it
+                      at the end; off by default
     WPT_MANAGER_FOLDER  where the model folders are written before they go onto the dock
                       (default runs/manager in the repository)
     WPT_MANAGER_COMMAND  how a command is run where the manager runs, for the lines it prints
@@ -152,6 +153,7 @@ from dock.api import NAME as DOCK_NAME
 from dock import api as dock_api
 from dock.api import MissingFile, DockError
 from wic_utils.env import read_env_file
+from wpt.eval import BATTERIES
 from wpt.models import has_model, keep_model, put_model
 from dock.api import as_record_name
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry
@@ -398,7 +400,11 @@ def _main(argv, signalled) -> int:
     except (DockError, ValueError) as error:
         say(f"{type(error).__name__}: {error}", ERROR)
         return leave(REFUSED)
-    evaluate = environ.get("WPT_EVALUATE", "") in ("1", "true", "yes")
+    evaluate = environ.get("WPT_EVALUATE") or None  # the battery wpt eval runs, None for no evaluation
+    if evaluate is not None and evaluate not in BATTERIES:
+        say(f"WPT_EVALUATE={evaluate!r}: name the battery of wpt eval to run, one of {', '.join(sorted(BATTERIES))}",
+            ERROR)
+        return leave(REFUSED)
     code, continued, postponed = 0, [], False
     stop_rentals(dock, kept, environ, root, arguments)  # those a run that ended could not stop
     for path in machines.files(kept):  # the runs a crash or a stop cut short go on first
@@ -586,7 +592,7 @@ def _run(order, name, out, evaluate, dock, telemetry, environ, root, workers, si
             _train(order, name, out, record["id"], telemetry, environ, root, workers, stops)
             if evaluate:  # on the run's gpu workers, rented ones included, which are given back after it
                 with telemetry.span("manager.evaluate", folder=str(out)):
-                    run_command("evaluate", ["eval", str(out)], log,
+                    run_command("evaluate", ["eval", str(out), "--battery", evaluate], log,
                                 environ={WORKERS: workers.text(), **kernels(workers, environ)}, stops=stops)
         finally:
             _stop_workers(workers, environ, root, telemetry)

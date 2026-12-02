@@ -71,7 +71,7 @@ uv run depot web                           # the snapshot's page gives its name,
 # put them in the "data" of data/orders/first.json, then commit the file
 uv run wpt build-resources first:128       # its vocabulary and corpus, from the freight, on the dock
 scripts/detach.sh uv run wpt train first:128 --stream --out runs/first
-uv run wpt eval runs/first                 # the tests, into the model card
+uv run wpt eval runs/first --battery pretraining  # the tests, into runs/first/evals
 uv run wpt chat runs/first                 # continue text with the model
 ```
 

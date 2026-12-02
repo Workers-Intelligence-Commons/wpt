@@ -548,7 +548,7 @@ def test_the_evaluation_runs_on_the_rented_workers_before_they_are_given_back(bu
     monkeypatch.setattr(wpt.manager, "run_command", watching)
     monkeypatch.setenv("WPT_GPU_WORKERS", "1")
     monkeypatch.setenv("WPT_RUN", "judged")
-    monkeypatch.setenv("WPT_EVALUATE", "1")
+    monkeypatch.setenv("WPT_EVALUATE", "pretraining")
     main([])
     [(_, calls, environ)] = order
     [(_, name, _)] = calls  # rented, not yet stopped
@@ -600,7 +600,7 @@ def test_the_evaluation_on_rented_workers_names_the_triton_kernels_unless_the_se
         return real(step, arguments, log, environ)
 
     monkeypatch.setattr(wpt.manager, "run_command", watching)
-    monkeypatch.setenv("WPT_EVALUATE", "1")
+    monkeypatch.setenv("WPT_EVALUATE", "pretraining")
     monkeypatch.setenv("WPT_GPU_WORKERS", "1")
     for run, kernels in (("rented", None), ("asked", "pytorch")):
         monkeypatch.setenv("WPT_RUN", run)

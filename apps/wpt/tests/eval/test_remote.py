@@ -103,7 +103,7 @@ def test_the_command_uses_the_first_gpu_worker_listed_and_reaches_no_other(train
         key = start_worker(stack, tmp_path, "first")
         nobody = Key("127.0.0.1", 1, "0" * 64, "nobody")  # not running: reaching it would fail the run
         monkeypatch.setenv("WPT_GPU_WORKERS", f"{key} {nobody}")
-        main([str(trained.folder), str(test)])
+        main(["--battery", "pretraining", str(trained.folder), str(test)])
     result = json.loads((trained.folder / "evals" / "where.json").read_text())
     assert result["data"]["device"] == result["device"] and result["device"]
 
@@ -111,7 +111,7 @@ def test_the_command_uses_the_first_gpu_worker_listed_and_reaches_no_other(train
 def test_a_number_of_gpu_workers_to_rent_is_refused_before_anything_runs(trained, tmp_path, monkeypatch):
     monkeypatch.setenv("WPT_GPU_WORKERS", "2")
     with pytest.raises(SystemExit, match="WorkerError: WPT_GPU_WORKERS=2: a number of gpu workers to rent"):
-        main([str(trained.folder)])
+        main(["--battery", "pretraining", str(trained.folder)])
     assert not (trained.folder / "evals").exists()
 
 
@@ -124,7 +124,7 @@ def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_evaluation_
     test = tmp_path / "ran.py"
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result({}, 'ran')\n")
     with pytest.raises(SystemExit) as refused:
-        main([str(trained.folder), str(test), "--kernels", "triton"])
+        main(["--battery", "pretraining", str(trained.folder), str(test), "--kernels", "triton"])
     assert refused.value.code != 0
     captured = capsys.readouterr()
     assert "KernelUnavailable: Triton kernels run on a GPU, and this process runs on cpu" in captured.out + captured.err
@@ -132,7 +132,7 @@ def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_evaluation_
 
     monkeypatch.setenv("WPT_KERNELS", "fast")
     with pytest.raises(SystemExit) as refused:
-        main([str(trained.folder), str(test)])
+        main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert refused.value.code == 2 and "WPT_KERNELS='fast': not one of tilelang, triton, pytorch" in \
         capsys.readouterr().err
     assert not (trained.folder / "evals" / "ran.json").exists()

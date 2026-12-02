@@ -2,11 +2,13 @@
 and report them as one table, beside a reference model's when one is given.
 
 Usage:
-    wpt eval MODEL_FOLDER [EVAL ...] [--reference FOLDER] [--seeds FOLDER ...] [--kernels FORM]
+    wpt eval MODEL_FOLDER --battery NAME [EVAL ...] [--reference FOLDER] [--seeds FOLDER ...] [--kernels FORM]
 
-EVAL is the name of a built-in test (the files in wpt/eval/evals/) or the
-path of any Python file; with none, every built-in test runs. A test file
-defines
+--battery NAME, required, names the battery run: a list of built-in tests
+(the files in wpt/eval/evals/) written in BATTERIES, pretraining or
+assistant; a test may be in several. EVAL, when given, runs instead only
+these, each the name of a built-in test or the path of any Python file.
+A test file defines
 
     def run(context: wpt.eval.Context) -> wpt.eval.Result
 
@@ -45,7 +47,7 @@ whose spread is each score's seed spread.
 
 A test that fails stops the run; results already written stay. A test
 that cannot measure this model raises NotMeasured: named, it stops the run
-as a failure does; run as one of every built-in test (no test named), its
+as a failure does; run as one of its battery (no test named), its
 result says it was not measured and why, with no figure, the report names
 it, and the run goes on.
 
@@ -84,6 +86,13 @@ from wpt_worker.link import LinkError
 from .remote import Remote, WorkerError
 
 BUILT_IN = Path(__file__).parent / "evals"
+# the tests each battery runs: pretraining, what a model learned from plain text; assistant, what a fine-tuned
+# assistant does, and bits_per_byte, what it forgot of plain text
+BATTERIES = {
+    "pretraining": ("bits_per_byte", "context_curve", "own_context", "recall", "calibration", "health", "probes",
+                    "general_knowledge", "copying", "answer_from_context", "continuations"),
+    "assistant": ("answer_from_context", "copying", "general_knowledge", "bits_per_byte"),
+}
 
 
 class EvalError(Exception):
@@ -138,8 +147,9 @@ def find(eval_) -> tuple[str, Path, str]:
 
 
 def run_eval(context, eval_, named: bool = True) -> list[dict]:
-    """Run one test, once, write its result into the folder and return it in a list. A test that raises NotMeasured is refused as EvalError when it was named, and gets the
-    result not_measured gives when it runs as one of every built-in test (named false)."""
+    """Run one test, once, write its result into the folder and return it in a list. A test that raises
+    NotMeasured is refused as EvalError when it was named, and gets the result not_measured gives when it runs
+    as one of its battery (named false)."""
     name, path, file_name = find(eval_)
     spec = importlib.util.spec_from_file_location(f"wpt_eval_test_{name}", path)
     module = importlib.util.module_from_spec(spec)
@@ -252,8 +262,10 @@ def _report(args, log=say):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="wpt eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", help="model folder written by wpt train")
-    parser.add_argument("evals", nargs="*", help="built-in test names or .py files (default: every built-in test: "
-                                                 f"{', '.join(built_in_names())})")
+    parser.add_argument("--battery", required=True, choices=sorted(BATTERIES),
+                        help="the battery of tests run: " + "; ".join(f"{name}: {', '.join(tests)}"
+                                                                     for name, tests in BATTERIES.items()))
+    parser.add_argument("evals", nargs="*", help="only these: built-in test names or .py files")
     parser.add_argument("--kernels", type=named_form, default=_setting(parser, "WPT_KERNELS", named_form, None),
                         metavar="FORM",
                         help=f"what computes the attention on the gpu worker: {', '.join(FORMS)}; one that cannot "
@@ -272,7 +284,7 @@ def main(argv=None):
         dock = dock_api.url(Path.cwd() / ".env")
     except DockError as error:  # no dock, no record: nothing has started
         sys.exit(f"{type(error).__name__}: {error}")
-    evals = args.evals or built_in_names()
+    evals = args.evals or list(BATTERIES[args.battery])
     try:
         weights = weight_hashes(args.model)
     except OSError:  # no model there: open_context names the problem, in the record
@@ -280,7 +292,7 @@ def main(argv=None):
     try:
         with Telemetry.start(dock, "wpt eval", sys.argv[1:] if argv is None else list(argv),
                              short(next(iter(weights.values()), "none")),
-                             inputs={"model_folder": args.model, "evals": evals, "kernels": args.kernels,
+                             inputs={"model_folder": args.model, "battery": args.battery, "evals": evals, "kernels": args.kernels,
                                      "reference": None if args.reference is None else str(args.reference)},
                              env_file=Path.cwd() / ".env") as telemetry:
             try:

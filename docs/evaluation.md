@@ -5,10 +5,24 @@ model card, and reports every score they give as one table, beside a
 reference model's when one is named.
 
 ```sh
-uv run wpt eval runs/default                          # every built-in test
-uv run wpt eval runs/default probes path/to/my_test.py   # a built-in test and any Python file
-uv run wpt eval runs/new --reference runs/old         # with the gaps to runs/old and the end note
+uv run wpt eval runs/default --battery pretraining         # the tests of a pretrained model
+uv run wpt eval runs/assistant --battery assistant         # the tests of a fine-tuned assistant
+uv run wpt eval runs/default --battery pretraining probes path/to/my_test.py   # only these
+uv run wpt eval runs/new --battery pretraining --reference runs/old   # with the gaps to runs/old
 ```
+
+`--battery NAME` is required and names the tests run, as `BATTERIES` in
+`wpt.eval` lists them; a test may be in several:
+
+- `pretraining`: what a model learned from plain text: `bits_per_byte`,
+  `context_curve`, `own_context`, `recall`, `calibration`, `health`,
+  `probes`, `general_knowledge`, `copying`, `answer_from_context` and
+  `continuations`;
+- `assistant`: what a fine-tuned assistant does, `answer_from_context`,
+  `copying` and `general_knowledge`, and `bits_per_byte`, which measures
+  what it forgot of plain text.
+
+Tests named after the folder run instead of the battery's.
 
 It reads the model folder that `wpt train` wrote, and the corpus the model
 was trained on from the dock named by `DOCK`, the one its
@@ -236,7 +250,7 @@ programs (anything JSON can hold), `text`, the same findings written for
 people, which the model card shows, and `scores`, the figures the report
 reads. A test that cannot measure this model raises `NotMeasured(reason)`
 (from `wpt.eval`), the reason about the model, never naming a path of this
-machine. In a run of every built-in test (no test named), its result is
+machine. In a run of a battery (no test named), its result is
 `{"measured": false, "reason": ...}` with the text "Not measured: " and the
 reason, so the model card shows no figure for it, and the run goes on; a
 test named refuses the model as any failure does, and the run stops. Any
@@ -258,7 +272,7 @@ exact code and text that produced it.
 ## The built-in tests
 
 Built-in tests live in `apps/wpt/src/wpt/eval/evals/`; a new file there
-is a new built-in test, and a run that names none runs them all.
+is a new built-in test, which runs when a battery of `BATTERIES` names it.
 Each file's docstring says what it measures and how.
 
 | Test | What it measures |

@@ -42,7 +42,7 @@ def test_an_old_provenance_is_read_by_eval_inputs_the_notice_and_the_card(traine
     test.write_text("from wpt.eval import Result\n\n"
                     "def run(context):\n"
                     "    return Result({'corpus': context.provenance['corpus']['id']}, 'read the old folder')\n")
-    main([str(folder), str(test)])
+    main(["--battery", "pretraining", str(folder), str(test)])
 
     [run] = trained.records("wpt eval")
     assert run.ids["inputs"]["corpus"] == "5ca1ab1e" * 8  # what the run's record chains on
@@ -79,7 +79,7 @@ def test_a_provenance_that_names_its_order_recipe_is_read_by_eval_the_notice_and
                     "from wpt_model.provenance import order_name\n\n"
                     "def run(context):\n"
                     "    return Result({'order': order_name(context.provenance)}, 'read the folder')\n")
-    main([str(folder), str(test)])
+    main(["--battery", "pretraining", str(folder), str(test)])
 
     [run] = trained.records("wpt eval")
     assert run.ids["inputs"]["corpus"] == corpus
@@ -120,7 +120,7 @@ def test_a_folder_trained_by_an_order_file_before_families_loads_and_is_read_by_
                     "from wpt_model.provenance import order_name\n\n"
                     "def run(context):\n"
                     "    return Result({'order': order_name(context.provenance)}, 'read the folder')\n")
-    main([str(folder), str(test)])
+    main(["--battery", "pretraining", str(folder), str(test)])
     assert json.loads((folder / "evals" / "order_of.json").read_text())["data"]["order"] == "d"
     assert (folder / "provenance.json").read_bytes() == frozen  # never rewritten
     assert drafter.read_bytes() == frozen_drafter

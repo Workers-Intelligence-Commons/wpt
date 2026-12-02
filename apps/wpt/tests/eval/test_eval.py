@@ -10,7 +10,7 @@ from wpt import resources
 from wpt_corpus import tokens as tokenized
 from wpt_model import load_tokenizer
 from wpt_tokenizer import Tokenizer
-from wpt.eval import BUILT_IN, main, probes
+from wpt.eval import BATTERIES, BUILT_IN, built_in_names, main, probes
 from wpt.eval.probes import openings
 from wpt.eval.probes.families import FAMILIES
 from dock import api as dock_api
@@ -23,8 +23,18 @@ def test_a_folder_whose_drafter_was_trained_against_other_weights_is_refused(tra
     provenance = trained.folder / "drafter" / "provenance.json"
     provenance.write_text(json.dumps({"target": {"weights": {"model.safetensors": "0" * 64}}}))
     with pytest.raises(SystemExit, match="EvalError: .*its drafter was trained against weights"):
-        main([str(trained.folder)])
+        main(["--battery", "pretraining", str(trained.folder)])
     assert not (trained.folder / "evals").exists()
+
+
+def test_a_run_names_its_battery_whose_tests_are_built_in(trained, capsys):
+    with pytest.raises(SystemExit):
+        main([str(trained.folder)])  # no default battery
+    assert "--battery" in capsys.readouterr().err
+    assert not (trained.folder / "evals").exists()
+    assert BATTERIES.keys() == {"pretraining", "assistant"}
+    assert all(set(tests) <= set(built_in_names()) for tests in BATTERIES.values())
+    assert "bits_per_byte" in BATTERIES["assistant"]  # what an assistant forgot of plain text
 
 
 def test_any_python_file_can_be_a_test(trained, tmp_path):
@@ -35,7 +45,7 @@ def test_any_python_file_can_be_a_test(trained, tmp_path):
         "def run(context):\n"
         "    corpus = context.provenance['corpus']['id']\n"
         "    return Result({'corpus': corpus}, f'trained on {corpus}')\n")
-    main([str(folder), str(test)])
+    main(["--battery", "pretraining", str(folder), str(test)])
 
     result = json.loads((folder / "evals" / "count_tokens.json").read_text())
     assert result["file"] == "count_tokens.py" and result["data"]["corpus"] == trained.corpus_id
@@ -51,7 +61,7 @@ def test_a_folder_holding_a_result_of_another_wpt_eval_version_is_evaluated_agai
         "device": "cpu", "data": {}, "text": "an earlier result"}))
     test = tmp_path / "count_tokens.py"
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result({}, 'a new result')\n")
-    main([str(folder), str(test)])
+    main(["--battery", "pretraining", str(folder), str(test)])
 
     card = (folder / "README.md").read_text()
     assert "an earlier result" in card and "wpt eval 0.1.0" in card and "a new result" in card
@@ -63,7 +73,7 @@ def test_a_test_that_returns_no_result_writes_nothing(trained, tmp_path):
     test = tmp_path / "broken.py"
     test.write_text("def run(context):\n    return 'all good'\n")
     with pytest.raises(SystemExit, match="returned str, not wpt.eval.Result"):
-        main([str(folder), str(test)])
+        main(["--battery", "pretraining", str(folder), str(test)])
     assert not (folder / "evals" / "broken.json").exists()
 
 
@@ -81,7 +91,7 @@ def test_a_record_the_dock_refuses_stops_the_evaluation_with_code_3(trained, mon
     test = tmp_path / "constant.py"
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result(data={'x': 1}, text='x is 1')\n")
     with pytest.raises(SystemExit) as stopped:
-        main([str(trained.folder), str(test)])
+        main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert stopped.value.code == 3 and "No space left on device" in capsys.readouterr().err
     assert not (trained.folder / "evals").exists()
 
@@ -96,7 +106,7 @@ def test_on_s3_a_result_and_the_model_card_are_written_only_once_their_record_is
     before = {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()}
     s3.refuse(refused)
     with pytest.raises(SystemExit) as stopped:
-        main([str(trained.folder), str(test)])
+        main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert stopped.value.code == 3
     assert {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()} == before
     assert (trained.folder / "evals" / "constant.json").exists() == result_written
@@ -122,7 +132,7 @@ def test_a_send_refused_in_the_background_stops_the_evaluation_before_its_next_r
                     f"    pathlib.Path({str(finished)!r}).touch()\n"
                     "    return Result(data={}, text='')\n")
     with pytest.raises(SystemExit) as stopped:
-        main([str(trained.folder), str(test)])
+        main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert stopped.value.code == 3
     assert not finished.exists()  # the end of the run would give the same code
     assert "No space left on device" in capsys.readouterr().err
@@ -137,7 +147,7 @@ def test_general_knowledge_asks_each_question_in_both_languages(trained, tmp_pat
     test = tmp_path / "general_knowledge.py"
     test.write_text(built_in.read_text(encoding="utf-8"), encoding="utf-8")
     test.with_suffix(".json").write_text(json.dumps(two), encoding="utf-8")
-    main([str(trained.folder), str(test)])
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
     data = json.loads((trained.folder / "evals" / "general_knowledge.json").read_text())["data"]
     assert data["questions"] == 2 and set(data["languages"]) == {"fr", "en"}
     assert [one["prompt"] for one in data["answers"]["fr"]] == [one["fr"]["prompt"] for one in two]
@@ -162,7 +172,7 @@ def short_continuations(tmp_path):
 def test_continuations_compare_what_the_model_writes_with_the_true_continuation(trained, tmp_path):
     # the held-out part holds two short texts (chunk 0)
     test = short_continuations(tmp_path)
-    main([str(trained.folder), str(test)])
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
     record = json.loads((trained.folder / "evals" / "continuations.json").read_text())
     scores = {one["name"]: one for one in record["scores"]}
     assert record["data"]["prompts"] == 2
@@ -173,7 +183,7 @@ def test_continuations_compare_what_the_model_writes_with_the_true_continuation(
         # after the openings written here, the same figures, with no true continuation
         assert scores[f"continuations.openings.sampled.{name}"]["human"] is None
     assert all("prompt" not in one for one in record["data"]["shown"])  # held-out text stays out of the result
-    main([str(trained.folder), str(test)])  # the seed gives the same texts again
+    main(["--battery", "pretraining", str(trained.folder), str(test)])  # the seed gives the same texts again
     assert json.loads((trained.folder / "evals" / "continuations.json").read_text())["data"] == record["data"]
     assert len(record["data"]["openings"]) == 3
 
@@ -182,7 +192,7 @@ def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_
     test = tmp_path / "answer_from_context.py"
     test.write_text((BUILT_IN / "answer_from_context.py").read_text(encoding="utf-8").replace(
         "PROMPTS = 50", "PROMPTS = 3"), encoding="utf-8")
-    main([str(trained.folder), str(test)])
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
     data = json.loads((trained.folder / "evals" / "answer_from_context.json").read_text())["data"]
     assert list(data["formats"]) == ["fr, question", "fr, chat", "en, question", "en, chat"]
     assert len(data["items"]) == 12 and all("\n" not in one["greedy_line"] + one["sampled_line"]
@@ -199,7 +209,7 @@ def test_copying_measures_what_the_model_reuses_from_its_prompt(trained, tmp_pat
     test = tmp_path / "copying.py"
     test.write_text(source.replace("PROMPTS = 200", "PROMPTS = 6").replace("FEWEST_WORDS = 16", "FEWEST_WORDS = 8"),
                     encoding="utf-8")
-    main([str(trained.folder), str(test)])
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
     data = json.loads((trained.folder / "evals" / "copying.json").read_text())["data"]
     assert data["words"] >= 8 and data["sequence"]["prompts"] == 6
     assert 0 <= data["sequence"]["tokens"] <= 1 and data["sequence"]["first_nats"] > 0
@@ -214,14 +224,14 @@ def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(train
     test = tmp_path / "copying.py"
     test.write_text((BUILT_IN / "copying.py").read_text(encoding="utf-8").replace(
         "FEWEST_WORDS = 16", "FEWEST_WORDS = 10**6"), encoding="utf-8")
-    main([str(trained.folder), str(test)])
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
     record = json.loads((trained.folder / "evals" / "copying.json").read_text())
     assert "sequence" not in record["data"] and "nothing measured" in record["text"]
 
 
 def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(trained):
     # the part's two short texts lie in chunk 0
-    main([str(trained.folder), "bits_per_byte"])
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     data, note = record["data"], trained.notes["corpus"]
     vocabulary = load_tokenizer(trained.folder)  # the tokens the test read, which it made into the dock's cache
@@ -290,11 +300,11 @@ def fine_tuning(provenance, notes):
 def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_the_nearest_start_with_one(trained):
     # the held-out part of a fine-tuning's own corpus, of another snapshot, could hold texts its start read: the
     # model is measured on its start's, along the chain of starts, the same figure as the start's weights give there
-    main([str(trained.folder), "bits_per_byte"])
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
     assert own["held_out"]["start"] is None and own["held_out"]["delivery"] == trained.notes["corpus"]["key"]
     changed(trained, fine_tuning)
-    main([str(trained.folder), "bits_per_byte"])
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     pocket = {"model": "pocket", "sha256": "p" * 64}
     assert record["data"] == {**own, "held_out": {**own["held_out"], "start": pocket}}
@@ -315,7 +325,7 @@ def test_bits_per_byte_refuses_a_start_s_held_out_part_after_a_model_that_learne
     whose = "the model" if reader == "model" else "its start model base"
     with pytest.raises(SystemExit, match=f"EvalError: .*{whose} learned plain text of a corpus other than the one of "
                                          "its start model pocket"):
-        main([str(trained.folder), "bits_per_byte"])
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
@@ -332,7 +342,7 @@ def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(traine
                       deliveries.reached(note, ["erasure-1"]))
     with pytest.raises(SystemExit, match=f"EvalError: .*the corpus delivery {note['key']}, the one its start model "
                                          "pocket learned from, is stale"):
-        main([str(trained.folder), "bits_per_byte"])
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
@@ -343,7 +353,7 @@ def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(traine
 def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(trained, change, refused):
     changed(trained, change)
     with pytest.raises(SystemExit, match=f"EvalError: .*{refused}"):
-        main([str(trained.folder), "bits_per_byte"])
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
@@ -358,7 +368,7 @@ def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_w
     monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, two))
     written = openings.openings
     monkeypatch.setattr(openings, "openings", lambda count: written(4))
-    main([str(trained.folder)])
+    main(["--battery", "pretraining", str(trained.folder)])
     records = {path.stem: json.loads(path.read_text()) for path in (trained.folder / "evals").glob("*.json")}
     assert set(records) == {"answer_from_context", "copying", "general_knowledge", "health", "bits_per_byte",
                             "calibration", "context_curve", "continuations", "own_context", "probes",
