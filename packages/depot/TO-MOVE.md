@@ -26,10 +26,11 @@ now, so that every link is mended when it moves.
   whose license is clear enters, and none is the output of another
   company's model. They are written today in `README.md` and
   `docs/licenses.md`.
-- `docs/api/depot.md`, the contract of `depot.api`. `README.md`, the docstrings of `depot/__init__.py` and
-  `depot/api.py`, `freight/job.py`, `freight`'s `pyproject.toml` and a
-  test helper of `wpt` (`apps/wpt/tests/support/corpus_build.py`) point
-  to it.
+- The contract of `depot.api` already lives in the package, in
+  `packages/depot/docs/api.md`. `README.md`, `docs/api/freight.md`,
+  `freight/job.py`, `freight`'s `pyproject.toml` and a test helper of
+  `wpt` (`apps/wpt/tests/support/corpus_build.py`) point to it from
+  outside.
 - `docs/depot-web.md`, how the public depot's web app is served: its
   containers, limits and host, with `deploy/depot-web/`. `README.md`,
   `docs/licenses.md` and

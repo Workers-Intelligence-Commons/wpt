@@ -3,7 +3,7 @@ what the workers' training jobs (wpt_worker.training) ask, answered from
 the manager's dock, record, checkpoint and tokenizer. Each worker's link
 is served on a thread of its own (wpt_worker.manager.run_jobs); the
 answers are the same for every worker, and only the run's main process
-(on worker 0) asks ready, checkpoint.*, step.done and finished.
+(on worker 0) asks ready, checkpoint.*, point.save, step.done and finished.
 
     ready             the job's device, processes, libraries' versions and pass-time setup; answered
                       with the plan: each step's fingerprint (on this side's code,
@@ -15,6 +15,8 @@ answers are the same for every worker, and only the run's main process
     record.*          a file of the run's record folder (read, write, append), and only of it;
                       flush: the lines the manager's dock holds back, sent
     checkpoint.*      the run's checkpoint: exists, load, save (a file the job sent), remove
+    point.save        a point of a step (--points-every): its state file (step, update, FLOPs, weights), kept
+                      in the link's folder until the model folder is written (points)
     env.call          a method of a step's environment part on the manager (the part made by
                       the step's first call from a process of a worker, dropped when the
                       step ends)
@@ -39,7 +41,7 @@ from pathlib import Path
 
 from wpt_inference import replayed_costs
 from dock import api as dock_api
-from wpt_training import Context
+from wpt_training import Context, load_state
 from wic_utils.programs import code
 from wpt_worker.writing import RemoteWriter
 
@@ -102,6 +104,7 @@ class Training:
         self.ahead = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-ahead")
         self.started = set()  # sha256 of the files whose copy is started (or done)
         self.compiled = CompileCaches(run.dock, files, Path(files.folder) / "compile-cache", run.log)
+        self.points = []  # the state file of each point the job sent, in the order they came
 
     def handlers(self, worker) -> dict:
         """The answers to worker's job."""
@@ -109,6 +112,7 @@ class Training:
                 "record.write": self._write, "record.append": self._append, "record.flush": self._flush,
                 "checkpoint.exists": self._exists,
                 "checkpoint.load": self._load, "checkpoint.save": self._save, "checkpoint.remove": self._remove,
+                "point.save": self._point,
                 "env.call": functools.partial(self._environment, worker), "step.done": self._step_done,
                 "finished": self._finished, **self.compiled.handlers(), **self.files.handlers()}
 
@@ -254,6 +258,15 @@ class Training:
             self.run.checkpoint.save_file(path)
         finally:
             path.unlink(missing_ok=True)
+
+    def _point(self, header, body):
+        path = self.files.received(header["upload"])
+        found = load_state(path, only=("step", "update"))
+        kept = Path(self.files.folder) / "points" / f"{found['step']}-{found['update']}.safetensors"
+        kept.parent.mkdir(exist_ok=True)
+        path.replace(kept)  # a job started again after a crash sends the same point again, in its place
+        if kept not in self.points:
+            self.points.append(kept)
 
     def _remove(self, header, body):
         self.run.checkpoint.remove()

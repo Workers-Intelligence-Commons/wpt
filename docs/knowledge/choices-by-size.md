@@ -64,6 +64,17 @@ direction for most choices and a value for few.
   of a model of 62M by 0.05, and one 16 times smaller does nothing
   ([lookup-memory.md](lookup-memory.md)). **measured here**, one run each.
   Whether those parameters do more in layers at an equal total is open.
+- **NEFTune's alpha by width and length.** Its noise per element of the
+  input embeddings is alpha / sqrt(L d): at width 256 and conversations
+  of a thousand tokens and more, alpha 5 changed nothing measurable
+  ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **hypothesis**,
+  from one run
+- **No dynamic fine-tuning on a weak start.** It learns only the tokens
+  the model already finds likely: on a model of 32M parameters whose
+  median probability of an assistant's token was 0.02, it raised the
+  plain loss above the start, where the paper's 1.5B to 8B models gained
+  ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **measured
+  here**, one run; the threshold is a **hypothesis**
 
 ### What changes as the model grows
 

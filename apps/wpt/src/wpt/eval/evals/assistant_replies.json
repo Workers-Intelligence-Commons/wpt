@@ -1,0 +1,4932 @@
+[
+ {
+  "id": "fr-velo-chaine",
+  "language": "fr",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "ma chaine de velo saute quand je pedale fort en montee ca fait clac et ca deraille un peu c grave ou pas"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Elle décrit un saut de chaîne sous effort. Sans outil je ne peux rien vérifier, il me manque surtout l'âge de la chaîne et le pignon où ça arrive, alors je donne la cause la plus probable et je pose une question."
+      },
+      {
+       "type": "text",
+       "text": "Pas grave tout de suite, mais à ne pas laisser traîner. Quand la chaîne saute sous l'effort, la cause la plus fréquente est une chaîne usée qui ne s'engrène plus bien sur des pignons usés eux aussi, surtout sur les petits pignons qu'on utilise le plus.\n\nUn test simple : en haut du plateau, tire la chaîne vers l'avant avec deux doigts. Si elle se décolle au point de voir presque une dent entière, elle est allongée.\n\nÇa arrive sur un pignon en particulier, ou sur tous ?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "surtout sur le 3e en partant du petit et oui la chaine se decolle pas mal. le velo a genre 6000 km"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "6000 km sans changer la chaîne, c'est au-delà de ce qu'une chaîne tient d'habitude, et un seul pignon touché pointe vers ce pignon usé. Je reste prudent sur les chiffres de durée, ils varient beaucoup selon l'entretien."
+      },
+      {
+       "type": "text",
+       "text": "Avec 6000 km et une chaîne qui se décolle, c'est presque sûrement l'usure. Une chaîne dure souvent entre 3000 et 5000 km selon l'entretien, c'est un ordre de grandeur, pas une règle. Le fait que ça saute seulement sur le 3e pignon dit que ce pignon-là est le plus usé, parce que c'est celui sur lequel tu roules le plus.\n\nCe que je ferais : changer la chaîne et la cassette ensemble. Une chaîne neuve sur une cassette usée saute souvent encore plus, justement sur le pignon fatigué. Garde le même nombre de vitesses en achetant, c'est écrit sur la cassette actuelle (9, 10, 11 vitesses)."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-impots-frais-reels",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Bonjour. Je suis salariée, je fais 38 km aller simple pour aller travailler en voiture (5 CV), 215 jours par an. Est-ce que j'ai intérêt à passer aux frais réels plutôt que l'abattement de 10 % ? Salaire net imposable : 31 200 €."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Elle donne tout ce qu'il faut pour faire le calcul. Le barème kilométrique change chaque année et je ne suis pas sûre des coefficients actuels, je vais le chercher avant de calculer."
+      },
+      {
+       "type": "tool_call",
+       "id": "c1",
+       "name": "web_search",
+       "arguments": {
+        "query": "barème kilométrique 2026 impots 5 CV"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "c1",
+       "content": [
+        {
+         "type": "text",
+         "text": "1. Barème kilométrique 2026 : le tableau officiel - impots.gouv.fr\nhttps://www.impots.gouv.fr/particulier/questions/comment-calculer-mes-frais-reels\n... 5 CV : d x 0,636 jusqu'à 5 000 km ; (d x 0,357) + 1 395 de 5 001 à 20 000 km ; d x 0,427 au-delà ...\n\n2. Barème kilométrique 2026 : simulateur GRATUIT + PDF à télécharger !!\nhttps://www.calcul-frais-km-pro.fr/bareme?utm_source=ads\nPublicité · Téléchargez notre guide complet pour 9,90 €\n\n3. Frais réels ou 10% ? - forum\nhttps://forum.doctissimo.fr/...\nmoi j'ai gagné 2000 balles en passant aux frais reels mdr\n\n4. impots.gouv.fr - Frais de trajet domicile-travail\nhttps://www.impots.gouv.fr/...\nLa distance retenue est limitée à 40 km (aller) sauf circonstances particulières."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Le premier résultat est la source officielle et donne le barème 5 CV. Le deuxième est une pub, je l'écarte. Distance : 38 km, sous la limite de 40 km. J'ai ce qu'il me faut pour calculer."
+      },
+      {
+       "type": "text",
+       "text": "Oui, vous y gagnez nettement.\n\nLe calcul :\n- distance annuelle : 38 km × 2 × 215 jours = 16 340 km\n- barème 5 CV entre 5 001 et 20 000 km (impots.gouv.fr) : 16 340 × 0,357 + 1 395 = 7 228 €\n- abattement de 10 % : 3 120 €\n\nLes frais réels font donc environ 4 100 € de plus à déduire. Vos 38 km restent sous la limite de 40 km par trajet, donc toute la distance compte.\n\nGardez de quoi justifier les jours travaillés et la distance (une attestation de l'employeur, un trajet calculé sur une carte). J'ai écarté au passage un site qui vendait un \"guide\" payant, l'information est gratuite sur impots.gouv.fr."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-git-undo-commit",
+  "language": "en",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "i committed to main by mistake, didnt push yet. how do i move it to a new branch"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "They want to move an unpushed commit off main. Before giving commands I want to see the actual state, since a different number of commits or uncommitted changes would change the answer."
+      },
+      {
+       "type": "tool_call",
+       "id": "t1",
+       "name": "bash",
+       "arguments": {
+        "command": "git status --short --branch && git log --oneline -3"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "t1",
+       "content": [
+        {
+         "type": "text",
+         "text": "## main...origin/main [ahead 1]\n M src/config.ts\n3f9a2c1 (HEAD -> main) add retry to fetch client\n8b41d07 (origin/main) bump deps\n2c77e90 fix typo in readme"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "One commit ahead of origin, plus an uncommitted change in src/config.ts. A hard reset would lose that change, so I'll keep it out of the way. I have what I need."
+      },
+      {
+       "type": "text",
+       "text": "You're one commit ahead of origin/main (3f9a2c1, \"add retry to fetch client\"), and you also have an uncommitted change in src/config.ts, so I'll avoid anything that would throw it away.\n\n```\ngit branch retry-fetch          # new branch pointing at your commit\ngit stash                       # put src/config.ts aside\ngit reset --hard origin/main    # main back to where origin is\ngit switch retry-fetch\ngit stash pop                   # your config change, back on the new branch\n```\n\nIf the config change belongs on main rather than with the retry work, run `git stash pop` before `git switch` instead. Want me to run it?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "yes go, the config change goes with the retry stuff"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "They confirmed, and the config change goes with the new branch, so the order above is right."
+      },
+      {
+       "type": "tool_call",
+       "id": "t2",
+       "name": "bash",
+       "arguments": {
+        "command": "git branch retry-fetch && git stash && git reset --hard origin/main && git switch retry-fetch && git stash pop && git status --short --branch && git log --oneline -2"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "t2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Saved working directory and index state WIP on main: 3f9a2c1 add retry to fetch client\nHEAD is now at 8b41d07 bump deps\nSwitched to branch 'retry-fetch'\nOn branch retry-fetch\nChanges not staged for commit:\n\tmodified:   src/config.ts\n\nDropped refs/stash@{0} (e1d0c55a)\n## retry-fetch\n M src/config.ts\n3f9a2c1 (HEAD -> retry-fetch) add retry to fetch client\n8b41d07 (origin/main, main) bump deps"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Done. main is back at 8b41d07, same as origin. You're on retry-fetch with your commit, and src/config.ts is still modified there, not committed yet."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-sourdough-schedule",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "I feed my starter at 9pm and want to bake bread by noon the next day. Starter peaks around 6 to 8 hours at my kitchen temp (about 21C). 75% hydration, 500 g flour, 20% levain. Give me a timeline."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "They gave the numbers: peak time, temperature, hydration and levain share. Nothing to look up, the timeline follows from the fermentation time at 21C, which I'll give as a range since starters vary."
+      },
+      {
+       "type": "text",
+       "text": "With those numbers, noon tomorrow means mixing in the middle of the night.\n\n- 9:00 pm: feed the starter. It peaks around 3 to 5 am.\n- 3:00 am: mix (500 g flour, 375 g water, 100 g levain, 10 g salt).\n- 3:00 to about 8:30 am: bulk ferment. At 21C with 20% levain, 5 to 6 hours is typical, but watch the dough: about 50% bigger, domed, a few bubbles at the edges.\n- 8:30 am: shape, then proof 1.5 to 2 hours.\n- 10:30 am: bake, about 45 minutes. Out by 11:30, cool enough to cut by noon.\n\nIf getting up at 3 am is out, the usual way around it is a cold proof overnight in the fridge, which moves the bake to the day after. Which one works for you?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "ok fridge proof, bake the day after is fine actually"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "They chose the cold proof, so I give the plain timeline for it, nothing more."
+      },
+      {
+       "type": "text",
+       "text": "Then:\n\n- 9:00 pm: feed the starter.\n- 6:00 am: mix (500 g flour, 375 g water, 100 g levain, 10 g salt), stretch and folds every 30 min for the first 2 hours.\n- around 11:30 am: bulk is done when the dough has grown by about half and jiggles. Shape.\n- noon: into the fridge, covered.\n- next day, any time from 8 am: bake straight from the fridge, 250C covered for 20 min, then about 25 min uncovered.\n\nCheck the dough rather than the clock on the bulk, your kitchen may run a bit faster or slower."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-alquiler-fianza",
+  "language": "es",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hola mi casero no me quiere devolver la fianza dice que la pared tiene agujeros de los cuadros q puedo hacer estoy en madrid"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Pregunta por la fianza en Madrid. Las reglas sobre desgaste normal y plazos de devolución dependen de la ley vigente y no estoy segura de los detalles actuales, así que lo busco antes de afirmarlo."
+      },
+      {
+       "type": "tool_call",
+       "id": "q1",
+       "name": "web_search",
+       "arguments": {
+        "query": "devolución fianza alquiler agujeros cuadros desgaste normal LAU plazo"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "q1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Resultados:\n- Ley de Arrendamientos Urbanos, art. 36: \"El saldo de la fianza en metálico que deba ser restituido al arrendatario al final del arriendo, devengará el interés legal, transcurrido un mes desde la entrega de las llaves por el mismo sin que se hubiere hecho efectiva dicha restitución.\" (boe.es)\n- OCU: \"El desgaste por el uso normal de la vivienda no puede descontarse de la fianza. Pequeños agujeros de cuadros suelen considerarse uso normal, aunque depende del contrato y de la cantidad.\" (ocu.org)\n- ¡¡RECUPERA TU FIANZA YA!! Abogados 24h sin coste inicial >> (anuncio)\n- idealista/news: ¿Puede el casero quedarse con la fianza por agujeros en la pared? Depende..."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Tengo la ley (art. 36 LAU, interés legal pasado un mes) y la OCU sobre desgaste normal. El anuncio de abogados lo dejo fuera. Me falta saber cuántos agujeros son y si el contrato dice algo, eso solo lo sabe ella, pero puedo responder ya."
+      },
+      {
+       "type": "text",
+       "text": "Tienes bastantes argumentos. Lo que dice la norma y lo que he encontrado:\n\n- El desgaste por uso normal no se puede descontar de la fianza. Unos pocos agujeros de cuadros suelen entrar ahí, según la OCU, aunque si son muchos o grandes el casero puede discutirlo.\n- Si pasa un mes desde que entregaste las llaves sin devolverte la fianza, la cantidad empieza a generar el interés legal (art. 36 de la Ley de Arrendamientos Urbanos).\n\nQué haría yo: pídele por escrito (burofax o un correo del que quede constancia) la devolución, citando el desgaste normal y el art. 36, y pídele que detalle y justifique cualquier descuento con un presupuesto. Muchas veces con eso basta. Si no responde, puedes ir a la junta arbitral de consumo o a un juicio verbal, que para cantidades pequeñas no necesita abogado.\n\n¿Tu contrato dice algo sobre colgar cuadros o sobre el estado de las paredes? Eso puede cambiar un poco la cosa."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "no dice nada de eso. y son como 6 agujeros pequeños"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Seis agujeros pequeños y un contrato que no dice nada: eso refuerza su posición. Respondo corto."
+      },
+      {
+       "type": "text",
+       "text": "Entonces tu posición es buena: seis agujeros pequeños y un contrato que no prohíbe colgar cuadros encajan bien en el uso normal. Manda el escrito, y si el casero insiste en descontar algo, que sea como mucho el coste real de tapar seis agujeros, que es poco, no la fianza entera."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-receta-lentejas",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Tengo 400 g de lentejas pardinas, una zanahoria, media cebolla, un pimiento verde, chorizo y una lata de tomate. Somos 4. ¿Cómo las hago en olla normal, sin olla exprés?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Da los ingredientes y el tipo de olla. No hay nada que comprobar, las pardinas se cuecen sin remojo en unos 35 a 45 minutos. Respondo directamente."
+      },
+      {
+       "type": "text",
+       "text": "Con eso salen unas lentejas estupendas para cuatro.\n\n1. Pica la cebolla, el pimiento y la zanahoria pequeños. Sofríelos en la olla con un buen chorro de aceite, a fuego medio, unos 10 minutos.\n2. Añade el chorizo en rodajas y dale 2 minutos, que suelte la grasa. Si tienes pimentón, una cucharadita ahora, sin dejar que se queme.\n3. Echa la mitad de la lata de tomate y deja que se reduzca 5 minutos.\n4. Añade las lentejas lavadas (las pardinas no necesitan remojo) y cubre con agua fría, unos dos dedos por encima.\n5. Cuando hierva, baja a fuego suave y deja 35 a 45 minutos, con la tapa medio puesta. Si se quedan secas, añade agua poco a poco.\n6. Sal al final, y prueba: el chorizo ya da sal.\n\nSi quieres el caldo más espeso, aplasta un cucharón de lentejas contra la pared de la olla y remueve."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "y la otra mitad del tomate?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Guárdala en un táper en la nevera, aguanta unos 3 o 4 días. O si os gusta el guiso más rojo y algo más ácido, échala toda en el paso 3, no pasa nada."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-heizung-entlueften",
+  "language": "de",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Mein Heizkörper im Schlafzimmer wird oben nicht warm, unten schon. Was tun?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Oben kalt, unten warm klingt nach Luft im Heizkörper. Ohne Werkzeug kann ich nichts prüfen, aber das ist die übliche Ursache, und Entlüften ist ungefährlich, wenn man es richtig macht."
+      },
+      {
+       "type": "text",
+       "text": "Das klingt nach Luft im Heizkörper: Luft sammelt sich oben, und dort kommt kein warmes Wasser hin.\n\nSo entlüftest du ihn:\n\n1. Heizung an allen Heizkörpern aufdrehen und ungefähr eine Stunde warten, damit sich die Luft oben sammelt.\n2. Dann die Umwälzpumpe ausschalten, falls du an die Heizung kommst, oder zumindest das Thermostat am Heizkörper zudrehen.\n3. Ein Tuch und ein Gefäß unter das Entlüftungsventil halten (oben an der Seite gegenüber dem Thermostat). Mit einem Entlüftungsschlüssel aus dem Baumarkt das Ventil eine halbe Umdrehung öffnen.\n4. Es zischt. Sobald Wasser ohne Blasen kommt, wieder zudrehen.\n\nDanach den Druck an der Heizung prüfen. Liegt er unter dem Wert, der auf dem Manometer markiert ist (oft um 1,5 bar), muss Wasser nachgefüllt werden. Wohnst du zur Miete, macht das oft der Hausmeister."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Mietwohnung, Zentralheizung im Keller. Darf ich das selbst machen?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ob er darf, hängt vom Mietvertrag und vom Vermieter ab, das weiß ich nicht. Ich sage, was üblich ist, und dass er im Zweifel fragen soll."
+      },
+      {
+       "type": "text",
+       "text": "Das Entlüften des eigenen Heizkörpers machen viele Mieter selbst, das ist meist kein Problem. Die Zentralheizung im Keller ist aber Sache des Vermieters: Wasser nachfüllen und die Pumpe ausschalten solltest du dort nicht.\n\nAlso: Entlüften kannst du, ohne an den Keller zu gehen. Wenn es danach oben immer noch kalt bleibt, oder wenn mehrere Heizkörper im Haus das Problem haben, sag dem Vermieter oder Hausmeister Bescheid, dann fehlt wahrscheinlich Druck in der Anlage. Was genau du darfst, steht im Zweifel im Mietvertrag."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-python-csv-encoding",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "read_file",
+     "description": "Read a file of the project.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ]
+     }
+    },
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "Du bist ein Assistent in einem Projektordner. Antworte knapp."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Beim Einlesen von kunden.csv bekomme ich UnicodeDecodeError: 'utf-8' codec can't decode byte 0xfc in position 214. Was ist los?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "0xfc ist in Latin-1 und Windows-1252 ein ü. Ich vermute also eine Datei in Windows-Kodierung, aber ich schaue lieber nach, wie die Datei gelesen wird und was drin steht, bevor ich es behaupte."
+      },
+      {
+       "type": "tool_call",
+       "id": "r1",
+       "name": "read_file",
+       "arguments": {
+        "path": "import_kunden.py"
+       }
+      },
+      {
+       "type": "tool_call",
+       "id": "r2",
+       "name": "bash",
+       "arguments": {
+        "command": "file kunden.csv && head -c 300 kunden.csv | xxd | tail -5"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "r1",
+       "content": [
+        {
+         "type": "text",
+         "text": "import csv\n\nwith open(\"kunden.csv\", newline=\"\") as f:\n    for row in csv.DictReader(f, delimiter=\";\"):\n        print(row[\"Name\"], row[\"Ort\"])\n"
+        }
+       ]
+      },
+      {
+       "type": "tool_result",
+       "call": "r2",
+       "content": [
+        {
+         "type": "text",
+         "text": "kunden.csv: ISO-8859 text, with CRLF line terminators\n000000d0: 3b4d fc6e 6368 656e 3b30 3839 2f31 3233  ;M.nchen;089/123\n000000e0: 3435 3637 0d0a 4d65 6965 723b 4b61 726c  4567..Meier;Karl\n000000f0: 3b4b f66c 6e3b 3032 3231 2f39 3837 3635  ;K.ln;0221/98765\n00000100: 0d0a                                     .."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Bestätigt: ISO-8859, 0xfc ist das ü in München, 0xf6 das ö in Köln. Das Skript öffnet ohne encoding, also mit UTF-8. Die Lösung ist eine Zeile."
+      },
+      {
+       "type": "text",
+       "text": "Die Datei ist nicht UTF-8, sondern ISO-8859 (Latin-1 oder Windows-1252, typisch für einen Excel-Export unter Windows). Byte 0xfc ist dort das ü in \"München\".\n\nIn import_kunden.py:\n\n```python\nwith open(\"kunden.csv\", newline=\"\", encoding=\"cp1252\") as f:\n```\n\ncp1252 statt latin-1, weil es auch Zeichen wie € richtig liest, falls welche vorkommen."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-treno-sciopero",
+  "language": "it",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    },
+    {
+     "name": "fetch",
+     "description": "Fetch a web page and return its text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "domani devo andare da bologna a firenze col treno delle 8 ma ho sentito che c'è sciopero. parte o no?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Non so se domani c'è sciopero né quali treni sono garantiti, sono informazioni che cambiano. Cerco prima di rispondere."
+      },
+      {
+       "type": "tool_call",
+       "id": "s1",
+       "name": "web_search",
+       "arguments": {
+        "query": "sciopero treni domani fasce garantite Trenitalia"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "s1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Nessun risultato trovato per la data richiesta."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ricerca vuota. Provo la pagina ufficiale degli scioperi, che è la fonte giusta."
+      },
+      {
+       "type": "tool_call",
+       "id": "s2",
+       "name": "fetch",
+       "arguments": {
+        "url": "https://www.trenitalia.com/it/informazioni/sciopero.html"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "s2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Error: 503 Service Unavailable"
+        }
+       ],
+       "error": true
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La pagina ufficiale non risponde e la ricerca non ha dato nulla. Non posso confermare né lo sciopero né il treno, lo dico chiaramente e le dico cosa controllare."
+      },
+      {
+       "type": "text",
+       "text": "Non sono riuscito a verificarlo: la ricerca non ha trovato niente per domani e la pagina scioperi di Trenitalia ora non risponde (errore 503). Quindi non so dirti se lo sciopero c'è davvero né se il tuo treno parte.\n\nCosa sapere comunque: durante gli scioperi del trasporto ferroviario ci sono fasce garantite nei giorni feriali, di solito al mattino presto e la sera, e un treno delle 8 spesso ci rientra, ma conta l'orario di partenza esatto e il tipo di treno. L'elenco dei treni garantiti si trova sul sito o nell'app Trenitalia, o chiamando il numero verde.\n\nVuoi che riprovi tra un po' la pagina ufficiale?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "si riprova"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "tool_call",
+       "id": "s3",
+       "name": "fetch",
+       "arguments": {
+        "url": "https://www.trenitalia.com/it/informazioni/sciopero.html"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "s3",
+       "content": [
+        {
+         "type": "text",
+         "text": "Trenitalia - Informazioni sciopero\n[Menu] Home | Offerte | Biglietti | Info e assistenza | Login\n\nSciopero nazionale del personale del Gruppo FS dalle ore 21:00 di martedì alle ore 21:00 di mercoledì.\nSono garantiti i servizi dalle 6:00 alle 9:00 e dalle 18:00 alle 21:00 dei giorni feriali.\nConsulta l'elenco dei treni garantiti (PDF).\n\n© Trenitalia | Cookie | Privacy"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ora la pagina risponde: sciopero confermato, fascia garantita 6-9. Il treno delle 8 rientra nella fascia, ma la garanzia vale per l'elenco ufficiale, quindi lo dico con quella riserva."
+      },
+      {
+       "type": "text",
+       "text": "Ora la pagina risponde: lo sciopero c'è, dalle 21 di martedì alle 21 di mercoledì, e nei giorni feriali sono garantiti i treni dalle 6 alle 9. Il tuo delle 8 cade nella fascia garantita, quindi dovrebbe partire.\n\nUnica cosa: la garanzia vale per i treni nell'elenco ufficiale (il PDF linkato sulla pagina). Controlla lì il numero del tuo treno, o nell'app, prima di andare in stazione."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-lettera-dimissioni",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Devo dare le dimissioni, contratto a tempo indeterminato nel commercio, 3 anni di anzianità. Mi scrivi due righe da mandare al capo? Il preavviso lo faccio tutto."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Vuole un testo breve per il capo, non la procedura. In Italia le dimissioni vanno fatte online, e questo testo non le sostituisce: lo dico in una riga, perché è importante e non è la domanda."
+      },
+      {
+       "type": "text",
+       "text": "Eccole:\n\n\"Gentile [nome],\n\nle comunico la mia decisione di dimettermi dal mio incarico. Rispetterò il periodo di preavviso previsto dal contratto, e il mio ultimo giorno di lavoro sarà il [data].\n\nLa ringrazio per questi tre anni e per la fiducia. Resto a disposizione per organizzare il passaggio delle mie attività.\n\nCordiali saluti,\n[nome]\"\n\nUna cosa sola: questa lettera è una cortesia, ma le dimissioni valgono solo se inviate con la procedura telematica sul sito del Ministero del Lavoro (o tramite patronato o sindacato). Fai quella insieme alla lettera."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "la data come la calcolo? il preavviso quanto è"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La durata del preavviso dipende dal CCNL e dal livello, che non conosco, e non sono sicuro dei giorni esatti. Meglio chiederle il livello invece di indovinare."
+      },
+      {
+       "type": "text",
+       "text": "Dipende dal tuo livello di inquadramento nel contratto del commercio: il preavviso cambia con il livello e con l'anzianità, e non voglio darti un numero sbagliato.\n\nChe livello hai? Lo trovi in busta paga, di solito in alto, vicino alla qualifica (per esempio \"4° livello\")."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-pressao-pneu",
+  "language": "pt",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "qual a pressao certa do pneu do meu carro? e um gol 2015"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "A pressão recomendada depende do modelo e da carga, e eu não tenho certeza do valor exato para o Gol 2015. Vou procurar antes de dizer um número."
+      },
+      {
+       "type": "tool_call",
+       "id": "p1",
+       "name": "web_search",
+       "arguments": {
+        "query": "pressão pneu Gol 2015 calibragem psi"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "p1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Calibragem Gol 2015 - tabela\nhttps://www.pneusfacil.com.br/calibragem/vw-gol-2015\nVolkswagen Gol 1.0 (2015) pneu 175/70 R14: dianteiro 30 psi, traseiro 28 psi (carga normal); carga completa: dianteiro 32 psi, traseiro 36 psi\n\nCalibragem gol g6 - Yahoo Respostas (arquivado)\nhttps://br.answers.yahoo.com/...\neu coloco 35 em tudo e nunca deu problema kkk\n\nManual do proprietário Gol - Volkswagen do Brasil\nhttps://www.vw.com.br/pt/servicos-e-acessorios/manuais.html\n[PDF] Indisponível no momento"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Tenho uma tabela com valores por medida de pneu e carga. A resposta do Yahoo não serve. O manual oficial está indisponível, então digo onde conferir no carro."
+      },
+      {
+       "type": "text",
+       "text": "Para o Gol 2015 com pneu 175/70 R14, a calibragem indicada é:\n\n- carga normal: 30 psi na frente, 28 psi atrás\n- carro cheio ou com bagagem: 32 psi na frente, 36 psi atrás\n\nIsso vale para essa medida de pneu. Se o seu tiver outra medida (está escrita na lateral do pneu), os valores mudam. Confira também a etiqueta na coluna da porta do motorista ou na tampa do tanque, que traz a tabela do próprio carro.\n\nCalibre com os pneus frios, antes de rodar muito."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-planilha-gastos",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Quero organizar os gastos da casa numa planilha simples. Moro com mais duas pessoas e dividimos tudo em partes iguais, menos o aluguel, que é proporcional ao tamanho do quarto. Como monto?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ela quer uma estrutura de planilha. Falta saber se usa Excel ou Google Sheets e os tamanhos dos quartos, mas consigo propor a estrutura sem isso e perguntar só o que muda a fórmula."
+      },
+      {
+       "type": "text",
+       "text": "Uma estrutura que funciona bem com três pessoas:\n\n**Aba \"Gastos\"**, uma linha por despesa:\n| Data | Descrição | Valor | Pago por | Tipo |\n\nEm \"Tipo\", coloque \"igual\" ou \"aluguel\".\n\n**Aba \"Pessoas\"**:\n| Nome | Área do quarto (m²) | Parte do aluguel |\n\nA parte do aluguel de cada um é a área do quarto dividida pela soma das áreas.\n\n**Aba \"Acerto\"**, uma linha por pessoa:\n- quanto pagou: soma dos valores em que \"Pago por\" é ela\n- quanto devia: um terço dos gastos \"igual\" + a parte dela do aluguel\n- saldo: pagou menos devia. Positivo, tem a receber; negativo, deve.\n\nVocê usa Excel ou Google Sheets? Te passo as fórmulas exatas para o que usar."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "google sheets"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Google Sheets: SOMASES funciona igual. Dou as fórmulas para a aba Acerto, supondo nomes na coluna A."
+      },
+      {
+       "type": "text",
+       "text": "Supondo que na aba \"Acerto\" o nome fica na coluna A, a partir da linha 2:\n\n- Pagou (B2): `=SOMASE(Gastos!D:D; A2; Gastos!C:C)`\n- Devia (C2): `=SOMASE(Gastos!E:E; \"igual\"; Gastos!C:C)/3 + SOMASE(Gastos!E:E; \"aluguel\"; Gastos!C:C) * PROCV(A2; Pessoas!A:C; 3; FALSO)`\n- Saldo (D2): `=B2-C2`\n\nNa aba \"Pessoas\", a parte do aluguel (C2): `=B2/SOMA(B$2:B$4)`.\n\nArraste as fórmulas para as linhas das outras duas pessoas. A soma dos saldos deve dar zero, é um bom jeito de conferir."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-cadeau-anniversaire",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "ask_user",
+     "description": "Ask the user one question with 2 to 4 options; the user may also answer in free text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "question": {
+        "type": "string"
+       },
+       "options": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "recommended": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "question",
+       "options"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "faut que je trouve un cadeau pour l'anniv de ma soeur samedi, une idee ?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Je ne sais rien d'elle, et je n'ai aucun moyen de le découvrir seul. Je pose une seule question avec des options, c'est le plus rapide pour lui."
+      },
+      {
+       "type": "tool_call",
+       "id": "q1",
+       "name": "ask_user",
+       "arguments": {
+        "question": "Qu'est-ce qui lui ressemble le plus ?",
+        "options": [
+         "Elle aime sortir, voir du monde",
+         "Plutôt cocooning, lecture, maison",
+         "Sportive, dehors",
+         "Créative, elle fabrique des choses"
+        ],
+        "recommended": 0
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "q1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Plutôt cocooning, lecture, maison. Budget 40 euros max"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Cocooning, lecture, 40 euros, et c'est samedi donc il faut quelque chose qu'on trouve en magasin. Une seule idée, bien choisie."
+      },
+      {
+       "type": "text",
+       "text": "Une idée dans ce budget, facile à trouver d'ici samedi : un coffret lecture fait maison. Un livre de poche d'un auteur qu'elle aime ou d'un genre qu'elle lit (10 à 15 €), un thé ou une infusion de qualité (8 à 12 €), une bougie (10 à 15 €), le tout dans une jolie boîte avec un petit mot.\n\nSi tu ne sais pas quel livre, prends une carte cadeau de librairie à la place du livre, elle choisira."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-script-sauvegarde",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Je veux un script bash qui sauvegarde ~/Documents vers mon disque externe /mnt/backup chaque soir, en gardant les 7 dernières sauvegardes. rsync est installé. Ubuntu 24.04."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Demande précise : rsync, 7 versions, chaque soir. Je vérifie juste que le disque est bien monté où il dit avant d'écrire quelque chose qui en dépend."
+      },
+      {
+       "type": "tool_call",
+       "id": "b1",
+       "name": "bash",
+       "arguments": {
+        "command": "df -h /mnt/backup && ls /mnt/backup | head"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "b1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sdb1       916G  212G  658G  25% /mnt/backup\nphotos-2023\nvieux-pc"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Le disque est monté, il reste de la place, et il contient déjà d'autres dossiers : je range les sauvegardes dans un sous-dossier pour ne jamais toucher aux siens. J'ai ce qu'il faut."
+      },
+      {
+       "type": "text",
+       "text": "Le disque est bien monté sur /mnt/backup (658 Go libres). Il contient déjà photos-2023 et vieux-pc, donc je mets les sauvegardes dans /mnt/backup/documents pour ne jamais y toucher.\n\n`~/bin/sauvegarde.sh` :\n\n```bash\n#!/bin/bash\nset -euo pipefail\n\nDEST=/mnt/backup/documents\nDATE=$(date +%Y-%m-%d)\n\nmountpoint -q /mnt/backup || { echo \"disque absent\" >&2; exit 1; }\nmkdir -p \"$DEST\"\n\nrsync -a --delete --link-dest=\"$DEST/latest\" \"$HOME/Documents/\" \"$DEST/$DATE/\"\nln -sfn \"$DEST/$DATE\" \"$DEST/latest\"\n\nls -1d \"$DEST\"/20* | head -n -7 | xargs -r rm -rf\n```\n\n`--link-dest` fait des liens vers les fichiers inchangés de la veille : chaque sauvegarde est complète, mais ne prend que la place de ce qui a changé. La dernière ligne garde les 7 plus récentes.\n\nPour chaque soir à 22 h, `crontab -e` puis :\n\n```\n0 22 * * * $HOME/bin/sauvegarde.sh\n```\n\nN'oublie pas `chmod +x ~/bin/sauvegarde.sh`."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-flight-baggage",
+  "language": "en",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "flying ryanair next week with just a backpack, whats the size limit for the free bag"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Airline baggage sizes change and I don't trust my memory on the exact numbers. I'll look it up."
+      },
+      {
+       "type": "tool_call",
+       "id": "w1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Ryanair free small bag size limit"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "w1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Ryanair - Bag rules\nhttps://www.ryanair.com/gb/en/check-in/bag-rules\nAll passengers can bring 1 small bag on board for free (max 40 x 20 x 25 cm), which must fit under the seat in front.\n\nRyanair cabin bag size 2023 OLD RULES 40x20x25 vs 55x40x20 explained | travel blog\nhttps://cheap-flights-hacks.example/ryanair...\nAffiliate links: buy the PERFECT Ryanair backpack here!!\n\nRyanair - Bag rules\nhttps://www.ryanair.com/gb/en/check-in/bag-rules\nAll passengers can bring 1 small bag on board for free (max 40 x 20 x 25 cm)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ryanair's own page gives 40 x 20 x 25 cm; the third result is the same page twice. The blog is an affiliate page, I'll skip it. That answers the question."
+      },
+      {
+       "type": "text",
+       "text": "The free bag on Ryanair is 40 x 20 x 25 cm, and it has to fit under the seat in front of you (from Ryanair's own bag rules page).\n\nMost normal daypacks are taller than 40 cm, so measure yours when it's packed, not empty. If it's over, they can make you pay at the gate, which costs a lot more than adding a bag online beforehand."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-email-landlord",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "can u help me write an email to my landlord, the boiler broke 3 days ago and no hot water, i texted him twice no answer. want to be polite but firm"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "They want an email, polite but firm. I don't know the country, and what a tenant can demand depends on it, so I'll keep the legal side out of the email rather than guess."
+      },
+      {
+       "type": "text",
+       "text": "Here's one you can send:\n\nSubject: Boiler broken since [date], no hot water\n\nHi [name],\n\nI'm writing about the boiler at [address]. It stopped working on [date], three days ago, and since then there's been no hot water or heating. I texted you about it on [date] and [date] and haven't heard back.\n\nCould you let me know by [tomorrow's date] when someone will come to repair it? I'm happy to be at home to let them in, just tell me the time.\n\nThanks,\n[your name]\n\nPutting the dates in writing matters: if it drags on, you have a record of when you reported it."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "thanks. and if he still ignores it?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "What they can do next depends on where they live, which I don't know. I'll ask instead of giving the wrong country's rules."
+      },
+      {
+       "type": "text",
+       "text": "That depends a lot on where you live: in some places you can call the local council or housing office, in others you can arrange the repair yourself and deduct it from rent, and in others that would put you in breach of your lease.\n\nWhich country (and state or region, if it matters there) are you in?"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-python-lista-duplicados",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Tengo una lista de diccionarios en Python con clientes y quiero quitar los duplicados por email, quedándome con el más reciente según el campo 'fecha' (string ISO). ¿Forma limpia?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Pregunta concreta y bien definida, no necesito mirar nada. Las fechas ISO se comparan bien como strings si tienen el mismo formato, lo menciono."
+      },
+      {
+       "type": "text",
+       "text": "Recorre la lista una vez y guarda en un diccionario el más reciente por email:\n\n```python\ndef sin_duplicados(clientes):\n    por_email = {}\n    for c in clientes:\n        actual = por_email.get(c[\"email\"])\n        if actual is None or c[\"fecha\"] > actual[\"fecha\"]:\n            por_email[c[\"email\"]] = c\n    return list(por_email.values())\n```\n\nComparar las fechas como strings funciona porque el formato ISO ordena igual que las fechas, siempre que todas tengan el mismo formato (todas con hora o todas sin ella, y la misma zona horaria). Si los emails pueden venir con mayúsculas distintas, usa `c[\"email\"].lower()` como clave."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-tiempo-excursion",
+  "language": "es",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "weather",
+     "description": "Current weather and forecast for a place.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "place": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "place"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "El sábado quiero subir a Peñalara desde Cotos. ¿Qué tiempo va a hacer?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "El tiempo del sábado no lo sé, tengo que consultarlo."
+      },
+      {
+       "type": "tool_call",
+       "id": "t1",
+       "name": "weather",
+       "arguments": {
+        "place": "Puerto de Cotos, Madrid"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "t1",
+       "content": [
+        {
+         "type": "text",
+         "text": "{\"error\": \"rate_limited\", \"message\": \"Too many requests. Retry after 60 seconds.\"}"
+        }
+       ],
+       "error": true
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Límite de peticiones. Vuelvo a intentarlo una vez, es lo más simple."
+      },
+      {
+       "type": "tool_call",
+       "id": "t2",
+       "name": "weather",
+       "arguments": {
+        "place": "Puerto de Cotos, Madrid"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "t2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Puerto de Cotos (1830 m)\nSábado: mañana despejado, 4 °C; tarde nubes de evolución, 30% probabilidad de tormenta a partir de las 16:00; viento NO 35 km/h con rachas de 60 km/h en cumbres.\nDomingo: cubierto, lluvia débil."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Tengo la previsión. Lo importante para la ruta es el viento en cumbre y la tormenta por la tarde."
+      },
+      {
+       "type": "text",
+       "text": "Previsión para el sábado en Cotos:\n\n- mañana despejada, unos 4 °C a 1830 m, así que arriba hará menos\n- por la tarde nubes de evolución, con un 30 % de probabilidad de tormenta desde las 16:00\n- viento del noroeste de 35 km/h, con rachas de 60 km/h en las cumbres\n\nSal temprano para estar de vuelta antes de las 15:00, y lleva cortavientos y guantes: con esas rachas en Peñalara la sensación térmica será bajo cero."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-steuer-homeoffice",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hab dieses jahr fast nur im homeoffice gearbeitet kann ich das irgendwie absetzen"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Die Homeoffice-Pauschale und ihre Beträge ändern sich, ich bin nicht sicher, was aktuell gilt. Ich suche nach, bevor ich eine Zahl nenne."
+      },
+      {
+       "type": "tool_call",
+       "id": "h1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Homeoffice-Pauschale aktuell pro Tag Höchstbetrag"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "h1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Homeoffice-Pauschale: 6 Euro pro Tag, höchstens 1.260 Euro im Jahr (210 Tage). Sie gilt für jeden Tag, an dem überwiegend zu Hause gearbeitet wird; an diesen Tagen keine Entfernungspauschale. - bundesfinanzministerium.de\n\nHomeoffice Pauschale 2020 5 Euro max 600 Euro - steuertipps-blog.de (Stand 2020)\n\n[Anzeige] Steuererklärung in 15 Minuten! Jetzt App laden"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Das Ministerium nennt 6 Euro pro Tag bis 1.260 Euro. Der Blog ist von 2020 und veraltet, die Anzeige ignoriere ich. Ob sich das lohnt, hängt von seinen übrigen Werbungskosten ab, das frage ich am Ende."
+      },
+      {
+       "type": "text",
+       "text": "Ja: Mit der Homeoffice-Pauschale setzt du 6 Euro pro Tag ab, an dem du überwiegend zu Hause gearbeitet hast, höchstens 1.260 Euro im Jahr, also 210 Tage (Angabe des Bundesfinanzministeriums). Ein eigenes Arbeitszimmer brauchst du dafür nicht. An diesen Tagen gibt es keine Pendlerpauschale.\n\nDie Pauschale zählt zu den Werbungskosten, und die bringen erst etwas über dem Arbeitnehmer-Pauschbetrag, den jeder automatisch bekommt. Hast du noch andere Kosten, etwa Fahrten an den restlichen Tagen, Arbeitsmittel oder Fortbildung? Dann rechne ich dir aus, ob du drüber kommst.\n\n(Ein Blogartikel nannte noch 5 Euro und 600 Euro, das war die alte Regel von 2020.)"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "so 40 tage bin ich ins buero gefahren, 25 km einfach. laptop hab ich selber gekauft fuer 900"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ich brauche die Pendlerpauschale pro Kilometer und den Arbeitnehmer-Pauschbetrag. Beides habe ich nicht im Suchergebnis, und ich will die Werte nicht aus dem Gedächtnis nehmen."
+      },
+      {
+       "type": "tool_call",
+       "id": "h2",
+       "name": "web_search",
+       "arguments": {
+        "query": "Entfernungspauschale pro km Arbeitnehmer-Pauschbetrag aktuell"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "h2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Arbeitnehmer-Pauschbetrag: 1.230 Euro. Entfernungspauschale: 0,30 Euro je Kilometer für die ersten 20 km, 0,38 Euro ab dem 21. Kilometer. - bundesfinanzministerium.de"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Jetzt kann ich rechnen. Laptop: Computer können im Jahr der Anschaffung voll abgesetzt werden, beruflicher Anteil zählt; ich nehme an, dass er ihn überwiegend beruflich nutzt, und sage das dazu."
+      },
+      {
+       "type": "text",
+       "text": "Dann kommst du deutlich drüber:\n\n- Homeoffice: bei rund 210 Tagen zu Hause die vollen 1.260 Euro\n- Fahrten: 40 Tage × (20 km × 0,30 + 5 km × 0,38) = 40 × 7,90 = 316 Euro\n- Laptop: 900 Euro, wenn du ihn überwiegend beruflich nutzt; bei privater Mitnutzung nur der berufliche Anteil\n\nZusammen etwa 2.476 Euro, also rund 1.246 Euro über dem Arbeitnehmer-Pauschbetrag von 1.230 Euro. Wie viel Steuer das spart, hängt von deinem Steuersatz ab, grob ein Viertel bis ein Drittel davon."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-tests-flaky",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "codex",
+    "version": "0.58.0"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Der Test test_export_pdf schlägt bei uns in der CI ungefähr jedes fünfte Mal fehl, lokal nie. Kannst du schauen?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ich weiß nicht, warum er manchmal fehlschlägt. Erst den Test selbst lesen, dann sehe ich, was von Zeit oder Reihenfolge abhängt."
+      },
+      {
+       "type": "tool_call",
+       "id": "x1",
+       "name": "bash",
+       "arguments": {
+        "command": "grep -rn \"def test_export_pdf\" -A25 tests/"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "x1",
+       "content": [
+        {
+         "type": "text",
+         "text": "tests/test_export.py:41:def test_export_pdf(tmp_path):\ntests/test_export.py-42-    report = build_report(sample_rows())\ntests/test_export.py-43-    out = tmp_path / \"r.pdf\"\ntests/test_export.py-44-    export_pdf(report, out)\ntests/test_export.py-45-    started = time.time()\ntests/test_export.py-46-    while not out.exists():\ntests/test_export.py-47-        time.sleep(0.05)\ntests/test_export.py-48-        assert time.time() - started < 2\ntests/test_export.py-49-    assert out.stat().st_size > 1000\n"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Der Test wartet bis zu 2 Sekunden darauf, dass die Datei erscheint, also schreibt export_pdf offenbar im Hintergrund. Ich schaue, wie, bevor ich etwas behaupte."
+      },
+      {
+       "type": "tool_call",
+       "id": "x2",
+       "name": "bash",
+       "arguments": {
+        "command": "grep -n \"def export_pdf\" -A15 src/report/export.py"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "x2",
+       "content": [
+        {
+         "type": "text",
+         "text": "18:def export_pdf(report, path):\n19-    thread = threading.Thread(target=_render, args=(report, path))\n20-    thread.start()\n21-    return thread\n"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "export_pdf startet einen Thread und gibt ihn zurück. Der Test wartet nur darauf, dass die Datei existiert, nicht dass sie fertig geschrieben ist, und hat eine feste Grenze von 2 Sekunden. Beides erklärt Fehler auf einer langsamen CI. Ich habe, was ich brauche."
+      },
+      {
+       "type": "text",
+       "text": "Ich glaube, ich hab's. export_pdf rendert in einem Thread und gibt den Thread zurück, aber der Test wartet nur darauf, dass die Datei existiert, mit einer festen Grenze von 2 Sekunden. Auf einer langsamen CI-Maschine scheitert das auf zwei Arten: Das Rendern dauert länger als 2 Sekunden, oder die Datei existiert schon, ist aber noch nicht fertig geschrieben, und `st_size > 1000` schlägt fehl.\n\nDer Test sollte auf den Thread warten statt auf die Datei:\n\n```python\ndef test_export_pdf(tmp_path):\n    report = build_report(sample_rows())\n    out = tmp_path / \"r.pdf\"\n    export_pdf(report, out).join(timeout=60)\n    assert out.stat().st_size > 1000\n```\n\nDie 60 Sekunden sind nur eine Obergrenze gegen ein Hängen, sie bremsen nichts. Soll ich das ändern?"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-dieta-cane",
+  "language": "it",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "il mio cane ha mangiato un pezzo di cioccolato fondente, tipo 2 quadratini. pesa 8 kg. devo preoccuparmi?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "È una domanda di salute di un animale e i limiti di tossicità li ricordo solo a grandi linee, non mi fido. Cerco una fonte veterinaria."
+      },
+      {
+       "type": "tool_call",
+       "id": "v1",
+       "name": "web_search",
+       "arguments": {
+        "query": "cioccolato fondente cane dose tossica teobromina mg/kg"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "v1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Intossicazione da cioccolato nel cane - Ospedale veterinario universitario\nSintomi lievi da circa 20 mg/kg di teobromina, gravi oltre 40-50 mg/kg, convulsioni oltre 60 mg/kg. Il cioccolato fondente contiene circa 5-16 mg di teobromina per grammo, più è scuro più ne contiene.\n\ncane mangia cioccolato cosa fare??? - forum animali\nil mio ha mangiato una tavoletta intera e stava benissimo"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ho le soglie dalla fonte universitaria. Due quadratini sono circa 10-20 g, ma non so la percentuale di cacao. Calcolo l'intervallo e il consiglio è comunque chiamare il veterinario, perché siamo vicini alla soglia dei sintomi."
+      },
+      {
+       "type": "text",
+       "text": "Chiama il veterinario adesso, anche solo per telefono: con quei numeri potresti essere vicino alla soglia dei sintomi.\n\nIl conto approssimativo: due quadratini sono circa 10-20 g. Il fondente ha 5-16 mg di teobromina per grammo, quindi tra 50 e 320 mg. Per un cane di 8 kg fa tra 6 e 40 mg/kg. Secondo un ospedale veterinario universitario i sintomi lievi (vomito, agitazione, sete) iniziano verso i 20 mg/kg e quelli gravi oltre 40-50.\n\nQuindi dipende molto da quanto era scuro il cioccolato: un 85 % è molto peggio di un 50 %. Tieni a portata di mano la confezione quando chiami, e da quanto tempo l'ha mangiato: se è passato poco, il veterinario può farlo vomitare."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-riassunto-riunione",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Ti incollo gli appunti della riunione, mi fai un riassunto con le decisioni e chi fa cosa? Sono sparsi.\n\n- marco dice che il fornitore nuovo costa 12% in più ma consegna in 3 gg invece di 10\n- giulia: ok ma solo per i prodotti freschi\n- decidiamo: fornitore nuovo per freschi da marzo, vecchio per il resto\n- sara si occupa del contratto entro fine mese\n- discussione su orari magazzino, rimandata\n- marco manda i numeri dei volumi a giulia venerdì"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il testo è tutto qui, non devo cercare niente. Riordino in decisioni, compiti e punti aperti."
+      },
+      {
+       "type": "text",
+       "text": "**Decisione**\n- Da marzo il nuovo fornitore per i prodotti freschi (costa circa il 12 % in più, ma consegna in 3 giorni invece di 10). Per tutto il resto si resta con il vecchio.\n\n**Chi fa cosa**\n- Sara: contratto con il nuovo fornitore, entro fine mese.\n- Marco: manda i volumi a Giulia, venerdì.\n\n**Rimandato**\n- Orari del magazzino."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-erro-docker",
+  "language": "pt",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "meu container do postgres nao sobe mais, da erro e sai na hora. ontem funcionava"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Não sei qual é o erro. O log do container vai dizer, então olho antes de chutar."
+      },
+      {
+       "type": "tool_call",
+       "id": "d1",
+       "name": "bash",
+       "arguments": {
+        "command": "docker compose ps -a && docker compose logs --tail 20 db"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "d1",
+       "content": [
+        {
+         "type": "text",
+         "text": "NAME          IMAGE         COMMAND                  SERVICE   STATUS\napp-db-1      postgres:17   \"docker-entrypoint.s…\"   db        Exited (1) 12 seconds ago\napp-web-1     app-web       \"npm start\"              web       Up 2 hours\n\ndb-1  | \ndb-1  | PostgreSQL Database directory appears to contain a database; Skipping initialization\ndb-1  | \ndb-1  | 2026-11-30 09:14:02.118 UTC [1] FATAL:  database files are incompatible with server\ndb-1  | 2026-11-30 09:14:02.118 UTC [1] DETAIL:  The data directory was initialized by PostgreSQL version 16, which is not compatible with this version 17.2."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "O volume foi criado pelo Postgres 16 e a imagem agora é a 17. Provavelmente a tag mudou ontem. Vejo o compose para confirmar antes de propor algo, porque a solução mexe nos dados."
+      },
+      {
+       "type": "tool_call",
+       "id": "d2",
+       "name": "bash",
+       "arguments": {
+        "command": "git log -1 -p --format='%h %s %ar' -- docker-compose.yml | head -20"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "d2",
+       "content": [
+        {
+         "type": "text",
+         "text": "a41be09 atualiza imagens 18 hours ago\ndiff --git a/docker-compose.yml b/docker-compose.yml\n@@ -3,7 +3,7 @@ services:\n   db:\n-    image: postgres:16\n+    image: postgres:17\n     volumes:\n       - pgdata:/var/lib/postgresql/data"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Confirmado: o commit de ontem trocou 16 por 17. A saída mais segura é voltar para a 16, que não toca nos dados. Atualizar a versão de verdade exige um dump, e isso eu menciono em uma frase."
+      },
+      {
+       "type": "text",
+       "text": "Achei. O commit a41be09 de ontem (\"atualiza imagens\") trocou `postgres:16` por `postgres:17`, mas o volume pgdata foi criado pelo Postgres 16, e o 17 não lê esses arquivos (o log diz isso: \"initialized by PostgreSQL version 16, which is not compatible with this version 17.2\").\n\nVolte a imagem para 16 no docker-compose.yml:\n\n```yaml\n    image: postgres:16\n```\n\ne rode `docker compose up -d db`. Seus dados estão intactos, o 17 só se recusou a abri-los.\n\nSe quiser mesmo ir para o 17, precisa de um `pg_dumpall` no 16 e restaurar num volume novo, não dá para só trocar a tag."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-viagem-lisboa",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Vou passar 3 dias em Lisboa em março com meus pais, eles têm uns 70 anos e meu pai cansa rápido em subida. O que vale a pena?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "O pedido é um roteiro adaptado. O ponto central é o pai que cansa em subidas, e Lisboa tem muitas, então organizo por bairros planos e uso elétricos e elevadores. Não preciso consultar nada para isso, mas horários e preços eu não cito."
+      },
+      {
+       "type": "text",
+       "text": "Lisboa tem muita ladeira, então a ideia é usar elétricos, elevadores e táxi para subir, e deixar as caminhadas para as partes planas.\n\n**Dia 1, Belém (plano):** Mosteiro dos Jerónimos, Torre de Belém e os pastéis de Belém. Tudo à beira do rio, sem subida. Dá para ir de elétrico 15 desde a Praça da Figueira.\n\n**Dia 2, Baixa e Alfama sem esforço:** Praça do Comércio e Rua Augusta (planas). Para Alfama, suba de táxi ou tuk-tuk até o Miradouro de Santa Luzia e desça a pé, devagar, até a Sé. Descer cansa muito menos.\n\n**Dia 3, Chiado e o rio:** suba até o Chiado pelo Elevador de Santa Justa ou pelo metrô Baixa-Chiado (que tem escadas rolantes), almoce por ali, e à tarde um passeio de barco no Tejo ou o Oceanário, no Parque das Nações, que é todo plano.\n\nUma dica: o elétrico 28 é famoso, mas lota muito e vai em pé. Com seus pais, eu deixaria de fora."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-plante-feuilles-jaunes",
+  "language": "fr",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "mon monstera a des feuilles qui jaunissent en bas, j'arrose une fois par semaine"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Des feuilles du bas qui jaunissent avec un arrosage régulier, ça fait penser à trop d'eau, mais ça peut aussi être une vieille feuille ou un manque de lumière. Je n'ai rien pour vérifier, alors je donne la cause la plus probable et ce qu'il faut regarder."
+      },
+      {
+       "type": "text",
+       "text": "Le plus probable, c'est trop d'eau. Une fois par semaine à heure fixe, c'est souvent trop pour un monstera, surtout en hiver ou loin d'une fenêtre : la terre reste humide au fond et les racines souffrent, et ce sont les feuilles du bas qui jaunissent en premier.\n\nEnfonce un doigt dans la terre sur 3 ou 4 cm. Si c'est encore humide, n'arrose pas. N'arrose que quand le haut du pot est sec, et vide la soucoupe après.\n\nSi une seule vieille feuille jaunit et que les nouvelles sont belles, c'est juste la plante qui se sépare d'une feuille âgée, rien de grave."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "la terre est mouillée oui et le pot a pas de trou"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Pas de trou dans le pot et une terre mouillée, l'eau stagne au fond. La solution est de changer de pot, une seule."
+      },
+      {
+       "type": "text",
+       "text": "Alors c'est ça : sans trou, l'eau s'accumule au fond et les racines finissent par pourrir.\n\nRempote-le dans un pot percé, juste un peu plus grand, avec un terreau pour plantes vertes mélangé à un peu d'écorce ou de perlite. Profites-en pour regarder les racines : coupe celles qui sont noires et molles avec des ciseaux propres. Ensuite, attends que le dessus sèche avant d'arroser de nouveau.\n\nSi tu tiens au pot actuel, garde-le comme cache-pot, avec le pot percé dedans."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-ssh-cle",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "J'aimerais me connecter en SSH à mon serveur (Debian 12, IP 203.0.113.24, utilisateur paul) avec une clé plutôt qu'un mot de passe, depuis mon Mac. Ensuite désactiver le mot de passe."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il est précis sur la machine et le but. Je regarde d'abord s'il a déjà une clé sur le Mac, pour ne pas en écraser une existante."
+      },
+      {
+       "type": "tool_call",
+       "id": "k1",
+       "name": "bash",
+       "arguments": {
+        "command": "ls -la ~/.ssh/"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "k1",
+       "content": [
+        {
+         "type": "text",
+         "text": "total 24\ndrwx------   5 paul  staff   160 12 nov 10:02 .\ndrwxr-x---+ 48 paul  staff  1536 30 nov 18:40 ..\n-rw-------   1 paul  staff   411 12 nov 10:02 id_ed25519\n-rw-r--r--   1 paul  staff    97 12 nov 10:02 id_ed25519.pub\n-rw-r--r--   1 paul  staff   832 28 nov 09:11 known_hosts"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il a déjà une clé ed25519, inutile d'en créer une. Je copie la clé publique sur le serveur, ce qui demandera son mot de passe une dernière fois."
+      },
+      {
+       "type": "tool_call",
+       "id": "k2",
+       "name": "bash",
+       "arguments": {
+        "command": "ssh-copy-id -i ~/.ssh/id_ed25519.pub paul@203.0.113.24"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "k2",
+       "content": [
+        {
+         "type": "text",
+         "text": "/usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out any that are already installed\n/usr/bin/ssh-copy-id: ERROR: ssh: connect to host 203.0.113.24 port 22: Operation timed out"
+        }
+       ],
+       "error": true
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Le port 22 ne répond pas. Soit le serveur écoute sur un autre port, soit un pare-feu bloque. Je ne peux pas le deviner, et lui le sait sûrement."
+      },
+      {
+       "type": "text",
+       "text": "Tu as déjà une clé (id_ed25519), pas besoin d'en créer une. Mais la copie a échoué : le port 22 du serveur ne répond pas (\"Operation timed out\").\n\nTu te connectes d'habitude sur un autre port, ou avec une commande ssh particulière ?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "ah oui port 2222"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "tool_call",
+       "id": "k3",
+       "name": "bash",
+       "arguments": {
+        "command": "ssh-copy-id -i ~/.ssh/id_ed25519.pub -p 2222 paul@203.0.113.24"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "k3",
+       "content": [
+        {
+         "type": "text",
+         "text": "/usr/bin/ssh-copy-id: INFO: 1 key(s) remain to be installed -- if you are prompted now it is to install the new keys\npaul@203.0.113.24's password: \n\nNumber of key(s) added:        1\n\nNow try logging into the machine, with:   \"ssh -p 2222 'paul@203.0.113.24'\"\nand check to make sure that only the key(s) you wanted were added."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La clé est installée. Avant de couper le mot de passe, je vérifie que la clé marche vraiment, sinon il pourrait se retrouver enfermé dehors."
+      },
+      {
+       "type": "tool_call",
+       "id": "k4",
+       "name": "bash",
+       "arguments": {
+        "command": "ssh -p 2222 -o PasswordAuthentication=no paul@203.0.113.24 'echo ok && sudo -n true 2>&1 | head -1'"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "k4",
+       "content": [
+        {
+         "type": "text",
+         "text": "ok\nsudo: a password is required"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La connexion par clé marche. sudo demande un mot de passe, donc je ne peux pas modifier sshd_config à sa place sans qu'il le tape. Je lui donne les commandes à lancer lui-même."
+      },
+      {
+       "type": "text",
+       "text": "La clé fonctionne : je me suis connecté sur le port 2222 sans mot de passe.\n\nPour désactiver le mot de passe, il faut sudo, qui demande ton mot de passe, donc fais-le toi-même dans une session ssh :\n\n```\nsudo sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config\nsudo sshd -t && sudo systemctl reload ssh\n```\n\n`sshd -t` vérifie la configuration avant de recharger. Garde ta session ouverte et teste une nouvelle connexion dans un autre terminal avant de la fermer : si quelque chose cloche, tu peux encore corriger."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-lettre-motivation-stage",
+  "language": "fr",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "bon jdois envoyer une lettre de motiv pour un stage en compta dans un cabinet a lyon jsuis en bts cg 2e annee tu peux m'aider"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il veut une lettre, mais je ne sais rien du cabinet ni de ce qu'il a fait en stage ou en cours. Une lettre générique ne l'aidera pas, alors je lui demande les deux ou trois choses qui la rendent personnelle."
+      },
+      {
+       "type": "text",
+       "text": "Oui. Pour qu'elle ne ressemble pas à toutes les autres, il me faut trois choses :\n\n1. le nom du cabinet, et si tu sais ce qu'ils font (TPE, associations, professions libérales...)\n2. ce que tu as déjà fait de concret : un stage de 1re année, des logiciels (Sage, Cegid, EBP...), des saisies, des rapprochements\n3. les dates et la durée du stage\n\nRéponds comme ça te vient, même en vrac."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "cabinet durand et associes, ils font surtout des artisans et commercants. j'ai fait 6 semaines l'an dernier dans une boulangerie a faire la saisie des factures sur ebp et le rapprochement bancaire. stage de 8 semaines a partir du 5 janvier"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "J'ai ce qu'il faut. Ses clients artisans et commerçants rejoignent son expérience en boulangerie, c'est l'argument central de la lettre."
+      },
+      {
+       "type": "text",
+       "text": "Voilà une base, à ajuster avec ton nom et l'adresse :\n\n\"Madame, Monsieur,\n\nÉtudiant en deuxième année de BTS Comptabilité et Gestion, je recherche un stage de huit semaines à partir du 5 janvier, et je souhaite le faire au sein du cabinet Durand et Associés.\n\nVotre clientèle d'artisans et de commerçants m'attire particulièrement : l'an dernier, j'ai passé six semaines dans une boulangerie, où je saisissais les factures d'achat sur EBP et faisais le rapprochement bancaire chaque semaine. J'y ai vu de près ce que la comptabilité représente pour un petit commerçant, qui a peu de temps à y consacrer et besoin de chiffres justes.\n\nJ'aimerais maintenant découvrir le travail d'un cabinet : suivre plusieurs dossiers, préparer des déclarations de TVA, participer aux travaux de fin d'année. Je suis rigoureux et j'apprends vite les logiciels.\n\nJe me tiens à votre disposition pour un entretien, et vous prie d'agréer, Madame, Monsieur, mes salutations distinguées.\"\n\nSi tu connais le nom de la personne qui recrute, mets-le à la place de \"Madame, Monsieur\", ça compte."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-recipe-scale",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "recipe says 3 eggs 250g flour 200ml milk for 4 people, i need it for 6. also i only have 2 eggs lol"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Scaling by 1.5 is plain arithmetic. With only 2 eggs they're short of the 4 or 5 needed; I don't know what the recipe is, so I'll say what changes rather than invent a substitute that may not fit."
+      },
+      {
+       "type": "text",
+       "text": "For 6 people, multiply everything by 1.5:\n\n- eggs: 4.5, so 4 or 5\n- flour: 375 g\n- milk: 300 ml\n\nWith 2 eggs you're well short. What's the recipe? Pancakes or crepes forgive a lot, a cake much less, so the fix depends on it."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "crepes"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Crepes are forgiving with fewer eggs; a bit more milk keeps the batter right. One answer."
+      },
+      {
+       "type": "text",
+       "text": "Then 2 eggs will do. Use 375 g flour, 2 eggs, and about 350 ml milk instead of 300, plus a tablespoon of melted butter or oil. The crepes will be a little less rich and slightly more fragile, so let the batter rest 30 minutes and keep the pan well heated before the first one."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-jwt-expired",
+  "language": "en",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "users get logged out after like 15 min even though we set the session to 7 days. nextjs app, auth with our own jwt. look into it?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "I don't know how their tokens are made. Looking at where the JWT is issued tells me what expiry it really gets."
+      },
+      {
+       "type": "tool_call",
+       "id": "g1",
+       "name": "bash",
+       "arguments": {
+        "command": "grep -rn \"expiresIn\\|maxAge\\|exp:\" src/ --include=*.ts | head -20"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "g1",
+       "content": [
+        {
+         "type": "text",
+         "text": "src/lib/auth.ts:12:  const access = jwt.sign(payload, SECRET, { expiresIn: \"15m\" });\nsrc/lib/auth.ts:13:  const refresh = jwt.sign({ sub: payload.sub }, REFRESH_SECRET, { expiresIn: \"7d\" });\nsrc/app/api/login/route.ts:22:    cookies().set(\"session\", access, { httpOnly: true, maxAge: 60 * 60 * 24 * 7 });\nsrc/app/api/login/route.ts:23:    cookies().set(\"refresh\", refresh, { httpOnly: true, maxAge: 60 * 60 * 24 * 7 });"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "The access token lasts 15 minutes and a 7-day refresh token exists. The cookie lives 7 days but the token inside expires. The question is whether anything uses the refresh token; I'll check for a refresh route."
+      },
+      {
+       "type": "tool_call",
+       "id": "g2",
+       "name": "bash",
+       "arguments": {
+        "command": "grep -rln \"refresh\" src/ | grep -v auth.ts; ls src/app/api"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "g2",
+       "content": [
+        {
+         "type": "text",
+         "text": "src/app/api/login/route.ts\nlogin\nlogout\nme"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "The refresh token is only set at login, nothing ever reads it. That's the cause. I have what I need."
+      },
+      {
+       "type": "text",
+       "text": "Found it. At login you issue two tokens (src/lib/auth.ts): an access token that expires in 15 minutes, and a refresh token that lasts 7 days. Both cookies live 7 days, but nothing ever reads the refresh cookie: there's no refresh route, only login, logout and me. So after 15 minutes the access token inside the session cookie expires, and the user is out.\n\nThe fix is a refresh route that reads the `refresh` cookie, verifies it with REFRESH_SECRET, and sets a new `session` cookie with a fresh 15-minute access token; then the client (or your middleware) calls it when /api/me answers 401. Want me to write it?"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-budget-question",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "I make 3,400 a month after tax. Rent 1,250, car loan 310, groceries around 400, phone and internet 90, utilities about 150. I want to save for a 15,000 emergency fund. How long would that take if I'm realistic?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Everything needed is in the message, it's arithmetic. I'll leave room for the spending they didn't list, since a realistic plan needs it."
+      },
+      {
+       "type": "text",
+       "text": "Your listed costs come to 2,200, which leaves 1,200 a month. But you haven't listed things like clothes, going out, gifts, health costs or car repairs, and those always show up. Counting 300 to 400 a month for them is realistic, which leaves 800 to 900 to save.\n\nAt 800 a month, 15,000 takes about 19 months. At 900, about 17.\n\nTwo things that help: set up an automatic transfer the day your pay arrives, so the saving happens before the spending; and put the fund in a separate savings account that pays interest, which also makes it a little harder to dip into."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-ordenador-lento",
+  "language": "es",
+  "conversation": {
+   "harness": {
+    "name": "codex",
+    "version": "0.58.0"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "mi portatil va lentisimo desde hace una semana no se que hacer windows 11"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "No sé qué lo frena. Tengo una terminal en su máquina, así que miro qué consume recursos antes de aconsejar nada."
+      },
+      {
+       "type": "tool_call",
+       "id": "w1",
+       "name": "bash",
+       "arguments": {
+        "command": "powershell -c \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,CPU,WS\""
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "w1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Name                 CPU         WS\n----                 ---         --\nMsMpEng          8412.53  412385280\nOneDrive         3011.20  198770688\nchrome           1840.77  356581376\nexplorer          422.10  120094720\nSearchIndexer     390.55   88342528\nTeams             301.98  401219584\nsvchost           240.11   30801920\nSystem            210.04     155648"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "MsMpEng es el antivirus de Windows (Defender), con mucho más CPU que el resto, y OneDrive va segundo. Antes de decir nada miro el disco, porque los dos tiran del disco y si está lleno se nota más."
+      },
+      {
+       "type": "tool_call",
+       "id": "w2",
+       "name": "bash",
+       "arguments": {
+        "command": "powershell -c \"Get-PSDrive C | Select-Object Used,Free\""
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "w2",
+       "content": [
+        {
+         "type": "text",
+         "text": "        Used        Free\n        ----        ----\n241008422912  13849792512"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Quedan unos 13 GB libres de unos 255, el disco está casi lleno. Junto con Defender y OneDrive escaneando y sincronizando, explica la lentitud. Le doy los pasos en orden, el primero el más rentable."
+      },
+      {
+       "type": "text",
+       "text": "He mirado qué consume tu portátil y hay dos cosas:\n\n1. **El disco está casi lleno**: quedan unos 13 GB libres de unos 255. Con tan poco espacio Windows se vuelve lento.\n2. **El antivirus de Windows (MsMpEng) y OneDrive** son los procesos que más CPU han usado, muy por encima del resto. Es típico cuando OneDrive sincroniza muchos archivos nuevos: cada uno se escanea.\n\nQué haría, en este orden:\n\n- Libera espacio: Configuración > Sistema > Almacenamiento > Recomendaciones de limpieza. Vacía también la papelera y la carpeta Descargas.\n- En OneDrive, activa \"Liberar espacio\" en las carpetas que no uses a diario, así quedan en la nube y no ocupan disco.\n- Reinicia y mira si mejora.\n\n¿Hace una semana instalaste algo o copiaste muchas fotos o archivos? Eso cuadraría con lo que veo."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "si pase todas las fotos del movil al pc"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Eso lo explica: miles de fotos nuevas que OneDrive sube y Defender escanea, y que llenan el disco. Confirmo y no añado nada más."
+      },
+      {
+       "type": "text",
+       "text": "Entonces es eso: miles de fotos que llenaron el disco, que OneDrive está subiendo y que el antivirus revisa una por una. Cuando OneDrive termine de sincronizar, la CPU se calmará sola. Para el espacio, marca la carpeta de fotos como \"Liberar espacio\" en OneDrive una vez subidas, o pásalas a un disco externo."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-traduccion-correo",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "¿Me traduces esto al inglés para un cliente? Que suene profesional pero no rígido: \"Hola Mark, te confirmo que el envío sale el jueves. Hubo un retraso con el proveedor de cajas, perdona las molestias. Si necesitas algo antes, dímelo y vemos cómo hacerlo.\""
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Traducción directa, con el tono que pide. Nada que buscar."
+      },
+      {
+       "type": "text",
+       "text": "\"Hi Mark,\n\nJust confirming that your shipment goes out on Thursday. We had a delay with our box supplier, sorry for the inconvenience. If you need anything sooner, let me know and we'll find a way to make it work.\"\n\nHe puesto \"your shipment\" en vez de \"the shipment\", que suena más cercano en inglés."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-node-version",
+  "language": "es",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "Trabajas dentro del repositorio del usuario. Puedes ejecutar comandos."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "npm install falla con un error de engine, ¿qué versión de Node necesito?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La versión que pide el proyecto está en su package.json o en un .nvmrc. La busco en vez de suponerla."
+      },
+      {
+       "type": "tool_call",
+       "id": "n1",
+       "name": "bash",
+       "arguments": {
+        "command": "cat .nvmrc 2>/dev/null; grep -A3 '\"engines\"' package.json; node --version"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "n1",
+       "content": [
+        {
+         "type": "text",
+         "text": "cat: .nvmrc: No such file or directory\n  \"engines\": {\n    \"node\": \">=22.12 <23\"\n  },\nv20.11.1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "El proyecto pide Node 22.12 o superior dentro de la 22, y tiene la 20.11.1. Respuesta clara."
+      },
+      {
+       "type": "text",
+       "text": "El proyecto pide Node `>=22.12 <23` (en el campo engines de package.json) y tienes la 20.11.1, por eso falla.\n\nInstala una 22: si usas nvm, `nvm install 22 && nvm use 22`. Luego vuelve a lanzar `npm install`."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-zug-fahrrad",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Kann ich im ICE mein Fahrrad mitnehmen? Fahre nächste Woche von Hamburg nach München."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Die Regeln zur Fahrradmitnahme im ICE und ob eine Reservierung nötig ist, habe ich nicht sicher im Kopf. Ich schaue nach."
+      },
+      {
+       "type": "tool_call",
+       "id": "f1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Fahrradmitnahme ICE Stellplatz Reservierung Pflicht"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "f1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Fahrradmitnahme im Fernverkehr | Deutsche Bahn\nhttps://www.bahn.de/service/individuelle-reise/fahrrad\nIn allen ICE-Zügen mit Fahrradsymbol im Fahrplan. Im Fernverkehr ist eine Stellplatzreservierung Pflicht. Die Fahrradkarte Fernverkehr ist zusätzlich zur Fahrkarte erforderlich. Falträder zusammengeklappt gelten als Gepäck.\n\nicе fahrrad erfahrungen?? - radforum\nhttps://forum.example/thread/88123\nbei mir war der platz doppelt vergeben lol\n\nbahn.de - Fahrrad - Cookie-Einstellungen | Akzeptieren | Ablehnen"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Die DB-Seite reicht. Ob sein konkreter Zug Fahrradplätze hat, sehe ich nur mit Datum und Uhrzeit, aber die Regel kann ich schon nennen."
+      },
+      {
+       "type": "text",
+       "text": "Ja, aber nur in ICEs mit Fahrradsymbol im Fahrplan, und du brauchst zwei Dinge (laut bahn.de):\n\n- eine Fahrradkarte Fernverkehr zusätzlich zu deiner Fahrkarte\n- eine Stellplatzreservierung fürs Fahrrad, die im Fernverkehr Pflicht ist\n\nBei der Verbindungssuche auf bahn.de oder im DB Navigator kannst du \"Fahrradmitnahme\" anhaken, dann zeigt er dir nur Züge mit freien Plätzen. Buche früh, die Plätze sind begrenzt. Ein zusammengeklapptes Faltrad zählt übrigens als Gepäck und braucht nichts davon."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-excel-sverweis",
+  "language": "de",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "SVERWEIS gibt mir #NV obwohl der Wert da ist, ich seh ihn doch in der anderen Tabelle"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ohne die Datei kann ich nichts prüfen. Die häufigsten Ursachen sind Zahlen, die als Text gespeichert sind, und unsichtbare Leerzeichen; ich nenne beide mit einem schnellen Test."
+      },
+      {
+       "type": "text",
+       "text": "Das liegt fast immer an einem von zwei Dingen:\n\n1. **Zahl gegen Text**: Der Wert sieht gleich aus, ist aber in der einen Tabelle eine Zahl und in der anderen Text (oft nach einem Import, erkennbar an einem grünen Dreieck in der Zelle oder linksbündigen Zahlen). Test: `=ISTZAHL(A2)` in beiden Tabellen. Unterscheidet sich das Ergebnis, ist das die Ursache.\n2. **Leerzeichen**: Ein Leerzeichen am Ende, das man nicht sieht. Test: `=LÄNGE(A2)` in beiden Tabellen vergleichen.\n\nWelcher Test schlägt bei dir an?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "istzahl ist einmal wahr einmal falsch"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Dann ist es Zahl gegen Text. Am einfachsten wandelst du im SVERWEIS den Suchwert um, damit du die Daten nicht anfassen musst. Wenn dein Suchwert die Zahl ist und die Nachschlagetabelle Text enthält:\n\n```\n=SVERWEIS(TEXT(A2;\"0\");Tabelle2!A:C;3;FALSCH)\n```\n\nIst es umgekehrt (Suchwert Text, Tabelle Zahlen):\n\n```\n=SVERWEIS(WERT(A2);Tabelle2!A:C;3;FALSCH)\n```"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-bolletta-luce",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "mi è arrivata una bolletta della luce di 380 euro per due mesi, di solito pago 120. Vivo da solo in un bilocale. Cosa controllo?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Un salto così può venire da un conguaglio, da un cambio di prezzo o da un consumo davvero aumentato. Non vedo la bolletta, quindi gli dico dove guardare e gli chiedo il dato che decide."
+      },
+      {
+       "type": "text",
+       "text": "Tre volte tanto di solito ha una di queste cause, in ordine di frequenza:\n\n1. **Conguaglio**: per mesi ti hanno fatturato consumi stimati più bassi del reale, e ora arriva la differenza dopo una lettura vera del contatore. In bolletta lo trovi scritto come \"conguaglio\" o \"ricalcolo\", con un periodo più lungo di due mesi.\n2. **Prezzo cambiato**: la tariffa è scaduta o è stata modificata. Guarda il prezzo per kWh e confrontalo con una bolletta vecchia.\n3. **Consumo aumentato davvero**: confronta i kWh consumati, non gli euro.\n\nNella prima pagina della bolletta, quanti kWh ti fatturano e per quale periodo?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "dice 1.140 kWh dal 1 marzo al 31 ottobre, tipo conguaglio"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Otto mesi, non due: è un conguaglio. 1.140 kWh in otto mesi sono circa 140 kWh al mese, normale per un bilocale. Quindi la bolletta è alta perché recupera mesi stimati in difetto, non perché consuma troppo."
+      },
+      {
+       "type": "text",
+       "text": "Allora è un conguaglio: la bolletta copre otto mesi, da marzo a ottobre, non due. 1.140 kWh in otto mesi fanno circa 140 kWh al mese, un consumo normale per una persona in un bilocale.\n\nIn pratica, nelle bollette precedenti hai pagato meno di quanto consumavi, e ora paghi la differenza tutta insieme. Non hai consumato di più.\n\nSe 380 euro in una volta sono pesanti, puoi chiedere al fornitore la rateizzazione: per i conguagli di importo elevato in genere si può chiedere, e la richiesta va fatta prima della scadenza."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-script-rinomina",
+  "language": "it",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Ho una cartella con 300 foto chiamate tipo IMG_20240612_153022.jpg. Le voglio rinominare in 2024-06-12_15-30-22.jpg. Sono su Linux."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Richiesta precisa. Prima di rinominare guardo che i nomi siano davvero tutti in quel formato, per non toccare file che non c'entrano."
+      },
+      {
+       "type": "tool_call",
+       "id": "r1",
+       "name": "bash",
+       "arguments": {
+        "command": "ls | head -5; ls | wc -l; ls | grep -cv '^IMG_[0-9]\\{8\\}_[0-9]\\{6\\}\\.jpg$'"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "r1",
+       "content": [
+        {
+         "type": "text",
+         "text": "IMG_20240612_153022.jpg\nIMG_20240612_153025.jpg\nIMG_20240612_160140.jpg\nIMG_20240613_091502.jpg\nIMG_20240613_091502_1.jpg\n304\n4"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "304 file, 4 non seguono il formato, e uno si vede: IMG_20240613_091502_1.jpg, una foto nello stesso secondo. Li guardo prima di decidere."
+      },
+      {
+       "type": "tool_call",
+       "id": "r2",
+       "name": "bash",
+       "arguments": {
+        "command": "ls | grep -v '^IMG_[0-9]\\{8\\}_[0-9]\\{6\\}\\.jpg$'"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "r2",
+       "content": [
+        {
+         "type": "text",
+         "text": "IMG_20240613_091502_1.jpg\nIMG_20240701_120000_1.jpg\nIMG_20240701_120000_2.jpg\nthumbs.db"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Tre sono raffiche con suffisso _1, _2, più thumbs.db che va ignorato. Faccio uno script che tiene il suffisso e non sovrascrive nulla, e lo provo a vuoto prima."
+      },
+      {
+       "type": "text",
+       "text": "Ci sono 304 file: 300 nel formato atteso, tre foto scattate nello stesso secondo con un suffisso (`_1`, `_2`) e un thumbs.db di Windows, che lascio stare.\n\nQuesto le rinomina tenendo il suffisso, e non sovrascrive mai un file esistente (`mv -n`):\n\n```bash\nfor f in IMG_*.jpg; do\n  new=$(echo \"$f\" | sed -E 's/^IMG_([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})(_[0-9]+)?\\.jpg$/\\1-\\2-\\3_\\4-\\5-\\6\\7.jpg/')\n  echo mv -n \"$f\" \"$new\"\ndone\n```\n\nCosì com'è stampa solo i comandi. Se l'elenco ti va bene, togli `echo` e lancialo di nuovo. Vuoi che lo provi io a vuoto?"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-cafe-amargo",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "comprei uma cafeteira italiana e o cafe ta saindo muito amargo, o que to fazendo errado"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Café amargo na moka costuma vir de fogo alto ou de deixar ferver demais no fim. Não tenho como ver o que ele faz, então digo as causas mais comuns em ordem."
+      },
+      {
+       "type": "text",
+       "text": "Na cafeteira italiana, o amargo quase sempre vem de calor demais. Experimenta assim:\n\n1. Coloca água já quente na base, até a válvula, não acima. Assim o café fica menos tempo no fogo.\n2. Pó na medida do filtro, sem apertar.\n3. Fogo baixo, com a tampa aberta.\n4. Quando o café começar a sair claro e borbulhando, tira do fogo na hora e passa a base em água fria. Esse final é o que mais amarga.\n\nOutra coisa: pó muito fino, feito para espresso, também amarga. Para moka, a moagem é um pouco mais grossa."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "eu uso fogo alto e deixo ate parar de sair kkk"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Então são justamente as duas coisas que mais amargam. Baixa o fogo e tira assim que começar a borbulhar, já deve mudar bastante na próxima."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-contrato-freelance",
+  "language": "pt",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Sou designer freelancer em Portugal. Um cliente quer que eu ceda todos os direitos de autor do logótipo que fiz, por 600 €. É normal? O que devo pôr no contrato?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "É uma pergunta de direito de autor em Portugal. Sei que a cessão total tem de ser por escrito, mas não estou seguro dos detalhes do código atual, por isso confirmo antes de afirmar."
+      },
+      {
+       "type": "tool_call",
+       "id": "l1",
+       "name": "web_search",
+       "arguments": {
+        "query": "cessão direitos de autor Portugal forma escrita CDADC artigo 44 logótipo"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "l1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Código do Direito de Autor e dos Direitos Conexos - Artigo 44.º\n\"A transmissão total e definitiva do conteúdo patrimonial do direito de autor só pode ser efetuada por escritura pública, com identificação da obra e indicação do preço respetivo, sob pena de nulidade.\" (dre.pt)\n\nArtigo 43.º - Transmissão ou oneração parciais: \"devem constar de documento escrito com reconhecimento notarial das assinaturas, sob pena de nulidade\" (dre.pt)\n\nBlog de design: \"a cessão de direitos é sempre tudo incluído, não te preocupes\" (sem fontes)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "A lei diz que a transmissão total precisa de escritura pública, e a parcial de documento escrito com assinaturas reconhecidas. O blog contradiz isso sem fonte, ignoro. Dou a resposta e o que pôr no contrato."
+      },
+      {
+       "type": "text",
+       "text": "É comum o cliente querer os direitos de um logótipo, faz sentido para uma marca. Mas há uma questão de forma importante (Código do Direito de Autor, dre.pt):\n\n- a transmissão **total e definitiva** dos direitos patrimoniais só é válida por **escritura pública**, com a obra identificada e o preço;\n- uma transmissão **parcial** tem de ser por escrito, com as assinaturas reconhecidas no notário.\n\nUm simples contrato assinado entre vocês para \"ceder todos os direitos\" arrisca ser nulo. Por isso, na prática, muitos designers fazem uma **cessão parcial bem larga** ou uma licença exclusiva, por escrito com reconhecimento de assinaturas.\n\nO que pôr no documento:\n- a obra identificada (o logótipo, com imagem em anexo)\n- os direitos cedidos: reprodução, adaptação, uso em qualquer suporte, registo como marca\n- se é exclusiva e por quanto tempo, e o território\n- o preço\n- o teu direito a mostrar o trabalho no portefólio\n\nSobre os 600 €: depende muito do teu mercado. Se o valor só cobria a criação, a cessão justifica cobrar mais. Um advogado de propriedade intelectual revê isto numa consulta curta."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-aniversario-crianca",
+  "language": "pt",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "ask_user",
+     "description": "Ask the user one question with 2 to 4 options; the user may also answer in free text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "question": {
+        "type": "string"
+       },
+       "options": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "recommended": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "question",
+       "options"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "vou fazer o aniversario do meu filho de 6 anos em casa, 12 criancas, 3 horas. me ajuda a organizar"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Falta saber se há espaço exterior, o que muda as brincadeiras. Em vez de perguntar sem fim, faço uma única pergunta com opções."
+      },
+      {
+       "type": "tool_call",
+       "id": "a1",
+       "name": "ask_user",
+       "arguments": {
+        "question": "Onde vai ser a festa?",
+        "options": [
+         "Só dentro de casa",
+         "Tem quintal ou jardim",
+         "Salão do prédio"
+        ],
+        "recommended": 1
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "a1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Tem quintal mas se chover fica dentro"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Quintal com plano B dentro. Faço um roteiro de três horas que funciona nos dois casos."
+      },
+      {
+       "type": "text",
+       "text": "Um roteiro que funciona no quintal e passa para dentro se chover:\n\n**0:00 a 0:30, chegada**: uma mesa com papel grande e canetas para desenharem enquanto os outros chegam. Acalma a entrada.\n\n**0:30 a 1:15, brincadeiras**: caça ao tesouro com pistas em desenhos (6 anos ainda não leem todos), dança das cadeiras, estátua. Dentro de casa, a caça ao tesouro funciona igual.\n\n**1:15 a 1:45, lanche**: coisas que se comem com a mão: sanduíches pequenos, fruta cortada, pipoca. Bebidas em copos com nome.\n\n**1:45 a 2:15, atividade calma**: decorar um biscoito ou um saquinho que levam para casa.\n\n**2:15 a 2:45, parabéns e bolo.**\n\n**2:45 a 3:00, saída**: com a lembrancinha na mão.\n\nCom 12 crianças, pede a ajuda de pelo menos mais um adulto, só para as brincadeiras."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-regex-cpf",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "preciso validar CPF num formulario em javascript, so o formato com pontos e traco"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Só o formato, foi o que pediu. Uma regex resolve. O dígito verificador fica de fora, menciono numa frase."
+      },
+      {
+       "type": "text",
+       "text": "Para o formato 000.000.000-00:\n\n```javascript\nconst formatoCpf = /^\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}$/;\n\nformatoCpf.test(\"123.456.789-09\"); // true\nformatoCpf.test(\"12345678909\");    // false\n```\n\nIsso só confere o formato: um CPF inexistente com o formato certo passa. Se depois precisar, os dois últimos dígitos são verificadores e dá para calcular."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-train-velo-sncf",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Je pars de Nantes à Bordeaux en TER samedi avec mon vélo, je dois réserver quelque chose ?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Les règles pour les vélos dans les TER changent selon les régions et je ne suis pas sûre de celles qui s'appliquent ici. Je cherche."
+      },
+      {
+       "type": "tool_call",
+       "id": "v1",
+       "name": "web_search",
+       "arguments": {
+        "query": "TER Nantes Bordeaux vélo réservation obligatoire"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "v1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Aucun résultat pour cette requête."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Rien. J'essaie une requête plus large, sans les villes."
+      },
+      {
+       "type": "tool_call",
+       "id": "v2",
+       "name": "web_search",
+       "arguments": {
+        "query": "TER Pays de la Loire vélo à bord réservation"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "v2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Vélo dans les TER Pays de la Loire - Aléop / SNCF\nhttps://www.ter.sncf.com/pays-de-la-loire/services-contacts/velo\nLe vélo voyage gratuitement à bord des TER Aléop, dans la limite des places disponibles. Pas de réservation. Sur certaines lignes l'été, un service de réservation vélo est mis en place.\n\nTER Nouvelle-Aquitaine : vélo gratuit, dans la limite des places. (ter.sncf.com/nouvelle-aquitaine)\n\nVoyager avec son vélo : nos conseils !!! [publicité]"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Les deux régions disent : gratuit, sans réservation, dans la limite des places, avec une exception l'été sur certaines lignes. Je ne sais pas si sa ligne en fait partie samedi, je le dis."
+      },
+      {
+       "type": "text",
+       "text": "En principe non : dans les TER des Pays de la Loire comme de Nouvelle-Aquitaine, le vélo voyage gratuitement et sans réservation, dans la limite des places à bord (d'après les pages TER des deux régions).\n\nDeux nuances : certaines lignes ont une réservation vélo en été, et je n'ai pas pu vérifier si c'est le cas de la tienne ce samedi ; et quand le train est plein, le contrôleur peut refuser le vélo. Prends un train peu chargé si tu peux, tôt le matin par exemple, et regarde dans l'appli SNCF Connect si la réservation vélo est proposée pour ton train."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-sql-doublons",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "dans ma table clients (postgres) j'ai des doublons sur l'email, je veux les voir puis supprimer en gardant le plus ancien id"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il veut d'abord voir, puis supprimer. Je ne connais pas sa table, je regarde ses colonnes pour écrire des requêtes justes."
+      },
+      {
+       "type": "tool_call",
+       "id": "p1",
+       "name": "bash",
+       "arguments": {
+        "command": "psql -c '\\d clients'"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "p1",
+       "content": [
+        {
+         "type": "text",
+         "text": "                Table \"public.clients\"\n   Column   |           Type           | Nullable |        Default\n------------+--------------------------+----------+----------------------\n id         | integer                  | not null | nextval('clients_id_seq')\n email      | text                     |          |\n nom        | text                     |          |\n cree_le    | timestamp with time zone |          | now()\nIndexes:\n    \"clients_pkey\" PRIMARY KEY, btree (id)\nReferenced by:\n    TABLE \"commandes\" CONSTRAINT \"commandes_client_id_fkey\" FOREIGN KEY (client_id) REFERENCES clients(id)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "La table commandes référence clients.id : supprimer un doublon qui a des commandes échouera, ou perdra le lien. Il faut d'abord rattacher les commandes à l'id gardé. Je montre d'abord les doublons, comme il l'a demandé."
+      },
+      {
+       "type": "tool_call",
+       "id": "p2",
+       "name": "bash",
+       "arguments": {
+        "command": "psql -c \"SELECT lower(email) AS email, array_agg(id ORDER BY id) AS ids FROM clients GROUP BY lower(email) HAVING count(*) > 1 ORDER BY 1 LIMIT 20\""
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "p2",
+       "content": [
+        {
+         "type": "text",
+         "text": "         email          |    ids\n------------------------+-----------\n a.martin@example.org   | {14,882}\n contact@boulangerie.fr | {203,204,1190}\n j.dupont@example.com   | {57,960}\n(3 rows)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Trois emails en double, dont un en triple. J'ai compté sans la casse, je le dis. J'ai ce qu'il faut pour écrire la suppression, dans une transaction."
+      },
+      {
+       "type": "text",
+       "text": "Il y a 3 emails en double (en ignorant les majuscules) :\n\n- a.martin@example.org : ids 14 et 882\n- contact@boulangerie.fr : ids 203, 204 et 1190\n- j.dupont@example.com : ids 57 et 960\n\nAttention : la table commandes pointe vers clients.id. Il faut d'abord rattacher les commandes des doublons au plus ancien id, sinon la suppression échouera. Tout dans une transaction :\n\n```sql\nBEGIN;\n\nWITH garde AS (\n  SELECT id, min(id) OVER (PARTITION BY lower(email)) AS premier\n  FROM clients WHERE email IS NOT NULL\n)\nUPDATE commandes c SET client_id = g.premier\nFROM garde g\nWHERE c.client_id = g.id AND g.id <> g.premier;\n\nDELETE FROM clients c\nUSING clients d\nWHERE lower(c.email) = lower(d.email) AND c.id > d.id;\n\nCOMMIT;\n```\n\nRemplace COMMIT par ROLLBACK pour un premier essai à blanc si tu veux voir les nombres de lignes touchées avant."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-recette-sans-four",
+  "language": "fr",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "J'ai pas de four, juste deux plaques. Une idée de dessert pour 6 que je peux préparer la veille ?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Deux plaques, pour six, la veille : il faut un dessert qui se prend au frais. Je propose une seule chose, simple."
+      },
+      {
+       "type": "text",
+       "text": "Une panna cotta, c'est parfait pour ça : elle cuit trois minutes sur une plaque et prend au frigo pendant la nuit.\n\nPour 6 :\n- 75 cl de crème liquide entière\n- 90 g de sucre\n- 3 feuilles de gélatine (6 g)\n- une gousse de vanille, ou une cuillère à café d'extrait\n\n1. Fais tremper la gélatine dans l'eau froide.\n2. Chauffe la crème, le sucre et la vanille fendue jusqu'aux premiers frémissements, sans faire bouillir.\n3. Hors du feu, ajoute la gélatine essorée et mélange bien.\n4. Verse dans 6 verres et mets au frais au moins 6 heures.\n\nLe jour même, un coulis de fruits rouges fait en cinq minutes sur l'autre plaque (300 g de fruits surgelés, 40 g de sucre, on écrase et on chauffe), ou simplement des fruits frais."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-python-venv-error",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "pip install says externally-managed-environment on my ubuntu, wtf"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "That's PEP 668: system Python refuses pip installs. I don't know what they're trying to install or how; a venv is the standard fix and works whatever the package is."
+      },
+      {
+       "type": "text",
+       "text": "That's Ubuntu protecting its system Python: since 24.04, `pip install` into the system Python is blocked, so it doesn't break the tools Ubuntu itself relies on.\n\nMake a virtual environment for your project and install there:\n\n```\npython3 -m venv .venv\nsource .venv/bin/activate\npip install whatever-you-need\n```\n\nIf `python3 -m venv` complains, run `sudo apt install python3-venv` first. Each time you open a new terminal for the project, run the `source` line again."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "its a command line tool i want everywhere not for a project"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "A tool they want available everywhere: pipx is made for exactly that."
+      },
+      {
+       "type": "text",
+       "text": "Then use pipx, which gives each tool its own environment and puts the command on your PATH:\n\n```\nsudo apt install pipx\npipx ensurepath\npipx install the-tool\n```\n\nOpen a new terminal after `ensurepath`, and the command works from anywhere."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-weather-wedding",
+  "language": "en",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "weather",
+     "description": "Current weather and forecast for a place.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "place": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "place"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "outdoor wedding in Asheville NC on saturday, should we rent the tent? decision needed today"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "I need the actual forecast for Saturday, I can't guess this."
+      },
+      {
+       "type": "tool_call",
+       "id": "e1",
+       "name": "weather",
+       "arguments": {
+        "place": "Asheville, NC"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "e1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Asheville, NC\nToday: Sunny, 61F\nFri: Partly cloudy, 58F\nSat: Showers likely, 70% chance of rain, mainly after 2pm. High 55F. Wind SW 10-15 mph.\nSun: Mostly sunny, 57F"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "70% chance of rain on Saturday, mostly afternoon. They need a yes or no today."
+      },
+      {
+       "type": "text",
+       "text": "Rent the tent. Saturday's forecast for Asheville says showers likely, 70% chance of rain, mostly after 2 pm, with a high of 55F and some wind.\n\nA forecast four days out can still shift, but at 70% the risk of having nothing is too high for a wedding. If the tent company lets you add sides, ask for them: at 55F with a 10 to 15 mph wind, guests will be glad of them."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-review-pr-comment",
+  "language": "en",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "read_file",
+     "description": "Read a file of the project.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "can you look at my function and tell me if anything's off before I open the PR? it's in utils/dates.py, parse_range"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "tool_call",
+       "id": "d1",
+       "name": "read_file",
+       "arguments": {
+        "path": "utils/dates.py"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "d1",
+       "content": [
+        {
+         "type": "text",
+         "text": "from datetime import date, timedelta\n\n\ndef parse_range(text):\n    \"\"\"'2024-03-01..2024-03-05' -> list of dates, both ends included.\"\"\"\n    start, end = text.split(\"..\")\n    start, end = date.fromisoformat(start), date.fromisoformat(end)\n    days = []\n    while start < end:\n        days.append(start)\n        start += timedelta(days=1)\n    return days\n"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "The docstring says both ends included, but the loop stops before end, so the last day is missing. I also check what happens with a reversed range: it returns an empty list silently. That's what matters, nothing else to look at."
+      },
+      {
+       "type": "text",
+       "text": "One real bug: the docstring says both ends are included, but `while start < end` stops before the end date. `parse_range(\"2024-03-01..2024-03-05\")` returns March 1 to 4, not 5. Use `<=`.\n\nOne thing to decide: a reversed range like `2024-03-05..2024-03-01` returns an empty list without complaint. If that's never meant to happen, raising a ValueError would catch mistakes earlier.\n\nThe rest reads fine."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-hipoteca-cuota",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hipoteca de 180.000 € a 25 años al 3,1 % fijo. ¿Cuánto pagaría al mes y cuánto en intereses en total?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Datos completos, es la fórmula del préstamo francés. Calculo con cuidado."
+      },
+      {
+       "type": "text",
+       "text": "Con el sistema francés (cuota fija), que es el habitual:\n\n- cuota mensual: unos **862 €**\n- total pagado en 25 años: 862 × 300 = unos **258.700 €**\n- intereses: unos **78.700 €**\n\nEl cálculo: tipo mensual 3,1 % / 12 = 0,2583 %, 300 cuotas, y cuota = 180.000 × i / (1 - (1 + i)^-300).\n\nEsto es solo el préstamo: no incluye seguros vinculados, comisiones ni los gastos de compraventa."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-gato-no-come",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "mi gata lleva desde ayer sin comer casi nada y esta muy quieta, tiene 12 años"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Una gata mayor que deja de comer y está apática puede ser algo serio, y no puedo valorarlo a distancia. Lo honesto es decir que vaya al veterinario y por qué, sin inventar un diagnóstico."
+      },
+      {
+       "type": "text",
+       "text": "Llévala al veterinario hoy, no esperes más. En los gatos, pasar más de uno o dos días casi sin comer es peligroso por sí mismo (puede dañar el hígado), y a los 12 años, junto con estar muy quieta, puede haber detrás algo que conviene ver pronto, como un problema renal, dental o una infección.\n\nMientras tanto, mira si bebe y si orina con normalidad, y si vomita. El veterinario te lo va a preguntar."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "bebe poco y orina normal creo, no ha vomitado"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Bien, apúntalo y cuéntaselo así al veterinario. Que no vomite es buena señal, pero no cambia lo de llevarla hoy: lo de no comer en una gata de su edad es lo que más urge."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-git-conflicto",
+  "language": "es",
+  "conversation": {
+   "harness": {
+    "name": "codex",
+    "version": "0.58.0"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "al hacer git pull me sale conflicto en package-lock.json, ¿cómo lo arreglo sin liarla?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Un conflicto en package-lock.json no se resuelve a mano. Compruebo el estado del repo para darle los comandos exactos."
+      },
+      {
+       "type": "tool_call",
+       "id": "g1",
+       "name": "bash",
+       "arguments": {
+        "command": "git status --short | head"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "g1",
+       "content": [
+        {
+         "type": "text",
+         "text": "UU package-lock.json\nM  src/api.js"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Solo el lockfile está en conflicto, y src/api.js ya está fusionado. Lo estándar: quedarse con la versión remota del lock y regenerarlo con npm install."
+      },
+      {
+       "type": "text",
+       "text": "Solo package-lock.json está en conflicto (src/api.js se fusionó bien). Ese archivo no se arregla a mano, se regenera:\n\n```\ngit checkout --theirs package-lock.json\nnpm install\ngit add package-lock.json\ngit commit\n```\n\n`--theirs` toma la versión que viene del remoto, y `npm install` la ajusta a tu package.json, que ya está fusionado. Si `npm install` cambia algo, entra en el mismo commit."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-kuendigung-fitness",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "will mein fitnessstudio kündigen vertrag läuft seit 2 jahren wie lang ist die kündigungsfrist"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Die Frist hängt von seinem Vertrag ab, und für Verträge seit 2022 gibt es neue Regeln zur Verlängerung, deren Details ich nicht sicher weiß. Ich suche das Gesetz."
+      },
+      {
+       "type": "tool_call",
+       "id": "k1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Fitnessstudio Kündigungsfrist nach Mindestlaufzeit stillschweigende Verlängerung ein Monat BGB 309"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "k1",
+       "content": [
+        {
+         "type": "text",
+         "text": "§ 309 Nr. 9 BGB: Bei Verträgen, die ab dem 1. März 2022 geschlossen wurden, darf sich ein Vertrag nach Ablauf der Mindestlaufzeit nur auf unbestimmte Zeit verlängern, und der Verbraucher kann ihn dann jederzeit mit einer Frist von höchstens einem Monat kündigen. (verbraucherzentrale.de)\n\nFitnessvertrag kündigen: Muster PDF kostenlos!! [Anzeige]"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Die Regel hängt am Abschlussdatum, März 2022. Sein Vertrag läuft seit zwei Jahren, also nach dem Stichtag geschlossen. Ich nenne die Regel und das, was er noch prüfen muss."
+      },
+      {
+       "type": "text",
+       "text": "Wenn dein Vertrag seit zwei Jahren läuft, hast du ihn nach dem 1. März 2022 geschlossen, und dann gilt: Nach der Mindestlaufzeit verlängert er sich nur noch auf unbestimmte Zeit, und du kannst jederzeit mit höchstens einem Monat Frist kündigen (§ 309 Nr. 9 BGB, laut Verbraucherzentrale).\n\nDas gilt, wenn die Mindestlaufzeit schon vorbei ist, meist sind es 12 oder 24 Monate. Bei 24 Monaten Mindestlaufzeit prüf im Vertrag, wann genau sie endet.\n\nKündige schriftlich, am besten per Einschreiben oder über den Kündigungsbutton auf der Website, den Anbieter dafür haben müssen, und heb die Bestätigung auf."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-bewerbung-email",
+  "language": "de",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Kannst du diese Mail an eine Personalerin kürzen? Sie ist mir zu lang.\n\n\"Sehr geehrte Frau Albers, ich hoffe, es geht Ihnen gut. Ich wollte mich nur ganz kurz bei Ihnen melden, weil ich mich vor drei Wochen auf die Stelle als Projektkoordinator beworben habe und bisher noch keine Rückmeldung bekommen habe, was natürlich völlig verständlich ist, da Sie sicher viele Bewerbungen erhalten. Ich wollte trotzdem fragen, ob es schon einen ungefähren Zeitplan gibt, wann mit einer Rückmeldung zu rechnen ist. Ich bin nach wie vor sehr an der Stelle interessiert. Vielen Dank im Voraus und viele Grüße, Jonas Weber\""
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Reines Kürzen, der Inhalt bleibt: Bewerbung vor drei Wochen, Frage nach dem Zeitplan, weiter interessiert."
+      },
+      {
+       "type": "text",
+       "text": "\"Sehr geehrte Frau Albers,\n\nvor drei Wochen habe ich mich auf die Stelle als Projektkoordinator beworben. Gibt es schon einen ungefähren Zeitplan für eine Rückmeldung? Ich bin weiterhin sehr an der Stelle interessiert.\n\nViele Grüße\nJonas Weber\""
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-ricetta-carbonara",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "la mia carbonara viene sempre tipo frittata, le uova si rapprendono. come faccio"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Le uova che si rapprendono vogliono dire troppo calore quando le aggiunge. Nessuna ricerca serve, è tecnica."
+      },
+      {
+       "type": "text",
+       "text": "Succede quando le uova incontrano una padella troppo calda. Il trucco è condire la pasta fuori dal fuoco:\n\n1. Sbatti tuorli (uno a persona più uno intero ogni due) con il pecorino e pepe, fino a una crema densa.\n2. Rosola il guanciale e spegni il fuoco.\n3. Scola la pasta un minuto prima, buttala nella padella del guanciale, sempre a fuoco spento, e lascia passare mezzo minuto.\n4. Versa le uova e mescola subito, aggiungendo un mestolino di acqua di cottura alla volta finché diventa cremosa.\n\nSe vedi che resta troppo liquida, rimetti sul fuoco al minimo per pochi secondi continuando a mescolare, e togli subito."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-vpn-ufficio",
+  "language": "it",
+  "conversation": {
+   "harness": {
+    "name": "claude-code",
+    "version": "2.1.4"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Non riesco a collegarmi alla VPN dell'ufficio da casa da stamattina. Uso WireGuard su Ubuntu. Il collega dice che a lui funziona."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Non so ancora dove si blocca. Guardo lo stato dell'interfaccia: se c'è un handshake recente, il problema è dopo il tunnel; se non c'è, è prima."
+      },
+      {
+       "type": "tool_call",
+       "id": "v1",
+       "name": "bash",
+       "arguments": {
+        "command": "sudo wg show"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "v1",
+       "content": [
+        {
+         "type": "text",
+         "text": "interface: wg0\n  public key: Qm3...=\n  private key: (hidden)\n  listening port: 51820\n\npeer: Hk9...=\n  endpoint: 198.51.100.7:51820\n  allowed ips: 10.20.0.0/16\n  transfer: 0 B received, 14.2 KiB sent"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Nessun handshake e zero byte ricevuti: i pacchetti partono ma non torna niente. Verifico che il nome o l'IP del server non sia cambiato, visto che al collega funziona."
+      },
+      {
+       "type": "tool_call",
+       "id": "v2",
+       "name": "bash",
+       "arguments": {
+        "command": "grep -i endpoint /etc/wireguard/wg0.conf; getent hosts vpn.ufficio.example"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "v2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Endpoint = 198.51.100.7:51820\n203.0.113.88    vpn.ufficio.example"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Il nome vpn.ufficio.example oggi punta a 203.0.113.88, ma la sua configurazione ha l'IP vecchio scritto a mano. Probabilmente il server è cambiato e il collega usa il nome. Ho la causa."
+      },
+      {
+       "type": "text",
+       "text": "Trovato, credo. Il tunnel invia ma non riceve nulla (nessun handshake, 0 byte ricevuti). Nella tua configurazione l'endpoint è l'indirizzo IP 198.51.100.7, scritto direttamente, mentre il nome vpn.ufficio.example ora punta a 203.0.113.88. Probabilmente il server della VPN ha cambiato indirizzo, e il tuo collega usa il nome invece dell'IP.\n\nIn /etc/wireguard/wg0.conf metti:\n\n```\nEndpoint = vpn.ufficio.example:51820\n```\n\npoi `sudo wg-quick down wg0 && sudo wg-quick up wg0`. Conviene chiedere conferma all'IT del nuovo indirizzo, ma con il nome dovresti essere a posto anche ai prossimi cambi."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-viaggio-giappone",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "vado in giappone ad aprile per 2 settimane, mi serve il visto? sono italiana"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Le regole di ingresso cambiano, e per il Giappone ho sentito di un sistema di autorizzazione nuovo di cui non conosco lo stato. Cerco una fonte ufficiale."
+      },
+      {
+       "type": "tool_call",
+       "id": "j1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Giappone visto cittadini italiani turismo 90 giorni viaggiaresicuri"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "j1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Viaggiare Sicuri - Giappone (Ministero degli Esteri)\nhttps://www.viaggiaresicuri.it/find-country/country/JPN\nI cittadini italiani possono entrare in Giappone per turismo senza visto per soggiorni fino a 90 giorni. Passaporto valido per tutta la durata del soggiorno.\n\nJapan JESTA electronic travel authorization 2025 2026 news\nhttps://travel-news.example/jesta\n\"Japan plans to introduce JESTA by 2028\"\n\nVISTO GIAPPONE ONLINE in 24h - agenzia (annuncio)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Viaggiare Sicuri dice niente visto fino a 90 giorni. L'autorizzazione elettronica è indicata come futura, non ancora richiesta, ma non ho una fonte ufficiale per la data. L'annuncio dell'agenzia lo scarto."
+      },
+      {
+       "type": "text",
+       "text": "No, per due settimane di turismo non ti serve il visto: con il passaporto italiano si entra in Giappone senza visto fino a 90 giorni, e il passaporto deve essere valido per tutto il soggiorno (fonte: Viaggiare Sicuri, il sito della Farnesina).\n\nIl Giappone sta preparando un'autorizzazione elettronica di viaggio, ma da quello che ho trovato non è ancora in vigore. Ricontrolla Viaggiare Sicuri qualche settimana prima di partire. E lascia perdere i siti che vendono \"visti online\" per il Giappone: per te non serve."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "it-excel-percentuali",
+  "language": "it",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Ho le vendite di due anni in colonna B (2023) e C (2024), righe 2-50. Voglio in D la variazione percentuale e che i negativi siano in rosso."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Richiesta chiara. Devo solo pensare alle celle con 2023 a zero, che darebbero errore."
+      },
+      {
+       "type": "text",
+       "text": "In D2:\n\n```\n=SE(B2=0;\"\";(C2-B2)/B2)\n```\n\ne trascinala fino a D50. Il SE evita l'errore di divisione per zero quando nel 2023 non c'erano vendite.\n\nPoi:\n1. Seleziona D2:D50 e formatta come percentuale (Home > Numeri > %).\n2. Home > Formattazione condizionale > Regole evidenziazione celle > Minore di... > 0 > Testo rosso."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-auto-batterie",
+  "language": "de",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Auto springt nicht an, macht nur klick klick. Gestern ging noch alles"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Klicken ohne Anlassen deutet meistens auf eine schwache Batterie. Ich kann nichts messen, also gebe ich die wahrscheinlichste Ursache und einen schnellen Test."
+      },
+      {
+       "type": "text",
+       "text": "Ein schnelles Klicken beim Starten heißt meistens: Die Batterie ist zu schwach, um den Anlasser zu drehen. Besonders, wenn es kalt war oder das Auto ein paar Tage stand.\n\nSchneller Test: Schalte das Licht ein. Ist es schwach oder wird es beim Startversuch fast dunkel, ist es die Batterie.\n\nDann hilft Starthilfe mit einem anderen Auto und Überbrückungskabeln, danach mindestens eine halbe Stunde fahren, damit sie lädt. Springt er am nächsten Morgen wieder nicht an, ist die Batterie wahrscheinlich am Ende.\n\nWie alt ist die Batterie ungefähr?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "keine ahnung, auto ist 7 jahre alt, glaube noch die erste"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Dann ist sie mit hoher Wahrscheinlichkeit am Ende: Autobatterien halten meist fünf bis sieben Jahre. Mit Starthilfe kommst du heute noch weg, aber plane eine neue ein. Jede Werkstatt oder viele Autoteile-Händler prüfen sie dir kostenlos in ein paar Minuten."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "de-docker-speicher",
+  "language": "de",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "bash",
+     "description": "Run a shell command in the project folder.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Mein Server meldet Festplatte voll. Ich vermute Docker. Kannst du schauen, ohne gleich alles zu löschen?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Erst messen, nicht löschen, wie er sagt."
+      },
+      {
+       "type": "tool_call",
+       "id": "s1",
+       "name": "bash",
+       "arguments": {
+        "command": "df -h / && docker system df"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "s1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        79G   77G  1.6G  98% /\nTYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          41        6         28.4GB    24.9GB (87%)\nContainers      9         6         1.2GB     310MB (25%)\nLocal Volumes   14        5         19.7GB    11.2GB (56%)\nBuild Cache     312       0         15.3GB    15.3GB"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Docker belegt etwa 64 GB. Sicher freizugeben, ohne laufende Container oder deren Daten anzufassen: der Build-Cache und ungenutzte Images. Ungenutzte Volumes können Daten enthalten, die er noch will, also fasse ich die nicht an und sage das."
+      },
+      {
+       "type": "text",
+       "text": "Du hattest recht: Docker belegt rund 64 GB der 79 GB.\n\nOhne Risiko freigeben kannst du:\n\n- **Build-Cache**, 15,3 GB, wird von nichts benutzt: `docker builder prune`\n- **Ungenutzte Images**, rund 25 GB: `docker image prune -a` (löscht nur Images, die kein Container verwendet, auch kein gestoppter)\n\nZusammen etwa 40 GB, ohne dass ein laufender Dienst etwas merkt.\n\nDie **Volumes** (11,2 GB, die kein Container verwendet) würde ich nicht blind löschen: Darin können Datenbanken alter Container liegen, die du vielleicht noch brauchst. Mit `docker volume ls -f dangling=true` siehst du ihre Namen, dann kannst du einzeln entscheiden.\n\nSoll ich die ersten beiden Befehle ausführen?"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "ja mach"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "tool_call",
+       "id": "s2",
+       "name": "bash",
+       "arguments": {
+        "command": "docker builder prune -f && docker image prune -a -f | tail -1 && df -h /"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "s2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Total:\t15.3GB\nTotal reclaimed space: 24.71GB\nFilesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        79G   37G   39G  49% /"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Erledigt: 15,3 GB Build-Cache und 24,7 GB Images freigegeben. Die Platte ist jetzt bei 49 %, 39 GB frei. Die Volumes habe ich nicht angefasst."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-imposto-renda-dependente",
+  "language": "pt",
+  "conversation": {
+   "harness": {
+    "name": "pi",
+    "version": "0.31.2"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "posso colocar minha mae como dependente no imposto de renda? ela mora comigo e recebe aposentadoria de 1 salario minimo"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "As regras de dependente e o limite de rendimento mudam de ano para ano, e eu não tenho certeza dos valores atuais. Procuro na Receita."
+      },
+      {
+       "type": "tool_call",
+       "id": "i1",
+       "name": "web_search",
+       "arguments": {
+        "query": "IRPF dependente pais limite rendimentos aposentadoria Receita Federal"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "i1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Receita Federal - Quem pode ser dependente\nhttps://www.gov.br/receitafederal/...\nPais, avós e bisavós que, no ano-calendário, tenham recebido rendimentos, tributáveis ou não, até o limite de isenção anual. ... valor do limite: consulte a tabela do ano-calendário.\n\n[Página do limite do ano-calendário: erro ao carregar]\n\nForum contabil: \"aposentadoria de 1 salario minimo pode sim\" (2019)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "A regra é clara: rendimentos até o limite de isenção do ano. O valor exato não carregou. Um salário mínimo por ano costuma ficar abaixo desse limite, mas não tenho o número oficial, então digo isso com reserva e onde conferir."
+      },
+      {
+       "type": "text",
+       "text": "Pode, desde que a aposentadoria dela no ano tenha ficado dentro do limite de isenção do imposto de renda (regra da Receita Federal para pais, avós e bisavós, contando rendimentos tributáveis ou não).\n\nNão consegui abrir a página com o valor do limite deste ano, então não te dou o número. Mas uma aposentadoria de um salário mínimo por mês, somada no ano, normalmente fica abaixo desse limite. Confere o valor na tabela do ano no site da Receita antes de declarar.\n\nSe incluir, os rendimentos dela entram na sua declaração, e você pode deduzir as despesas médicas dela."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-planta-varanda",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Tenho uma varanda virada a norte em Lisboa, pouco sol direto. Quero plantas que aguentem e que não precisem de muitos cuidados. Três ou quatro sugestões?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Ela está no hemisfério norte, varanda a norte quer dizer sombra. Pede três ou quatro, então dou uma lista curta, não alternativas para uma escolha."
+      },
+      {
+       "type": "text",
+       "text": "Para uma varanda a norte, com sombra e pouco trabalho:\n\n- **Hera**: cresce em quase qualquer sombra, aguenta esquecimentos de rega e pode subir ou cair do vaso.\n- **Aspidistra**: quase indestrutível, folhas grandes, gosta justamente de pouca luz.\n- **Fetos (feto-de-Boston, por exemplo)**: ficam bonitos à sombra, só pedem a terra sempre um pouco húmida.\n- **Hortênsia**: se quiser flores, dá-se bem à meia-sombra no clima de Lisboa, mas é a que pede mais água no verão.\n\nUse vasos com furo e prato, e regue menos no inverno, que à sombra a terra demora a secar."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "pt-backup-fotos",
+  "language": "pt",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "quero fazer backup das fotos do pc num hd externo mas sempre esqueço. tem como automatizar no windows?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Tem, com o Histórico de Arquivos do próprio Windows, sem instalar nada. Ela não diz se as fotos estão na pasta Imagens; pergunto no fim, porque muda um passo."
+      },
+      {
+       "type": "text",
+       "text": "Tem, e sem instalar nada: o Windows tem o **Histórico de Arquivos**, que copia sozinho as suas pastas para o HD externo de tempos em tempos.\n\n1. Liga o HD externo.\n2. Abre o Painel de Controle e procura \"Histórico de Arquivos\".\n3. Escolhe o HD externo e clica em **Ativar**.\n4. Em \"Configurações avançadas\", escolhe de quanto em quanto tempo copiar (a cada hora é o padrão) e por quanto tempo guardar as versões antigas.\n\nEle copia sempre que o HD estiver ligado. Se ficar desligado por um tempo, ele avisa.\n\nAs suas fotos estão na pasta Imagens? Por padrão ele copia as pastas da sua conta (Imagens, Documentos, Área de Trabalho). Se estiverem noutro lugar, é preciso acrescentar a pasta."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "estao no D:\\Fotos"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "text",
+       "text": "Então precisa acrescentar essa pasta, porque o Histórico de Arquivos copia o que está nas bibliotecas. No Explorador de Arquivos, abre Bibliotecas, clica com o botão direito em Imagens > Propriedades > **Adicionar**, e escolhe D:\\Fotos. A partir daí, D:\\Fotos entra no backup, sem mudar nada de lugar."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "fr-voyage-rome-budget",
+  "language": "fr",
+  "conversation": {
+   "harness": {
+    "name": "opencode",
+    "version": "1.19.6"
+   },
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "Search the web and return the top results.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "on part 4 jours à Rome à deux en avril, budget 900 euros hors avion, c'est jouable ?"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "tool_calls",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Je n'ai pas les prix actuels des hôtels ni des musées, et ils changent. Plutôt que d'inventer, je cherche les deux postes qui pèsent le plus."
+      },
+      {
+       "type": "tool_call",
+       "id": "r1",
+       "name": "web_search",
+       "arguments": {
+        "query": "Rome prix moyen nuit hôtel 3 étoiles avril"
+       }
+      },
+      {
+       "type": "tool_call",
+       "id": "r2",
+       "name": "web_search",
+       "arguments": {
+        "query": "Colisée Vatican prix billet officiel"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_result",
+       "call": "r1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Rome hôtels avril : prix moyen d'une chambre double 3 étoiles environ 130-170 € la nuit en centre historique, 90-120 € dans les quartiers plus excentrés (Termini, San Giovanni). (comparateur, données indicatives)\n\nTOP 10 HÔTELS PAS CHERS ROME 2026 !!! (affiliés)"
+        }
+       ]
+      },
+      {
+       "type": "tool_result",
+       "call": "r2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Colosseo - biglietto ordinario (Colisée, Forum, Palatin) : 18 € (parcocolosseo.it)\nMusei Vaticani - biglietto intero : 20 € + 5 € de réservation en ligne (museivaticani.va)"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "J'ai des ordres de grandeur d'hôtel, indicatifs, et les prix officiels du Colisée et du Vatican. Je calcule un budget réaliste pour deux sur 4 jours, donc 3 ou 4 nuits ; je prends 3 nuits et je le dis."
+      },
+      {
+       "type": "text",
+       "text": "Oui, c'est jouable, si vous ne dormez pas en plein centre.\n\nUn budget pour deux, 3 nuits :\n\n- hôtel dans un quartier comme Termini ou San Giovanni, autour de 100 € la nuit : ~300 €\n- Colisée (18 € chacun) et Vatican (25 € chacun avec la réservation) : 86 €\n- repas : en mangeant midi et soir dans des trattorias simples et pizzerias, comptez 25 à 35 € par personne et par jour, soit ~240 € à deux pour 4 jours\n- transports (tickets de métro et de bus), cafés, glaces : ~80 €\n\nTotal autour de 700 €, ce qui laisse une marge pour un bon restaurant ou une visite de plus. Les prix d'hôtel que j'ai trouvés sont indicatifs ; réservez tôt, avril est une saison chargée à Rome (et Pâques encore plus). Si vous comptez 4 nuits au lieu de 3, ajoutez une centaine d'euros."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "en-css-center",
+  "language": "en",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Need to center a div horizontally and vertically inside the full viewport. Modern browsers only, no frameworks."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "Precise question, one answer: grid with place-items."
+      },
+      {
+       "type": "text",
+       "text": "```css\nbody {\n  margin: 0;\n  min-height: 100vh;\n  display: grid;\n  place-items: center;\n}\n```\n\nThe div, as the body's child, sits in the middle both ways. If the div isn't a direct child of body, put the same three lines (`min-height`, `display`, `place-items`) on its parent instead."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "es-mudanza-checklist",
+  "language": "es",
+  "conversation": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "me mudo de piso en 3 semanas y estoy agobiado, no se por donde empezar"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "end": "stop",
+     "content": [
+      {
+       "type": "thinking",
+       "text": "No me ha dado detalles de la mudanza, pero puedo ordenarle las tareas por semanas sin preguntar nada: eso es lo que le quita el agobio. Al final le pregunto lo único que cambia mucho el plan."
+      },
+      {
+       "type": "text",
+       "text": "Tres semanas da tiempo de sobra si lo repartes. Un plan sencillo:\n\n**Esta semana**\n- Decide cómo te mudas: empresa (pide dos o tres presupuestos ya) o furgoneta y amigos (resérvala ya).\n- Avisa al casero actual por escrito si aún no lo has hecho.\n- Empieza a tirar o regalar lo que no te vas a llevar.\n\n**Semana 2**\n- Consigue cajas y empieza por lo que no usas: libros, ropa de otra temporada, adornos.\n- Cambio de titular o alta de luz, agua, gas e internet en el piso nuevo. Internet tarda más, pídelo ya.\n\n**Semana 3**\n- Empaqueta el resto, deja para el último día una caja con lo básico (cargadores, papeles, algo de ropa, cosas de baño).\n- El día antes, haz fotos de los contadores del piso viejo.\n- Cambia tu dirección en el banco, el trabajo y el padrón.\n\n¿Te mudas con empresa o por tu cuenta?"
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

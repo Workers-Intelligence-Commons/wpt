@@ -1,5 +1,5 @@
-"""The answer-as-assistant-dft and answer-as-assistant-neftune steps and their
-methods."""
+"""The methods assistant-tokens-dft and assistant-tokens-neftune, which an order gives
+the answer-as-assistant step."""
 
 import contextlib
 import math
@@ -37,26 +37,26 @@ class Tiny(nn.Module):
 
 
 def method_of(name, settings=None):
-    step = load_step({"step": name, "settings": settings or {}}, PARTS)
+    step = load_step({"step": "answer-as-assistant", "method": name, "settings": settings or {}}, PARTS)
     return step.method.module.start(step.method_settings)
 
 
-@pytest.mark.parametrize("name, method", [("answer-as-assistant-dft", "assistant-tokens-dft"),
-                                          ("answer-as-assistant-neftune", "assistant-tokens-neftune")])
-def test_both_steps_load_through_the_step_registry(name, method):
-    step = load_step({"step": name}, PARTS)
+@pytest.mark.parametrize("method", ["assistant-tokens-dft", "assistant-tokens-neftune"])
+def test_the_answer_as_assistant_step_takes_either_method_from_its_entry(method):
+    step = load_step({"step": "answer-as-assistant", "method": method}, PARTS)
     assert (step.method.name, step.environment.name, step.optimizer.name) == (method, "conversations", "by-part")
     assert step.kinds == ("conversation",) and step.locked == ("balancing",)
     assert step.settings["tag"] == "answer-as-assistant"
-    assert step.record()["step"]["file"] == f"wpt_training/steps/{name}.py"
+    assert step.record()["step"]["file"] == "wpt_training/steps/answer-as-assistant.py"
+    assert step.record()["method"]["file"] == f"wpt_training/methods/{method}.py"
 
 
 def test_neftune_s_alpha_is_a_method_setting_of_5_by_default_and_never_below_0():
-    assert load_step({"step": "answer-as-assistant-neftune"}, PARTS).method_settings == {"alpha": 5.0}
-    assert load_step({"step": "answer-as-assistant-neftune", "settings": {"alpha": 2}}, PARTS).method_settings == {
-        "alpha": 2.0}
+    entry = {"step": "answer-as-assistant", "method": "assistant-tokens-neftune"}
+    assert load_step(entry, PARTS).method_settings == {"alpha": 5.0}
+    assert load_step({**entry, "settings": {"alpha": 2}}, PARTS).method_settings == {"alpha": 2.0}
     with pytest.raises(PluginError, match="alpha: 0 or more"):
-        load_step({"step": "answer-as-assistant-neftune", "settings": {"alpha": -1}}, PARTS)
+        load_step({**entry, "settings": {"alpha": -1}}, PARTS)
 
 
 def test_dft_s_loss_is_minus_p_log_p_of_the_learned_tokens_and_no_gradient_goes_through_p():
@@ -65,7 +65,7 @@ def test_dft_s_loss_is_minus_p_log_p_of_the_learned_tokens_and_no_gradient_goes_
     inputs = torch.tensor([[1, 2, 3], [4, 5, 0]])
     targets = torch.tensor([[2, -100, 4], [5, 6, -100]])
     learned = 4
-    share = method_of("answer-as-assistant-dft").learn(model, model, (inputs, targets, learned), 1, SINGLE, None,
+    share = method_of("assistant-tokens-dft").learn(model, model, (inputs, targets, learned), 1, SINGLE, None,
                                                        quiet)
     found = {name: p.grad.clone() for name, p in model.named_parameters()}
 
@@ -100,7 +100,7 @@ def test_neftune_s_noise_appears_only_in_training_passes_at_alpha_over_the_root_
     model = Tiny(vocab, width)
     inputs = torch.randint(vocab, (3, length))
     targets = torch.randint(vocab, (3, length))
-    method = method_of("answer-as-assistant-neftune", {"alpha": 5})
+    method = method_of("assistant-tokens-neftune", {"alpha": 5})
     bound = 5 / math.sqrt(length * width)
 
     model.train()

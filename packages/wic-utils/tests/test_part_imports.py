@@ -51,10 +51,7 @@ ALLOWED = {
 DEPOT_FILES = ("sqlite3", "apsw")
 # (module that imports, module imported): imports the rule refuses that stand, each with its reason
 EXCEPTIONS = {
-    ("depot_app", "dock.api"): "the depot's backups go to the dock until they have a place of their own, and an "
-                               "upgrade from a format before snapshots reads the records of the dock's corpora",
-    ("depot_app.corpora", "dock.api"): "an upgrade from a format before snapshots reads the records of the dock's "
-                                       "corpora",
+    ("depot_app", "dock.api"): "the depot's backups go to the dock until they have a place of their own",
     ("depot_app.web.routes", "dock.api"): "the routes answer a refusal of the dock as such",
     ("depot_app.web.translations", "dock.api"): "the Translate button's models are kept on the dock under their "
                                                 "sha256",

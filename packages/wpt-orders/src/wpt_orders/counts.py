@@ -21,6 +21,13 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   layers after a loop that run again for each earlier pass
                   the loss weighs; a loop KV model's Memories run in the
                   passes after the first only
+    layers_compute_per_token
+                  the part of it the layers compute
+    scored_pass_compute
+                  the FLOPs of one pass over padded sequences whose
+                  output head reads only some of their tokens, training or
+                  forward only: what the methods that learn the tokens of
+                  conversations spend
 """
 
 import math
@@ -146,16 +153,25 @@ def weighed_passes(model: dict) -> int:
 
 def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     """The FLOPs of training the model on one token in windows of
-    block_size tokens (the module's docstring). The layers: 6 x their
-    active parameters + 12 x d_model x block_size each, plus In-Place
-    TTT's update and change, two more d_model x 2 shared_width matrices in
-    each layer that has it; every layer once per pass of the loop (loops +
-    1), or with loop_layers the looped layers once per pass and the others
-    once, and those again for each other pass the loss weighs. The output
-    head: 6 x vocab_size x d_model each time it reads a token, once for
-    each pass the loss weighs and once for the multi-token prediction
-    block."""
-    layers, rest = _counts(model, active=True)
+    block_size tokens (the module's docstring): its layers'
+    (layers_compute_per_token), the final norm's and the multi-token
+    prediction block's 6 x their parameters, and the output head's, 6 x
+    vocab_size x d_model each time it reads a token, once for each pass
+    the loss weighs and once for the multi-token prediction block."""
+    _, rest = _counts(model, active=True)
+    heads = (weighed_passes(model) + MTP_HEADS) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
+    return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
+
+
+def layers_compute_per_token(model: dict, block_size: int) -> int:
+    """The FLOPs of training the model's layers on one token in windows of
+    block_size tokens: 6 x their active parameters + 12 x d_model x
+    block_size each, plus In-Place TTT's update and change, two more
+    d_model x 2 shared_width matrices in each layer that has it; every
+    layer once per pass of the loop (loops + 1), or with loop_layers the
+    looped layers once per pass and the others once, and those again for
+    each other pass the loss weighs."""
+    layers, _ = _counts(model, active=True)
 
     def work(numbers, parameters):
         ttt = sum(_changes(number) for number in numbers)
@@ -167,13 +183,26 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     looped = model.get("loop_layers")
     if model.get("loop_kv"):  # each Memory runs in the passes after the first, on the pass before's output
         memories = memory(model) * sum(kind != "sparse" for kind in layer_kinds(model))
-        body = ((model["loops"] + 1) * work(every, sum(layers) - memories)
+        return ((model["loops"] + 1) * work(every, sum(layers) - memories)
                 + model["loops"] * FLOPS_PER_PARAMETER * memories)
-    elif looped is None:
-        body = (model["loops"] + 1) * work(every, sum(layers))
-    else:
-        coda = range(looped + 1, len(layers) + 1)
-        body = (work(every, sum(layers)) + model["loops"] * work(range(1, looped + 1), sum(layers[:looped]))
-                + (weighed_passes(model) - 1) * work(coda, sum(layers[looped:])))
-    heads = (weighed_passes(model) + MTP_HEADS) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
-    return body + FLOPS_PER_PARAMETER * rest + heads
+    if looped is None:
+        return (model["loops"] + 1) * work(every, sum(layers))
+    coda = range(looped + 1, len(layers) + 1)
+    return (work(every, sum(layers)) + model["loops"] * work(range(1, looped + 1), sum(layers[:looped]))
+            + (weighed_passes(model) - 1) * work(coda, sum(layers[looped:])))
+
+
+def scored_pass_compute(model: dict, vocab_size: int, rows: int, width: int, scored: int,
+                        forward_only: bool = False) -> int:
+    """The FLOPs of one pass over rows sequences padded to width tokens
+    whose output head reads only `scored` of their tokens, as the methods
+    that score only the tokens they learn read it: the layers and the
+    final norm at every token (padding included, which the pass computes
+    too), the head (6 x vocab_size x d_model) at each token scored, the
+    multi-token prediction block nowhere. Training, a forward and a
+    backward pass; forward_only, a third of it (2 FLOPs per parameter
+    instead of 6)."""
+    tokens = rows * width
+    found = (tokens * (layers_compute_per_token(model, width) + FLOPS_PER_PARAMETER * model["d_model"])
+             + scored * FLOPS_PER_PARAMETER * vocab_size * model["d_model"])
+    return found // 3 if forward_only else found

@@ -15,10 +15,12 @@ branch, a learning rate of the check). Everything
 that changes the resulting model comes from it: the architecture's
 numbers, the seed, and its steps, which run in order on one model:
 each a built-in step of wpt_training (read-text, answer-as-assistant,
-answer-as-assistant-dft, answer-as-assistant-neftune,
-answer-as-assistant-anchored, finish-tasks,
-finish-tasks-with-less-writing) or a .py file, with its
-method, environment, optimizer, settings and locked parts. An order
+finish-tasks, finish-tasks-with-less-writing) or a .py file, with its
+method, environment, optimizer, settings and locked parts. --seed N
+runs the order with the seed N in place of its own: the run's order is
+then the order with that seed, which its fingerprints, its record and
+its model's provenance.json (order.seed, and options.seed) name, so the
+same command makes the same run again. An order
 may start from a trained model (its start, found on the dock or in the
 folder --start names, checked by wpt.train.start): its steps run from
 that model's weights, and no earlier step runs. The model's context is
@@ -89,7 +91,7 @@ step-ends (the default), each step's last, with its end; every, each one
 the worker writes. The worker keeps every checkpoint on its own disk too,
 where its restarts find it.
 
-The options say only how the hardware runs it. --strategy names how the
+The options other than --seed say only how the hardware runs it. --strategy names how the
 hardware is used (`single`: one device; `ddp`: several processes on the
 gpu worker's machine, started by --processes), a built-in name or a .py
 file (see wpt_training), sent to the worker when it is not a built-in;
@@ -158,6 +160,13 @@ printing and recording what it measured from there: the tokens per second
 and the time its text windows take at that speed.
 --profile-update N runs update N of each step under torch.profiler and gives the
 run's record profile.txt.
+--points-every N keeps the points of each step's curve: after every N-th
+update of a step and after its last, the gpu worker sends the weights and
+the FLOPs spent up to them, and the model folder gets each as a model
+folder of its own in points/ (step<N>-update<U>, written by
+write_points), which wpt eval measures like any model. The points of this
+command's run only: a run continued by --resume after this command
+stopped keeps those made after it.
 After a crash, every process on the gpu worker starts again, up
 to --max-restarts times (default 3), and continues from the worker's own
 checkpoint; 0 starts no launcher there.
@@ -215,7 +224,13 @@ against),
 provenance.json (what produced it: the depot, the snapshot with its
 change and digest, the order, the code's commit, the key, id and
 preparation of the vocabulary's and the corpus's deliveries, each step,
-its fingerprint and result, and what of the corpus each one learned from), CREDITS (every
+its fingerprint and result, what of the corpus each one learned from, the
+FLOPs its updates spent as its method counts them, `flops`
+(wpt_training.Method.compute), and the energy its devices spent,
+`energy`: the joules measured, how and what they cover, or null joules
+and why (wpt_training.energy); `cost`, the steps' FLOPs and joules
+together), points/ with
+--points-every, CREDITS (every
 text the steps learned from, one line each, from the corpus's tables:
 wpt.train.notice), and LICENSE, NOTICE and README.md (the model card). It is written beside the target as a hidden folder,
 recorded, then renamed into place: a run that fails before leaves the
@@ -278,6 +293,7 @@ from .remote import Training
 
 SIZE_UNITS = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
 CHECKPOINT_FOLDER = "checkpoint"
+POINTS_FOLDER = "points"  # the model folder's points of its steps (--points-every), each a model folder
 LOST = 4  # a gpu worker could not be reached or its link broke: the manager may replace it and resume
 CRASHED = 5  # a training process crashed while the run spans several gpu workers: the manager may resume
 LINK_CHECKPOINTS = "WPT_LINK_CHECKPOINTS"  # every: each checkpoint comes back from the gpu worker; step-ends: each step's last
@@ -306,11 +322,16 @@ def parse_size(text):
 # option name, type, default, help
 OPTIONS = [
     ("out", str, "runs/default", "model folder to write"),
+    ("seed", int, None, "the seed the run trains with, in place of the order's: the initial weights (without a "
+                        "start) and every step's draws come from it, and the model's provenance.json names it "
+                        "(default: the order's seed)"),
     ("micro-batch", int, None, "examples per pass in one process (default: its whole share of each batch, or for "
                                "a stage of text windows or conversations, see --recompute, the examples "
                                "that fit the GPU's memory)"),
     ("checkpoint-every", int, 500, "write a checkpoint every N updates of a step (0: none during a step); each "
                                    "step's result is kept on the dock when it ends"),
+    ("points-every", int, 0, "keep the weights every N updates of a step and after its last, with the FLOPs spent "
+                             "up to them, as model folders in the model folder's points/ (0: none)"),
     ("segment", int, 0, "run a window longer than this many tokens as consecutive segments (with --strategy split, "
                         "each process's slice): the same training with less memory, each segment but the last run "
                         "twice (a multiple of 128; 0: whole windows)"),
@@ -424,6 +445,8 @@ def parse_args(argv=None, environ=None):
         parser.error("--recompute-from: 0 (every stage) or a number of tokens")
     if args.recompute_from and args.recompute is not True:
         parser.error("--recompute-from narrows --recompute to the longer windows: give --recompute too")
+    if args.seed is not None and args.seed < 0:
+        parser.error("--seed: 0 or more")
     if args.profile_update < 0:
         parser.error("--profile-update: 0 (no profile) or an update's number")
     if args.scheduler_costs and not args.drafter:
@@ -454,13 +477,15 @@ def step_updates(entry) -> int:
     return sum(stage["steps"] for stage in stages)
 
 
-def load_order(name):
+def load_order(name, seed=None):
     """The model order FAMILY:SIZE[:RUN] names, checked against its schema,
-    from the repository holding the current folder."""
+    from the repository holding the current folder; with seed (--seed), its
+    seed in place of the order's."""
     try:
-        return Orders.find().model_order(name, step_updates)
+        order = Orders.find().model_order(name, step_updates)
     except (OrderError, PluginError) as error:
         raise InputError(str(error)) from None
+    return order if seed is None else {**order, "seed": seed}
 
 
 def named(name) -> dict:
@@ -871,6 +896,29 @@ def learned(done) -> dict:
     return found
 
 
+FLOPS_COUNTED = ("the model's FLOPs of every pass of every update (wpt_training.Method.compute): forward and "
+                 "backward, padding included; not recomputation, evaluations, the attempts the model wrote, nor "
+                 "the drafter")
+
+
+def cost(done) -> dict:
+    """What the steps cost together, each step's own in its `flops` and
+    `energy`: their FLOPs (`flops`, what is counted in `flops_counted`)
+    and the joules their devices spent (`joules`, measured); each None
+    when a step has none, the steps without them in `flops_missing` and
+    `energy_missing`. A step reused from an earlier run counts what it
+    cost then."""
+    flops = {step["number"]: step.get("flops") for step in done}
+    joules = {step["number"]: (step.get("energy") or {}).get("joules") for step in done}
+    found = {"flops": None if None in flops.values() else sum(flops.values()), "flops_counted": FLOPS_COUNTED,
+             "joules": None if None in joules.values() else sum(joules.values())}
+    for name, values in (("flops_missing", flops), ("energy_missing", joules)):
+        missing = [number for number, value in values.items() if value is None]
+        if missing:
+            found[name] = missing
+    return found
+
+
 def provenance(args, order, record, model_config, n_params, worker, strategy_file, done, texts, start=None):
     """What produced the model; worker: what the gpu worker said of itself
     when it was ready (its device, its processes, its Python and the
@@ -916,6 +964,7 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
         # each step in order: what it is, its fingerprint and kept result, whether this run reused it, what it
         # reached, and what of the corpus it learned from
         "steps": list(done),
+        "cost": cost(done),  # what the steps cost together: FLOPs and measured energy
         "model": model_config.numbers(),
         "parameters": n_params,
         **repository(),  # repository_commit, repository_dirty
@@ -1068,7 +1117,7 @@ def _run(args, record, dock, telemetry, environ, start=None) -> int:
     """The run, from the order's start model when it has one; its exit code."""
     try:
         with telemetry.span("inputs.order", order=args.order):
-            order = with_prefixes(load_order(args.order), record,
+            order = with_prefixes(load_order(args.order, args.seed), record,
                                    lambda text: telemetry.log(text, WARNING))
             strategy_file = strategy_plugin(args.strategy)
         with telemetry.span("inputs.steps", steps=len(order["steps"])):
@@ -1367,6 +1416,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
             "checkpoint": str(checkpoint), "join": telemetry.child_environment(live=False),
             "options": {"strategy": args.strategy, "processes": args.processes, "max_restarts": args.max_restarts,
                         "micro_batch": args.micro_batch, "checkpoint_every": args.checkpoint_every,
+                        "points_every": args.points_every,
                         "segment": args.segment, "stream": args.stream, "stream_shards": args.stream_shards,
                         "recompute": args.recompute, "recompute_from": args.recompute_from,
                         "compile": args.compile, "compile_cache": args.compile_cache, "resume": args.resume,
@@ -1426,6 +1476,26 @@ def _lost(error, telemetry) -> int:
     telemetry.log(f"gpu worker lost: {error}; what the manager holds stays: --resume continues from its checkpoint",
                   ERROR)
     return LOST
+
+
+def write_points(points, model, folder, vocabulary: bytes, tokenizer_name: str, written: dict, max_shard_bytes):
+    """Each point (--points-every: a state file of its step, update, FLOPs
+    and weights) as a model folder of its own, folder/points/step<N>-
+    update<U>, which wpt eval measures as it measures the model: its
+    weights, its vocabulary and chat format, and the model's provenance
+    (written) with the point's step, update and FLOPs (`point`) and no
+    drafter (options.drafter false). model ends holding the last point's
+    weights."""
+    for path in points:
+        state = load_state(path)
+        target = folder / POINTS_FOLDER / f"step{state['step']}-update{state['update']:06d}"
+        model.load_state_dict(state["model"])
+        save_model(model, target, vocabulary, tokenizer_name, max_shard_bytes=max_shard_bytes,
+                   metadata=WEIGHT_METADATA)
+        export_formats(target)
+        about = {**written, "options": {**written["options"], "drafter": False},
+                 "point": {"step": state["step"], "update": state["update"], "flops": state["flops"]}}
+        (target / "provenance.json").write_text(json.dumps(about, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def end_reads(dock, record, start, done) -> dict:
@@ -1494,6 +1564,10 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                                      answers.run.strategy_file, done, count, answers.run.start)
                 (staging / "provenance.json").write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8",
                                                          newline="\n")
+            if answers.points:
+                with telemetry.span("model.points", points=len(answers.points)):
+                    write_points(answers.points, model, staging, vocabulary, tokenizer_name, written,
+                                 args.max_shard_size)
             write_documents(staging)
             files = file_hashes(staging)
             telemetry.event("model.files", files=files)

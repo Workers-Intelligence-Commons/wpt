@@ -17,6 +17,7 @@ import torch
 from wpt_telemetry import RecordError, Telemetry
 from wic_utils.lines import WARNING, say
 
+from . import energy as energy_meters
 from .plugins import Environment, PluginError, Run, TextMethod
 from .profiling import profiled
 from .states import load_state, save_state
@@ -114,7 +115,8 @@ class Options:
     process, 0 its whole share, or with automatic what each stage
     chooses), recompute_asked (with automatic, each stage recomputes or
     keeps every activation as model.recompute and recompute_from say, and
-    chooses only the rest)."""
+    chooses only the rest), points_every (with a train() given points, hand
+    it the weights every N updates and after the step's last; 0 never)."""
     checkpoint_every: int = 0
     segment: int = 0
     profile_update: int = 0
@@ -122,6 +124,7 @@ class Options:
     automatic: bool = False
     micro_batch: int = 0
     recompute_asked: bool = False
+    points_every: int = 0
 
 
 @dataclass(frozen=True)
@@ -132,12 +135,17 @@ class Trained:
     evaluation's, or the last one's when none was best), each stage (its
     steps, its batch, its window length,
     its first update and the last it made: an early stop ends a stage
-    before its steps), and the updates it skipped (nothing to learn)."""
+    before its steps), the updates it skipped (nothing to learn), and the
+    FLOPs its updates spent over every process, as its method counts them
+    (Method.compute; None when it counts none), and the energy the step
+    spent on every process's device, as energy.spent gives it."""
     best_val: float | None
     steps: int
     weights_step: int
     stages: tuple = ()
     skipped: int = 0
+    flops: int | None = None
+    energy: dict | None = None
 
 
 class Limit:
@@ -187,7 +195,7 @@ def stage_of(stages, step) -> tuple[int, object, int, int]:
 def train(model, strategy, step, method, environment, seed: int, number: int, options: Options = Options(),
           checkpoint: Checkpoint | None = None, resume=False, identity=None, done=(), log=say, telemetry=None,
           save_last=False, start: Checkpoint | None = None, limit: Limit | None = None,
-          signals: "StopSignals | None" = None) -> Trained:
+          signals: "StopSignals | None" = None, points=None) -> Trained:
     """Run one step (a wpt_training.Step, its method and environment
     started; number, its place in the order from 1, which dropout reads
     with the seed) on model, in place, then load the weights its optimizer
@@ -216,7 +224,11 @@ def train(model, strategy, step, method, environment, seed: int, number: int, op
     best evaluation. limit: where the run stops by itself (Limit). signals:
     the StopSignals of a caller that goes on after this step and has more
     to protect; by default the step listens for itself, until its updates
-    end.
+    end. points: with options.points_every, called by the main process as
+    points(update, flops, weights) after every N-th update and after the
+    step's last, with the FLOPs spent up to it (Trained.flops) and the
+    model's state_dict as it is then: the points a step's curve is drawn
+    from.
 
     The environment's stages run in order, each drawing batches of its own
     number of examples (a batch depends only on the seeds and the update);
@@ -283,7 +295,7 @@ def train(model, strategy, step, method, environment, seed: int, number: int, op
         wrapped = strategy.wrap(model)
         return _loop(model, strategy, step, method, environment, optimizer, wrapped, (seed, number), options,
                      checkpoint, state, signature, log, record, save_last, stages, updates,
-                     BALANCING not in step.locked, start if continued else None, limit, signals, recomputes)
+                     BALANCING not in step.locked, start if continued else None, limit, signals, recomputes, points)
     finally:
         for parameter in frozen:
             parameter.requires_grad_(True)
@@ -374,8 +386,10 @@ def _freeze(model, names) -> list:
 
 def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws, options, checkpoint, state,
           signature, log, record, save_last, stages, updates, balance, continued=None, limit=None, signals=None,
-          recomputes=False):
+          recomputes=False, points=None):
     first_step, best_val, best_state, best_step, reached, skipped = 1, None, None, None, {}, 0
+    flops = 0  # spent by the step's updates, over every process; None once an update's method counts none
+    energy = {"joules": 0.0}  # spent before the meter opened: by the step before it stopped, when it resumes
     if state is not None:
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
@@ -383,6 +397,9 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         first_step, best_val, best_state = state["next_step"], state["best_val"], state["best_model"]
         best_step, reached = state["best_step"], dict(state["reached"])
         skipped = state["skipped"]
+        # a state saved before steps counted their FLOPs counts none; a step that continues another counts its own
+        flops = state.get("flops") if continued is None else 0
+        energy = state.get("energy") if continued is None else energy
         if continued is None:
             record.event("training.resumed", step=state["step"], checkpoint=str(checkpoint))
             log(f"{step.name}: resumed from update {state['step']}")
@@ -413,25 +430,26 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         loss on its way to the host, and a mark of the end of its work."""
         rates = [group["lr"] for group in optimizer.optimizer.param_groups]
         if not deferrable:
-            return update, stage, started, rates, losses, None
+            return update, stage, started, rates, losses, None, flops
         host = method.batch_loss(losses).to("cpu", non_blocking=True)  # into page-locked memory on a GPU
         done = None
         if host.device != losses[0].device and losses[0].is_cuda:
             done = torch.cuda.Event()
             done.record()
-        return update, stage, started, rates, [host], done
+        return update, stage, started, rates, [host], done, flops
 
     def _book(launched):
         """An update's loss and each weighed pass's, and its event: the
         bookkeeping of an update whose work is queued."""
-        update, stage, started, rates, losses, done = launched
+        update, stage, started, rates, losses, done, spent = launched
         if done is not None:
             done.synchronize()  # the update's work, and nothing queued after it
         train_loss = method.update_loss(losses, strategy)
         train_passes = method.pass_losses("training", strategy)
         environment.after_update(update, train_loss)
         record.event("training.step", values={"train_loss": train_loss, "seconds": time.monotonic() - started,
-                                              **_by_pass("train_loss", train_passes)},
+                                              **_by_pass("train_loss", train_passes),
+                                              **({} if spent is None else {"flops": spent})},
                      step=update, block_size=stage.block_size, learning_rates=rates)
         return train_loss, train_passes
 
@@ -443,7 +461,7 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
 
     def _update(update, index, first, last):
         """One update, and its evaluation when one is due; True when the optimizer says stop."""
-        nonlocal best_val, best_state, best_step, skipped, pending
+        nonlocal best_val, best_state, best_step, skipped, pending, flops
         started, stage = time.monotonic(), stages[index]
         try:
             passes = environment.batch(update, model, strategy)
@@ -454,7 +472,7 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                 environment.after_update(update, None)
                 record.event("training.skipped", step=update)
                 return False
-            losses = []
+            losses, spent = [], 0
             for a, examples in enumerate(passes):
                 # by the pass's place in the batch, so dropout does not depend on the number of processes
                 torch.manual_seed(_seed(*draws, "dropout", update, a * strategy.world_size + strategy.rank))
@@ -463,6 +481,9 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                     return (contextlib.nullcontext() if final and a == len(passes) - 1
                             else strategy.no_sync(wrapped))
                 losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
+                counted = method.compute(model, examples)
+                spent = None if counted is None or spent is None else spent + counted
+            flops = None if spent is None or flops is None else flops + _summed(spent, strategy)
             strategy.synchronize(model)
             optimizer.before_update(update)
             optimizer.optimizer.step()
@@ -498,6 +519,7 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         return False
 
     def save(update, next_step):
+        spent = energy_meters.spent(meter, energy, strategy)  # in every process
         if strategy.is_main:
             with record.span("training.checkpoint", step=update, where=str(checkpoint)):
                 try:
@@ -506,17 +528,26 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                                      "method": method.state_dict(), "environment": environment.state_dict(),
                                      "best_val": best_val, "best_model": best_state, "best_step": best_step,
                                      "reached": list(reached.items()),
-                                     "skipped": skipped})
+                                     "skipped": skipped, "flops": flops, "energy": spent})
                 except RecordError as error:  # saved all the same; see Checkpoint.save
                     record.broken = record.broken or error
         strategy.barrier()
 
+    def point(update):
+        if strategy.is_main:
+            with record.span("training.point", step=update, flops=flops):
+                points(update, flops, model.state_dict())
+
     keeps = checkpoint is not None and options.checkpoint_every > 0
+    pointed = points is not None and options.points_every > 0
     segment = options.segment  # of the stage running: the options', or what the stage chose (Options.automatic)
     model.train()
     t0 = time.time()
     last, update = first_step - 1, first_step
-    with contextlib.nullcontext(signals) if signals is not None else StopSignals(log) as signals:
+    meter = energy_meters.meter(strategy.device, strategy.is_local_main)
+    # the meter's thread stops with the loop; a last reading after it still counts
+    with (contextlib.nullcontext(signals) if signals is not None else StopSignals(log)) as signals, \
+            contextlib.closing(meter):
         while update <= updates:
             index, stage, begin, end = stage_of(stages, update)
             if update == begin and index:  # longer windows: the best so far is no longer comparable
@@ -557,6 +588,8 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                     next_step = end + 1 if stop else update + 1  # an optimizer's stop ends the stage
                     if keeps and update % options.checkpoint_every == 0:
                         save(update, next_step)
+                    if pointed and update % options.points_every == 0:
+                        point(update)
                     # every process must stop at the same update, wherever the signal came or the record broke
                     asked = signals.asked or (limit is not None and limit.reached())
                     asked, broken = (float(asked), float(record.broken is not None))
@@ -580,6 +613,8 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                         break
     if last >= first_step:  # a resumed step that had every update done already heard its end then
         environment.finished(last)
+        if pointed and last % options.points_every:
+            point(last)
     own = optimizer.kept()  # a resumed step that had every update done finds it in its state too
     if own is not None:
         best_state = own
@@ -594,12 +629,22 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         found.append({"block_size": stage.block_size, "steps": stage.steps, "batch_size": stage.batch_size,
                       "first_step": begin, "last_step": reached.get(index)})
         begin += stage.steps
-    trained = Trained(best_val, last, best_step if kept else last, tuple(found), skipped)
-    record.event("training.finished", values=_known({"best_validation_loss": best_val}), steps=trained.steps,
-                 weights_step=trained.weights_step, stages=found, skipped=skipped)
+    spent = energy_meters.spent(meter, energy, strategy)
+    trained = Trained(best_val, last, best_step if kept else last, tuple(found), skipped, flops, spent)
+    record.event("training.finished", values=_known({"best_validation_loss": best_val, "flops": flops,
+                                                     "joules": spent["joules"]}),
+                 steps=trained.steps, weights_step=trained.weights_step, stages=found, skipped=skipped)
     if record.broken is not None:  # at the last event, once training ended: the last checkpoint written stays
         raise record.broken
     return trained
+
+
+def _summed(value: int, strategy) -> int:
+    """value added up over every process."""
+    if strategy.world_size == 1:
+        return value
+    total = strategy.reduce(torch.tensor([float(value)], dtype=torch.float64, device=strategy.device))
+    return round(total.item())
 
 
 def _known(values: dict) -> dict:

@@ -1,12 +1,8 @@
 # The depot's api
 
 `depot.api` is what code outside the depot asks of it, and the only
-module of the package `depot` that code outside it imports
-(`packages/wic-utils/tests/test_part_imports.py` checks it). The freight
-([freight.md](freight.md)) reads the depot only through it. The command
-`depot` and its web app (`apps/depot`) are the depot's own and may import
-all of it. A change to the module changes this document in the same
-commit.
+module of the package `depot` that code outside it imports. The command
+`depot` and its web app are the depot's own and may import all of it.
 
 ## Rules of every call
 
@@ -17,9 +13,7 @@ commit.
   keys), or a stream of bytes. No call hands out a connection, a row
   object or a path into the depot's files. So each call can become a
   route of the depot's web app without its callers changing.
-- Nothing is written. The depot is opened read-only, once in each process,
-  and kept while 8 other depots are not asked for after it. A file
-  replaced at the same path is opened again.
+- Nothing is written: the depot is opened read-only.
 - A depot of another format than the code's is refused (`OtherFormat`,
   `HalfUpgraded`), an address that holds no depot too (`NotADepot`), and a
   snapshot whose sets do not match its digest (`Refused`). A snapshot,
@@ -67,13 +61,9 @@ into pieces belong to the depot: the same snapshot gives the same listing
 whatever asks, and an erasure that removed a text whole passes it by.
 
 `after` is the place of an entry, `[key, owner, number, piece]`, its key
-as the listing gives it and `-1` for a whole text's piece: the listing goes on right after it, which is how
-a reader goes on from the last page it read. `spread` gives at most that many
-places spread evenly over the listing instead of every one.
-
-The listing of a snapshot is made once from its sets and kept until an
-erasure reaches the depot or another snapshot is listed, so the walks of
-one job read the same listing and make it once.
+as the listing gives it and `-1` for a whole text's piece: the listing
+goes on right after it. `spread` gives at most that many places spread
+evenly over the listing instead of every one.
 
 `listing_size(depot, snapshot)` gives `{entries, long_texts, pieces,
 piece_characters}`: the places of the listing (a text an erasure removed
@@ -112,7 +102,7 @@ pieces, so no value holds more than a piece. As a route, each value comes
 after a line that gives its length in bytes.
 
 `matched(depot, text, revision, selectors, pieced=False)` says where quote
-selectors (docs/chat-format.md, "Excerpts") match the content version a
+selectors ([chat-format.md](../../../docs/chat-format.md), "Excerpts") match the content version a
 text's revision reads, reading it once for all of them: for each selector,
 in order, `null` when it matches no place or several, else the numbers of
 the pieces its passage lies in when `pieced` (the text is taken as

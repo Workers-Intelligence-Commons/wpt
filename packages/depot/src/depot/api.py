@@ -1,18 +1,15 @@
 """What code outside the depot asks of it: a snapshot, its listing, the
 content and credits of its texts, and the erasures carried out
-(docs/api/depot.md).
+(docs/api.md in the depot's package).
 
-Every function takes the depot asked as its address, a str (the path or
-file:// address of its SQLite file, as DEPOT names it), and otherwise
-takes and gives only values JSON can carry, or a stream of bytes: never a
-connection, a row object or a path into the depot's files. So each call
-can become a route of the depot's web app without its callers changing.
+The document holds the contract: the rules of every call and the fields
+of every answer. This module holds what is about its code.
 
 The depot is opened read-only (depot.depot.Depot.view), once in each
 process, and kept while VIEWS others are not asked for after it. The
 listing of a snapshot is made once from its sets (depot.order) and
 kept until an erasure reaches the depot (depot.snapshots.last_erasure)
-or another snapshot is listed, so the walks of one job read the same
+or another snapshot is listed, so successive walks read the same
 listing and make it once.
 
     about(depot)                                      the depot's about row: its name, upstream and format

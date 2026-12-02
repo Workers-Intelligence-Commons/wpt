@@ -1,5 +1,5 @@
 ---
-name: depot-writing-conversations
+name: wpt-writing-conversations
 description: Use when writing or editing a conversation for the WPT depot, deciding whether a conversation is good enough, or inventing a scenario, a harness form or a user profile for it. Covers who may write one, the model behavior the conversations must teach (doubt, tools-first context gathering, asking the user), the fabrication rules (noise, one solution, thinking), and the hard JSON schema requirement.
 ---
 

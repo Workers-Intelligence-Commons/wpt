@@ -64,3 +64,10 @@ Work on the content gets both a command and a route. Administrative
 operations, on the whole depot or the machine (pull, upgrade, backup,
 restore, recount, the depot's maintainer, cancelling a job), are commands
 only.
+
+## The api is a contract
+
+`depot.api` is the only module code outside the depot imports. Its
+contract is `packages/depot/docs/api.md`, and the module's docstring
+points to it without repeating it. A change to the module changes that
+document in the same commit.

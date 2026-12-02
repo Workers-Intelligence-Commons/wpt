@@ -17,7 +17,7 @@ and what to write are the code's choices.
 `freight.api` is what code outside the freight asks of it, and the only
 module of the package `freight` that code outside it imports. The command
 `freight` (`apps/freight`) is a controller over the same functions. The
-freight reads the depot only through `depot.api` ([depot.md](depot.md))
+freight reads the depot only through `depot.api` ([api.md](../../packages/depot/docs/api.md))
 and the dock only through `dock.api` ([dock.md](dock.md)). A change to
 the module or to the exchange changes this document in the same commit.
 

@@ -1,4 +1,4 @@
-"""The answer-as-assistant-anchored step and its method: a plain part, then rounds that
+"""The method assistant-tokens-anchored of the answer-as-assistant step: a plain part, then rounds that
 start again from the step's first weights and distill toward a mix of the
 plain part's result and the model as each round finds it."""
 
@@ -20,6 +20,7 @@ TINY = dict(vocab_size=50, block_size=32, window_layers=1, sparse_groups=1, spar
 CPU = Strategy(torch.device("cpu"))
 # 2 rounds and 1 epoch per part; 6 conversations, 2 per update: 3 updates per part, 9 in all
 SMALL = {"rounds": 2, "epochs": 3, "batch": 2}
+ANCHORED = {"step": "answer-as-assistant", "method": "assistant-tokens-anchored"}
 
 
 def quiet(final):
@@ -68,7 +69,7 @@ def copied(model) -> dict:
 
 
 def test_the_step_loads_with_its_method_the_conversations_and_answer_as_assistant_s_optimizer():
-    step = load_step({"step": "answer-as-assistant-anchored"}, PARTS)
+    step = load_step({**ANCHORED, "settings": {"epochs": 30}}, PARTS)
     plain = load_step({"step": "answer-as-assistant"}, PARTS)
     assert (step.method.name, step.environment.name, step.optimizer.name) == (
         "assistant-tokens-anchored", "conversations", "by-part")
@@ -77,6 +78,9 @@ def test_the_step_loads_with_its_method_the_conversations_and_answer_as_assistan
     assert step.method_settings == {"rounds": 5, "alpha": 0.5, "space": "logits"}
     assert step.environment_settings == {"tag": "answer-as-assistant", "epochs": 30, "batch": 8,
                                         "default_levels": 0.5}
+    # the conversations' 3 epochs by default do not fall into the default 5 rounds' 6 parts
+    with pytest.raises(PluginError, match=r"epochs 3: a multiple of rounds \+ 1 \(6\)"):
+        load_step(ANCHORED, PARTS)
 
 
 @pytest.mark.parametrize("settings, why", [
@@ -89,7 +93,7 @@ def test_the_step_loads_with_its_method_the_conversations_and_answer_as_assistan
 ])
 def test_settings_that_cannot_be_are_refused_before_any_step_runs(settings, why):
     with pytest.raises(PluginError, match=why):
-        load_step({"step": "answer-as-assistant-anchored", "settings": settings}, PARTS)
+        load_step({**ANCHORED, "settings": {"epochs": 30, **settings}}, PARTS)
 
 
 def test_the_anchor_is_the_normalized_geometric_mean_in_logits_and_the_mixture_in_probabilities():
@@ -108,7 +112,7 @@ def test_the_anchor_is_the_normalized_geometric_mean_in_logits_and_the_mixture_i
 def test_a_round_s_loss_is_kl_from_the_anchor_to_the_model_at_the_assistant_s_tokens_alone(monkeypatch, space):
     from wpt_training import learned
     monkeypatch.setattr(learned, "SCORES", 3 * TINY["vocab_size"])  # the 4 tokens learned in chunks of 3
-    step, method, environment = started({"step": "answer-as-assistant-anchored",
+    step, method, environment = started({**ANCHORED,
                                          "settings": {**SMALL, "space": space, "alpha": 0.25}})
     torch.manual_seed(0)
     model = WPT(ModelConfig(**TINY))
@@ -159,7 +163,7 @@ def test_the_plain_part_is_answer_as_assistant_then_round_1_starts_from_the_step
         seen[update] = (copied(model), method.part, None if method.reference is None else copied(method.reference),
                         None if method.anchor is None else copied(method.anchor))
 
-    anchored = run({"step": "answer-as-assistant-anchored", "settings": SMALL}, after=after)
+    anchored = run({**ANCHORED, "settings": SMALL}, after=after)
     model, part, reference, anchor = seen[3]  # the plain part's last update
     assert part == 1 and same(reference, plain.state_dict())
     assert same(model, first) and same(anchor, first)
@@ -174,7 +178,7 @@ def test_the_plain_part_is_answer_as_assistant_then_round_1_starts_from_the_step
 
 @pytest.mark.parametrize("stop", [2, 3, 4, 7])
 def test_a_step_stopped_in_any_part_resumes_to_the_same_weights(tmp_path, on_the_cpu, stop):
-    entry = {"step": "answer-as-assistant-anchored", "settings": SMALL}
+    entry = {**ANCHORED, "settings": SMALL}
     whole = run(entry)
     with pytest.raises(Interrupted):
         run(entry, tmp_path, limit=Limit(updates=stop))
@@ -182,10 +186,16 @@ def test_a_step_stopped_in_any_part_resumes_to_the_same_weights(tmp_path, on_the
     assert same(resumed.state_dict(), whole.state_dict())
 
 
-def test_a_custom_step_whose_epochs_do_not_fall_into_equal_parts_is_refused_when_it_starts(tmp_path):
+def test_a_custom_step_whose_epochs_do_not_fall_into_equal_parts_is_refused_before_it_runs(tmp_path):
     custom = tmp_path / "anchored-uneven.py"
     custom.write_text('METHOD = "assistant-tokens-anchored"\nENVIRONMENT = "conversations"\n'
                       'KINDS = ("conversation",)\nOPTIMIZER = {"name": "by-part"}\nLOCKED = ("balancing",)\n'
                       'SETTINGS = {"rounds": 2, "epochs": 2, "batch": 4}\n', encoding="utf-8", newline="\n")
+    with pytest.raises(PluginError, match=r"epochs 2: a multiple of rounds \+ 1 \(3\)"):
+        load_step({"step": str(custom)}, PARTS)
+
+
+def test_updates_that_do_not_fall_into_equal_parts_are_refused_when_the_step_starts():
+    step, method, environment = started({**ANCHORED, "settings": SMALL})
     with pytest.raises(ValueError, match="4 updates do not fall into 3 parts of equal length"):
-        run({"step": str(custom)})
+        method.begin(WPT(ModelConfig(**TINY)), environment, SimpleNamespace(steps=4, log=lambda *_: None), 0, CPU)

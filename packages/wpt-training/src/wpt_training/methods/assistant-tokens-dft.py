@@ -7,7 +7,8 @@ gives it, the weight p taken as a number (detached): no gradient goes
 through it, so the gradient is the next-token loss's scaled by p. The loss
 of an update is the sum over every such token of its conversations, on
 every process, divided by their number, as assistant-tokens reduces it,
-only those tokens scored (wpt_training.learned). The multi-token
+only those tokens scored (wpt_training.learned), and the FLOPs it counts
+are those of its passes (wpt_training.learned.pass_compute). The multi-token
 prediction block is not used, so it does not change.
 
 A loss that is not finite stops the step (StepFailed): lower the
@@ -20,7 +21,7 @@ import torch.nn.functional as F
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
-from wpt_training.learned import learned_hidden, summed
+from wpt_training.learned import learned_hidden, pass_compute, summed
 
 READS = "conversations"
 
@@ -44,6 +45,10 @@ class AssistantTokensDft(Method):
             # the processes' gradients are averaged: each process's share counts world_size times
             (share * strategy.world_size).backward()
         return share.detach()
+
+    def compute(self, model, examples):
+        inputs, targets, _ = examples
+        return pass_compute(model, inputs, targets)
 
     def update_loss(self, losses, strategy):
         loss = super().update_loss(losses, strategy)

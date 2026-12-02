@@ -24,7 +24,9 @@ them, or the first process alone otherwise:
     3. trains each step that is not reused, its environment's part on the
        manager called through data.call (env.call), its checkpoint written
        on this machine and, as WPT_LINK_CHECKPOINTS says, sent to the
-       manager (LinkCheckpoint); then step.done, which keeps its result.
+       manager (LinkCheckpoint), and with --points-every its points, the
+       weights every N updates, sent to the manager (point.save); then
+       step.done, which keeps its result.
        A step that continues the one before it (Step.continues) starts
        from that step's whole last state, its own when it trained here,
        else the reused one the plan names, and draws as that step does.
@@ -463,11 +465,13 @@ def _train(spec, link, dock, work, strategy, telemetry):
                                             Options(options["checkpoint_every"], options["segment"],
                                                     options["profile_update"], options["recompute_from"],
                                                     automatic=True, micro_batch=options["micro_batch"] or 0,
-                                                    recompute_asked=options["recompute"] is not None),
+                                                    recompute_asked=options["recompute"] is not None,
+                                                    points_every=options.get("points_every") or 0),
                                             checkpoint=checkpoint, resume=resume, identity=mark,
                                             done=marks[:number - 1], log=log, telemetry=telemetry,
                                             save_last=True,  # its result is kept from the checkpoint
-                                            start=continued if step.continues else None, limit=limit, signals=signals)
+                                            start=continued if step.continues else None, limit=limit, signals=signals,
+                                            points=sent_points(link, work, number))
                             learned = environment.learned if strategy.is_main else {}
                         finally:
                             environment.close()
@@ -567,13 +571,29 @@ def telemetry_key(spec) -> str:
     return spec["join"]["WPT_RECORD_FOLDER"]
 
 
+def sent_points(link, work: Path, number: int):
+    """The points of step number (wpt_training.train's points): each, its
+    update, the FLOPs spent up to it and the weights, written as a state
+    file on this machine, sent to the manager (point.save), then removed."""
+    def point(update, flops, weights):
+        path = work / "point.safetensors"
+        save_state({"step": number, "update": update, "flops": flops, "model": weights}, path)
+        try:
+            call(link, "point.save", upload=upload(link, path))
+        finally:
+            path.unlink(missing_ok=True)
+    return point
+
+
 def _reached(trained) -> dict:
     """What a step's provenance says it reached (wpt_training.Trained)."""
     return {"best_validation_loss": trained.best_val,
             "updates": trained.steps,  # the last update made: fewer than its stages' when the optimizer stopped
             "stages": list(trained.stages),  # each stage's window length, updates, batch, first and last update
             "weights_update": trained.weights_step,  # the update whose weights the step leaves
-            "skipped": trained.skipped}  # updates with nothing to learn
+            "skipped": trained.skipped,  # updates with nothing to learn
+            "flops": trained.flops,  # spent by its updates, as its method counts them (None: not counted)
+            "energy": trained.energy}  # spent on its devices, measured (wpt_training.energy), or why not
 
 
 def drafter_shards(spec, steps) -> list:

@@ -13,7 +13,7 @@ Each is a Python file, a built-in by its name or any path:
 
     strategy file:     def start() -> Strategy
     method file:       READS = "<kind of examples>"; SETTINGS = {...}
-                       def start(settings) -> Method
+                       def start(settings) -> Method; optional check(settings)
     optimizer file:    SETTINGS = {...}; def start(model, settings, run) -> Optimizer;
                        optional check(settings)
     environment file:  GIVES = "<kind of examples>"; KINDS = ("<kind of texts>", ...);
@@ -26,8 +26,9 @@ Each is a Python file, a built-in by its name or any path:
                        from the dock made ready ahead, on a thread of the gpu worker from
                        the job's start (a failure there is left for start to meet), and
                        manager(settings, context) -> its part on the wpt manager (below)
-    step file:         METHOD, ENVIRONMENT, KINDS = ("<kind of texts>", ...), PART = "<part of the
-                       corpus it reads>" (part_view),
+    step file:         METHOD (an order's entry may name another), ENVIRONMENT,
+                       KINDS = ("<kind of texts>", ...), PART = "<part of the corpus it
+                       reads>" (part_view),
                        OPTIMIZER = {"name": ..., "settings": {...}}, LOCKED = (...),
                        SETTINGS = {...} (defaults of its method's and environment's
                        settings); optional check(settings)
@@ -69,6 +70,7 @@ import torch.nn.functional as F
 
 from wic_utils.files import sha256_file
 from wpt_utils.settings import typed
+from wpt_orders import counts
 
 HERE = Path(__file__).parent
 KINDS = ("strategies", "methods", "optimizers", "environments", "steps")
@@ -195,6 +197,24 @@ class Method:
         tensor."""
         raise NotImplementedError
 
+    def compute(self, model, examples) -> int | None:
+        """The FLOPs that learn just spent on this pass of examples, which
+        the runner adds up over the step's updates and processes; None
+        when the method does not count them. One rule for every method,
+        the model's FLOPs as wpt_orders.counts counts them:
+
+        - a forward and a backward pass, 6 FLOPs per active parameter
+          and attention's 12 x layers x d_model x the sequence's length,
+          at every token the pass runs, padding included; a forward pass
+          alone (a frozen model's) a third of it;
+        - the output head at each token whose scores the loss reads, and
+          the multi-token prediction block where the loss uses it;
+        - not what the hardware computes again to save memory
+          (recomputed layers, the first run of a window trained in parts,
+          the scores of a chunk), nor evaluations, nor the attempts the
+          model writes before it learns from them (agent-tasks)."""
+        return None
+
     def update_loss(self, losses, strategy) -> float:
         """The update's loss from this process's passes' values, the same in
         every process: by default, the shares of every pass of every
@@ -234,11 +254,13 @@ class TextMethod(Method):
 
     mtp_weight = 0.3  # DeepSeek-V3's first weight; a method may change it as training goes
     passes = ()  # the passes (from 0) whose next-token losses the model weighs, when it weighs several
+    _shares = 1  # the processes each window is split across
     _sums = None  # {kind: each weighted pass's summed loss, then the tokens they cover} since pass_losses
 
     def begin(self, model, environment, run, segment, strategy):
         from . import parts
         parts.check(model, self, environment.stage_list, segment, strategy)
+        self._shares = strategy.world_size if strategy.splits_windows else 1
         weights = getattr(getattr(model, "config", None), "pass_weights", (1,))
         weighed = tuple(number for number, weight in enumerate(weights) if weight > 0)
         self.passes, self._sums = (weighed if len(weighed) > 1 else ()), {}
@@ -261,6 +283,16 @@ class TextMethod(Method):
         from . import parts
         x, y = examples
         return parts.learn(self, model, wrapped, x, y, 1 / passes, strategy, segment, quiet)
+
+    def compute(self, model, examples):
+        """Every token of the windows through the whole model, its output
+        head and multi-token prediction block included
+        (wpt_orders.counts.compute_per_token at the windows' length); with
+        windows split across processes, this process's share."""
+        x, _ = examples
+        rows, width = x.shape
+        config = model.config
+        return rows * width * counts.compute_per_token(config.numbers(), config.vocab_size, width) // self._shares
 
     def batch_loss(self, losses) -> torch.Tensor:
         """This process's loss over its micro-batches, as a tensor where the
@@ -708,14 +740,17 @@ class Step:
 
 def load_step(entry: dict, parts) -> Step:
     """The Step of an order's `steps` entry: {"step": NAME} with, optionally,
-    "optimizer" ({"name", "settings"}), "settings" and "locked", each left
-    out taking the step file's own (OPTIMIZER, SETTINGS, LOCKED). The kinds
+    "method" (a built-in method's name or a .py file), "optimizer" ({"name",
+    "settings"}), "settings" and "locked", each left out taking the step
+    file's own (METHOD, OPTIMIZER, SETTINGS, LOCKED). A method the entry
+    names takes the step's settings for it when it is the step's own, else
+    its own defaults. The kinds
     of texts it reads are its file's KINDS, each one its environment's
     KINDS names. The
     settings are the defaults of the step's method and environment, those
     the step file sets, then the entry's, each of its default's type
-    (wpt_utils.settings.typed); the step's and its environment's
-    check(settings), when they have one, then pass. An optimizer the entry
+    (wpt_utils.settings.typed); the step's, its environment's and its
+    method's check(settings), when they have one, then pass. An optimizer the entry
     names takes the step's settings for it when it is the step's own, else
     its own defaults, then the entry's, and its file's check(settings),
     when it has one, then passes. parts: the names the model gives
@@ -723,7 +758,8 @@ def load_step(entry: dict, parts) -> Step:
     PluginError says what cannot be."""
     plugin = _load("steps", entry["step"], needs=("METHOD", "ENVIRONMENT", "KINDS", "OPTIMIZER"))
     module = plugin.module
-    method = _load("methods", module.METHOD, needs=("start", "READS"))
+    own_method = entry.get("method", module.METHOD) == module.METHOD
+    method = _load("methods", entry.get("method", module.METHOD), needs=("start", "READS"))
     environment = _load("environments", module.ENVIRONMENT, needs=("start", "GIVES", "KINDS"))
     if method.module.READS != environment.module.GIVES:
         raise PluginError(f"{plugin.file}: its method {method.name} reads {method.module.READS}, and its environment "
@@ -743,9 +779,12 @@ def load_step(entry: dict, parts) -> Step:
     shared = sorted(set(method_defaults) & set(environment_defaults))
     if shared:
         raise PluginError(f"{method.file} and {environment.file} both have the setting {shared[0]!r}")
-    defaults = _typed({**method_defaults, **environment_defaults}, getattr(module, "SETTINGS", {}), plugin.file)
+    step_defaults = getattr(module, "SETTINGS", {})
+    if not own_method:  # the step's defaults for its own method do not reach another
+        step_defaults = {key: value for key, value in step_defaults.items() if key in environment_defaults}
+    defaults = _typed({**method_defaults, **environment_defaults}, step_defaults, plugin.file)
     settings = _typed(defaults, entry.get("settings", {}), plugin.file)
-    for owner in (module, environment.module):
+    for owner in (module, environment.module, method.module):
         try:
             getattr(owner, "check", lambda settings: None)(settings)
         except ValueError as error:

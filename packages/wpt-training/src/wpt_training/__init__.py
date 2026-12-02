@@ -1,12 +1,13 @@
 """Training: one runner, for every step of a model order.
 
 A step is what is done to the model (steps/: `read-text`,
-`answer-as-assistant`, `answer-as-assistant-dft`,
-`answer-as-assistant-neftune`, `answer-as-assistant-anchored`,
-`finish-tasks`,
-`finish-tasks-with-less-writing`). It
+`answer-as-assistant`, `finish-tasks`,
+`finish-tasks-with-less-writing`), named by the behavior it brings, never
+by a technique. It
 chooses one of each of these roles, its settings, and the parts of the
-model it locks (wpt_model.PARTS):
+model it locks (wpt_model.PARTS); an order may give a step another method,
+which is how a technique is chosen (answer-as-assistant with
+`assistant-tokens-dft`, for one):
 
     a method       how a loss is made from a batch of examples (methods/:
                    `next-token`, `assistant-tokens`, `assistant-tokens-dft`,
@@ -33,6 +34,9 @@ each batch's passes, the gradients and their exchange between processes,
 the locked parts, windows trained in parts (parts.py: segments on one
 process, slices across processes, slices in segments), evaluation,
 checkpoints (in a folder, or anywhere a Checkpoint subclass saves them),
+the FLOPs a step spends as its method counts them, the energy its devices
+spend as their hardware measures it (energy.py), the points of its curve
+(Options.points_every),
 resuming, stopping cleanly on a signal or at a run's limit (Limit), and the step's telemetry. The
 batches and the random draws of an update are seeded by the seeds and the
 update only, so the same settings train the same way on any number of

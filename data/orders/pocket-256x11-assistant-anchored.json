@@ -1,5 +1,5 @@
 {
-  "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant-anchored: Anchored Learning, in 2 rounds of 2 epochs after a first part of 2 epochs rather than the paper's 5 rounds of 5, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds no held-out part, since its snapshot's plain texts may hold texts that model learned: wpt eval's bits_per_byte measures what it keeps on the held-out part of that model's corpus. Its pretraining part is the least the checks allow, 1 token, which no step reads, and its fine-tuning part every conversation and task the snapshot leaves it.",
+  "note": "pocket-256x11, the trained model of width 256 and 11 layers, fine-tuned on the snapshot's conversations by the step answer-as-assistant with the method assistant-tokens-anchored: Anchored Learning, in 2 rounds of 2 epochs after a first part of 2 epochs rather than the paper's 5 rounds of 5, its other settings the step's own. It starts from that model's weights, so its model numbers and its vocabulary are the model's. Its corpus holds no held-out part, since its snapshot's plain texts may hold texts that model learned: wpt eval's bits_per_byte measures what it keeps on the held-out part of that model's corpus. Its pretraining part is the least the checks allow, 1 token, which no step reads, and its fine-tuning part every conversation and task the snapshot leaves it. Its seed, 1337, draws the order the conversations are read in and the step's other draws; wpt train --seed runs it with another, so that the spread of the method from one run to the next can be measured.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-11-30T18-17-25Z",
@@ -40,7 +40,7 @@
   "seed": 1337,
   "start": {"model": "pocket-256x11", "sha256": "5ffe606c9157231436b5d25ca9e060869bf32c42196b82c725922eb491df6c07"},
   "steps": [
-    {"step": "answer-as-assistant-anchored", "settings": {"rounds": 2, "epochs": 6}}
+    {"step": "answer-as-assistant", "method": "assistant-tokens-anchored", "settings": {"rounds": 2, "epochs": 6}}
   ],
   "drafter": {
     "prompts": 256,

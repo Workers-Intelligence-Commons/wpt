@@ -8,12 +8,14 @@ chunk is a checkpoint: it keeps only its hidden states, and the backward
 pass computes its scores again. The scores of every learned token are
 never held at once, and the tokens learned nothing are never scored: the
 loss and its gradients are those of the scores of every token, within
-rounding.
+rounding. pass_compute counts what such a pass costs.
 """
 
 import torch
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
+
+from wpt_orders.counts import scored_pass_compute
 
 IGNORED = -100  # the target of a token the model does not learn, as F.cross_entropy leaves it out
 SCORES = 2 ** 23  # scores a chunk holds: 512 tokens of a vocabulary of 16,384
@@ -48,6 +50,16 @@ def summed(model, hidden, loss, *alongside):
         total = total + (checkpoint(_scored, model, loss, *chunk, use_reentrant=False) if torch.is_grad_enabled()
                          else _scored(model, loss, *chunk))
     return total
+
+
+def pass_compute(model, inputs, targets, forward_only=False) -> int:
+    """The FLOPs of a pass of the model over inputs (B, W), padding
+    included, its output head reading only the tokens whose target is
+    learned (wpt_orders.counts.scored_pass_compute): training, or with
+    forward_only its forward pass alone."""
+    rows, width = inputs.shape
+    scored = int((targets != IGNORED).sum())
+    return scored_pass_compute(model.config.numbers(), model.config.vocab_size, rows, width, scored, forward_only)
 
 
 def _cross_entropy(scores, targets):

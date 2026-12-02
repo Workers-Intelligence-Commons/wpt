@@ -4,7 +4,8 @@ embeddings, NEFTune.
 The loss is assistant-tokens': the next-token loss of the tokens the
 assistant wrote only, the mean over every such token of the update's
 conversations, on every process, only those tokens scored
-(wpt_training.learned). During its passes, while the model is in
+(wpt_training.learned), and the FLOPs it counts are those of its passes
+(wpt_training.learned.pass_compute). During its passes, while the model is in
 training mode with gradients on, the input embeddings (the model's
 `embedding` part) receive uniform noise in [-1, 1] times alpha / sqrt(L *
 d), L the pass's padded length and d the model's width (Jain et al.,
@@ -24,10 +25,16 @@ import torch
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
-from wpt_training.learned import next_token_loss
+from wpt_training.learned import next_token_loss, pass_compute
 
 READS = "conversations"
 SETTINGS = {"alpha": 5.0}
+
+
+def check(settings):
+    """ValueError for settings the method cannot train with."""
+    if not settings["alpha"] >= 0:
+        raise ValueError("alpha: 0 or more")
 
 
 def noisy(alpha):
@@ -62,6 +69,10 @@ class AssistantTokensNeftune(Method):
         finally:
             handle.remove()
         return share.detach()
+
+    def compute(self, model, examples):
+        inputs, targets, _ = examples
+        return pass_compute(model, inputs, targets)
 
     def update_loss(self, losses, strategy):
         loss = super().update_loss(losses, strategy)

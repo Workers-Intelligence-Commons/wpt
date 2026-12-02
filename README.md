@@ -117,7 +117,7 @@ the checks your change touches before you push; see
 - [Knowledge](docs/knowledge/): what sizes a model, the evidence and what is open
 - [Output notice and attribution](docs/output-notice.md)
 - [Publishing models](docs/publishing.md)
-- The APIs of the [depot](docs/api/depot.md), the [freight](docs/api/freight.md) and the [dock](docs/api/dock.md)
+- The APIs of the [depot](packages/depot/docs/api.md), the [freight](docs/api/freight.md) and the [dock](docs/api/dock.md)
 - [The public depot's web app](docs/depot-web.md)
 
 ## License

@@ -23,7 +23,7 @@ section says, and a vocabulary of another sha256 or size (check).
 
 A build reads the depot only through depot.api, by the depot's address: the snapshot's row,
 its listing, each text's content and credits, where a quote matches, the
-licenses and notices, and the erasures carried out (docs/api/depot.md).
+licenses and notices, and the erasures carried out (packages/depot/docs/api.md).
 
 The build is a stream. It walks the snapshot's listing, its texts in the
 order of their export keys (depot.api.listing, depot.order: every
