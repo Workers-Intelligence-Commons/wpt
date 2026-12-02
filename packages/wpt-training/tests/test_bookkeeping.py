@@ -40,7 +40,8 @@ def run(dataset, folder, reads_loss):
         {name: value.clone() for name, value in model.state_dict().items()}))
     telemetry = Telemetry.off()
     telemetry.event = lambda name, values=None, **attributes: seen.append(
-        (name, attributes.get("step"), {key: value for key, value in (values or {}).items() if key != "seconds"},
+        (name, attributes.get("step"),
+         {key: value for key, value in (values or {}).items() if key not in ("seconds", "joules")},
          attributes.get("learning_rates")))
     torch.manual_seed(1337)
     model = WPT(ModelConfig(**TINY))

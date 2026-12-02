@@ -1,4 +1,5 @@
-"""The FLOPs a step's updates spend, as its method counts them, and the
+"""What a step costs: the FLOPs its updates spend, as its method counts
+them, and the energy its device spends, as its meter measures it; and the
 points of its curve: the weights every N updates and after its last, each
 with the FLOPs spent up to it."""
 
@@ -8,10 +9,10 @@ import pytest
 import torch
 
 from wpt_model import PARTS, WPT, ModelConfig
-from wpt_orders.counts import scored_pass_compute
+from wpt_orders.counts import compute_per_token, scored_pass_compute
 from wpt_telemetry import Telemetry
-from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, Options, Strategy, in_process, load_step,
-                          train)
+from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, Options, Strategy, energy, in_process,
+                          load_step, train)
 
 TINY = dict(vocab_size=50, block_size=32, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
             attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2, expert_width=8, latent_width=8,
@@ -92,3 +93,56 @@ def test_a_resumed_step_counts_the_flops_spent_before_it_stopped(tmp_path, on_th
         run(PLAIN, every=0, folder=tmp_path, limit=Limit(updates=4))
     _, resumed, _ = run(PLAIN, every=0, folder=tmp_path, resume=True)
     assert resumed.flops == whole.flops > 0
+
+
+def test_reading_text_spends_every_token_of_its_windows_at_the_compute_per_token_of_their_length(dataset, on_the_cpu):
+    dock, record = dataset
+    step = load_step({"step": "read-text", "settings": {
+        "stages": [{"block_size": 16, "share": 1}, {"block_size": 32, "share": 1}], "tokens_per_update": 32,
+        "prefix_tokens": 320, "eval_tokens": 128, "eval_batches": 1}}, PARTS)
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    torch.manual_seed(1337)
+    try:
+        trained = train(WPT(ModelConfig(**TINY)), CPU, step, step.start_method(), environment, 1337, 1, Options(),
+                        identity=1, log=lambda *_: None)
+    finally:
+        environment.close()
+    numbers = ModelConfig(**TINY).numbers()
+    assert len(trained.stages) == 2 and trained.flops == sum(
+        stage["steps"] * stage["batch_size"] * stage["block_size"] * compute_per_token(numbers, 50, stage["block_size"])
+        for stage in trained.stages)
+
+
+class Fixed(energy.Meter):
+    """A meter that has measured 5 J whenever it is read."""
+    how, covers = "a fixed meter", "nothing"
+
+    def joules(self):
+        return 5.0
+
+
+def test_a_step_keeps_what_its_meter_measured_and_a_resumed_step_adds_what_it_spent_before(
+        tmp_path, monkeypatch, on_the_cpu):
+    monkeypatch.setattr(energy, "meter", lambda *_: Fixed())
+    _, whole, _ = run(PLAIN, every=0)
+    assert whole.energy == {"joules": 5.0, "how": "a fixed meter", "covers": "nothing"}
+    with pytest.raises(Interrupted):
+        run(PLAIN, every=0, folder=tmp_path, limit=Limit(updates=4))
+    _, resumed, _ = run(PLAIN, every=0, folder=tmp_path, resume=True)
+    assert resumed.energy["joules"] == 10.0  # its checkpoint's 5 J, then 5 J more
+
+
+def test_a_step_whose_device_measures_nothing_says_why(monkeypatch, on_the_cpu):
+    monkeypatch.setattr(energy, "meter", lambda *_: energy.Missing("no sensor"))
+    _, trained, _ = run(PLAIN, every=0)
+    assert trained.energy == {"joules": None, "why": "no sensor"}
+
+
+def test_a_counter_that_wraps_counts_across_the_wrap():
+    readings = iter([90.0, 10.0])
+    counter = energy.Counter(lambda: next(readings), "", "", wraps=100.0)
+    try:
+        assert counter.joules() == 20.0
+    finally:
+        counter.close()

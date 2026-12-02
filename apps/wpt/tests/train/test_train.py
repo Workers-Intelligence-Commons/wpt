@@ -748,6 +748,9 @@ def test_two_processes_train_the_same_model_as_one(built, on_the_cpu, tmp_path):
     assert all(torch.allclose(one[k], two[k], atol=1e-4) for k in one)
     provenance = json.loads((tmp_path / "two" / "provenance.json").read_text())
     assert provenance["strategy"]["processes"] == 2
+    # each process counts its slices: together, the whole windows' FLOPs
+    alone = json.loads((tmp_path / "one" / "provenance.json").read_text())
+    assert provenance["steps"][0]["flops"] == alone["steps"][0]["flops"] > 0
 
 
 def test_split_windows_in_segments_train_the_same_model_as_one_process(built, on_the_cpu, tmp_path):

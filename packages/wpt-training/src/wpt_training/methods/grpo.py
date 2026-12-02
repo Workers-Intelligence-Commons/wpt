@@ -9,7 +9,9 @@ expert layers keep, during the loss pass, the experts their routers chose
 while the model wrote the attempt (R3: wpt_model.Routes), so the loss
 scores each token through the experts that wrote it; hash-routed layers
 need nothing. The multi-token prediction block is not used, so it does
-not change.
+not change. The FLOPs it counts are those of its passes, the output head
+reading every token (wpt_training.learned.pass_compute); writing the
+attempts is not counted.
 
 A loss that is not finite stops the step (StepFailed): lower the
 optimizer's lr.
@@ -21,6 +23,7 @@ import torch.nn.functional as F
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
+from wpt_training.learned import pass_compute
 
 READS = "attempts"
 
@@ -41,6 +44,10 @@ class GRPO(Method):
             # the processes' gradients are averaged: each attempt counts world_size times
             (loss * strategy.world_size).backward()
         return loss.detach()
+
+    def compute(self, model, examples):
+        inputs, targets = examples[:2]  # every target is scored
+        return pass_compute(model, inputs, targets)
 
     def update_loss(self, losses, strategy):
         loss = super().update_loss(losses, strategy)

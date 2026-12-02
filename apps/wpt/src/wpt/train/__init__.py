@@ -224,9 +224,12 @@ against),
 provenance.json (what produced it: the depot, the snapshot with its
 change and digest, the order, the code's commit, the key, id and
 preparation of the vocabulary's and the corpus's deliveries, each step,
-its fingerprint and result, what of the corpus each one learned from, and
-the FLOPs its updates spent as its method counts them, `flops`, null for a
-method that counts none: wpt_training.Method.compute), points/ with
+its fingerprint and result, what of the corpus each one learned from, the
+FLOPs its updates spent as its method counts them, `flops`
+(wpt_training.Method.compute), and the energy its devices spent,
+`energy`: the joules measured, how and what they cover, or null joules
+and why (wpt_training.energy); `cost`, the steps' FLOPs and joules
+together), points/ with
 --points-every, CREDITS (every
 text the steps learned from, one line each, from the corpus's tables:
 wpt.train.notice), and LICENSE, NOTICE and README.md (the model card). It is written beside the target as a hidden folder,
@@ -886,6 +889,29 @@ def learned(done) -> dict:
     return found
 
 
+FLOPS_COUNTED = ("the model's FLOPs of every pass of every update (wpt_training.Method.compute): forward and "
+                 "backward, padding included; not recomputation, evaluations, the attempts the model wrote, nor "
+                 "the drafter")
+
+
+def cost(done) -> dict:
+    """What the steps cost together, each step's own in its `flops` and
+    `energy`: their FLOPs (`flops`, what is counted in `flops_counted`)
+    and the joules their devices spent (`joules`, measured); each None
+    when a step has none, the steps without them in `flops_missing` and
+    `energy_missing`. A step reused from an earlier run counts what it
+    cost then."""
+    flops = {step["number"]: step.get("flops") for step in done}
+    joules = {step["number"]: (step.get("energy") or {}).get("joules") for step in done}
+    found = {"flops": None if None in flops.values() else sum(flops.values()), "flops_counted": FLOPS_COUNTED,
+             "joules": None if None in joules.values() else sum(joules.values())}
+    for name, values in (("flops_missing", flops), ("energy_missing", joules)):
+        missing = [number for number, value in values.items() if value is None]
+        if missing:
+            found[name] = missing
+    return found
+
+
 def provenance(args, order, record, model_config, n_params, worker, strategy_file, done, texts, start=None):
     """What produced the model; worker: what the gpu worker said of itself
     when it was ready (its device, its processes, its Python and the
@@ -931,6 +957,7 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
         # each step in order: what it is, its fingerprint and kept result, whether this run reused it, what it
         # reached, and what of the corpus it learned from
         "steps": list(done),
+        "cost": cost(done),  # what the steps cost together: FLOPs and measured energy
         "model": model_config.numbers(),
         "parameters": n_params,
         **repository(),  # repository_commit, repository_dirty
