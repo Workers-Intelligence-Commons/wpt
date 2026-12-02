@@ -26,8 +26,9 @@ ROSE = 0.1  # nats the last losses' median may lie above its lowest before the n
 FEWER = 0.99  # a model that read under this share of the tokens its steps asked for is named
 IGNORED_OPTIONS = {"out", "run", "resume", "checkpoint_every", "points_every", "max_restarts", "shard_cache",
                    "stream_shards", "compile_cache", "profile_update", "stop_after_minutes", "stop_after_updates",
-                   "drafter"}
-# options of wpt train that change where and how often it writes, never what it computes
+                   "drafter", "seed"}
+# options of wpt train that change where and how often it writes, never what it computes, and seed, which the
+# order's seed in the provenance already shows
 
 
 def _read(path: Path):

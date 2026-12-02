@@ -246,10 +246,7 @@ def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_t
     for name in tunings:
         order = repo.model_order(f"{name}:256")
         assert order["start"]["model"] == "pocket-256x11" and order["model"] == repo.model_order("pocket:256")["model"]
-        # its sizes are the one fine-tuning with three seeds: only the seed differs between them
-        assert family.sizes(repo.family(name)) == ["256", "256-s1338", "256-s1339"]
-        for size, seed in (("256", 1337), ("256-s1338", 1338), ("256-s1339", 1339)):
-            assert repo.model_order(f"{name}:{size}") == {**order, "seed": seed}
+        assert family.sizes(repo.family(name)) == ["256"]
     pocket = repo.family("pocket")
     assert family.sizes(pocket) == ["64", "96", "128", "192", "256"]
     for size in family.sizes(pocket):

@@ -110,8 +110,9 @@ says how each method does with fewer.
 
 - The methods at equal FLOPs: their curves of the plain loss of the
   assistant's tokens against the FLOPs spent (wpt train --points-every,
-  which records each point's FLOPs), with 3 seeds each (the sizes 256,
-  256-s1338 and 256-s1339 of each order), read at the same budgets
+  which records each point's FLOPs), with 3 seeds each (each order as it
+  is, seed 1337, then with wpt train --seed 1338 and --seed 1339), read
+  at the same budgets
   (scripts/compare_points.py). A method learns more per FLOP when its
   curve lies below the others' by more than the seeds' spread.
 - The spread between seeds of one fine-tuning: no figure exists for it,

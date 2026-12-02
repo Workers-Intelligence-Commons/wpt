@@ -6,7 +6,8 @@ Usage, from the repository folder:
 
 Each METHOD names its runs' model folders, one per seed, in the same order
 for every method (the n-th folder of each method has the same seed: the
-same order of the conversations). A run's curve is its points
+same order of the conversations); a run of another seed is the method's
+order trained with wpt train --seed N. A run's curve is its points
 (FOLDER/points/*/evals/assistant_replies.json, the FLOPs in each point's
 provenance.json); --start adds the start model as the point at 0 FLOPs of
 every run. At each budget (by default N evenly spaced FLOPs up to the end of

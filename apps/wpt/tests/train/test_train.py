@@ -89,6 +89,22 @@ def test_training_writes_a_model_with_its_provenance(built, tmp_path, monkeypatc
     assert [s["token_sha256"] for s in provenance["shards"]] == [s["token_sha256"] for s in record["shards"]["plain"]]
 
 
+def test_a_seed_given_on_the_command_line_trains_as_an_order_of_that_seed_and_is_recorded(built, tmp_path):
+    # --seed 7 is the order with seed 7: the run's provenance names it, and the order written with seed 7
+    # finds the same step already kept (its fingerprint names the seed)
+    main([built.order("three", training=one_stage(3)), built.corpus_id, "--out", "given", "--seed", "7"])
+    provenance = json.loads((tmp_path / "given" / "provenance.json").read_text())
+    assert provenance["order"]["seed"] == 7 and provenance["options"]["seed"] == 7
+    main([built.order("seven", training={**one_stage(3), "seed": 7}), built.corpus_id, "--out", "written"])
+    [step] = json.loads((tmp_path / "written" / "provenance.json").read_text())["steps"]
+    assert step["reused"] and step["fingerprint"] == provenance["steps"][0]["fingerprint"]
+    given, written = (load_model(tmp_path / name).state_dict() for name in ("given", "written"))
+    assert given.keys() == written.keys() and all(torch.equal(given[key], written[key]) for key in given)
+    from wpt.train import parse_args
+    with pytest.raises(SystemExit):
+        parse_args(["r", "--seed", "-1"], environ={})
+
+
 @pytest.mark.drafter
 def test_a_order_with_one_vocabulary_table_trains_a_model_and_its_drafter(built, tmp_path):
     # tied_tables in the order's model: the run, its drafter (which reads the model's embedding and head)

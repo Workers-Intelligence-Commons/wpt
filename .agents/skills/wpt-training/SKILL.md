@@ -50,7 +50,9 @@ A part that finds it cannot do its job raises `StepFailed`.
 
 A strategy knows only the hardware: how many processes, which device, how
 a number is averaged. The options of `wpt train` only say how the hardware
-runs the order. Neither may change what the model learns.
+runs the order. Neither may change what the model learns. The one
+exception is `--seed`, which replaces the order's seed: the run's order,
+as its provenance records it, is then the order with that seed.
 
 The same order trains the same way on any number of processes, and a
 resumed step goes on exactly where it stopped. Anything a resumed step

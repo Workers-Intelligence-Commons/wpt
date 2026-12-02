@@ -18,7 +18,11 @@ each a built-in step of wpt_training (read-text, answer-as-assistant,
 answer-as-assistant-dft, answer-as-assistant-neftune,
 answer-as-assistant-anchored, finish-tasks,
 finish-tasks-with-less-writing) or a .py file, with its
-method, environment, optimizer, settings and locked parts. An order
+method, environment, optimizer, settings and locked parts. --seed N
+runs the order with the seed N in place of its own: the run's order is
+then the order with that seed, which its fingerprints, its record and
+its model's provenance.json (order.seed, and options.seed) name, so the
+same command makes the same run again. An order
 may start from a trained model (its start, found on the dock or in the
 folder --start names, checked by wpt.train.start): its steps run from
 that model's weights, and no earlier step runs. The model's context is
@@ -89,7 +93,7 @@ step-ends (the default), each step's last, with its end; every, each one
 the worker writes. The worker keeps every checkpoint on its own disk too,
 where its restarts find it.
 
-The options say only how the hardware runs it. --strategy names how the
+The options other than --seed say only how the hardware runs it. --strategy names how the
 hardware is used (`single`: one device; `ddp`: several processes on the
 gpu worker's machine, started by --processes), a built-in name or a .py
 file (see wpt_training), sent to the worker when it is not a built-in;
@@ -317,6 +321,9 @@ def parse_size(text):
 # option name, type, default, help
 OPTIONS = [
     ("out", str, "runs/default", "model folder to write"),
+    ("seed", int, None, "the seed the run trains with, in place of the order's: the initial weights (without a "
+                        "start) and every step's draws come from it, and the model's provenance.json names it "
+                        "(default: the order's seed)"),
     ("micro-batch", int, None, "examples per pass in one process (default: its whole share of each batch, or for "
                                "a stage of text windows or conversations, see --recompute, the examples "
                                "that fit the GPU's memory)"),
@@ -437,6 +444,8 @@ def parse_args(argv=None, environ=None):
         parser.error("--recompute-from: 0 (every stage) or a number of tokens")
     if args.recompute_from and args.recompute is not True:
         parser.error("--recompute-from narrows --recompute to the longer windows: give --recompute too")
+    if args.seed is not None and args.seed < 0:
+        parser.error("--seed: 0 or more")
     if args.profile_update < 0:
         parser.error("--profile-update: 0 (no profile) or an update's number")
     if args.scheduler_costs and not args.drafter:
@@ -467,13 +476,15 @@ def step_updates(entry) -> int:
     return sum(stage["steps"] for stage in stages)
 
 
-def load_order(name):
+def load_order(name, seed=None):
     """The model order FAMILY:SIZE[:RUN] names, checked against its schema,
-    from the repository holding the current folder."""
+    from the repository holding the current folder; with seed (--seed), its
+    seed in place of the order's."""
     try:
-        return Orders.find().model_order(name, step_updates)
+        order = Orders.find().model_order(name, step_updates)
     except (OrderError, PluginError) as error:
         raise InputError(str(error)) from None
+    return order if seed is None else {**order, "seed": seed}
 
 
 def named(name) -> dict:
@@ -1074,7 +1085,7 @@ def _run(args, record, dock, telemetry, environ, start=None) -> int:
     """The run, from the order's start model when it has one; its exit code."""
     try:
         with telemetry.span("inputs.order", order=args.order):
-            order = with_prefixes(load_order(args.order), record,
+            order = with_prefixes(load_order(args.order, args.seed), record,
                                    lambda text: telemetry.log(text, WARNING))
             strategy_file = strategy_plugin(args.strategy)
         with telemetry.span("inputs.steps", steps=len(order["steps"])):
