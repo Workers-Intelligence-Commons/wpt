@@ -5,7 +5,8 @@ the tokens the assistant wrote only (thinking, text, tool calls and the
 closing <|im_end|>): the other turns are context the model reads and does
 not learn to write. The loss of an update is the mean over every such
 token of its conversations, on every process. Only those tokens are
-scored, a chunk at a time (wpt_training.learned). The multi-token
+scored, a chunk at a time (wpt_training.learned), and the FLOPs it counts
+are those of its passes (wpt_training.learned.pass_compute). The multi-token
 prediction block is not used, so it does not change.
 
 A loss that is not finite stops the step (StepFailed): lower the
@@ -16,7 +17,7 @@ import math
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
-from wpt_training.learned import next_token_loss
+from wpt_training.learned import next_token_loss, pass_compute
 
 READS = "conversations"
 
@@ -35,6 +36,10 @@ class AssistantTokens(Method):
             # the processes' gradients are averaged: each process's share counts world_size times
             (share * strategy.world_size).backward()
         return share.detach()
+
+    def compute(self, model, examples):
+        inputs, targets, _ = examples
+        return pass_compute(model, inputs, targets)
 
     def update_loss(self, losses, strategy):
         loss = super().update_loss(losses, strategy)

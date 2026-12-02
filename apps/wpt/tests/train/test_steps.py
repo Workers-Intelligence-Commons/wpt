@@ -13,6 +13,7 @@ import torch
 from safetensors.torch import load_file
 
 import wpt_agent
+import wpt.eval
 import wpt.train
 from wpt_agent import images, played
 from depot import NewText
@@ -120,6 +121,27 @@ def test_answer_as_assistant_learns_from_the_corpus_s_conversations_and_credits_
     lines = credited(tmp_path / "model")
     assert len(lines) == 17 == len(credited(tmp_path / "base")) + 1  # the plain texts stay credited
     assert "2. `answer-as-assistant`" in (tmp_path / "model" / "README.md").read_text()
+
+
+def test_points_every_keeps_each_step_s_points_as_model_folders_wpt_eval_opens(built, tmp_path):
+    # 3 conversations, 8 per update, 3 epochs: answer-as-assistant makes 3 updates, read-text 1
+    dataset = talks(built, count=2)
+    order = built.order("chat", training=one_stage(1, 64), steps=[{"step": "answer-as-assistant"}], snapshot="chat")
+    train([order, dataset, "--out", "model", "--points-every", "2"])
+    model = tmp_path / "model"
+    found = sorted(path.name for path in (model / "points").iterdir())
+    assert found == ["step1-update000001", "step2-update000002", "step2-update000003"]
+    steps = json.loads((model / "provenance.json").read_text())["steps"]
+    assert steps[0]["flops"] is None and steps[1]["flops"] > 0  # read-text's method counts none
+    last = model / "points" / "step2-update000003"
+    point = json.loads((last / "provenance.json").read_text())
+    assert point["point"] == {"step": 2, "update": 3, "flops": steps[1]["flops"]}
+    assert 0 < json.loads((model / "points" / "step2-update000002" / "provenance.json").read_text())[
+        "point"]["flops"] < steps[1]["flops"]
+    # the step's last point holds the model's weights, and wpt eval opens it as a model saved without a drafter
+    weights, own = load_file(last / "model.safetensors"), load_file(model / "model.safetensors")
+    assert weights.keys() == own.keys() and all(torch.equal(weights[name], own[name]) for name in own)
+    assert wpt.eval.open_context(last, built.dock).provenance["point"]["update"] == 3
 
 
 @dataclass

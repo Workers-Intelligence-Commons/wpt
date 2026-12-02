@@ -221,6 +221,21 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 
 
+def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
+    model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
+    vocab, head = 16384, 6 * 16384 * 256
+    none = counts.scored_pass_compute(model, vocab, 2, 1000, 0)
+    # the layers and the final norm at the 2 x 1,000 tokens of the pass, padding included
+    assert none == 2000 * (counts.layers_compute_per_token(model, 1000) + 6 * 256)
+    assert counts.scored_pass_compute(model, vocab, 2, 1000, 300) - none == 300 * head
+    # a forward pass alone is a third of training, exactly
+    assert 3 * counts.scored_pass_compute(model, vocab, 2, 1000, 300, forward_only=True) == \
+        counts.scored_pass_compute(model, vocab, 2, 1000, 300)
+    # a token of a 1,000-token window of text costs more: the multi-token prediction block and its read of the head
+    assert counts.compute_per_token(model, vocab, 1000) - counts.scored_pass_compute(model, vocab, 1, 1000, 1000) \
+        / 1000 > head
+
+
 def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_they_say():
     # pocket's sizes are its widths, read from one corpus; coherent and test have one size each, and so has each
     # fine-tuning of pocket-256x11, which starts from that model, of the architecture of pocket's size 256

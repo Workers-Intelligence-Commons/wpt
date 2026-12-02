@@ -23,7 +23,9 @@ two frozen models run in evaluation mode, without gradients, before each
 training pass; the step holds them on the model's device from the first
 round on. The weights the step starts from wait in the host's memory until
 the first part ends. All three are part of the method's state, so a resumed
-step goes on in the part it stopped in. The multi-token prediction block is
+step goes on in the part it stopped in. The FLOPs it counts (compute) are
+a pass's training, plus in the rounds the two frozen models' forward
+passes. The multi-token prediction block is
 not used, so it does not change.
 
 A loss that is not finite stops the step (StepFailed): lower the
@@ -38,7 +40,7 @@ import torch.nn.functional as F
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
-from wpt_training.learned import learned_hidden, next_token_loss, summed
+from wpt_training.learned import learned_hidden, next_token_loss, pass_compute, summed
 
 READS = "conversations"
 SETTINGS = {"rounds": 5, "alpha": 0.5, "space": "logits"}
@@ -113,6 +115,15 @@ class AssistantTokensAnchored(Method):
             share = summed(model, hidden, self._distilled, *frozen_hidden) / learned
             (share * strategy.world_size).backward()
         return share.detach()
+
+    def compute(self, model, examples):
+        """The pass's training, and in a round each frozen model's forward
+        pass when the pass learns something."""
+        inputs, targets, _ = examples
+        found = pass_compute(model, inputs, targets)
+        if self.part and (targets != IGNORED).any():
+            found += 2 * pass_compute(model, inputs, targets, forward_only=True)
+        return found
 
     def _distilled(self, scores, current, reference):
         """KL(anchor || model) summed over a chunk of the tokens learned: the

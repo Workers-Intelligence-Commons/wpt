@@ -158,6 +158,13 @@ printing and recording what it measured from there: the tokens per second
 and the time its text windows take at that speed.
 --profile-update N runs update N of each step under torch.profiler and gives the
 run's record profile.txt.
+--points-every N keeps the points of each step's curve: after every N-th
+update of a step and after its last, the gpu worker sends the weights and
+the FLOPs spent up to them, and the model folder gets each as a model
+folder of its own in points/ (step<N>-update<U>, written by
+write_points), which wpt eval measures like any model. The points of this
+command's run only: a run continued by --resume after this command
+stopped keeps those made after it.
 After a crash, every process on the gpu worker starts again, up
 to --max-restarts times (default 3), and continues from the worker's own
 checkpoint; 0 starts no launcher there.
@@ -215,7 +222,10 @@ against),
 provenance.json (what produced it: the depot, the snapshot with its
 change and digest, the order, the code's commit, the key, id and
 preparation of the vocabulary's and the corpus's deliveries, each step,
-its fingerprint and result, and what of the corpus each one learned from), CREDITS (every
+its fingerprint and result, what of the corpus each one learned from, and
+the FLOPs its updates spent as its method counts them, `flops`, null for a
+method that counts none: wpt_training.Method.compute), points/ with
+--points-every, CREDITS (every
 text the steps learned from, one line each, from the corpus's tables:
 wpt.train.notice), and LICENSE, NOTICE and README.md (the model card). It is written beside the target as a hidden folder,
 recorded, then renamed into place: a run that fails before leaves the
@@ -278,6 +288,7 @@ from .remote import Training
 
 SIZE_UNITS = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
 CHECKPOINT_FOLDER = "checkpoint"
+POINTS_FOLDER = "points"  # the model folder's points of its steps (--points-every), each a model folder
 LOST = 4  # a gpu worker could not be reached or its link broke: the manager may replace it and resume
 CRASHED = 5  # a training process crashed while the run spans several gpu workers: the manager may resume
 LINK_CHECKPOINTS = "WPT_LINK_CHECKPOINTS"  # every: each checkpoint comes back from the gpu worker; step-ends: each step's last
@@ -311,6 +322,8 @@ OPTIONS = [
                                "that fit the GPU's memory)"),
     ("checkpoint-every", int, 500, "write a checkpoint every N updates of a step (0: none during a step); each "
                                    "step's result is kept on the dock when it ends"),
+    ("points-every", int, 0, "keep the weights every N updates of a step and after its last, with the FLOPs spent "
+                             "up to them, as model folders in the model folder's points/ (0: none)"),
     ("segment", int, 0, "run a window longer than this many tokens as consecutive segments (with --strategy split, "
                         "each process's slice): the same training with less memory, each segment but the last run "
                         "twice (a multiple of 128; 0: whole windows)"),
@@ -1360,6 +1373,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
             "checkpoint": str(checkpoint), "join": telemetry.child_environment(live=False),
             "options": {"strategy": args.strategy, "processes": args.processes, "max_restarts": args.max_restarts,
                         "micro_batch": args.micro_batch, "checkpoint_every": args.checkpoint_every,
+                        "points_every": args.points_every,
                         "segment": args.segment, "stream": args.stream, "stream_shards": args.stream_shards,
                         "recompute": args.recompute, "recompute_from": args.recompute_from,
                         "compile": args.compile, "compile_cache": args.compile_cache, "resume": args.resume,
@@ -1419,6 +1433,26 @@ def _lost(error, telemetry) -> int:
     telemetry.log(f"gpu worker lost: {error}; what the manager holds stays: --resume continues from its checkpoint",
                   ERROR)
     return LOST
+
+
+def write_points(points, model, folder, vocabulary: bytes, tokenizer_name: str, written: dict, max_shard_bytes):
+    """Each point (--points-every: a state file of its step, update, FLOPs
+    and weights) as a model folder of its own, folder/points/step<N>-
+    update<U>, which wpt eval measures as it measures the model: its
+    weights, its vocabulary and chat format, and the model's provenance
+    (written) with the point's step, update and FLOPs (`point`) and no
+    drafter (options.drafter false). model ends holding the last point's
+    weights."""
+    for path in points:
+        state = load_state(path)
+        target = folder / POINTS_FOLDER / f"step{state['step']}-update{state['update']:06d}"
+        model.load_state_dict(state["model"])
+        save_model(model, target, vocabulary, tokenizer_name, max_shard_bytes=max_shard_bytes,
+                   metadata=WEIGHT_METADATA)
+        export_formats(target)
+        about = {**written, "options": {**written["options"], "drafter": False},
+                 "point": {"step": state["step"], "update": state["update"], "flops": state["flops"]}}
+        (target / "provenance.json").write_text(json.dumps(about, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def end_reads(dock, record, start, done) -> dict:
@@ -1487,6 +1521,10 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                                      answers.run.strategy_file, done, count, answers.run.start)
                 (staging / "provenance.json").write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8",
                                                          newline="\n")
+            if answers.points:
+                with telemetry.span("model.points", points=len(answers.points)):
+                    write_points(answers.points, model, staging, vocabulary, tokenizer_name, written,
+                                 args.max_shard_size)
             write_documents(staging)
             files = file_hashes(staging)
             telemetry.event("model.files", files=files)

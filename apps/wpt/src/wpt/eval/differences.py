@@ -24,8 +24,9 @@ from .evals.health import log_lines, stage_starts, training_figures
 
 ROSE = 0.1  # nats the last losses' median may lie above its lowest before the note names it
 FEWER = 0.99  # a model that read under this share of the tokens its steps asked for is named
-IGNORED_OPTIONS = {"out", "run", "resume", "checkpoint_every", "max_restarts", "shard_cache", "stream_shards",
-                   "compile_cache", "profile_update", "stop_after_minutes", "stop_after_updates", "drafter"}
+IGNORED_OPTIONS = {"out", "run", "resume", "checkpoint_every", "points_every", "max_restarts", "shard_cache",
+                   "stream_shards", "compile_cache", "profile_update", "stop_after_minutes", "stop_after_updates",
+                   "drafter"}
 # options of wpt train that change where and how often it writes, never what it computes
 
 

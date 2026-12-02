@@ -195,6 +195,14 @@ class Method:
         tensor."""
         raise NotImplementedError
 
+    def compute(self, model, examples) -> int | None:
+        """The FLOPs that learn just spent on this pass of examples, counted
+        as wpt_orders.counts counts them (the model's FLOPs: what the
+        hardware computes again, such as recomputed layers, is not
+        counted), which the runner adds up over the step; None when the
+        method does not count them."""
+        return None
+
     def update_loss(self, losses, strategy) -> float:
         """The update's loss from this process's passes' values, the same in
         every process: by default, the shares of every pass of every
