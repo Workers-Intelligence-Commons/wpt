@@ -7,8 +7,8 @@ inputs. The freight
 runs the code in a sandbox, answers what the code asks, and leaves on the
 dock the files the code wrote, a delivery note and a read log. The read
 log says what the code read of the depot, so the authors of everything a
-delivery holds can always be credited, and the freight finds every
-delivery an erasure reached.
+delivery holds can always be credited, and the freight finds the
+deliveries an erasure reached and deletes their files.
 
 The freight knows nothing of what the code does. It has no notion of a
 corpus, a part, a weight or a conversation. What to read, what to keep
@@ -30,7 +30,7 @@ working folder.
 | Setting | What it names |
 | --- | --- |
 | `FREIGHT_HOME` (`home`) | the freight's own folder: its queue and the work of its jobs, which nothing backs up |
-| `DEPOT` (`depot`) | the depot it reads, by its address |
+| `DEPOT` (`depot`) | the depot it reads, by its address on this machine |
 | `DOCK` (`dock`) | the dock it delivers on, by its URL |
 | `FREIGHT_SANDBOX` | the sandbox the code runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
 | `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds the program may take; three quarters of the machine's memory and no limit by default |
@@ -58,9 +58,13 @@ A request is a JSON object:
 }
 ```
 
-- `snapshot`: the snapshot the code reads. Its change number and digest
-  are checked against the depot's. `owner` is the depot that made the
-  snapshot, for a snapshot of the upstream; by default, the depot asked.
+- `depot`: the public address of the depot the setting `DEPOT` names. The
+  freight reads the depot `DEPOT` names, and writes `depot` into the
+  delivery note and the read log as the depot's name.
+- `snapshot`: the snapshot the code reads. Its `change` and `digest` are
+  checked against the `at_change` and `digest` that `depot.api.snapshot`
+  gives for it. `owner` is the depot that made the snapshot, for a
+  snapshot of the upstream; by default, the depot asked.
 - `code`: the program, as Python files and the function it runs. Each
   path is relative and made of plain names. The files hold at most 8 MiB
   in all. `entry` is `module:function`, a function that takes no
@@ -108,8 +112,9 @@ The freight's first message is `start`:
  "threads": 8}
 ```
 
-`summary` is the snapshot's summary as the depot gives it, so the code
-learns what the snapshot holds without walking its rows. `inputs` lists
+`at_change` and `digest` are the depot's, the same as the request's once
+checked. `summary` is the snapshot's summary as the depot gives it, so the
+code learns what the snapshot holds without walking its rows. `inputs` lists
 the files of each input. `threads` is how many threads the program may
 use.
 
@@ -145,7 +150,19 @@ whole file without `span`.
 `{"type": "write", "path": P, "bytes": B}`, followed by the file's bytes,
 writes a file of the delivery under `files/`. Its path is relative and
 made of plain names. The answer is `{"type": "written", "sha256": ...}`.
-Each path is written once: a second write of the same path fails the job.
+
+A large file, such as a corpus shard of 256 MiB, is written in pieces
+instead of in one message:
+
+| The program sends | The freight answers |
+| --- | --- |
+| `{"type": "open", "path": P}` | `{"type": "opened"}`: the file is empty |
+| `{"type": "append", "path": P, "bytes": B}`, followed by the bytes | `{"type": "appended"}`: the bytes are added at the end of the file |
+| `{"type": "close", "path": P}` | `{"type": "written", "sha256": ...}`: the file is part of the delivery |
+
+Each path is written once, by `write` or by `open`: a second one for the
+same path fails the job. So does an `append` or a `close` of a path that
+is not open, and a file still open when the program sends `done`.
 
 ### The store
 
@@ -166,8 +183,9 @@ log with `log`.
 | `{"type": "done", "result": {...}}` | the end: `result` goes into the delivery note |
 | `{"type": "failed", "reason": R}` | the code cannot do its job, and the job fails with that reason |
 
-A program that exits before `done` or `failed`, or writes a line that is
-no message, fails the job.
+Neither `done` nor `failed` gets an answer: the program exits after
+sending one. A program that exits before `done` or `failed`, or writes a
+line that is no message, fails the job.
 
 ### Resuming
 
@@ -199,8 +217,13 @@ say which fields the answers gave:
 The log holds indexes into the depot only: the depot, the text and the
 revision. It never copies a credit or a license, because the exact
 credits are always found again in the depot from these indexes. It is
-kept compact, about one bit for each text revision of the depot and each
-flag.
+kept compact, about one bit for each text revision of the snapshot and
+each flag.
+
+The freight numbers the text revisions of a snapshot by their place in
+the snapshot's listing order, which a snapshot fixes, and a revision's
+bits sit at its number. So the same reads of the same snapshot give the
+same log. An input's log keeps the numbering of its own snapshot.
 
 A delivery's log also holds the logs of the inputs the code read. When the
 code reads a file of an input, it has read everything that input read, so
@@ -222,9 +245,10 @@ The program runs in the sandbox the setting `FREIGHT_SANDBOX` names:
   environment emptied but for the search path. It runs only when the
   setting names it, and is meant for a machine without bubblewrap.
 
-Either way the program's address space, processor time, file sizes and
-open files are bounded (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`). A job
-whose sandbox cannot run fails.
+Either way the program's address space and processor time are bounded
+(`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`), each file it writes in the
+sandbox holds at most 64 GiB, and it holds at most 4,096 files open at
+once. A job whose sandbox cannot run fails.
 
 On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor
 profile `bwrap-userns-restrict` lets it make the user namespaces Ubuntu
@@ -248,9 +272,10 @@ check ([Erasures](#erasures)). It then checks the request, checks its
 snapshot against the depot, and checks that the dock holds its inputs. A
 request whose delivery the dock holds is a job done at once, its answer
 that delivery's note. It refuses a request that cannot be met
-(`Refused`), a request when a job of the same key is queued or running
-(`Busy`), and a home or a queue as [Who may send a
-request](#who-may-send-a-request) says (`Unsafe`).
+(`Refused`), which includes a request when an erasure reached its
+delivery or one of its inputs. It refuses a request when a job of the
+same key is queued or running (`Busy`), and a home or a queue as [Who may
+send a request](#who-may-send-a-request) says (`Unsafe`).
 
 `wait(job, home=, seconds=)` gives the job's state once it ended, or after
 `seconds`. While no other process runs the queue, this one runs it, the
@@ -271,7 +296,7 @@ last made first.
 
 `reads(key, dock=)` gives the read log of a delivery as a stream of
 entries `{depot, id, revision, flags}`, `flags` the names of the flags
-set.
+set. It refuses (`Refused`) a delivery that has no read log.
 
 `check(home=, depot=, dock=)` looks for the erasures carried out since
 the last check and gives `{mark, erasures, reached}`: the depot's mark
@@ -314,15 +339,20 @@ deliveries/<delivery key>/
     files/...          what the code wrote
 ```
 
-A failed job leaves no delivery note. Everything a job delivers stays on
-the dock, since the freight deletes no delivery.
+A failed job leaves no delivery note. A delivery stays on the dock, and
+the freight deletes only the files of one an erasure reached
+([Erasures](#erasures)).
+
+A delivery made before this contract has no read log. It stays on the
+dock as it is. The freight refuses it as an input, because nothing says
+what its code read, and it cannot tell whether an erasure reached it.
 
 The delivery note holds:
 
 | Field | What it holds |
 | --- | --- |
 | `key` | the delivery key |
-| `id` | covers the key, the SHA-256 of every file and of the read log |
+| `id` | the SHA-256 of the canonical JSON of the key, the `path` and `sha256` of each file, and the read log's `sha256` |
 | `depot`, `request` | the request, its code named by its SHA-256 and entry |
 | `origin` | the checkout the request that made the delivery was sent from, as the request said it |
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
@@ -330,7 +360,7 @@ The delivery note holds:
 | `result` | what the code answered with `done` |
 | `files` | each file the code wrote: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
 | `reads` | the read log's `key`, `sha256` and `bytes` on the dock, and how many text revisions it holds |
-| `erasures` | the erasures that reached the delivery since it was made, each with when the freight found it |
+| `erasures` | the erasures that reached the delivery, each its `id` and when the freight found it, in UTC |
 | `made_at`, `format` | when the delivery was made, in UTC, and under which `FORMAT` |
 
 ## Erasures
@@ -344,6 +374,14 @@ writes each erasure into the note of every delivery it reached. It asks
 before every job, before it answers a request, and whenever `check` runs,
 so a delivery is known to be reached only once the freight has asked.
 
-The freight decides nothing about a delivery an erasure reached, so the
-delivery stays on the dock, and whoever uses it reads its `erasures` and
-decides.
+The freight deletes from the dock the files under `files/` of a delivery
+an erasure reached, since an erasure obliges whoever holds the text to
+remove it. The note, the code and the read log stay, and the note's
+`erasures` says which erasure reached the delivery and when. The freight
+refuses a reached delivery as an input, before it queues a request and
+again before the job runs.
+
+Nothing makes a reached delivery again. The erasure changes the depot, so
+a request on a newer snapshot has another key, and its job is the
+rebuild. A request on the same snapshot gives the key of the reached
+delivery, and the freight refuses it.
