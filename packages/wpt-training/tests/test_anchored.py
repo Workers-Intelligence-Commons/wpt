@@ -106,7 +106,9 @@ def test_the_anchor_is_the_normalized_geometric_mean_in_logits_and_the_mixture_i
 
 
 @pytest.mark.parametrize("space", ["logits", "probabilities"])
-def test_a_round_s_loss_is_kl_from_the_anchor_to_the_model_at_the_assistant_s_tokens_alone(space):
+def test_a_round_s_loss_is_kl_from_the_anchor_to_the_model_at_the_assistant_s_tokens_alone(monkeypatch, space):
+    from wpt_training import learned
+    monkeypatch.setattr(learned, "SCORES", 3 * TINY["vocab_size"])  # the 4 tokens learned in chunks of 3
     step, method, environment = started({"step": "answer-as-assistant-anchored",
                                          "settings": {**SMALL, "space": space, "alpha": 0.25}})
     torch.manual_seed(0)

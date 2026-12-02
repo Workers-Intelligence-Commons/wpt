@@ -398,7 +398,7 @@ class WPT(nn.Module):
         self.canonical.copy_(ids)
 
     def forward(self, idx, next_tokens=None, *, record: Routes | None = None, replay: Routes | None = None,
-                sequence=None, features=(), targets=None, by_pass=False):
+                sequence=None, features=(), targets=None, by_pass=False, head_input=False):
         """(B, T) token ids -> (B, T, vocab_size) next-token scores. With
         next_tokens, the (B, T) tokens that follow idx, also returns the
         multi-token prediction block's scores for the token after each next
@@ -429,7 +429,12 @@ class WPT(nn.Module):
         the output head; the multi-token prediction block reads the last
         pass alone. With by_pass and targets, the tuple ends with each
         weighted pass's own summed next-token cross-entropy, (passes,), in
-        order, detached."""
+        order, detached.
+
+        With head_input and no targets, the hidden states the output head
+        reads (B, T, d_model) come back in place of the next-token scores:
+        scores() gives their scores, the same as forward's, so that a loss
+        may score only some of them, a few at a time."""
         sequence = WHOLE if sequence is None else sequence
         if targets is not None and next_tokens is None and len(targets) > 1:
             raise ValueError("targets after next need next_tokens")
@@ -441,7 +446,8 @@ class WPT(nn.Module):
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
             hidden, found, exited = self._hidden(idx, record, replay, sequence, features, targets is not None)
             if targets is None:
-                outputs = [self.head(self.final_norm(hidden)).float()]
+                read = self.final_norm(hidden)
+                outputs = [read if head_input else self.head(read).float()]
                 if next_tokens is not None:
                     mtp = self._running(self.mtp, sequence)
                     outputs.append(self.head(mtp(hidden, self.embedding(next_tokens), sequence)).float())
@@ -450,6 +456,13 @@ class WPT(nn.Module):
             if features:
                 outputs.append(found)
             return outputs[0] if len(outputs) == 1 else tuple(outputs)
+
+    def scores(self, hidden):
+        """The next-token scores (..., vocab_size), in FP32, of hidden states
+        the output head reads (forward's head_input), in forward's
+        autocast."""
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=hidden.is_cuda):
+            return self.head(hidden).float()
 
     def losses(self, idx, next_tokens, targets, record=None, replay=None, sequence=WHOLE, by_pass=False):
         """forward's summed cross-entropies, computed as they are (no

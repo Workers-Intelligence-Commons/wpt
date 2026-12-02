@@ -5,7 +5,9 @@ Each conversation is read whole, and the loss is the next-token loss of
 the tokens the assistant wrote only (thinking, text, tool calls and the
 closing <|im_end|>): the other turns are context the model reads and does
 not learn to write. The loss of an update is the mean over every such
-token of its conversations, on every process. The multi-token prediction block is not used, so it does not change.
+token of its conversations, on every process. Only those tokens are
+scored, a chunk at a time (wpt_training.learned). The multi-token
+prediction block is not used, so it does not change.
 
 A loss that is not finite stops the step (StepFailed): lower the
 optimizer's lr.
@@ -13,10 +15,9 @@ optimizer's lr.
 
 import math
 
-import torch.nn.functional as F
-
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
+from wpt_training.learned import next_token_loss
 
 READS = "conversations"
 
@@ -31,9 +32,7 @@ class AssistantTokens(Method):
         over every process."""
         inputs, targets, learned = examples
         with quiet(True):
-            logits = wrapped(inputs)
-            share = F.cross_entropy(logits.float().reshape(-1, logits.size(-1)), targets.reshape(-1),
-                                    reduction="sum") / learned
+            share = next_token_loss(model, wrapped, inputs, targets) / learned
             # the processes' gradients are averaged: each process's share counts world_size times
             (share * strategy.world_size).backward()
         return share.detach()

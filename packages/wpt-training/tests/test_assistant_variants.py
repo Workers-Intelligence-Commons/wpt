@@ -21,16 +21,20 @@ def quiet(final):
 
 
 class Tiny(nn.Module):
-    """An embedding and a head; keeps the embeddings its last pass read."""
+    """An embedding and a head, as WPT gives them to a method; keeps the embeddings its last pass read."""
 
     def __init__(self, vocab=7, width=6):
         super().__init__()
+        self.config = SimpleNamespace(vocab_size=vocab)
         self.embedding = nn.Embedding(vocab, width)
         self.head = nn.Linear(width, vocab, bias=False)
 
-    def forward(self, idx):
+    def forward(self, idx, head_input=False):
         self.seen = self.embedding(idx)
-        return self.head(self.seen)
+        return self.seen if head_input else self.scores(self.seen)
+
+    def scores(self, hidden):
+        return self.head(hidden).float()
 
 
 def method_of(name, settings=None):

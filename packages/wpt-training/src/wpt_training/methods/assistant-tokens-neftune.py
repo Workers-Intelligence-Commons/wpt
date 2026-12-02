@@ -4,7 +4,8 @@ step").
 
 The loss is assistant-tokens': the next-token loss of the tokens the
 assistant wrote only, the mean over every such token of the update's
-conversations, on every process. During its passes, while the model is in
+conversations, on every process, only those tokens scored
+(wpt_training.learned). During its passes, while the model is in
 training mode with gradients on, the input embeddings (the model's
 `embedding` part) receive uniform noise in [-1, 1] times alpha / sqrt(L *
 d), L the pass's padded length and d the model's width (Jain et al.,
@@ -21,10 +22,10 @@ optimizer's lr.
 import math
 
 import torch
-import torch.nn.functional as F
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
+from wpt_training.learned import next_token_loss
 
 READS = "conversations"
 SETTINGS = {"alpha": 5.0}
@@ -56,9 +57,7 @@ class AssistantTokensNeftune(Method):
         handle = model.embedding.register_forward_hook(noisy(self.alpha))  # on for this pass only
         try:
             with quiet(True):
-                logits = wrapped(inputs)
-                share = F.cross_entropy(logits.float().reshape(-1, logits.size(-1)), targets.reshape(-1),
-                                        reduction="sum") / learned
+                share = next_token_loss(model, wrapped, inputs, targets) / learned
                 # the processes' gradients are averaged: each process's share counts world_size times
                 (share * strategy.world_size).backward()
         finally:

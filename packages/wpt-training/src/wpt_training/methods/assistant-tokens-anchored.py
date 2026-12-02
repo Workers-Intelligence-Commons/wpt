@@ -17,7 +17,8 @@ reference, in `space`:
 
 The loss is KL(anchor || model) at each such token, summed over every such
 token of the update's conversations, on every process, divided by their
-number, as assistant-tokens reduces it. The anchor takes no gradient. The
+number, as assistant-tokens reduces it, only those tokens scored
+(wpt_training.learned). The anchor takes no gradient. The
 two frozen models run in evaluation mode, without gradients, before each
 training pass; the step holds them on the model's device from the first
 round on. The weights the step starts from wait in the host's memory until
@@ -37,6 +38,7 @@ import torch.nn.functional as F
 
 from wpt_model import MULTI_TOKEN_PREDICTION
 from wpt_training import Method, StepFailed
+from wpt_training.learned import learned_hidden, next_token_loss, summed
 
 READS = "conversations"
 SETTINGS = {"rounds": 5, "alpha": 0.5, "space": "logits"}
@@ -95,26 +97,31 @@ class AssistantTokensAnchored(Method):
         inputs, targets, learned = examples
         if self.part == 0:
             with quiet(True):
-                logits = wrapped(inputs)
-                share = F.cross_entropy(logits.float().reshape(-1, logits.size(-1)), targets.reshape(-1),
-                                        reduction="sum") / learned
+                share = next_token_loss(model, wrapped, inputs, targets) / learned
                 # the processes' gradients are averaged: each process's share counts world_size times
                 (share * strategy.world_size).backward()
             return share.detach()
         chosen = targets != IGNORED
-        anchor = None
+        frozen_hidden = ()
         if chosen.any():  # a pass that learns nothing needs no anchor
             with torch.no_grad():
-                anchor = anchor_log_probabilities(self.anchor(inputs)[chosen], self.reference(inputs)[chosen],
-                                                  self.alpha, self.space)
+                frozen_hidden = (self.anchor(inputs, head_input=True)[chosen],
+                                 self.reference(inputs, head_input=True)[chosen])
         with quiet(True):
-            log_p = F.log_softmax(wrapped(inputs)[chosen].float(), -1)
-            if anchor is None:
-                share = log_p.sum() / learned  # 0, through the graph, so every process exchanges its gradients
-            else:
-                share = (anchor.exp() * (anchor - log_p)).sum() / learned
+            hidden, _ = learned_hidden(wrapped, inputs, targets)
+            # with nothing learned, 0 through the graph, so every process exchanges its gradients
+            share = summed(model, hidden, self._distilled, *frozen_hidden) / learned
             (share * strategy.world_size).backward()
         return share.detach()
+
+    def _distilled(self, scores, current, reference):
+        """KL(anchor || model) summed over a chunk of the tokens learned: the
+        model's FP32 scores (N, V), and the hidden states the two frozen
+        models' heads read at the same tokens (N, d_model)."""
+        with torch.no_grad():
+            anchor = anchor_log_probabilities(self.anchor.scores(current), self.reference.scores(reference),
+                                              self.alpha, self.space)
+        return (anchor.exp() * (anchor - F.log_softmax(scores, -1))).sum()
 
     def update_loss(self, losses, strategy):
         loss = super().update_loss(losses, strategy)
