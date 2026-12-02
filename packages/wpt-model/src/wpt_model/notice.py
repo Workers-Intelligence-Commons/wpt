@@ -248,6 +248,14 @@ def _learned_from(provenance):
     return [f"From {corpus_label(provenance)}:"]
 
 
+def _made_by(vocabulary) -> str:
+    """The preparation that made a vocabulary delivery: its parts' code entries, or, in a folder whose delivery
+    names no parts, its preparation's name."""
+    if "parts" in vocabulary:
+        return ", ".join(one["preparation"]["code"]["entry"] for one in vocabulary["parts"])
+    return (vocabulary.get("preparation") or {}).get("name", "an unnamed preparation")
+
+
 def _corpus_lines(provenance):
     """The model card's lines on the corpus."""
     delivered = deliveries(provenance)
@@ -265,7 +273,7 @@ def _corpus_lines(provenance):
                 + (" (adopted from the depot's tokenizer recipe "
                    f"{vocabulary['adopted'].get('recipe')} version {vocabulary['adopted'].get('version')})"
                    if "adopted" in vocabulary else
-                   f" (made by {', '.join(one['preparation']['code']['entry'] for one in vocabulary['parts'])})")]
+                   f" (made by {_made_by(vocabulary)})")]
     if on_snapshot(provenance):
         built = (provenance["corpus"].get("data") or {}).get("total_tokens")
         wanted = (provenance.get("data") or {}).get("total_tokens")

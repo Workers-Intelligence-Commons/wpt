@@ -331,11 +331,16 @@ def held_out(corpus: dict, tokens: dict) -> dict | None:
 
 def _named(note: dict) -> dict:
     """What a model folder keeps of a delivery: its key, id and the code of its parts (for an adopted one, where
-    it comes from)."""
-    made = ({"adopted": note["adopted"]} if "adopted" in note
-            else {"parts": [{"name": one["name"], "selection": {"code": one["selection"]["code"]},
-                             "preparation": {key: one["preparation"][key] for key in ("code", "version", "settings")}}
-                            for one in note["parts"]]})
+    it comes from; for one made before deliveries had parts, its preparation)."""
+    if "adopted" in note:
+        made = {"adopted": note["adopted"]}
+    elif "parts" not in note:
+        made = {"preparation": {key: value for key, value in (note.get("preparation") or {}).items()
+                                if key in ("name", "code", "version", "settings")}}
+    else:
+        made = {"parts": [{"name": one["name"], "selection": {"code": one["selection"]["code"]},
+                           "preparation": {key: one["preparation"][key] for key in ("code", "version", "settings")}}
+                          for one in note["parts"]]}
     return {"key": note["key"], "id": note["id"], **made}
 
 

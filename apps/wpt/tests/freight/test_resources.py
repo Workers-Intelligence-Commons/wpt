@@ -209,3 +209,11 @@ def test_a_vocabulary_delivered_before_deliveries_had_parts_is_found_by_its_sha2
     assert resources.vocabulary_key(data) == "k-old"
     monkeypatch.setattr(api, "deliveries_on", lambda dock=None: [other, {**old, "stale": True}])
     assert resources.vocabulary_key(data) is None
+
+
+def test_a_vocabulary_delivered_before_deliveries_had_parts_is_named_by_its_preparation():
+    # what a model folder keeps of such a delivery: its key, id and the program that made it, since it has no parts
+    old = {"key": "k-old", "id": "i-old", "preparation": {"name": "wpt-vocabulary", "version": 1, "image": "x"},
+           "result": {"sha256": "a" * 64, "size": 16}}
+    assert resources._named(old) == {"key": "k-old", "id": "i-old",
+                                     "preparation": {"name": "wpt-vocabulary", "version": 1}}
