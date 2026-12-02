@@ -74,6 +74,7 @@ an input.
     corpus_tokens(dock, corpus, vocabulary)   each part of a corpus delivery as tokens of the vocabulary's
     corpus_record(corpus, vocabulary, tokens)  a corpus delivery as training reads a corpus, part by part
     held_out(corpus, tokens)            the held-out part of a corpus delivery, None without one
+    asked(request, key, what)           the delivery note of a request, its job run to its end (wpt noise too)
 """
 
 import argparse
@@ -383,7 +384,7 @@ def _named(note: dict) -> dict:
     return {"key": note["key"], "id": note["id"], "code": request.get("code"), "settings": request.get("settings")}
 
 
-def _asked(request: dict, key: str, what: str) -> dict:
+def asked(request: dict, key: str, what: str) -> dict:
     """The delivery note of the request, whose delivery key is key, its job
     run to its end. A job of that key already queued or running, such as
     one a stopped run of this command left, is the one waited for. The
@@ -426,7 +427,7 @@ def build(data: dict) -> dict:
         vocabulary = api.delivery(key)
         say(f"vocabulary: delivery {key}, already on the dock")
     else:
-        vocabulary = _asked(asking, vocabulary_key(data), "vocabulary")
+        vocabulary = asked(asking, vocabulary_key(data), "vocabulary")
     say(f"vocabulary {vocabulary_result(vocabulary)['sha256']}: {label(vocabulary)}")
     notes = {"vocabulary": vocabulary}
     ratio = vocabulary_result(vocabulary).get("bytes_per_token")
@@ -439,11 +440,11 @@ def build(data: dict) -> dict:
                          "the new vocabulary by its sha256")
     if ratio is None:
         asking = measure_request(data, vocabulary)
-        notes["measure"] = _asked(asking, api.key(asking), "measure")
+        notes["measure"] = asked(asking, api.key(asking), "measure")
         ratio = measured(notes["measure"])
     say(f"bytes per token of the vocabulary: {ratio}")
     asking = corpus_request(data, ratio)
-    corpus = notes["corpus"] = _asked(asking, api.key(asking), "corpus")
+    corpus = notes["corpus"] = asked(asking, api.key(asking), "corpus")
     for folder in forget_reached():  # the requests looked for erasures first
         say(f"{folder}: token files of a corpus delivery an erasure reached, deleted")
     say(f"corpus {corpus['id']} (delivery {corpus['key']}): {label(corpus)}; "

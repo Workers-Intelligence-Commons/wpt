@@ -7,11 +7,12 @@ following the line.
 
     Freight(stdin, stdout)            read the freight's start: settings, snapshot, inputs, threads
     freight.depot(call, **args)       the answer of one of depot.api's read calls on the snapshot
-    freight.listing(kinds)            every entry of the snapshot's listing of those kinds, in the depot's order
+    freight.listing(kinds, after)     every entry of the snapshot's listing of those kinds, in the depot's order
     freight.contents(asked)           the content of each [id, revision, piece] asked, in order
     freight.credits(texts)            the credits of each [id, revision], in order
     freight.input(name, path)         the bytes of a file of an input
     freight.write(path, data)         a file of the delivery, in pieces when it is large
+    freight.begin(path), append, end  a file of the delivery written as it is made, piece after piece
     freight.put(name, value), get     the job's store: a JSON value or bytes under a name
     freight.log(text, level)          a line of the job's log
     run(job)                          the program: job(freight), then done with what it returns, or failed
@@ -83,10 +84,9 @@ class Freight:
         the snapshot."""
         return self._ask({"type": "depot", "call": call, "args": args}, "depot")[0]["answer"]
 
-    def listing(self, kinds=None):
+    def listing(self, kinds=None, after=None):
         """Every entry of the snapshot's listing whose kind is one of kinds (None: every kind), in the depot's
-        order, as depot.api.listing gives it."""
-        after = None
+        order, as depot.api.listing gives it, from the place after on (the start without one)."""
         while True:
             page = self.depot("listing", after=after, limit=PAGE)
             entries = page["entries"]
@@ -125,9 +125,21 @@ class Freight:
         """Write the file path of the delivery: its sha256. A file larger than PIECE goes in pieces."""
         if len(data) <= PIECE:
             return self._ask({"type": "write", "path": path}, "written", data)[0]["sha256"]
+        self.begin(path)
+        self.append(path, data)
+        return self.end(path)
+
+    def begin(self, path: str):
+        """Open the file path of the delivery, empty, for append."""
         self._ask({"type": "open", "path": path}, "opened")
+
+    def append(self, path: str, data: bytes):
+        """Add data at the end of the open file path, in pieces of PIECE bytes at most."""
         for start in range(0, len(data), PIECE):
             self._ask({"type": "append", "path": path}, "appended", data[start:start + PIECE])
+
+    def end(self, path: str) -> str:
+        """Close the open file path, which becomes part of the delivery: its sha256."""
         return self._ask({"type": "close", "path": path}, "written")[0]["sha256"]
 
     def put(self, name: str, value=None, data: bytes | None = None):

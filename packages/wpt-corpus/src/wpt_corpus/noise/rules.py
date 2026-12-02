@@ -1,0 +1,699 @@
+"""The noise rules: each finds, in one text, the passages of one kind of
+noise as spans of characters (start, end), and says whether they may be
+cut (`cut`) or are counted only. A measure (`noise` False) is counted only
+and stays out of what a text is said to have of noise.
+
+A rule gives its passages in order, none overlapping another. It reads
+the text alone, never its tags, its source or its language, so it reads
+every text alike, and a piece of a long text as it reads a whole one.
+Each rule leaves alone the near misses its docstring names: most leave
+the code (Text.code) and the TeX (Text.math). A rule's name
+never changes once a delivery used it; a rule that changes what it finds
+keeps its name, since the delivery key covers the code.
+
+    RULES        every rule, in the order the delivery lists them
+    BY_NAME      each rule by its name
+"""
+
+import bisect
+import re
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .regions import Text, merged, outside
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    cut: bool  # whether its passages may be cut; else counted only
+    find: Callable[[Text], list[tuple[int, int]]]
+    noise: bool = True  # False for a measure
+
+
+def _line_end(text: str, end: int) -> int:
+    """end moved past the line feed that ends its line, when one does."""
+    return end + 1 if text.startswith("\n", end) else end
+
+
+def _found(pattern: re.Pattern, text: Text, skip=(), group: int = 0, whole_line: bool = False, keep=None) -> list:
+    spans = []
+    for one in pattern.finditer(text.text):
+        if keep is not None:
+            span = keep(text.text, one)
+            if span is not None:
+                spans.append(span)
+            continue
+        start, end = one.span(group)
+        if whole_line:
+            end = _line_end(text.text, end)
+        spans.append((start, end))
+    spans = merged(spans)
+    for region in skip:
+        spans = outside(spans, getattr(text, region))
+    return spans
+
+
+def _has(text: str, hint) -> bool:
+    """Whether text may hold what a rule finds, from a cheap look: hint is None (it may), a string it holds, a tuple
+    of strings it holds one of, or a function of the text."""
+    if hint is None:
+        return True
+    if isinstance(hint, str):
+        return hint in text
+    if isinstance(hint, tuple):
+        return any(one in text for one in hint)
+    return hint(text)
+
+
+def _lines(pattern: str, hint=None, skip=("code",), flags=0):
+    """A rule's finder: every whole line pattern matches, its line feed with it, outside the regions skip names;
+    none when the text does not have hint (_has)."""
+    compiled = re.compile(pattern, re.M | flags)
+
+    def find(text: Text):
+        if not _has(text.text, hint):
+            return []
+        return _found(compiled, text, skip, whole_line=True)
+    return find
+
+
+def _phrase_lines(pattern: str, hint=None, skip=("code",), flags=0):
+    """A rule's finder: every whole line that holds a match of pattern, its line feed with it, outside the regions
+    skip names; none when the text does not have hint (_has)."""
+    compiled = re.compile(pattern, flags)
+
+    def find(text: Text):
+        if not _has(text.text, hint):
+            return []
+        spans = []
+        for one in compiled.finditer(text.text):
+            end = text.text.find("\n", one.end())
+            spans.append((text.text.rfind("\n", 0, one.start()) + 1, len(text.text) if end < 0 else end + 1))
+        spans = merged(spans)
+        for region in skip:
+            spans = outside(spans, getattr(text, region))
+        return spans
+    return find
+
+
+def _matches(pattern: str, hint=None, skip=("code",), flags=0, group: int = 0, keep=None):
+    """A rule's finder: every match of pattern (its group), outside the regions skip names; none when the text does
+    not have hint (_has). keep, when given, gives the span of a match (text, match), None to leave it: a pattern
+    that begins with a plain character, the rest looked at by keep, is much faster than one that begins with a
+    look behind."""
+    compiled = re.compile(pattern, flags)
+
+    def find(text: Text):
+        if not _has(text.text, hint):
+            return []
+        return _found(compiled, text, skip, group, keep=keep)
+    return find
+
+
+def _word_before(text: str, at: int, extra: str = "") -> bool:
+    return at > 0 and (text[at - 1].isalnum() or text[at - 1] == "_" or text[at - 1] in extra)
+
+
+def _with_space_before(text: str, spans) -> list:
+    """Each span widened by the space before it when one stands there and the span is followed by a space, a
+    punctuation mark or a line's end, so cutting it leaves one space, not two."""
+    found = []
+    for start, end in spans:
+        after = text[end:end + 1]
+        if start and text[start - 1] == " " and (not after or after in " \n.,;:)!?"):
+            start -= 1
+        found.append((start, end))
+    return found
+
+
+# Repositories and their git history
+
+def _history(text: Text):
+    return [(start, end) for start, end, path in text.sections if path.startswith(".git/history/")]
+
+
+_PATCH_START = re.compile(r"^(?:---[ \t]*$|diff --git )", re.M)
+_GIT_HEADER = re.compile(r"^(?:From [0-9a-f]{7,64} Mon Sep 17 00:00:00 2001|From: .*|Date: .*)$", re.M)
+
+
+def git_patch(text: Text):
+    """In each `=== .git/history/<sha>` file of a repository, the patch: from the `---` line that ends the commit's
+    message (or its first `diff --git` line) to the file's end. Keeps the message, its subject and the `=== ` line,
+    and every file of the repository outside .git/history, a .patch file among them."""
+    spans = []
+    for start, end in _history(text):
+        found = _PATCH_START.search(text.text, start, end)
+        if found:
+            spans.append((found.start(), end))
+    return spans
+
+
+def git_header(text: Text):
+    """In each `=== .git/history/<sha>` file, the lines of the patch's header before its subject: `From <sha> Mon
+    Sep 17 00:00:00 2001`, `From: <author>` and `Date: <date>`. Keeps the `Subject:` line and the message."""
+    spans = []
+    for start, end in _history(text):
+        subject = text.text.find("\nSubject:", start, end)
+        stop = end if subject < 0 else subject
+        spans += [(one.start(), _line_end(text.text, one.end()))
+                  for one in _GIT_HEADER.finditer(text.text, start, stop)]
+    return spans
+
+
+_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "gemfile.lock",
+          "cargo.lock", "poetry.lock", "pipfile.lock", "go.sum", "mix.lock", "flake.lock", "packages.lock.json",
+          "podfile.lock", "pubspec.lock", "uv.lock", "bun.lockb"}
+_GENERATED = (".min.js", ".min.css", ".js.map", ".css.map", ".map", ".lock")
+
+
+def generated_file(text: Text):
+    """A repository's file that a program writes: lockfiles (package-lock.json, yarn.lock, go.sum, Cargo.lock and
+    the like), minified scripts and styles, source maps, its `=== ` line with it. Keeps every other file, the data
+    files a repository is made of (JSON, CSV) among them."""
+    spans = []
+    for start, end, path in text.sections:
+        name = path.rsplit("/", 1)[-1].lower()
+        if name in _LOCKS or name.endswith(_GENERATED):
+            spans.append((start, end))
+    return spans
+
+
+_LONG_LINE = re.compile(r"\n[^\n]{1000}")
+
+
+def _long_line(text: str) -> bool:
+    first = text.find("\n")
+    return (first < 0 and len(text) >= 1000) or first >= 1000 or _LONG_LINE.search(text) is not None
+
+
+machine_line = _lines(r"^(?:[ \t]*[\[{(]?[ \t]*(?:(?:0[xX])?[0-9a-fA-F]+[ \t]*[,;][ \t]*){100,}.*"
+                      r"|[ \t\"']*[A-Za-z0-9+/]{1000,}={0,2}[ \t\"',;]*)$", _long_line, skip=())
+machine_line.__doc__ = """A line of 100 numbers or more (decimal or hexadecimal) joined by commas, or a line that is
+one run of base64 of 1,000 characters or more: byte arrays and blobs, inside code too. Keeps the lines of a data file
+that hold words, and every line of numbers shorter than that, a table's rows among them."""
+
+
+def issue_template_comment(text: Text):
+    """An HTML comment `<!-- ... -->` in a repository's `.github/` files: the instructions of issue and pull request
+    templates. Keeps the comments of every other file."""
+    spans = []
+    for start, end, path in text.sections:
+        if path.startswith(".github/"):
+            spans += [one.span() for one in _COMMENT.finditer(text.text, start, end)]
+    return spans
+
+
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def license_file(text: Text):
+    """A repository's license file (LICENSE, LICENCE, COPYING), its `=== ` line with it. Counted only: the same
+    license text in many repositories is a matter for the whole depot, not for one text."""
+    return [(start, end) for start, end, path in text.sections
+            if path.rsplit("/", 1)[-1].upper().startswith(("LICENSE", "LICENCE", "COPYING"))]
+
+
+# Encyclopedia articles
+
+def _bracketed(pattern: str, hint: str):
+    """A finder of links `[text](target)`: the `[` and the `](target)`, the link's text kept."""
+    compiled = re.compile(pattern)
+
+    def find(text: Text):
+        if hint not in text.text:
+            return []
+        spans = []
+        for one in compiled.finditer(text.text):
+            spans += [(one.start(), one.start() + 1), (one.end(1), one.end())]
+        return outside(merged(spans), text.code)
+    return find
+
+
+link_target = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\((?:<[^>\n]*>|https?://[^\s)]*)\)", "](")
+link_target.__doc__ = """A link's target, `](<https://...>)` or `](https://...)`, and the `[` that opens it: the link's
+text stays. Keeps links in code."""
+
+internal_link = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(#[^)\s]*\)", "](#")
+internal_link.__doc__ = """A link to a place of the same document, `[Table 1](#T1)`: its `[` and its `](#T1)`, the
+link's text kept. Keeps links in code."""
+
+reference_line = _lines(r"^[ \t]*(?:\d+\.|[-*])?[ \t]*↑.*$", "↑")
+reference_line.__doc__ = """A reference of an encyclopedia article: a line that begins with `↑`, numbered or listed
+(`7. ↑ ...`, `- ↑ ...`). Keeps every other numbered or listed line."""
+
+url = _matches(r"\b(?:https?://|www\.)[^\s<>()\]]+", ("http", "www."), skip=())
+url.__doc__ = """A web address, bare or inside a link. Counted only: an address can be what a text is about, in
+code above all."""
+
+navbox_line = _lines(r"^(?=(?:.*? [·•] ){5}).*$", (" · ", " • "))
+navbox_line.__doc__ = """A navigation box: a line with five ` · ` or ` • ` separators or more. Keeps lists written as
+one item per line, and lines with fewer separators."""
+
+template_residue = _matches(r"v[ \t]*[•·][ \t]*[dt][ \t]*[•·][ \t]*[re]\b|SHORTDESC:\S*", ("•", "·", "SHORTDESC"),
+                            keep=lambda text, one: None if one.group()[0] == "v" and _word_before(text, one.start())
+                            else one.span())
+template_residue.__doc__ = """What a template leaves in an article: the `v • d • r` and `v · t · e` links of a
+navigation box, and `SHORTDESC:` names. Keeps the text around them."""
+
+wikidata_pencil = _matches(r"\[\[image:[^\]\n]*\]\]\(<[^>\n]*wikidata\.org[^>\n]*>\)|\[image: Edit this (?:at|on) "
+                           r"Wikidata\]", "ikidata")
+wikidata_pencil.__doc__ = """A Wikidata edit pencil, `[[image: ...]](<https://www.wikidata.org/...>)`, whole. Keeps
+other images and links."""
+
+image_placeholder = _matches(r"\[image\]", "[image]")
+image_placeholder.__doc__ = """An image's bare placeholder, `[image]`. Keeps `[image: caption]`, whose caption, or TeX,
+is text."""
+
+invisible_char = _matches("[\ufeff\u200b]", skip=())
+invisible_char.__doc__ = """A zero-width no-break space (U+FEFF) or zero-width space (U+200B). Keeps the zero-width
+joiner and non-joiner, which scripts such as Persian and Devanagari need."""
+
+_TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.M)
+_SEPARATOR = re.compile(r"^[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$")
+
+
+def _cells(line: str) -> list[str]:
+    return [one.strip() for one in line.strip().strip("|").split("|")]
+
+
+def empty_table_row(text: Text):
+    """A table's row whose cells are all empty (`|  |  |`), and a whole table, its rules included, whose cells
+    hold nothing but `[image]`. Keeps every row of a table with a cell of data, its `|---|` rule too."""
+    if "|" not in text.text:
+        return []
+    spans, table = [], []
+    for one in _TABLE_ROW.finditer(text.text):
+        if table and one.start() != _line_end(text.text, table[-1].end()):
+            spans += _empty_in(text.text, table)
+            table = []
+        table.append(one)
+    if table:
+        spans += _empty_in(text.text, table)
+    return outside(merged(spans), text.code)
+
+
+def _empty_in(text: str, rows: list) -> list:
+    data = [one for one in rows if not _SEPARATOR.match(one.group())]
+    if all(cell in ("", "[image]") for one in data for cell in _cells(one.group())):
+        return [(rows[0].start(), _line_end(text, rows[-1].end()))]
+    return [(one.start(), _line_end(text, one.end())) for one in data
+            if all(cell == "" for cell in _cells(one.group()))]
+
+
+_BANNERS = ("needs additional citations for verification", "Please help improve this article",
+            "This article is an orphan", "This article is a stub", "This article does not cite any sources",
+            "may refer to:", "Questa è una pagina di disambiguazione", "Если вы попали сюда из другой статьи Википедии",
+            "書きかけの項目", "یتیم مقاله", "Cette page d’homonymie", "Cette page d'homonymie",
+            "Diese Seite ist eine Begriffsklärung", "Esta página de desambiguación")
+maintenance_banner = _phrase_lines("|".join(re.escape(one) for one in _BANNERS))
+maintenance_banner.__doc__ = """A line that holds a maintenance banner or a disambiguation notice of an encyclopedia, in
+the wordings known (a few languages). Keeps the article's own lines."""
+
+mediawiki_markup = _matches(r"<\w+[^>\n]*\b(?:typeof=\"mw:|data-mw=|about=\"#mwt)[^>\n]*>"
+                            r"|\{\{[A-Z][^{}\n]*\}\}"
+                            r"|\[\[(?:Category|Kategorie|Catégorie|Categoría|Categoria|Kategori|Категория):[^\]\n]*\]\]",
+                            ("mw", "{{", "[["))
+mediawiki_markup.__doc__ = """Raw MediaWiki: an HTML tag Parsoid marks (`typeof="mw:..."`, `data-mw`), a template
+`{{Name|...}}` whose name begins with a capital letter, a category link `[[Category:...]]`. Keeps `{{ }}` in code
+(Jinja, Go and Vue templates)."""
+
+
+# Scientific articles converted by pandoc
+
+_CITE = r"\[@[^\[\]\s]+\]"
+_CITES = rf"{_CITE}(?:[ \t]*(?:[,;]|--|–|-)[ \t]*{_CITE})*"
+_PMC_CITATION = re.compile(rf"\^?(?:\\\[{_CITES}\\\]|\({_CITES}\)|\[{_CITES}\]|{_CITES})\^?")
+
+
+def pmc_citation(text: Text):
+    """A citation key and its brackets, `\\[[@B5-jcm-09-01995],[@B6]\\]`, `([@B7])`, `^[@R8]^`, with the space
+    before it. Keeps `[^1]` footnotes, an `@` that is no key's (an address, a decorator), and code."""
+    if "[@" not in text.text:
+        return []
+    return outside(merged(_with_space_before(text.text, (one.span() for one in _PMC_CITATION.finditer(text.text)))),
+                   text.code)
+
+
+_ATTRIBUTE = r"(?:#[A-Za-z][\w:.\-]*|\.[A-Za-z][\w\-]*|[\w-]+=\"[^\"\n]*\")"
+_ANCHOR = re.compile(rf"\{{{_ATTRIBUTE}(?:[ \t]+{_ATTRIBUTE})*\}}")
+
+
+def pandoc_anchor(text: Text):
+    """A pandoc attribute: `{#sec1-jcm-09-01995}`, `{#F1 .fig}`, `{ref-type="fig"}`, `{.underline}`, with the space
+    before it; for a span `[words]{.smallcaps}`, its brackets too, its words kept. Keeps `{#1}` and other braces of
+    TeX, code and TeX between dollars."""
+    if "{" not in text.text:
+        return []
+    spans = []
+    for one in _ANCHOR.finditer(text.text):
+        start = one.start()
+        if text.text[start - 1:start] == "]":
+            opening = text.text.rfind("[", text.text.rfind("\n", 0, start) + 1, start)
+            if opening >= 0 and "]" not in text.text[opening:start - 1]:
+                spans += [(opening, opening + 1), (start - 1, one.end())]
+                continue
+        spans.append((start, one.end()))
+    spans = merged(_with_space_before(text.text, spans))
+    return outside(outside(spans, text.code), text.math)
+
+
+pandoc_div = _lines(r"^:::+[ \t]*(?:\{[^}\n]*\}[ \t]*)?$", ":::")
+pandoc_div.__doc__ = """A pandoc div's fence: `::: {#F1 .fig}` and a lone `:::`. Keeps `::: note` and other fences that
+name a word, and the div's content."""
+
+pandoc_subscript = _matches(r"~[^~\s]{1,20}~|\^(?!\[@)[^^\s]{1,20}\^", ("~", "^"), skip=("code", "math"),
+                            keep=lambda text, one: one.span() if _word_before(text, one.start(),
+                                                                              "" if one.group()[0] == "~" else ")]")
+                            else None)
+pandoc_subscript.__doc__ = """Pandoc's subscript and superscript, `CO~2~`, `CD4^+^`. Counted only: the number or sign
+inside is information, written in a notation."""
+
+editorial_footnote = _lines(r"^[ \t]*(?:\[\^\w+\]:[ \t]*(?:Edited by|Reviewed by|This article was submitted to|"
+                            r"Academic Editor|Handling Editor)|Click here for additional data file\.?[ \t]*$).*$",
+                            ("[^", "Click here"))
+editorial_footnote.__doc__ = """A journal's editorial note: a footnote that begins `Edited by`, `Reviewed by`, `This
+article was submitted to` or `Academic Editor`, and the line `Click here for additional data file.` Keeps every
+other footnote, which is the work's."""
+
+end_matter_statement = _phrase_lines(r"declares? (?:that )?(?:they have )?no (?:competing|conflicts? of) interests?|"
+                                     r"have no (?:competing|conflicts? of) interests? to declare|"
+                                     r"All relevant data are within the (?:paper|manuscript)|"
+                                     r"The funders? had no role in",
+                                     lambda text: ("nterest" in text or "elevant data" in text or "funder" in text
+                                                   or "Funder" in text), flags=re.I)
+end_matter_statement.__doc__ = """A statement that ends a scientific article in the same words in thousands of them:
+no competing interests, data availability, the funder's role. Counted only: it is a real statement, and whether to
+keep it is a person's decision."""
+
+_HEADING = re.compile(r"^(#{1,6})[ \t]+\S.*$", re.M)
+_TITLE = 3  # this many headings in a row with nothing between them, none with a pandoc anchor, are a title: kept
+
+
+def _in(spans: list, at: int) -> bool:
+    """Whether the place at lies in one of spans (sorted, not overlapping)."""
+    found = bisect.bisect_right(spans, (at, float("inf"))) - 1
+    return found >= 0 and spans[found][0] <= at < spans[found][1]
+
+
+def empty_heading(text: Text):
+    """A heading with nothing under it: the next heading follows after blank lines alone, of the same level or
+    higher, or the text (or piece) ends. Keeps a heading over deeper headings, and a run of three headings or more
+    with nothing between them and no pandoc anchor `{#...}`, which is a title set as headings."""
+    if "#" not in text.text:
+        return []
+    heads = [one for one in _HEADING.finditer(text.text) if not _in(text.code, one.start())]
+    bare = [not text.text[one.end():heads[at + 1].start() if at + 1 < len(heads) else len(text.text)].strip()
+            for at, one in enumerate(heads)]
+    spans, at = [], 0
+    while at < len(heads):
+        end = at
+        while end < len(heads) - 1 and bare[end]:
+            end += 1  # heads[at:end + 1] follow one another with nothing between
+        chain = heads[at:end + 1]
+        title = len(chain) >= _TITLE and not any("{#" in one.group() for one in chain)
+        for place in range(at, end + 1):
+            nxt = heads[place + 1] if place + 1 < len(heads) else None
+            if not title and bare[place] and (nxt is None or len(nxt.group(1)) <= len(heads[place].group(1))):
+                spans.append((heads[place].start(), _line_end(text.text, heads[place].end())))
+        at = end + 1
+    return spans
+
+
+def _padding(text: str, one) -> tuple[int, int] | None:
+    start, end = one.span()
+    if start and text[start - 1] not in " \t\n" and end < len(text) and text[end] not in "\t\n\r":
+        return start + 2, end
+    return None
+
+
+table_padding = _matches(r" {3,}", "   ", skip=("code", "math"), keep=_padding)
+table_padding.__doc__ = """Padding inside a line: of a run of three spaces or more between two words, all but two
+spaces, so that cells stay apart. Keeps the indent at a line's start, and code."""
+
+
+# Logs
+
+_STAMP = r"(?:\[\d\d:\d\d(?::\d\d)?\][ \t]*)?"
+irc_nick_change = _lines(rf"^{_STAMP}=== \S+ is now known as \S+[ \t]*$", " is now known as ", skip=())
+irc_nick_change.__doc__ = """An IRC log's line that says a nick changed, `=== a is now known as b`. Keeps the
+timestamps and nicks of the lines people wrote."""
+
+irc_status = _lines(rf"^{_STAMP}\* \S+ is (?:away|back)\b.*$", " is ", skip=())
+irc_status.__doc__ = """An IRC log's line that says someone is away or back, `* nick is away (Gone)`. Keeps the other
+actions, `* nick waves`."""
+
+
+# Government documents
+
+_FR = (r"\[Federal Register(?: Volume|:| :).*\]|\[(?:Rules and Regulations|Proposed Rules|Notices|Presidential "
+       r"Documents|Rules|Corrections)\]|\[Pages? [\d\-– ]+\]|\[FR Doc(?: No:|\.|:).*\]|\[DOCID:.*\]|BILLING CODE "
+       r"[\w\-]+|This section of the FEDERAL REGISTER contains .*")
+_FR_LINE = re.compile(rf"^[ \t]*(?:{_FR})[ \t]*$", re.M)
+_ZERO = re.compile(r"^0[ \t]*$", re.M)
+
+
+def federal_register_header(text: Text):
+    """The Federal Register's print furniture: its bracketed header lines (`[Federal Register Volume ...]`,
+    `[Rules and Regulations]`, `[Pages ...]`, `[FR Doc No: ...]`, `[DOCID:...]`), `[FR Doc. ... Filed ...]`,
+    `BILLING CODE ...`, the preamble every issue repeats, and in a text that holds such a header, the lone `0` before
+    each amendment. Keeps `[Docket No. ...]` and the document's text, its tables of data among them."""
+    if "Federal Register" not in text.text and "FEDERAL REGISTER" not in text.text and "BILLING CODE" not in text.text:
+        return []
+    spans = [(one.start(), _line_end(text.text, one.end())) for one in _FR_LINE.finditer(text.text)]
+    if spans:
+        spans += [(one.start(), _line_end(text.text, one.end())) for one in _ZERO.finditer(text.text)]
+    return outside(merged(spans), text.code)
+
+
+dot_leader = _matches(r"\.{5,}(?=[ \t]|$)", ".....", flags=re.M)
+dot_leader.__doc__ = """Leader dots, five or more before a space or a line's end (`Galesburg......  IL`). Keeps an
+ellipsis, dots glued to the next word, and code."""
+
+
+_RULE = re.compile(r"^[ \t]*(?=(?:[ \t]*[-=_]){10})[-=_](?:[ \t]*[-=_])*[ \t]*$", re.M)
+
+
+def rule_line(text: Text):
+    """A line drawn with `-`, `=` or `_`, ten characters or more, spaces allowed (`----- ---- --`). Keeps the
+    underline of a heading (a line of one character right under a line of text), `* * *` breaks, and code."""
+    if not _has(text.text, ("-----", "=====", "_____")):
+        return []
+    spans = []
+    for one in _RULE.finditer(text.text):
+        line = one.group().strip()
+        above = text.text.rfind("\n", 0, max(one.start() - 1, 0))
+        previous = text.text[above + 1:max(one.start() - 1, 0)] if one.start() else ""
+        if " " not in line and "\t" not in line and len(set(line)) == 1 and previous.strip():
+            continue
+        spans.append((one.start(), _line_end(text.text, one.end())))
+    return outside(merged(spans), text.code)
+
+
+
+trailing_space = _matches(r"[ \t]+$", lambda text: " \n" in text or "\t\n" in text or text.endswith((" ", "\t")),
+                          flags=re.M)
+trailing_space.__doc__ = """Spaces and tabs at a line's end. Keeps the line break, and code."""
+
+
+# Books
+
+_FENCED = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.M | re.S)
+_PRODUCED = re.compile(r"Produced by|Proofreading Team|pgdp\.net|prepared by|produced from images", re.I)
+_PRODUCED_PARAGRAPH = re.compile(r"^(?:Produced by|This file was produced from images|E-?text prepared by)"
+                                 r".*?(?=\n[ \t]*\n|\Z)", re.M | re.S)
+
+
+def producer_credit(text: Text):
+    """A digitisation's credits: a fenced block that names who produced or proofread the file (`Produced by`,
+    `Proofreading Team`, pgdp.net), and a paragraph that begins `Produced by` or `This file was produced from
+    images`. Keeps `produced by` inside a sentence."""
+    if not _has(text.text, ("roduced", "pgdp", "roofreading", "repared by")):
+        return []
+    fenced = list(_FENCED.finditer(text.text))
+    spans = [(one.start(), _line_end(text.text, one.end())) for one in fenced if _PRODUCED.search(one.group(2))]
+    for one in _PRODUCED_PARAGRAPH.finditer(text.text):
+        if one.start() and not text.text[:one.start()].rstrip(" \t").endswith("\n\n"):
+            continue  # not a paragraph's first line
+        if any(block.start() <= one.start() < block.end() for block in fenced):
+            continue
+        spans.append((one.start(), _line_end(text.text, one.end())))
+    return merged(spans)
+
+
+def empty_fence(text: Text):
+    """A fenced block that holds only white space, its fences with it. Keeps every block that holds a character."""
+    if "```" not in text.text and "~~~" not in text.text:
+        return []
+    return [(one.start(), _line_end(text.text, one.end())) for one in _FENCED.finditer(text.text)
+            if not one.group(2).strip()]
+
+
+_TRANSCRIBER = re.compile(r"^(?:#{1,6}[ \t]*)?\**(?:Transcriber[’']?s?[’']? Notes?|Note du transcripteur|"
+                          r"Notes? de transcription|Anmerkungen zur Transkription|Nota de transcripción|"
+                          r"Nota del transcriptor)\b.*$", re.M | re.I)
+_SECTION_END = re.compile(r"^(?:#{1,6}[ \t]|[ \t]*(?:[-=*_][ \t]*){3,}$)", re.M)
+
+
+def transcriber_note(text: Text):
+    """A transcriber's note: from its heading or first line to the next heading or rule line, the text's end
+    without one. Keeps the work's own notes and prefaces; a note that warns the reader is caught too, and whether
+    to cut it is a person's decision."""
+    if "ranscri" not in text.text:
+        return []
+    spans = []
+    for one in _TRANSCRIBER.finditer(text.text):
+        found = _SECTION_END.search(text.text, _line_end(text.text, one.end()))
+        spans.append((one.start(), found.start() if found else len(text.text)))
+    return outside(merged(spans), text.code)
+
+
+_PAGES = (("Pg", re.compile(r"\\?\[Pg\.? ?[0-9ivxlcdmIVXLCDM]+\\?\]"), ""),
+          ("{", re.compile(r"\{\d{1,4}\}(?=[A-Za-z])"), "^_}\\$"),
+          ("p.", re.compile(r"p\. ?(?:\d+(?=[A-Za-z])|[ivxlcdm]+(?=[A-Z]))"), ""))
+
+
+def page_marker(text: Text):
+    """A printed book's page number left in the text: `\\[Pg 63\\]`, `{945}` glued to a word, `p. 192` glued to
+    the next word, with the space before it. Keeps `p. 192 ` followed by a space (a reference), `^{945}` and other
+    TeX, and code."""
+    spans = []
+    for hint, pattern, before in _PAGES:
+        if hint in text.text:
+            spans += [one.span() for one in pattern.finditer(text.text)
+                      if hint == "Pg" or not _word_before(text.text, one.start(), before)]
+    return outside(outside(merged(_with_space_before(text.text, spans)), text.code), text.math)
+
+
+orphan_footnote_anchor = _lines(r"^[ \t]*\\?\[\d+\\?\][ \t]*$", "]")
+orphan_footnote_anchor.__doc__ = """A line that holds only a footnote's number, `\\[335\\]`. Keeps a footnote's text,
+`\\[722\\] But three ways...`, and `[^1]: ...` footnotes."""
+
+
+# Conversion to markdown
+
+line_end_backslash = _matches(r"\\(?=\n)", "\\\n", skip=("code", "math"))
+line_end_backslash.__doc__ = """The backslash of a hard line break, `\\` at a line's end. Keeps the line break itself,
+which verse and addresses need, and code."""
+
+markdown_escape = _matches(r"(?<!\\)\\(?=[.\[\]*\-_#'\"()!+|<>~`])", "\\", skip=("code", "math"))
+markdown_escape.__doc__ = """The backslash of a markdown escape, `1886\\.`, `\\*`, `Publisher\\'s`: the character
+escaped stays. Keeps code, TeX between dollars and `\\[...\\]` that holds a TeX command."""
+
+carriage_return = _matches(r"\r", "\r", skip=())
+carriage_return.__doc__ = """A carriage return, `\\r` of a `\\r\\n` line end. Keeps the line feed."""
+
+blank_line_run = _matches(r"\n((?:[ \t]*\n)+)[ \t]*\n", "\n\n\n", group=1)
+blank_line_run.__doc__ = """Blank lines past the first one: of three line ends or more in a row, all but two. Keeps a
+paragraph's one blank line, and code."""
+
+tokenised_punctuation = _matches(r" (?=[,.](?:[ \t]|$))", (" .", " ,"), flags=re.M,
+                                 keep=lambda text, one: one.span() if one.start() and text[one.start() - 1].isascii()
+                                 and text[one.start() - 1].isalpha() else None)
+tokenised_punctuation.__doc__ = """A space before a comma or a full stop of tokenised text, `hey . how`. Keeps the
+space before `?`, `!`, `;` and `:`, which French typography sets, and code."""
+
+
+# Damage and controls
+
+anonymiser_placeholder = _matches(r"<(?:EMAIL_ADDRESS|IP_ADDRESS|PHONE_NUMBER)>", "_", skip=())
+anonymiser_placeholder.__doc__ = """An anonymiser's placeholder, `<EMAIL_ADDRESS>`, `<IP_ADDRESS>`, `<PHONE_NUMBER>`.
+Counted only: it stands where content was, and its damage is a problem apart."""
+
+nul_char = _matches("\x00", "\x00", skip=())
+nul_char.__doc__ = """A NUL character (U+0000)."""
+
+
+# The measures
+
+_NOT_WRITING = re.compile(r"(?:[^\w\s]|_)+")
+
+
+def symbols(text: Text):
+    """Measure: the characters that are neither a letter, a mark, a digit nor white space, in any script (an
+    underscore is one)."""
+    if text.text.isascii():
+        return [one.span() for one in _NOT_WRITING.finditer(text.text)]
+    spans = []
+    for one in _NOT_WRITING.finditer(text.text):
+        start, end = one.span()
+        if one.group().isascii():
+            spans.append((start, end))
+            continue
+        for at in range(start, end):
+            if text.text[at] < "\x80" or unicodedata.category(text.text[at])[0] != "M":
+                spans.append((at, at + 1))
+    return merged(spans)
+
+
+_PLACED = re.compile(r"\[image(?::[^\]\n]*)?\]|\]\(<[^>\n]*>\)|\]\([^)\s]*\)")
+_LETTER = re.compile(r"[^\W\d_]")
+_LINE = re.compile(r"[^\n]*")
+
+
+def outside_running_text(text: Text):
+    """Measure: what stands outside ordinary lines. A line is ordinary unless it is a table row (its first character
+    other than a space is `|`) or a heading (`#`); in an ordinary line, image placeholders and link targets stand
+    outside, and a line left without a letter stands outside whole. Line feeds stand outside."""
+    running = []
+    for one in _LINE.finditer(text.text):
+        line = one.group()
+        if not line or line.lstrip()[:1] in ("|", "#"):
+            continue
+        placed = [found.span() for found in _PLACED.finditer(line)]
+        kept = outside([(0, len(line))], placed)
+        if any(_LETTER.search(line, low, high) for low, high in kept):
+            running += [(one.start() + low, one.start() + high) for low, high in kept]
+    return outside([(0, len(text.text))], merged(running))
+
+
+RULES = (
+    Rule("git-patch", True, git_patch),
+    Rule("git-header", True, git_header),
+    Rule("generated-file", True, generated_file),
+    Rule("machine-line", True, machine_line),
+    Rule("issue-template-comment", True, issue_template_comment),
+    Rule("license-file", False, license_file),
+    Rule("link-target", True, link_target),
+    Rule("internal-link", True, internal_link),
+    Rule("reference-line", True, reference_line),
+    Rule("url", False, url),
+    Rule("navbox-line", True, navbox_line),
+    Rule("template-residue", True, template_residue),
+    Rule("wikidata-pencil", True, wikidata_pencil),
+    Rule("image-placeholder", True, image_placeholder),
+    Rule("invisible-char", True, invisible_char),
+    Rule("empty-table-row", True, empty_table_row),
+    Rule("maintenance-banner", True, maintenance_banner),
+    Rule("mediawiki-markup", True, mediawiki_markup),
+    Rule("pmc-citation", True, pmc_citation),
+    Rule("pandoc-anchor", True, pandoc_anchor),
+    Rule("pandoc-div", True, pandoc_div),
+    Rule("pandoc-subscript", False, pandoc_subscript),
+    Rule("editorial-footnote", True, editorial_footnote),
+    Rule("end-matter-statement", False, end_matter_statement),
+    Rule("empty-heading", True, empty_heading),
+    Rule("table-padding", True, table_padding),
+    Rule("irc-nick-change", True, irc_nick_change),
+    Rule("irc-status", True, irc_status),
+    Rule("federal-register-header", True, federal_register_header),
+    Rule("dot-leader", True, dot_leader),
+    Rule("rule-line", True, rule_line),
+    Rule("trailing-space", True, trailing_space),
+    Rule("producer-credit", True, producer_credit),
+    Rule("empty-fence", True, empty_fence),
+    Rule("transcriber-note", True, transcriber_note),
+    Rule("page-marker", True, page_marker),
+    Rule("orphan-footnote-anchor", True, orphan_footnote_anchor),
+    Rule("line-end-backslash", True, line_end_backslash),
+    Rule("markdown-escape", True, markdown_escape),
+    Rule("carriage-return", True, carriage_return),
+    Rule("blank-line-run", True, blank_line_run),
+    Rule("tokenised-punctuation", True, tokenised_punctuation),
+    Rule("anonymiser-placeholder", False, anonymiser_placeholder),
+    Rule("nul-char", True, nul_char),
+    Rule("symbols", False, symbols, noise=False),
+    Rule("outside-running-text", False, outside_running_text, noise=False),
+)
+BY_NAME = {one.name: one for one in RULES}

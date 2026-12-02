@@ -1,12 +1,14 @@
 """The jobs WPT sends the freight, each one program the freight runs on a
 snapshot (docs/api/freight.md): the entry of a request's code is one of
-CORPUS, VOCABULARY and MEASURE, a function that takes no argument and
+CORPUS, VOCABULARY, MEASURE, NOISE and NOISE_SUMMARY, a function that takes no argument and
 talks to the freight on its standard input and output
 (wpt_corpus.exchange).
 
     corpus       the parts of a corpus, one after the other, each written as texts (wpt_corpus.writing)
     vocabulary   a vocabulary learned from a sample of the plain texts (wpt_corpus.vocabulary)
     measure      the bytes per token of the vocabulary of the input `vocabulary`, on a sample of the plain texts
+    noise        the noise every rule finds in the plain texts of a slice of the snapshot (wpt_corpus.noise_job)
+    noise summary   the summaries of noise jobs' deliveries, its inputs, added up
 
 Each part, and the sample of a vocabulary or a measure, is chosen by WPT's
 rule (wpt_corpus.parts.shares) from its settings: kinds, shares [{tag,
@@ -20,6 +22,8 @@ The settings of each:
                  content a text file holds (wpt_corpus.writing.SHARD_BYTES when none)
     vocabulary   {shares, alpha, bytes, vocab_size}
     measure      {shares, alpha, bytes}
+    noise        {slice}: [start, end], the part of the listing's keys read, [0, 1] when none
+    noise summary   none
 
 What each answers with `done`, which the delivery note keeps as its
 result:
@@ -28,6 +32,8 @@ result:
                  tables {licenses, notices}: the paths of those files}
     vocabulary   {sha256, size, tokenizer_version, bytes_per_token, measure, selection}
     measure      {sha256 (of the vocabulary file), bytes_per_token, texts, bytes, measured, selection}
+    noise        {slice, texts, long_texts, characters, items, rules}
+    noise summary   {inputs, rules}
 
 The jobs keep no state of their own: what a part took stays in the job's
 store, and the files they write go to the freight as they are made. So
@@ -35,7 +41,7 @@ the same answers make the same calls, which is how the freight resumes a
 job.
 
 Each job lives in a module of its own (wpt_corpus.corpus_job,
-vocabulary_job, measure_job) that imports only what that job needs, so the
+vocabulary_job, measure_job, noise_job) that imports only what that job needs, so the
 code a request sends for one, and its delivery key, covers that job's code
 alone (wpt_corpus.code): a change to the corpus writer changes no
 vocabulary's key.
@@ -43,9 +49,13 @@ vocabulary's key.
 
 from .corpus_job import corpus_job
 from .measure_job import INPUT, measure_job
+from .noise_job import noise_job, summary_job
 from .vocabulary_job import vocabulary_job
 
 CORPUS = "wpt_corpus.corpus_job:corpus"
 VOCABULARY = "wpt_corpus.vocabulary_job:vocabulary"
 MEASURE = "wpt_corpus.measure_job:measure"
-__all__ = ["CORPUS", "INPUT", "MEASURE", "VOCABULARY", "corpus_job", "measure_job", "vocabulary_job"]
+NOISE = "wpt_corpus.noise_job:noise"
+NOISE_SUMMARY = "wpt_corpus.noise_job:summary"
+__all__ = ["CORPUS", "INPUT", "MEASURE", "NOISE", "NOISE_SUMMARY", "VOCABULARY", "corpus_job", "measure_job",
+           "noise_job", "summary_job", "vocabulary_job"]

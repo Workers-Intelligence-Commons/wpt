@@ -1,0 +1,174 @@
+"""Each noise rule (wpt_corpus.noise.rules) on what it must catch and on
+the near misses it must leave, written by hand in the shape of the noise
+catalogs' examples."""
+
+import pytest
+
+from wpt_corpus.noise.regions import Text
+from wpt_corpus.noise.rules import BY_NAME, RULES
+
+REPOSITORY = ("=== src/main.py\nx = [1,   2]  \nprint('a . b')\n"
+              "=== package-lock.json\n{\"lockfileVersion\": 3}\n"
+              "=== .github/ISSUE_TEMPLATE.md\n<!-- Thanks for helping! -->\nWhat happened?\n"
+              "=== LICENSE\nPermission is hereby granted.\n"
+              "=== .git/history/071217b7\n"
+              "From 071217b7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Mon Sep 17 00:00:00 2001\n"
+              "From: A Writer <writer@example.org>\nDate: Mon, 6 Jan 2020 10:00:00 +0100\n"
+              "Subject: [PATCH] fix: include the ignore files\n\nThey were left out of the archive.\n"
+              "---\n src/main.py | 2 +-\n 1 file changed\n\n"
+              "diff --git a/src/main.py b/src/main.py\n@@ -1 +1 @@\n-x = 1\n+x = [1,   2]\n")
+
+# rule: (a text, the passages the rule must find in it, a near miss it must leave whole)
+CASES = {
+    "git-patch": (REPOSITORY,
+                  ["---\n src/main.py | 2 +-\n 1 file changed\n\ndiff --git a/src/main.py b/src/main.py\n"
+                   "@@ -1 +1 @@\n-x = 1\n+x = [1,   2]\n"],
+                  "=== patches/fix.patch\nSubject: a fix\n---\ndiff --git a/a b/a\n"),
+    "git-header": (REPOSITORY,
+                   ["From 071217b7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Mon Sep 17 00:00:00 2001\n",
+                    "From: A Writer <writer@example.org>\n", "Date: Mon, 6 Jan 2020 10:00:00 +0100\n"],
+                   "=== docs/mail.txt\nFrom: the desk of the editor\nDate: a Monday\n"),
+    "generated-file": (REPOSITORY, ["=== package-lock.json\n{\"lockfileVersion\": 3}\n"],
+                       "=== data/poems.json\n[{\"title\": \"Night\", \"lines\": [\"The moon\"]}]\n"),
+    "machine-line": ("static const int table[] = {\n" + ", ".join(str(n % 256) for n in range(400)) + ",\n};\n",
+                     [", ".join(str(n % 256) for n in range(400)) + ",\n"],
+                     "| 1 | 2 | 3 |\n" + "the quick brown fox, " * 100 + "\n"),
+    "issue-template-comment": (REPOSITORY, ["<!-- Thanks for helping! -->"],
+                               "=== docs/guide.md\n<!-- a note for the editors -->\nText.\n"),
+    "license-file": (REPOSITORY, ["=== LICENSE\nPermission is hereby granted.\n"],
+                     "=== docs/licensing.md\nWhich license to choose.\n"),
+    "link-target": ("Read [the facts](<https://www.example.org/facts>) today.",
+                    ["[", "](<https://www.example.org/facts>)"],
+                    "```\n[x](https://example.org)\n```\nSee [note 1] and https://example.org."),
+    "internal-link": ("As [Table 1](#T1) shows.", ["[", "](#T1)"], "As Table 1 [above] shows (#1)."),
+    "reference-line": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n",
+                       ["7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n"],
+                       "7. The seventh point.\n- An arrow ↑ inside a line.\n"),
+    "url": ("See https://www.example.org/a and www.example.org.", ["https://www.example.org/a", "www.example.org."],
+            "No address here, only words."),
+    "navbox-line": ("Towns\nAlba · Bera · Cora · Dena · Ella · Fara · Gina\n",
+                    ["Alba · Bera · Cora · Dena · Ella · Fara · Gina\n"],
+                    "- Alba\n- Bera\nA · B · C\n"),
+    "template-residue": ("[image] [image] v • d • r\nGminaSHORTDESC:Gmina\n", ["v • d • r", "SHORTDESC:Gmina"],
+                         "Dev • dr • rest\n"),
+    "wikidata-pencil": ("| born | 1900 [[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>) |",
+                        ["[[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>)"],
+                        "[[image: A map]](<https://maps.example.org/1>)"),
+    "image-placeholder": ("[image]\n\nKronik\n", ["[image]"], "[image: {\\displaystyle x+1}] and [image: A cat]"),
+    "invisible-char": ("54.333°N\ufeff / 18.200°E\u200b", ["\ufeff", "\u200b"], "می\u200cخواهم\u200d"),
+    "empty-table-row": ("| Taxon |  |\n|  |  |\n|---|---|\n| Genus | Apodemus |\n|  |  |\n\n"
+                        "| [image] |  |\n|---|---|\n|  |  |\n",
+                        ["|  |  |\n", "|  |  |\n", "| [image] |  |\n|---|---|\n|  |  |\n"],
+                        "| 3 | 14 | .. | 6 |\n|---|---|---|---|\n| 1 |  |  |  |\n"),
+    "maintenance-banner": ("Intro.\nThis article **needs additional citations for verification**. Please help.\n"
+                           "Body.\n",
+                           ["This article **needs additional citations for verification**. Please help.\n"],
+                           "The article needs a citation, said the editor.\n"),
+    "mediawiki-markup": ("<span typeof=\"mw:Transclusion\">x</span> {{Infobox town|name=Alba}} "
+                         "[[Category:Towns]]",
+                         ["<span typeof=\"mw:Transclusion\">", "{{Infobox town|name=Alba}}", "[[Category:Towns]]"],
+                         "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}"),
+    "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
+                     [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^"],
+                     "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote."),
+    "pandoc-anchor": ("1. Introduction {#sec1-jcm-09-01995}\nSee [Fig. 2](#f2){ref-type=\"fig\"} and "
+                      "[Small]{.smallcaps}.\n",
+                      [" {#sec1-jcm-09-01995}", "{ref-type=\"fig\"}", "[", "]{.smallcaps}"],
+                      "\\newcommand{\\x}[1]{#1} and $a^{#b}$ and {1, 2}.\n"),
+    "pandoc-div": ("::: {#F1 .fig}\nA figure.\n:::\n", ["::: {#F1 .fig}\n", ":::\n"], "::: note\nA note.\n"),
+    "pandoc-subscript": ("CO~2~ supply and CD4^+^ cells", ["~2~", "^+^"], "~ alone ~ and a^b in $x^2^$"),
+    "editorial-footnote": ("Text.\n[^1]: Edited by: An Editor, A University\n[^2]: Reviewed by: A Reviewer\n"
+                           "Click here for additional data file.\n",
+                           ["[^1]: Edited by: An Editor, A University\n[^2]: Reviewed by: A Reviewer\n"
+                            "Click here for additional data file.\n"],
+                           "[^1]: The author edited by hand the third chapter.\n"),
+    "end-matter-statement": ("Results.\n\nThe authors declare that they have no competing interests.\n",
+                             ["The authors declare that they have no competing interests.\n"],
+                             "The interests of the parties compete.\n"),
+    "empty-heading": ("# Article\n\n## Conflict of interest {#conf1}\n\n## Publisher's note {#s8}\n\nText.\n",
+                      ["## Conflict of interest {#conf1}\n"],
+                      "# BOOK I\n\n## Chapter 1\n\nText.\n\n# THE\n\n# HISTORY\n\n# OF ROME\n\nText.\n"),
+    "table-padding": ("  JVS-100      N/A (PAD)       SDF-1\n", ["    ", "     "],
+                      "    indented line\n```\nx  =   1\n```\na  b\n"),
+    "irc-nick-change": ("=== Zed18 is now known as Sup_Zero\n[22:01] <ann> bbl\n",
+                        ["=== Zed18 is now known as Sup_Zero\n"],
+                        "[22:01] <ann> she is now known as the best\n"),
+    "irc-status": ("[22:01]  * crack05 is away (Gone)\n[22:02] * bob waves\n",
+                   ["[22:01]  * crack05 is away (Gone)\n"], "[22:02] * bob waves\n[22:03] <bob> I am back\n"),
+    "federal-register-header": ("[Federal Register Volume 85, Number 158 (Friday, August 14, 2020)]\n"
+                                "[Rules and Regulations]\n[Pages 49596-49600]\n[FR Doc No: 2020-15668]\n\n"
+                                "[Docket No. FAA-2020-0001]\nPART 39--[AMENDED]\n0\n1. The authority.\n"
+                                "[FR Doc. 2020-15668 Filed 8-13-20; 8:45 am]\nBILLING CODE 6560-50-P\n",
+                                ["[Federal Register Volume 85, Number 158 (Friday, August 14, 2020)]\n"
+                                 "[Rules and Regulations]\n[Pages 49596-49600]\n[FR Doc No: 2020-15668]\n",
+                                 "0\n", "[FR Doc. 2020-15668 Filed 8-13-20; 8:45 am]\nBILLING CODE 6560-50-P\n"],
+                                "Scores\n0\n1\n[Docket No. 1]\n"),
+    "dot-leader": ("6-May-10......  IL   Galesburg......\n", ["......", "......"],
+                   "And then.... nothing. Wait...\nChapter 1........23\n"),
+    "rule-line": ("[FR Doc No: 1]\n\n----------------------------------------\n\n  ---- ----- ---\n",
+                  ["----------------------------------------\n", "  ---- ----- ---\n"],
+                  "A Title\n==========\n\n* * * * *\n```\n----------\n```\n"),
+    "trailing-space": ("A line   \nNext\t\n", ["   ", "\t"], "```\ncode   \n```\nclean line\n"),
+    "producer-credit": ("```\n\nProduced by A Volunteer and the Online Distributed\nProofreading Team at "
+                        "http://www.pgdp.net\n```\n\nText.\n\nProduced by A Volunteer\nfrom page images.\n\nMore.\n",
+                        ["```\n\nProduced by A Volunteer and the Online Distributed\nProofreading Team at "
+                         "http://www.pgdp.net\n```\n", "Produced by A Volunteer\nfrom page images.\n"],
+                        "The play was produced by a small company.\n"),
+    "empty-fence": ("Text.\n```\n\n\n\n```\nMore.\n", ["```\n\n\n\n```\n"], "```\nx = 1\n```\n"),
+    "transcriber-note": ("## Transcriber's Note\n\nTypos were fixed.\n\n## Chapter I\n\nIt began.\n",
+                         ["## Transcriber's Note\n\nTypos were fixed.\n\n"],
+                         "## Preface\n\nThe author's note on the transcription of names.\n"),
+    "page-marker": ("the impracticability \\[Pg 64\\] of it. {945}reindeer and p. 192labourers",
+                    [" \\[Pg 64\\]", "{945}", "p. 192"],
+                    "see p. 192 and $x^{945}y$ and \\frac{1}{2}x"),
+    "orphan-footnote-anchor": ("Text.\n\\[335\\]\n\\[336\\]\n", ["\\[335\\]\n\\[336\\]\n"],
+                               "\\[722\\] But three ways remain.\n[^1]: A note.\n"),
+    "line-end-backslash": ("The rose\\\nis red\\\n", ["\\", "\\"], "```\na \\\nb\n```\n$x \\\\$\n"),
+    "markdown-escape": ("In 1886\\. the \\* sign and Publisher\\'s note", ["\\", "\\", "\\"],
+                        "```\nprint('\\.')\n```\n$\\{x\\}$ and C:\\\\path"),
+    "carriage-return": ("one\r\ntwo\r\n", ["\r", "\r"], "one\ntwo\n"),
+    "blank-line-run": ("One.\n\n\n\n\nTwo.\n", ["\n\n\n"], "One.\n\nTwo.\n"),
+    "tokenised-punctuation": ("PERSON 1: hey . how are you today ?\nwell , fine .\n", [" ", " ", " "],
+                              "Comment allez-vous ? Bien ; merci : oui !\n"),
+    "anonymiser-placeholder": ("telephone<PHONE_NUMBER>. Mail<EMAIL_ADDRESS>and EC <IP_ADDRESS>",
+                               ["<PHONE_NUMBER>", "<EMAIL_ADDRESS>", "<IP_ADDRESS>"],
+                               "#include <STDIO_H> and <a_b>"),
+    "nul-char": ("Rule\x00 text\x00", ["\x00", "\x00"], "Rule text"),
+    "symbols": ("a+b, c_d", ["+", ",", "_"], "Vietnamese ở and Hindi किताब 42"),
+    "outside-running-text": ("# Title\nA line of words.\n| a | b |\n", ["# Title\n", "\n| a | b |\n"],
+                             "A line of words."),
+}
+
+
+def test_every_rule_has_a_case_and_a_name_used_once():
+    assert set(CASES) == set(BY_NAME)
+    assert len(BY_NAME) == len(RULES)
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_a_rule_finds_its_passages_and_leaves_its_near_misses(name):
+    text, wanted, near = CASES[name]
+    rule = BY_NAME[name]
+    spans = rule.find(Text(text))
+    assert [text[start:end] for start, end in spans] == wanted
+    assert all(spans[at][1] <= spans[at + 1][0] for at in range(len(spans) - 1))  # in order, none overlapping
+    assert rule.find(Text(near)) == []
+
+
+def test_the_rules_that_are_counted_only_are_those_the_decisions_name():
+    counted = {one.name for one in RULES if not one.cut}
+    assert counted == {"anonymiser-placeholder", "pandoc-subscript", "license-file", "url", "end-matter-statement",
+                       "symbols", "outside-running-text"}
+    assert {one.name for one in RULES if not one.noise} == {"symbols", "outside-running-text"}
+
+
+def test_the_two_measures_give_what_depot_measure_gave():
+    """symbols, the share of characters that are neither letters, marks, digits nor white space; running text,
+    one less the share outside it (what `depot measure` wrote as its scores)."""
+    text = "# Title\nThe river runs north, [image] and [here](<https://example.org>).\n| a | b |\n---\n"
+    held = Text(text)
+    outside = sum(end - start for start, end in BY_NAME["outside-running-text"].find(held))
+    symbols = sum(end - start for start, end in BY_NAME["symbols"].find(held))
+    assert text.count("|") + text.count("#") + text.count("-") + 8 <= symbols
+    running = len("The river runs north,  and [here.")
+    assert len(text) - outside == running
