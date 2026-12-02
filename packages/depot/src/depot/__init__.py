@@ -22,8 +22,6 @@ code outside it asks it through depot.api alone (docs/api/depot.md).
     follow.py    clone a depot and pull from its upstream, over the upstream's web app
     backup.py    the change files and full copies sent into the dock, and a restore from them
     upgrade.py   bringing a depot of an older format up to the code's
-    delta.py     a depot of format 3 or older, a folder of Delta Lake tables, which is only refused
-    format3.py   the step of such a folder from format 2 to format 3, no longer reached
     api.py       what code outside the depot asks of it, in values JSON carries (docs/api/depot.md)
     order.py     a snapshot's texts in the order of their export keys, each read at its part's bound
     fill.py      the filling of one part of a corpus a text at a time, for the tests' reference build

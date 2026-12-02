@@ -35,7 +35,6 @@ AGPL-3.0-or-later.
 | Package | Version | License | Note |
 | --- | --- | --- | --- |
 | apsw | 3.54.1.0 | any OSI-approved license, at the user's choice (its metadata: any-OSI); its compiled part includes SQLite (public domain) | the depot's SQLite file and the sessions that record each of its changes (depot) |
-| arro3-core | 0.9.1 | MIT OR Apache-2.0 | through deltalake |
 | attrs | 26.1.0 | MIT | |
 | boto3 | 1.43.113 | Apache-2.0 | |
 | botocore | 1.43.113 | Apache-2.0 | |
@@ -45,8 +44,6 @@ AGPL-3.0-or-later.
 | colorama | 0.4.6 | BSD-3-Clause | Windows only, through pytest |
 | coverage | 7.17.2 | Apache-2.0 | tests, through pytest-testmon |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | the gpu worker's certificate (wpt-worker), and tests through moto; its compiled part includes OpenSSL (Apache-2.0), statically linked |
-| deltalake | 1.6.6 | Apache-2.0 | reading a depot of format 3 or older, which `depot upgrade` writes into an SQLite file (depot) |
-| deprecated | 3.0.1 | MIT | through deltalake |
 | execnet | 2.1.2 | MIT | tests, through pytest-xdist |
 | googleapis-common-protos | 1.75.5 | Apache-2.0 | through opentelemetry-exporter-otlp-proto-http |
 | idna | 3.20 | BSD-3-Clause | through requests |
@@ -87,7 +84,6 @@ AGPL-3.0-or-later.
 | typing-extensions | 4.16.0 | PSF-2.0 | through opentelemetry; PyTorch needs it too |
 | urllib3 | 2.8.0 | MIT | |
 | werkzeug | 3.1.9 | BSD-3-Clause | tests, through moto |
-| wrapt | 2.5.2 | BSD-2-Clause | through deprecated |
 | xmltodict | 1.0.4 | MIT | tests, through moto |
 
 ### PyTorch (one build per machine, picked by `scripts/setup.py`)

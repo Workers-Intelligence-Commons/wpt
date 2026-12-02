@@ -2749,13 +2749,9 @@ def location(address: str) -> Path:
 
 
 def format_of(address: str) -> int:
-    """The format of the depot at address: its about row's for an SQLite
-    file, or that of a folder of Delta Lake tables (format 3 or older,
-    depot.upgrade). NotADepot when it holds none."""
+    """The format of the depot at address: its about row's. NotADepot when
+    the address is not an SQLite file that holds one (a folder included)."""
     path = location(address)
-    if path.is_dir():
-        from .delta import DeltaFolder
-        return DeltaFolder(path).format()
     if not path.is_file():
         raise NotADepot(f"{path} holds no depot")
     try:
