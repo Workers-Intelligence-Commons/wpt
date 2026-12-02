@@ -24,11 +24,15 @@ one group's gradient, and loops over the group's rows. The tile sizes are
 a first choice measured on an RTX 5080 laptop GPU (sm_120) at the widths
 of the families' sizes, open to review.
 
-PyTorch's grouped product runs as one kernel of its own on the GPUs NATIVE
-names (compute capabilities 9 and 10: H100, B200), where these kernels are
-not used; on an RTX 5080 laptop GPU (compute capability 12) it runs one
-product per group. The list is open to review: these kernels have not been
-measured against PyTorch's on an H100. On AMD GPUs PyTorch's runs.
+PyTorch's grouped product runs as one kernel of its own on the NVIDIA GPUs
+NATIVE names (compute capabilities 9 and 10: H100, B200), where these
+kernels are not used; on an RTX 5080 laptop GPU (compute capability 12)
+it runs one product per group. The list is open to review: these kernels
+have not been measured against PyTorch's on an H100. On AMD GPUs (ROCm)
+PyTorch's runs one product per group too, each after a copy to the host
+that waits for the GPU: on a Radeon 860M, those copies took 3.25 s of
+3.6 s, two passes of 32 768 tokens through a model of 5 routed layers
+(measured with torch.profiler), so these kernels run there as well.
 """
 
 import torch
@@ -41,10 +45,11 @@ WEIGHT_BLOCK, WEIGHT_ROWS = 64, 64  # the weights kernel's tile (K and N), and i
 
 
 def needed(device):
-    """Whether grouped_mm, rather than F.grouped_mm, runs on device: a CUDA
-    GPU (not ROCm) whose compute capability NATIVE does not name."""
-    return (device.type == "cuda" and torch.version.hip is None
-            and torch.cuda.get_device_capability(device)[0] not in NATIVE)
+    """Whether grouped_mm, rather than F.grouped_mm, runs on device: an AMD
+    GPU (ROCm), or an NVIDIA GPU whose compute capability NATIVE does not
+    name."""
+    return device.type == "cuda" and (torch.version.hip is not None
+                                      or torch.cuda.get_device_capability(device)[0] not in NATIVE)
 
 
 @triton.jit
