@@ -131,8 +131,12 @@ def test_points_every_keeps_each_step_s_points_as_model_folders_wpt_eval_opens(b
     model = tmp_path / "model"
     found = sorted(path.name for path in (model / "points").iterdir())
     assert found == ["step1-update000001", "step2-update000002", "step2-update000003"]
-    steps = json.loads((model / "provenance.json").read_text())["steps"]
-    assert steps[0]["flops"] is None and steps[1]["flops"] > 0  # read-text's method counts none
+    provenance = json.loads((model / "provenance.json").read_text())
+    steps = provenance["steps"]
+    assert steps[0]["flops"] > 0 and steps[1]["flops"] > 0
+    assert provenance["cost"]["flops"] == steps[0]["flops"] + steps[1]["flops"]
+    # measured, or not and why
+    assert all(step["energy"].keys() in ({"joules", "how", "covers"}, {"joules", "why"}) for step in steps)
     last = model / "points" / "step2-update000003"
     point = json.loads((last / "provenance.json").read_text())
     assert point["point"] == {"step": 2, "update": 3, "flops": steps[1]["flops"]}
@@ -513,6 +517,7 @@ def test_finish_tasks_learns_from_scored_attempts_at_the_corpus_s_tasks(image, b
     assert any(not torch.equal(before[name], after[name]) for name in before)
     steps = json.loads((tmp_path / "model" / "provenance.json").read_text())["steps"]
     assert steps[0]["reused"] and steps[1]["step"]["name"] == "finish-tasks" and steps[1]["learned"] == {"task": 1}
+    assert steps[1]["flops"] > 0
     environment = load_step({"step": "finish-tasks"}, PARTS).environment.module
     assert steps[1]["settings"] == {**load_step({"step": "finish-tasks"}, PARTS).settings, **step["settings"]}
     assert set(environment.SETTINGS) <= set(steps[1]["settings"])

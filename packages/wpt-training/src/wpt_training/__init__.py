@@ -33,8 +33,9 @@ each batch's passes, the gradients and their exchange between processes,
 the locked parts, windows trained in parts (parts.py: segments on one
 process, slices across processes, slices in segments), evaluation,
 checkpoints (in a folder, or anywhere a Checkpoint subclass saves them),
-the FLOPs a step spends as its method counts them and the points of its
-curve (Options.points_every),
+the FLOPs a step spends as its method counts them, the energy its devices
+spend as their hardware measures it (energy.py), the points of its curve
+(Options.points_every),
 resuming, stopping cleanly on a signal or at a run's limit (Limit), and the step's telemetry. The
 batches and the random draws of an update are seeded by the seeds and the
 update only, so the same settings train the same way on any number of

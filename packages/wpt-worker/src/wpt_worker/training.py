@@ -592,7 +592,8 @@ def _reached(trained) -> dict:
             "stages": list(trained.stages),  # each stage's window length, updates, batch, first and last update
             "weights_update": trained.weights_step,  # the update whose weights the step leaves
             "skipped": trained.skipped,  # updates with nothing to learn
-            "flops": trained.flops}  # spent by its updates, as its method counts them (None: not counted)
+            "flops": trained.flops,  # spent by its updates, as its method counts them (None: not counted)
+            "energy": trained.energy}  # spent on its devices, measured (wpt_training.energy), or why not
 
 
 def drafter_shards(spec, steps) -> list:

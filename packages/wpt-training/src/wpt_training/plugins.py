@@ -69,6 +69,7 @@ import torch.nn.functional as F
 
 from wic_utils.files import sha256_file
 from wpt_utils.settings import typed
+from wpt_orders import counts
 
 HERE = Path(__file__).parent
 KINDS = ("strategies", "methods", "optimizers", "environments", "steps")
@@ -196,11 +197,21 @@ class Method:
         raise NotImplementedError
 
     def compute(self, model, examples) -> int | None:
-        """The FLOPs that learn just spent on this pass of examples, counted
-        as wpt_orders.counts counts them (the model's FLOPs: what the
-        hardware computes again, such as recomputed layers, is not
-        counted), which the runner adds up over the step; None when the
-        method does not count them."""
+        """The FLOPs that learn just spent on this pass of examples, which
+        the runner adds up over the step's updates and processes; None
+        when the method does not count them. One rule for every method,
+        the model's FLOPs as wpt_orders.counts counts them:
+
+        - a forward and a backward pass, 6 FLOPs per active parameter
+          and attention's 12 x layers x d_model x the sequence's length,
+          at every token the pass runs, padding included; a forward pass
+          alone (a frozen model's) a third of it;
+        - the output head at each token whose scores the loss reads, and
+          the multi-token prediction block where the loss uses it;
+        - not what the hardware computes again to save memory
+          (recomputed layers, the first run of a window trained in parts,
+          the scores of a chunk), nor evaluations, nor the attempts the
+          model writes before it learns from them (agent-tasks)."""
         return None
 
     def update_loss(self, losses, strategy) -> float:
@@ -242,11 +253,13 @@ class TextMethod(Method):
 
     mtp_weight = 0.3  # DeepSeek-V3's first weight; a method may change it as training goes
     passes = ()  # the passes (from 0) whose next-token losses the model weighs, when it weighs several
+    _shares = 1  # the processes each window is split across
     _sums = None  # {kind: each weighted pass's summed loss, then the tokens they cover} since pass_losses
 
     def begin(self, model, environment, run, segment, strategy):
         from . import parts
         parts.check(model, self, environment.stage_list, segment, strategy)
+        self._shares = strategy.world_size if strategy.splits_windows else 1
         weights = getattr(getattr(model, "config", None), "pass_weights", (1,))
         weighed = tuple(number for number, weight in enumerate(weights) if weight > 0)
         self.passes, self._sums = (weighed if len(weighed) > 1 else ()), {}
@@ -269,6 +282,16 @@ class TextMethod(Method):
         from . import parts
         x, y = examples
         return parts.learn(self, model, wrapped, x, y, 1 / passes, strategy, segment, quiet)
+
+    def compute(self, model, examples):
+        """Every token of the windows through the whole model, its output
+        head and multi-token prediction block included
+        (wpt_orders.counts.compute_per_token at the windows' length); with
+        windows split across processes, this process's share."""
+        x, _ = examples
+        rows, width = x.shape
+        config = model.config
+        return rows * width * counts.compute_per_token(config.numbers(), config.vocab_size, width) // self._shares
 
     def batch_loss(self, losses) -> torch.Tensor:
         """This process's loss over its micro-batches, as a tensor where the
