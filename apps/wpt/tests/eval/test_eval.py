@@ -4,6 +4,7 @@ import json
 import threading
 
 import pytest
+from wpt_model.notice import documents
 
 import wpt_telemetry
 from wpt import resources
@@ -50,11 +51,11 @@ def test_any_python_file_can_be_a_test(trained, tmp_path):
 
     result = json.loads((folder / "evals" / "count_tokens.json").read_text())
     assert result["file"] == "count_tokens.py" and result["data"]["corpus"] == trained.corpus_id
-    assert f"trained on {trained.corpus_id}" in (folder / "README.md").read_text()
+    assert f"trained on {trained.corpus_id}" in card_of(folder)
 
 
 def test_a_folder_holding_a_result_of_another_wpt_eval_version_is_evaluated_again(trained, tmp_path):
-    # a result written by another version of wpt eval stays in the model card beside the new ones
+    # a result written by another version of wpt eval stays in the model card beside the new ones, once written
     folder = trained.folder
     (folder / "evals").mkdir()
     (folder / "evals" / "earlier.json").write_text(json.dumps({
@@ -64,7 +65,7 @@ def test_a_folder_holding_a_result_of_another_wpt_eval_version_is_evaluated_agai
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result({}, 'a new result')\n")
     main(["--battery", "pretraining", str(folder), str(test)])
 
-    card = (folder / "README.md").read_text()
+    card = card_of(folder)
     assert "an earlier result" in card and "wpt eval 0.1.0" in card and "a new result" in card
     assert "schema" not in json.loads((folder / "evals" / "count_tokens.json").read_text())
 
@@ -97,20 +98,28 @@ def test_a_record_the_dock_refuses_stops_the_evaluation_with_code_3(trained, mon
     assert not (trained.folder / "evals").exists()
 
 
-@pytest.mark.parametrize("refused, result_written", [(b'"eval_constant"', False), (b'"model_card"', True)])
-def test_on_s3_a_result_and_the_model_card_are_written_only_once_their_record_is_in_the_bucket(
-        trained, s3, tmp_path, refused, result_written):
+def test_on_s3_a_result_is_written_only_once_its_record_is_in_the_bucket(trained, s3, tmp_path):
     # S3 holds record lines back: each file's sha256 must be in the bucket
     # before the file is written, so a refused send leaves the earlier files
     test = tmp_path / "constant.py"
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result(data={'x': 1}, text='x is 1')\n")
     before = {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()}
-    s3.refuse(refused)
+    s3.refuse(b'"eval_constant"')
     with pytest.raises(SystemExit) as stopped:
         main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert stopped.value.code == 3
     assert {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()} == before
-    assert (trained.folder / "evals" / "constant.json").exists() == result_written
+    assert not (trained.folder / "evals" / "constant.json").exists()
+
+
+def test_an_evaluation_changes_none_of_the_model_files(trained, tmp_path):
+    # its weights, LICENSE, NOTICE and model card stay as training wrote them, and nothing else lands beside them
+    test = tmp_path / "constant.py"
+    test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result(data={'x': 1}, text='x is 1')\n")
+    before = {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()}
+    main(["--battery", "pretraining", str(trained.folder), str(test)])
+    assert {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()} == before
+    assert (trained.folder / "evals" / "constant.json").exists()
 
 
 def test_a_send_refused_in_the_background_stops_the_evaluation_before_its_next_record_call(trained, tmp_path,
@@ -156,7 +165,7 @@ def test_general_knowledge_asks_each_question_in_both_languages(trained, tmp_pat
     assert all(one["rank"] >= 1 and 0 < one["probability"] <= 1 for found in data["answers"].values() for one in found)
     figures = data["languages"]["fr"]["all"]
     assert figures["rank"] >= 1 and 0 <= figures["top_1"] <= figures["top_10"] <= 1
-    card = (trained.folder / "README.md").read_text()
+    card = card_of(trained.folder)
     assert "| **all** |" in card and "| fr rank | fr top 1 | fr top 10 | fr probability |" in card
 
 
@@ -201,7 +210,7 @@ def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_
     assert all(len(one["wrong"]) == 3 and one["answer"] not in one["wrong"] for one in data["items"])
     assert all(0 <= one[key] <= 1 for one in data["formats"].values() for key in ("greedy", "sampled", "probability"))
     assert all(one["rank"] >= 1 for one in data["kinds"].values())
-    assert "| en, chat |" in (trained.folder / "README.md").read_text()
+    assert "| en, chat |" in card_of(trained.folder)
 
 
 def test_copying_measures_what_the_model_reuses_from_its_prompt(trained, tmp_path):
@@ -218,7 +227,7 @@ def test_copying_measures_what_the_model_reuses_from_its_prompt(trained, tmp_pat
     assert all(0 <= figures[key] <= 1 for found in data["stated"].values() for figures in found.values()
                for key in ("choice", "written", "first_probability"))
     assert all(figures["first_rank"] >= 1 for found in data["stated"].values() for figures in found.values())
-    assert "| en, word |" in (trained.folder / "README.md").read_text()
+    assert "| en, word |" in card_of(trained.folder)
 
 
 def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(trained, tmp_path):
@@ -248,7 +257,7 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_the_delivery_w
     assert whole["value"] > 0 and whole["items"] == {"chunk:0": [pytest.approx(whole["value"] * data["bytes"]),
                                                                  data["bytes"]]}
     assert scores["bits_per_byte.share.en"]["value"] == pytest.approx(whole["value"])
-    assert f"{whole['value']:.4f}" in (trained.folder / "README.md").read_text()
+    assert f"{whole['value']:.4f}" in card_of(trained.folder)
 
 
 def changed(trained, change):
@@ -323,3 +332,8 @@ def test_the_pretraining_battery_runs_each_of_its_tests_once_on_its_fixed_set(tr
     report = (trained.folder / "evals" / "report" / "report.md").read_text()
     assert "## Not measured" not in report
     assert "| probes | probes.margin (nats) |" in report
+
+
+def card_of(folder) -> str:
+    """The model card the folder's files give, its results included (wpt_model.notice.documents)."""
+    return documents(folder)["README.md"]

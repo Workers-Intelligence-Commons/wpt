@@ -1,5 +1,4 @@
-"""Run tests on a trained model, record their results in its model card,
-and report them as one table, beside a reference model's when one is given.
+"""Run tests on a trained model, record their results beside it, and report them as one table, beside a reference model's when one is given.
 
 Usage:
     wpt eval MODEL_FOLDER --battery NAME [EVAL ...] [--reference FOLDER] [--seeds FOLDER ...] [--kernels FORM]
@@ -32,8 +31,8 @@ cannot work there refuses the evaluation before any test runs.
 
 Each test runs once and reads its whole fixed set (wpt.eval.sets), the
 same items for every model; its result goes to
-MODEL_FOLDER/evals/<name>.json, and the model card (README.md) is written
-again to show it. Then the run writes
+MODEL_FOLDER/evals/<name>.json. The model's own files (its weights,
+LICENSE, NOTICE, model card) are never changed. Then the run writes
 the report (wpt.eval.report): the table of every score of the folder's
 results, Markdown in evals/report/report.md and JSON in
 evals/report/report.json, and prints where. With --reference FOLDER, a
@@ -63,13 +62,12 @@ import importlib.util
 import json
 import os
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wpt_model import DrafterMismatch, TokenizerMismatch, check_drafter, load_tokenizer, weight_hashes
 from wpt_model.kernels import FORMS, named_form
-from wpt_model.notice import CARD_NAME, EVALS_NAME, documents
+from wpt_model.notice import EVALS_NAME
 from wpt_model.provenance import corpus_id
 from dock import api as dock_api
 from dock.api import DockError
@@ -107,7 +105,7 @@ class NotMeasured(EvalError):
 @dataclass(frozen=True)
 class Result:
     data: dict  # numbers and names that json can hold, for programs
-    text: str   # the same findings for people; shown in the model card
+    text: str   # the same findings for people; shown in a model card written from the folder
     scores: tuple = ()  # wpt.eval.scores.Score: the figures the report's table reads
 
 
@@ -184,7 +182,6 @@ def _run_once(context, module, test, path, file_name, named) -> dict:
             telemetry.irreversible("eval.file_written", file=f"{EVALS_NAME}/{name}.json")
             folder.mkdir(exist_ok=True)
             (folder / f"{name}.json").write_text(text, encoding="utf-8", newline="\n")
-            _write_documents(context.folder, telemetry)  # the model card shows it
     return record
 
 
@@ -192,28 +189,6 @@ def not_measured(reason) -> Result:
     """The result of a test that did not measure the model: {"measured":
     false, "reason"} and the reason in words, no figure."""
     return Result({"measured": False, "reason": str(reason)}, f"Not measured: {reason}.")
-
-
-def _write_documents(folder, telemetry):
-    """Write the folder's LICENSE, NOTICE and model card again from its
-    files, results included: under hidden names beside them, then, once
-    the model card's sha256 is recorded and sent, renamed into place. A
-    record that fails leaves the earlier copies."""
-    staged = {}
-    try:
-        for name, text in documents(folder).items():
-            descriptor, path = tempfile.mkstemp(dir=folder, prefix=f".{name}-")
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as out:
-                out.write(text)
-            staged[name] = Path(path)
-        telemetry.output(model_card=sha256_file(staged[CARD_NAME]))
-        telemetry.irreversible("model.documents_written", files=sorted(staged))
-        for name, path in staged.items():
-            os.replace(path, folder / name)
-    except BaseException:
-        for path in staged.values():
-            path.unlink(missing_ok=True)
-        raise
 
 
 def open_context(folder, dock, telemetry=None) -> Context:
@@ -306,7 +281,7 @@ def main(argv=None):
                             telemetry.log(f"\n{record['name']}\n{record['text'].rstrip()}")
             except (DockError, EvalError, LinkError, WorkerError) as error:
                 sys.exit(f"{type(error).__name__}: {error}")  # end.json records it
-            telemetry.log(f"\nresults in {Path(args.model) / EVALS_NAME}, model card {Path(args.model) / 'README.md'}")
+            telemetry.log(f"\nresults in {Path(args.model) / EVALS_NAME}")
             _report(args, telemetry.log)
     except RecordError as error:
         say(f"RecordError: {error}\nstopped; nothing more was written", ERROR)

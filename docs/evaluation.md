@@ -1,7 +1,7 @@
 # Evaluation
 
-`wpt eval` runs tests on a trained model, records their results in its
-model card, and reports every score they give as one table, beside a
+`wpt eval` runs tests on a trained model, records their results beside
+it, and reports every score they give as one table, beside a
 reference model's when one is named.
 
 ```sh
@@ -28,8 +28,9 @@ It reads the model folder that `wpt train` wrote, and the held-out text
 from the dock named by `DOCK`; it never reads the depot, nor the texts a
 model learned from. Each test runs once, on its fixed set, and its result
 goes to
-`<model folder>/evals/<name>.json` and the model card (`README.md`) is
-written again to show it. Then the run writes the report, the table of
+`<model folder>/evals/<name>.json`. The model's own files, its weights,
+`LICENSE`, `NOTICE` and model card (`README.md`), are never changed. Then
+the run writes the report, the table of
 every score of the folder's results, to `<model folder>/evals/report/`,
 and prints where. Training a new model into the same folder removes the
 old results: they describe other weights.
@@ -228,12 +229,13 @@ def run(context):
 
 Every test returns the same type, `Result`: `data`, numbers and names for
 programs (anything JSON can hold), `text`, the same findings written for
-people, which the model card shows, and `scores`, the figures the report
+people, which the report and a model card written from the folder show,
+and `scores`, the figures the report
 reads. A test that cannot measure this model raises `NotMeasured(reason)`
 (from `wpt.eval`), the reason about the model, never naming a path of this
 machine. In a run of a battery (no test named), its result is
 `{"measured": false, "reason": ...}` with the text "Not measured: " and the
-reason, so the model card shows no figure for it, and the run goes on; a
+reason, so no figure is shown for it, and the run goes on; a
 test named refuses the model as any failure does, and the run stops. Any
 other exception a test raises stops the run, and the results already
 written stay.

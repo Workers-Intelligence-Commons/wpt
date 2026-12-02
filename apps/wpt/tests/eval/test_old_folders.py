@@ -47,7 +47,7 @@ def test_an_old_provenance_is_read_by_eval_inputs_the_notice_and_the_card(traine
     [run] = trained.records("wpt eval")
     assert run.ids["inputs"]["corpus"] == "5ca1ab1e" * 8  # what the run's record chains on
     assert json.loads((folder / "evals" / "corpus_of.json").read_text())["data"]["corpus"] == "5ca1ab1e" * 8
-    card = (folder / "README.md").read_text()
+    card = documents(folder)["README.md"]
     assert "read the old folder" in card and "built from dataset `classics`" in card
     assert (folder / "provenance.json").read_bytes() == frozen  # never rewritten
 
@@ -84,7 +84,7 @@ def test_a_provenance_that_names_its_order_recipe_is_read_by_eval_the_notice_and
     [run] = trained.records("wpt eval")
     assert run.ids["inputs"]["corpus"] == corpus
     assert json.loads((folder / "evals" / "order_of.json").read_text())["data"]["order"] == "d"
-    card = (folder / "README.md").read_text()
+    card = documents(folder)["README.md"]
     assert "read the folder" in card and ", order d, " in card and "order `d`, the model frozen" in card
     assert (folder / "provenance.json").read_bytes() == frozen  # never rewritten
     assert (folder / "drafter" / "provenance.json").read_bytes() == frozen_drafter
