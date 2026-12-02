@@ -1,8 +1,8 @@
 """The held-out text every test of real text reads, read once per run
 (docs/evaluation.md, "The held-out text").
 
-    texts(context)     the texts measured: the held-out part of one corpus delivery named in
-                       wpt.eval.corpus, the same for every model, each text with its share,
+    texts(context)     the texts measured: the held-out part wpt.eval.corpus finds (the model's
+                       corpus's, or the one --held-out-from names), each text with its share,
                        language, tokens in the model's vocabulary and bytes, cut into chunks
                        of CHUNK_BYTES
     reader(context)    its chunks, measured as the tests ask for them: every figure of
@@ -121,7 +121,7 @@ def _from_part(context) -> Texts:
 
 
 def texts(context) -> Texts:
-    """The texts every model is measured on (the module's docstring), read once a run."""
+    """The texts the model is measured on (the module's docstring), read once a run."""
     if "texts" not in context.shared:
         context.shared["texts"] = _from_part(context)
     return context.shared["texts"]
