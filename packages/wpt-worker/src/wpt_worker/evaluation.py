@@ -10,8 +10,9 @@ wpt_model.kernels.FORMS, or None); the job decides the attention's form
 first, as wpt train's does (docs/model.md, "Attention"), and a form that
 cannot work here ends it with exit code 2 and the reason on its standard
 error. It then downloads the files (checked against their sha256), loads the
-model on the machine's best device in eval mode, tells the manager it is
-ready, and then answers until the manager ends it:
+model on the machine's best device in eval mode, with no CUDA graph
+recorded (unrecorded), tells the manager it is ready, and then answers
+until the manager ends it:
 
     generator.new, writer.start, writer.write
                                  a seeded generator and the writers on the model
@@ -36,8 +37,6 @@ model is.
 """
 
 import threading
-from contextlib import contextmanager
-
 import numpy as np
 from pathlib import Path
 
@@ -66,7 +65,7 @@ class Served:
     is one on a gpu worker's), greedy(), losses() and ranks()."""
 
     def __init__(self, model):
-        self.model, self.config = model, model.config
+        self.model, self.config = unrecorded(model), model.config
         self.device = describe(next(model.parameters()).device)
         self.writers = Writers(model)
 
@@ -108,42 +107,34 @@ def greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
         return _greedy(model, prompts, steps)
     torch.cuda.reset_peak_memory_stats(device)
     held = torch.cuda.memory_allocated(device)
-    first = fitting(lambda part: _greedy(model, part, steps), prompts[:1], 1, device, model)
+    first = fitting(lambda part: _greedy(model, part, steps), prompts[:1], 1, device)
     one = max(torch.cuda.max_memory_allocated(device) - held, 1)
     free, _ = torch.cuda.mem_get_info(device)
     rows = max(1, (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)) // 2 // one)
-    return first + fitting(lambda part: _greedy(model, part, steps), prompts[1:], rows, device, model)
+    return first + fitting(lambda part: _greedy(model, part, steps), prompts[1:], rows, device)
 
 
-@contextmanager
 def unrecorded(model):
-    """extend reads as it comes within, recording no CUDA graph
-    (wpt_model.read_graphs): a recording keeps one pass's memory, its
-    scores included, for as long as the model lives, one per shape of
-    reading, and a pass of many tokens gains little from it. The
-    recordings made before stay."""
-    graphs, model.read_graphs = model.read_graphs, None
-    try:
-        yield
-    finally:
-        model.read_graphs = graphs
-
-
-def forget_recordings(model):
-    """Free the CUDA graphs extend recorded (wpt_model.read_graphs): they
-    are recorded again as the readings come."""
-    if getattr(model, "read_graphs", None) is not None:
-        model.read_graphs = type(model.read_graphs)()
+    """The model, its readings never recorded as CUDA graphs
+    (wpt_model.read_graphs): extend reads every pass as it comes. A
+    recording keeps one pass's memory for as long as the model lives, one
+    for each key and shape of the carried values it reads, and in
+    generation those shapes grow with every token written until they reach
+    a window's length: the probes' writing after prompts of many lengths
+    made thousands of recordings, until a recording ran out of the RTX
+    5080's memory while capturing and the evaluation stopped. Within one
+    call a shape never comes twice, so a recording kept only for a call
+    would never be replayed."""
+    model.read_graphs = None
+    return model
 
 
 @torch.no_grad()
 def _greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
-    """The prompts read as they come, then each token through the recorded
-    readings, one shape per number of rows."""
+    """The prompts read, then each token alone."""
     ids = torch.tensor(prompts, device=next(model.parameters()).device)
     cache, written = model.new_cache(len(prompts)), []
-    with unrecorded(model):
-        scores, _ = model.extend(ids, cache)
+    scores, _ = model.extend(ids, cache)
     for step in range(steps):
         token = scores[:, -1, :].argmax(dim=-1, keepdim=True)
         written.append(token)
@@ -152,10 +143,9 @@ def _greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
     return torch.cat(written, dim=1).tolist() if written else [[] for _ in prompts]
 
 
-def fitting(run, items: list, rows: int, device, model=None) -> list:
+def fitting(run, items: list, rows: int, device) -> list:
     """run(part) over items, rows of them at a time: a part that runs out
-    of the GPU's memory is run again in halves, and so on, after the
-    model's recorded readings are freed (forget_recordings), so a test goes
+    of the GPU's memory is run again in halves, and so on, so a test goes
     on with smaller parts; one item alone that runs out of it raises
     torch.OutOfMemoryError with what it lacked, which the manager's side
     gets as the test's error."""
@@ -169,8 +159,6 @@ def fitting(run, items: list, rows: int, device, model=None) -> list:
         if lacked is None:
             start += len(part)
             continue
-        if model is not None:
-            forget_recordings(model)
         if device.type == "cuda":
             torch.cuda.empty_cache()
         if len(part) == 1:
@@ -208,15 +196,7 @@ def each_token(model, windows: list[list[int]], measure, dtype) -> list[np.ndarr
     "Generation"), several as the rows of one cache (batches), each row its
     own number of tokens, at most LOSS_CHUNK tokens over the rows in one
     pass, a longer window LOSS_CHUNK tokens at a time, so the scores held at
-    once stay LOSS_CHUNK x vocab_size whatever the windows' lengths. The
-    passes are not recorded (unrecorded): their shapes change from one
-    batch to the next."""
-    with unrecorded(model):
-        return _each_token(model, windows, measure, dtype)
-
-
-@torch.no_grad()
-def _each_token(model, windows, measure, dtype):
+    once stay LOSS_CHUNK x vocab_size whatever the windows' lengths."""
     device, found = next(model.parameters()).device, [np.zeros(0, dtype)] * len(windows)
     for batch in batches(windows):
         reads = [len(windows[number]) - 1 for number in batch]  # every token but the last is read
@@ -291,7 +271,7 @@ def run(spec, link, work: Path) -> int:
     model = WPT(config)
     model.load_state_dict(state)
     del state
-    model = model.to(device)
+    model = unrecorded(model.to(device))
     model.eval()
     where, done = describe(device), threading.Event()
     writing = Writing(link)

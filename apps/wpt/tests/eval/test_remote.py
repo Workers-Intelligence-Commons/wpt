@@ -28,6 +28,7 @@ def test_the_model_on_a_gpu_worker_writes_what_the_same_model_in_this_process_wr
     # the weights cross the link as files, the worker loads them, and what
     # the tests ask (greedy tokens, a writer on a seeded generator) comes back as tokens
     local = Served(load_model(trained.folder))
+    assert local.model.read_graphs is None  # no CUDA graph recorded: generation's shapes grow with every token
     with Remote(trained.folder, dict(os.environ)) as remote:
         assert remote.config == local.config and remote.device == local.device
         assert remote.greedy(PROMPTS, 6) == local.greedy(PROMPTS, 6)
