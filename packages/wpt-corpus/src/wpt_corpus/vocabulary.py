@@ -1,5 +1,5 @@
 """A vocabulary learned from plain texts, which the vocabulary job
-(wpt_corpus.jobs.vocabulary) writes as its delivery.
+(wpt_corpus.vocabulary_job) writes as its delivery.
 
 Each text goes to the tokenizer's training as it comes
 (wpt_tokenizer.Tokenizer.train, which reads its documents once, as a

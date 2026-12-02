@@ -1,6 +1,6 @@
 """How many bytes of plain text a token of a vocabulary stands for
 (docs/tokenizer.md, "Bytes per token"), which the vocabulary job measures
-on its sample and the measure job (wpt_corpus.jobs.measure) on a sample of
+on its sample and the measure job (wpt_corpus.measure_job) on a sample of
 its own, for a vocabulary that holds no measure.
 
     Sample               a bounded, evenly spread part of the plain texts fed to it, a block at a time

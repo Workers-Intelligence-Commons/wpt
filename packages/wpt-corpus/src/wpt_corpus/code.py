@@ -1,7 +1,9 @@
 """The code a request sends the freight (docs/api/freight.md, "A
 request"): the module of a job's entry and every module of wpt_corpus it
 imports, found by reading their import statements. Any other module (the
-standard library, numpy, wpt_tokenizer, pyarrow) is the freight's own.
+standard library, numpy, pyarrow, wpt_tokenizer, wpt_formats) is the
+freight's own: the freight that runs WPT's jobs has them in its Python
+environment, and the delivery key does not cover their versions.
 
     code(entry)   {files, entry}: the files of wpt_corpus the module of entry imports, itself included
 """

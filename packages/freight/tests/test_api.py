@@ -87,6 +87,36 @@ def test_an_erasure_carried_out_while_a_job_ran_reaches_its_delivery_once_writte
     assert not any(dock_api.has(freight.dock, one["key"]) for one in note["files"])
 
 
+def test_an_erasure_a_resumed_job_missed_reaches_it_from_the_mark_of_its_first_run(freight, monkeypatch):
+    mark = depot_api.erasures(freight.depot.address)["mark"]
+    erased = freight.depot.ask_erasure("a word", [(freight.texts[0], 0, 5)], freight.me)
+    freight.depot.decide_erasure(erased, "admitted", freight.me)  # while the job runs, since it started at mark
+    request, work = freight.request(read=1), freight.tmp_path / "a"
+
+    def stopped(*_):
+        raise KeyboardInterrupt  # the job stopped once its note is written, before its check
+    monkeypatch.setattr(Job, "_erased_while_made", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        Job(request, freight.depot.address, freight.dock, work, since=mark).run()
+    monkeypatch.undo()
+    later = depot_api.erasures(freight.depot.address)["mark"]  # another process's check moved the mark past it
+    note = Job(request, freight.depot.address, freight.dock, work, since=later, resume=True).run()
+    assert [one["id"] for one in note["erasures"]] == [erased]
+    assert not any(dock_api.has(freight.dock, one["key"]) for one in note["files"])
+
+
+def test_a_job_that_ends_without_a_delivery_leaves_no_file_on_the_dock(freight):
+    queued = api.request(freight.request(fail="boom"), **freight.where)
+    failed = api.wait(queued["id"], home=freight.home, seconds=120)
+    assert failed["state"] == "failed" and "boom" in failed["problem"]
+    assert dock_api.find(freight.dock, "deliveries/") == []
+    assert not (freight.tmp_path / "home" / "work" / failed["key"]).exists()
+    with pytest.raises(api.NoJob):
+        api.job("nothing", home=freight.home)
+    with pytest.raises(api.QueueError, match="ended already"):
+        api.cancel(failed["id"], home=freight.home)
+
+
 def test_the_queue_refuses_a_home_another_user_may_write(freight):
     home = freight.tmp_path / "home"
     jobs.Queue(str(home)).listed(1)

@@ -24,6 +24,14 @@ from wic_utils.programs import repository
 import freight_stand_in
 
 
+def tokens_of(dock: str, corpus: dict) -> list[str]:
+    """The keys of the cache's token files made of the corpus delivery."""
+    named = [one["key"].rpartition("/")[0] for one in dock_api.find(dock, "cache/tokens/")
+             if one["key"].endswith("/tokens.json")
+             and dock_api.get_json(dock, one["key"]).get("delivery") == corpus["id"]]
+    return [one["key"] for one in dock_api.find(dock, "cache/tokens/") if one["key"].rpartition("/")[0] in named]
+
+
 def order(tmp_path, name="d") -> dict:
     return json.loads((tmp_path / "data" / "orders" / f"{name}.json").read_text())
 
@@ -82,6 +90,7 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
 def test_a_corpus_delivery_an_erasure_reached_is_refused_and_says_to_build_on_a_newer_snapshot(trained, capsys):
     # the freight writes the erasure into the note and deletes the delivery's files; training reads none of it
     corpus = trained.notes["corpus"]
+    assert tokens_of(trained.dock, corpus)  # training made its tokens
     note = api.delivery(corpus["key"])
     dock_api.put_json(trained.dock, f"deliveries/{corpus['key']}/delivery.json",
                       {**note, "erasures": [{"id": "erasure-1", "found": "2026-12-02T00:00:00+00:00"}]})
@@ -92,6 +101,7 @@ def test_a_corpus_delivery_an_erasure_reached_is_refused_and_says_to_build_on_a_
     assert refused.value.code == 2 and f"corpus delivery {corpus['key']} of the order was reached by the erasures " \
                                        "erasure-1" in said
     assert "newer snapshot" in said and "wpt build-resources" in said
+    assert tokens_of(trained.dock, corpus) == []  # its tokens hold its texts: they go too
 
 
 def test_an_order_naming_a_vocabulary_the_dock_does_not_hold_makes_no_request(built, tmp_path, monkeypatch, capsys):
@@ -161,3 +171,11 @@ def test_a_vocabulary_named_by_its_sha256_is_a_delivery_of_it_one_with_a_read_lo
     dock_api.put_json(built.dock, "deliveries/b-made/delivery.json", reached)
     assert resources.vocabulary_key(data) == "a-old"  # the only one no erasure reached
     assert resources.label(made).startswith(f"vocabulary {built.tokenizer.vocab_size:,}")
+    # before the contract, a note's erasures were those carried out before it was made; stale or deleted marked
+    # the ones an erasure reached
+    dock_api.put_json(built.dock, "deliveries/a-old/delivery.json", {**old, "erasures": ["e-before"]})
+    assert resources.vocabulary_key(data) == "a-old"
+    for mark, said in (("stale", {"erasures": ["e-2"]}), ("deleted", {"at": "2026-01-01"})):
+        dock_api.put_json(built.dock, "deliveries/a-old/delivery.json", {**old, mark: said})
+        assert resources.vocabulary_key(data) is None
+        assert resources.reached({**old, mark: said}) == (["e-2"] if mark == "stale" else ["deleted"])

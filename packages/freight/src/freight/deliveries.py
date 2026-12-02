@@ -14,7 +14,9 @@ Each delivery is a folder deliveries/<delivery key>/ of the dock
 A delivery an erasure reached keeps its note, its code and its read log;
 the files under files/ are deleted, and the note's `erasures` says which
 erasure reached it and when. A delivery made before the read log has none:
-it stays as it is, and is never an input.
+it stays as it is, and is never an input. A job that ends without a note
+leaves no file under files/, and a delivery keeps there only the files its
+note names (discard): no erasure could reach a file no note names.
 
 The dock is named by its URL, and read and written through dock.api.
 
@@ -24,6 +26,7 @@ The dock is named by its URL, and read and written through dock.api.
     log(dock, note)                 a delivery's read log
     usable(dock, key, name)         the note of a delivery that may be an input; Refused otherwise
     reached(dock, note, erasures)   the files of a delivery deleted, the erasures written into its note
+    discard(dock, key, kept)        the files under a delivery's files/ deleted, but those named kept
 """
 
 from datetime import UTC, datetime
@@ -83,8 +86,7 @@ def reached(dock: str, note: dict, erasures: list[str]) -> dict:
     freight found it, in UTC, those already there kept, and the files under files/ deleted. The note as stored.
     The files go first: a stop in between leaves a note that says nothing yet, and the erasures are asked for again
     (freight.erasures keeps its mark last)."""
-    for one in note.get("files") or []:
-        api.delete(dock, one["key"])
+    discard(dock, note["key"])
     known = {one["id"] for one in note.get("erasures") or []}
     new = [one for one in erasures if one not in known]
     if not new:
@@ -93,3 +95,11 @@ def reached(dock: str, note: dict, erasures: list[str]) -> dict:
     return api.put_json(dock, f"{folder_of(note['key'])}/{NOTE}",
                         {**note, "erasures": [*(note.get("erasures") or []),
                                               *({"id": one, "found_at": at} for one in new)]})
+
+
+def discard(dock: str, key: str, kept: set[str] = frozenset()):
+    """Delete every file under files/ of the delivery of that key whose dock key is not in kept: the files of a job
+    that ended without a note, or those a former run wrote that the note does not name."""
+    for one in api.find(dock, f"{folder_of(key)}/files/"):
+        if one["key"] not in kept:
+            api.delete(dock, one["key"])

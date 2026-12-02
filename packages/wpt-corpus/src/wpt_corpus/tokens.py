@@ -22,6 +22,11 @@ cut short leaves no tokens.json, so the next one makes it again.
     tokenized(dock, note, tokenizer, vocabulary, parts, threads)   {part: what it holds as tokens}
     fingerprints(note, part, vocabulary)                            what a step reading a kind of the part reads
     part_of(note, part)                                             what the corpus job said of a part
+    forget(dock, note)                                              every token file of a delivery deleted
+
+An erasure that reaches a corpus delivery has the freight delete its
+files, and its tokens hold the same texts: each tokens.json names the
+delivery's id (`delivery`), so forget finds and deletes them too.
 
 What a part holds as tokens: {shards {kind: [{path, key, sha256, bytes,
 token_sha256, rows, tokens, sources}]}, starts {kind: {key, sha256,
@@ -72,6 +77,7 @@ def tokenized(dock: str, note: dict, tokenizer, vocabulary: str, parts, threads:
             started = time.perf_counter()
             held = _made(dock, note, part, f"{folder}/{part}", tokenizer, threads)
             held["seconds"] = round(time.perf_counter() - started, 3)
+            held["delivery"] = note["id"]
             api.put_json(dock, f"{folder}/{part}/{MANIFEST}", held)
             log(f"part {part} of corpus delivery {note['key']} made into tokens in {held['seconds']:.1f} s: "
                 f"{held['total_tokens']:,} tokens of plain text, {held['items_tokens']:,} of conversations and "
@@ -80,6 +86,22 @@ def tokenized(dock: str, note: dict, tokenizer, vocabulary: str, parts, threads:
             held = {**held, "seconds": 0}
         found[part] = held
     return found
+
+
+def forget(dock: str, note: dict) -> list[str]:
+    """Delete from the cache every token file made of the corpus delivery note, whatever the vocabulary and the
+    formats: what an erasure that reached the delivery obliges, since its tokens hold its texts. The folders
+    emptied."""
+    gone = []
+    for folder in api.folders(dock, f"{CACHE}/"):
+        for part in api.folders(dock, f"{CACHE}/{folder}/"):
+            held = api.get_json(dock, f"{CACHE}/{folder}/{part}/{MANIFEST}")
+            if held is not None and held.get("delivery") == note["id"]:
+                for one in api.find(dock, f"{CACHE}/{folder}/"):
+                    api.delete(dock, one["key"])
+                gone.append(f"{CACHE}/{folder}")
+                break
+    return gone
 
 
 def part_of(note: dict, part: str) -> dict:

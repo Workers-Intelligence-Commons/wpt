@@ -524,6 +524,13 @@ def _delivered(dock, given, data) -> dict | None:
              and (note["id"].startswith(given) or note["key"].startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
+    if not found:
+        old = [note for note in freight.deliveries_on(dock=dock) if resources.before_contract(note)
+               and any((part or {}).get("name") == roles.PRETRAIN for part in note.get("parts") or [])
+               and (str(note.get("id", "")).startswith(given) or str(note.get("key", "")).startswith(given))]
+        if old:
+            raise ValueError(f"corpus delivery {old[0]['key']} was made before the freight's current contract, and "
+                             f"training reads no such corpus: {BUILD}")
     return _record_of(dock, found[0], data) if found else None
 
 
@@ -547,6 +554,7 @@ def _snapshot_corpus(dock, data) -> dict:
     if note is not None and not resources.reached(note):
         return _record_of(dock, note, data)
     if note is not None:
+        resources.forget_reached(dock, [note])
         raise InputError(f"corpus delivery {note['key']} of the order was reached by the erasures "
                          f"{', '.join(resources.reached(note))}, which deleted its files: name a newer snapshot in "
                          f"the order and {BUILD}, which makes it again")

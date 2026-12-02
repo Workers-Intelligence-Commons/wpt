@@ -15,7 +15,8 @@ the program sends, in order:
   the dock under files/ once it is whole;
 - `put` and `get`: the job's store, a file of the work folder;
 - `done`: the read log, the code and the note put on the dock, the note
-  last; `failed`: the job fails with the code's reason.
+  last, once every file under files/ the note does not name is deleted;
+  `failed`: the job fails with the code's reason.
 
 Every message and its answer are counted in the journal of the work folder,
 as two SHA-256 each. A job started again (resume) runs the program again
@@ -28,7 +29,11 @@ had never stopped.
 An erasure the depot carried out while the job ran is looked for once the
 note is written, from the mark the queue saw before the job (since): when
 it reached a text the read log holds, the delivery's files are deleted and
-the note says so (freight.erasures.reach).
+the note says so (freight.erasures.reach). The work folder keeps the mark
+the job's first run started from (MARK) until the job ended, so a job
+stopped between its note and that check checks again from that mark when
+it resumes, even when another process moved the queue's mark past an
+erasure meanwhile.
 
     Job(request, source, dock, work, ...).run()   the delivery note
     Journal(path)                                  the messages of a job, counted as it goes
@@ -58,6 +63,7 @@ from .snapshot import Refusal, Snapshot
 SHARE = 0.75  # the share of the cores the program may use
 FLUSH = 1.0  # seconds between two writes of the journal to its file
 NONE = bytes(32)  # the answer's hash of a message that gets none
+MARK = "since"  # the file of the work folder that keeps the erasure mark the job's first run started from
 
 
 def threads() -> int:
@@ -189,7 +195,13 @@ class Job:
     def run(self) -> dict:
         """The delivery note of the request: the one on the dock, else the one this job makes."""
         self.plan()
+        marked = self.work / MARK
+        if self.resume and marked.exists():  # the mark a former run of the job started from, the earliest
+            kept = int(marked.read_text(encoding="utf-8"))
+            self.since = kept if self.since is None else min(kept, self.since)
         if self.known is not None:
+            if self.resume and marked.exists():  # a former run wrote the note, and may have stopped before its check
+                return self._erased_while_made(self.known)
             self.say(f"delivery {self.key} of snapshot {self.row['name']} is on the dock already")
             return self.known
         if self.box is None:
@@ -197,6 +209,8 @@ class Job:
         if not self.resume and self.work.exists():
             shutil.rmtree(self.work)
         self.work.mkdir(parents=True, exist_ok=True)
+        if self.since is not None:
+            marked.write_text(str(self.since), encoding="utf-8")
         for old in ("files", "inputs"):
             shutil.rmtree(self.work / old, ignore_errors=True)
         self.snapshot = {"id": self.row["id"], "name": self.row["name"], "owner": self.row["owner"],
@@ -355,6 +369,7 @@ class Job:
         code = json.dumps(self.request["code"], sort_keys=True, ensure_ascii=False).encode("utf-8")
         code_file = dock_api.put(self.dock, f"{self.folder}/code.json", code)
         files = [self.files[path] for path in sorted(self.files)]
+        deliveries.discard(self.dock, self.key, {one["key"] for one in files})
         note = {
             "key": self.key,
             "id": fingerprint({"key": self.key, "files": [[one["path"], one["sha256"]] for one in files],
@@ -366,13 +381,19 @@ class Job:
                       "revisions": self.log.revisions()},
             "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
         }
-        note = dock_api.put_json(self.dock, f"{self.folder}/{deliveries.NOTE}", note)
-        if self.since is not None:
-            found = erasures.since(self.source, self.since)["erasures"]
-            if erasures.reach(self.dock, [note], found):
-                note = deliveries.of_key(self.dock, self.key)
-                self.say(f"delivery {self.key}: an erasure carried out while it was made reached a text it read; "
-                         "its files are deleted")
+        note = self._erased_while_made(dock_api.put_json(self.dock, f"{self.folder}/{deliveries.NOTE}", note))
         self.say(f"delivery {self.key} of snapshot {self.row['name']}: {len(files)} files, "
                  f"{note['reads']['revisions']:,} text revisions read, id {note['id']}")
+        return note
+
+    def _erased_while_made(self, note: dict) -> dict:
+        """The note once the erasures the depot carried out since the job's mark are applied to it; as it is
+        without a mark."""
+        if self.since is None:
+            return note
+        found = erasures.since(self.source, self.since)["erasures"]
+        if erasures.reach(self.dock, [note], found):
+            note = deliveries.of_key(self.dock, self.key)
+            self.say(f"delivery {self.key}: an erasure carried out while it was made reached a text it read; "
+                     "its files are deleted")
         return note

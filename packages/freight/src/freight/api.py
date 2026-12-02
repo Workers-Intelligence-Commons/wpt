@@ -18,7 +18,7 @@ changing.
     reads(key)                              a delivery's read log, entry after entry
     check(...)                              apply the erasures since the last check to the deliveries
     settings_home(home), settings_dock(dock)   the home and the dock, given or from the settings
-    Refused, Busy, Unsafe, SandboxUnavailable, SettingMissing   what a call refuses
+    Refused, Busy, Unsafe, NoJob, QueueError, SandboxUnavailable, SettingMissing   what a call refuses
 """
 
 import os
@@ -31,14 +31,14 @@ from . import deliveries, erasures
 from . import requests as requests_
 from . import sandbox as sandboxes
 from .job import Job
-from .jobs import ENDED, Busy, Queue, Unsafe
+from .jobs import ENDED, Busy, NoJob, Queue, QueueError, Unsafe
 from .requests import Refused, delivery_key
 
 ENV_FILE = ".env"
 SandboxUnavailable = sandboxes.SandboxUnavailable
-__all__ = ["Busy", "Refused", "SandboxUnavailable", "SettingMissing", "Unsafe", "cancel", "canonical", "check",
-           "deliveries_on", "delivery", "job", "jobs", "key", "reads", "request", "sandbox", "settings_dock",
-           "settings_home", "wait", "work"]
+__all__ = ["Busy", "NoJob", "QueueError", "Refused", "SandboxUnavailable", "SettingMissing", "Unsafe", "cancel",
+           "canonical", "check", "deliveries_on", "delivery", "job", "jobs", "key", "reads", "request", "sandbox",
+           "settings_dock", "settings_home", "wait", "work"]
 
 
 class SettingMissing(Exception):
@@ -125,7 +125,8 @@ def work(*, home: str | None = None, seconds: float | None = None) -> bool:
 
 
 def job(job: str, *, home: str | None = None) -> dict:
-    """The state of the job: {id, key, request, state, answer, problem, created, started, ended, restarts}."""
+    """The state of the job: {id, key, request, state, answer, problem, created, started, ended, restarts}. NoJob
+    for a job the queue does not hold."""
     return Queue(settings_home(home)).state(job)
 
 
@@ -135,7 +136,8 @@ def jobs(*, home: str | None = None, limit: int = 100) -> list[dict]:
 
 
 def cancel(job: str, *, home: str | None = None) -> dict:
-    """Cancel a queued or running job: its state as it was."""
+    """Cancel a queued or running job: its state as it was. NoJob for a job the queue does not hold, QueueError for
+    one that ended."""
     return Queue(settings_home(home)).cancel(job)
 
 

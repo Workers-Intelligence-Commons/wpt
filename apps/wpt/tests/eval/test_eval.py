@@ -314,6 +314,13 @@ def test_a_held_out_part_the_dock_does_not_hold_or_an_erasure_reached_refuses_th
     with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {vocabulary}, the one --held-out-from "
                                          "names, has no held-out part"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", vocabulary])
+    old = "a" * 64  # a corpus the freight made before its current contract: its parts beside its note's other fields
+    dock_api.put_json(dock_api.url(), f"deliveries/{old}/delivery.json",
+                      {"key": old, "id": "b" * 64, "parts": [{"name": "held_out"}, {"name": "pretrain"}],
+                       "made_at": "2026-01-01T00:00:00+00:00"})
+    with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {old}, the one --held-out-from names, was "
+                                         "made before the freight's current contract"):
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", old])
     note = trained.notes["corpus"]
     # the freight writes an erasure that reached a delivery into its note, and deletes its files
     dock_api.put_json(dock_api.url(), f"deliveries/{note['key']}/delivery.json",

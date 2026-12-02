@@ -4,6 +4,8 @@ and its measure (jobs), each one program the freight runs on a snapshot
 format a corpus is delivered in (texts) and the token file format training
 reads (shards).
 
+    corpus_job, vocabulary_job, measure_job   each job's entry, in a module of its own
+    sampling   the sample of plain texts the vocabulary and measure jobs read
     exchange   the job's end of its exchange with the freight
     parts      WPT's rule for what a part takes, and what one part sees of the snapshot
     writing    a corpus part's text files, tasks and items table, and the licenses and notices they name

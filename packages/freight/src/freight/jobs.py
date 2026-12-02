@@ -27,7 +27,9 @@ gone) is queued again when a runner starts, and resumes (freight.job), at
 most RESTARTS times; then it fails with that reason. A cancelled job never
 runs, and a running one's process is stopped. Before a job runs, its
 process applies the erasures carried out since the last check to the
-deliveries (freight.erasures). A job's work folder is removed once it ended.
+deliveries (freight.erasures). A job's work folder is removed once it ended;
+one that ended without a delivery also leaves no file on the dock
+(Queue.discard).
 """
 
 import json
@@ -143,6 +145,18 @@ class Queue:
     def work_folder(self, key: str) -> Path:
         return self.home / "work" / key
 
+    def discard(self, key: str, dock: str):
+        """What a job of that key that ended without a delivery leaves: its work folder, and the files it put under
+        its delivery's files/ on the dock when the dock holds no note of that key (freight.deliveries.discard), so
+        no file of a delivery stays that no note names and no erasure could reach."""
+        import shutil
+
+        from . import deliveries
+
+        shutil.rmtree(self.work_folder(key), ignore_errors=True)
+        if deliveries.of_key(dock, key) is None:
+            deliveries.discard(dock, key)
+
     # Adding and reading
 
     def add(self, request: dict, key: str, depot: str, dock: str) -> dict:
@@ -200,6 +214,8 @@ class Queue:
                 raise QueueError(f"the job {job} ended already ({row['state']})")
             con.execute("UPDATE jobs SET state = 'cancelled', problem = 'cancelled', ended = ? WHERE id = ?",
                         (time.time(), job))
+        if row["state"] == "queued":  # one a stop cut short may have files; the runner discards a running one's
+            self.discard(row["key"], row["dock"])
         return _shown(row)
 
     def mark(self, depot: str) -> int:
@@ -252,6 +268,9 @@ class Queue:
                     con.execute("UPDATE jobs SET state = 'failed', ended = ?, problem = ? WHERE id = ? AND "
                                 "state = 'running'", (time.time(), "the job's process ended before it answered "
                                                                    f"(exit code {process.exitcode})", job))
+                    row = con.execute("SELECT key, dock, state FROM jobs WHERE id = ?", (job,)).fetchone()
+                if row["state"] != "done":
+                    self.discard(row["key"], row["dock"])
                 self._forget()
             return True
         finally:
@@ -259,14 +278,18 @@ class Queue:
 
     def _taken_up(self):
         """Queue again the jobs a stop of the runner cut short, or fail those past RESTARTS restarts."""
+        failed = []
         with connected(self.home, write=True) as con:
-            for row in con.execute("SELECT id, restarts FROM jobs WHERE state = 'running'").fetchall():
+            for row in con.execute("SELECT id, key, dock, restarts FROM jobs WHERE state = 'running'").fetchall():
                 if row["restarts"] >= RESTARTS:
                     con.execute("UPDATE jobs SET state = 'failed', ended = ?, problem = ? WHERE id = ?",
                                 (time.time(), f"the runner stopped {row['restarts'] + 1} times while it ran",
                                  row["id"]))
+                    failed.append(row)
                 else:
                     con.execute("UPDATE jobs SET state = 'queued', restarts = restarts + 1 WHERE id = ?", (row["id"],))
+        for row in failed:
+            self.discard(row["key"], row["dock"])
 
     def _next(self) -> str | None:
         """Mark the oldest queued job running: its id; None when none is queued."""
@@ -302,7 +325,10 @@ def _work(home: str, job: str):
         with connected(queue.home, write=True) as con:
             con.execute("UPDATE jobs SET state = ?, answer = ?, problem = ?, ended = ? WHERE id = ? AND "
                         "state = 'running'", (state, json.dumps(answer), problem, time.time(), job))
-        shutil.rmtree(queue.work_folder(key), ignore_errors=True)
+        if state == "done":
+            shutil.rmtree(queue.work_folder(key), ignore_errors=True)
+        else:
+            queue.discard(key, row["dock"])
 
     try:
         dock = row["dock"]

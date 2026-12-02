@@ -17,7 +17,9 @@ start learned plain text: one whose steps did (provenance.json's
 between it and that start, read plain texts of another corpus, which may
 be held-out texts of the start's. Such a model is not measured on it. A
 corpus named by --held-out-from is read as named: nothing checks what the
-model learned of it. A held-out part whose delivery an erasure reached is
+model learned of it. A corpus delivery made before the freight's current
+contract is not read (resources.before_contract), and the reason says so.
+A held-out part whose delivery an erasure reached is
 refused: the freight deleted its files, and its texts are not to be read
 again.
 """
@@ -33,6 +35,8 @@ from wpt import resources
 
 from . import EvalError, NotMeasured
 
+OLD = "was made before the freight's current contract, and this WPT reads no such corpus"
+
 
 def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
     """(the key of the corpus delivery measured on, its held-out part as resources.held_out gives it, the
@@ -45,6 +49,8 @@ def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
         note = freight.delivery(key, dock=context.dock)
         if note is None:
             raise EvalError(f"the dock holds no corpus delivery {key}, the one --held-out-from names")
+        if resources.before_contract(note):
+            raise EvalError(f"the corpus delivery {key}, the one --held-out-from names, {OLD}")
         if not resources.has_held_out(note):
             raise EvalError(f"the corpus delivery {key}, the one --held-out-from names, has no held-out part")
         return (*_part(context, note, f"the corpus delivery {key}, the one --held-out-from names,"), None)
@@ -62,8 +68,9 @@ def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
         if note is None:
             raise EvalError(f"{context.folder}: the dock holds no corpus delivery {corpus['key']}, the one {whose} "
                             "learned from")
-        if not resources.has_held_out(note):
-            passed.append(f"{whose}'s corpus delivery {corpus['key']} has no held-out part (made for an order whose "
+        if resources.before_contract(note) or not resources.has_held_out(note):
+            passed.append(f"{whose}'s corpus delivery {corpus['key']} {OLD}" if resources.before_contract(note) else
+                          f"{whose}'s corpus delivery {corpus['key']} has no held-out part (made for an order whose "
                           "roles leave it out)")
             readers += [whose] if learned_plain(provenance) else []
             continue
@@ -89,6 +96,7 @@ def _part(context, note, which) -> tuple[str, dict, Tokenizer]:
     """(the delivery's key, its held-out part, the tokenizer its tokens are made with); EvalError when an erasure
     reached it. which names the delivery in the error."""
     if resources.reached(note):
+        resources.forget_reached(context.dock, [note])
         raise EvalError(f"{which} was reached by the erasures {', '.join(resources.reached(note))}, which deleted "
                         "its files")
     vocabulary = hashlib.sha256(context.tokenizer.to_bytes()).hexdigest()

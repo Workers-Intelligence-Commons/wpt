@@ -323,7 +323,10 @@ and the dock's URL, each the one given, else `FREIGHT_HOME` or `DOCK`
 from the settings.
 
 The module names what its calls refuse: `Refused`, `Busy`, `Unsafe`,
-`SandboxUnavailable`, and `SettingMissing` for a setting named nowhere.
+`SandboxUnavailable`, `SettingMissing` for a setting named nowhere,
+`NoJob` for a job the queue does not hold (`job`, `wait`, `cancel`), and
+`QueueError` for cancelling a job that ended. `Busy`, `Unsafe` and `NoJob`
+are kinds of `QueueError`.
 
 ## The queue
 
@@ -350,8 +353,10 @@ deliveries/<delivery key>/
     files/...          what the code wrote
 ```
 
-A failed job leaves no delivery note. A delivery stays on the dock, and
-the freight deletes only the files of one an erasure reached
+A job that ends without a delivery (refused, failed or cancelled) leaves
+no delivery note, and the freight deletes the files it wrote. A delivery
+keeps under `files/` only the files its note names. A delivery stays on
+the dock, and the freight deletes only the files of one an erasure reached
 ([Erasures](#erasures)).
 
 A delivery made before this contract has no read log. It stays on the

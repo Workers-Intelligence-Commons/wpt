@@ -50,7 +50,12 @@ DOCK, as the freight reads them. Exit codes: 0 done, 1 refused or failed.
 
 A delivery an erasure reached has its files deleted from the dock
 (docs/api/freight.md, "Erasures"): none is read here, and the request on a
-newer snapshot makes it again.
+newer snapshot makes it again. The token files WPT made of a corpus
+delivery an erasure reached are deleted too (forget_reached): by the
+command once its requests are answered, and by training and wpt eval when
+they find such a delivery. A delivery made before the freight's current
+contract (before_contract) is read only for what it is: a vocabulary that
+holds its measure.
 
     vocabulary_request(data)            the vocabulary's request, None for a vocabulary named by its sha256
     measure_request(data, vocabulary)   the request that measures a vocabulary delivery's bytes per token
@@ -61,6 +66,8 @@ newer snapshot makes it again.
     vocabulary_named(data)              whether the section names its vocabulary by its sha256
     vocabulary_result(note)             what the vocabulary job answered for a vocabulary delivery
     reached(note)                       the ids of the erasures that reached a delivery, whose files are deleted
+    before_contract(note)               whether a delivery was made before the freight's current contract
+    forget_reached(dock, notes)         the token files of the corpus deliveries an erasure reached deleted
     label(note)                         a delivery shown by what made it
     corpus_tokens(dock, corpus, vocabulary)   each part of a corpus delivery as tokens of the vocabulary's
     corpus_record(corpus, vocabulary, tokens)  a corpus delivery as training reads a corpus, part by part
@@ -126,8 +133,20 @@ def measured(note: dict) -> float:
     return note["result"]["bytes_per_token"]
 
 
+def before_contract(note: dict) -> bool:
+    """Whether a delivery was made before the freight's current contract: its note has no read log, and its
+    `erasures` and `parts` mean what the freight of then wrote there (docs/api/freight.md, "A delivery on the
+    dock")."""
+    return not isinstance(note.get("reads"), dict)
+
+
 def reached(note: dict) -> list[str]:
-    """The ids of the erasures that reached a delivery, whose files the freight deleted ([]: none)."""
+    """The ids of the erasures that reached a delivery, whose files the freight deleted ([]: none). A delivery made
+    before the contract (before_contract) was reached when its note is marked `stale` or `deleted`: the ids of the
+    erasures that mark names, else the mark's name; its `erasures` were those carried out before it was made."""
+    if before_contract(note):
+        return [str(one) for mark in ("stale", "deleted") if mark in note
+                for one in ((note[mark] or {}).get("erasures") if isinstance(note[mark], dict) else None) or [mark]]
     return [one["id"] for one in note.get("erasures") or []]
 
 
@@ -140,7 +159,7 @@ def bytes_per_token(data: dict, dock: str | None = None) -> float | None:
     if vocabulary is None:
         return None
     own = vocabulary_result(vocabulary).get("bytes_per_token")
-    if own is not None:
+    if own is not None or before_contract(vocabulary):  # one made before the contract is no measure's input
         return own
     note = api.delivery(api.key(measure_request(data, vocabulary)), dock=dock)
     return measured(note) if note is not None and not reached(note) else None
@@ -327,6 +346,15 @@ def _together(fingerprints: list[str]) -> str:
     return fingerprints[0] if len(fingerprints) == 1 else hashlib.sha256(json.dumps(fingerprints).encode()).hexdigest()
 
 
+def forget_reached(dock: str | None = None, notes: list[dict] | None = None) -> list[str]:
+    """Delete the token files made of every corpus delivery an erasure reached (wpt_corpus.tokens.forget): the
+    freight deleted the delivery's files, and its tokens hold the same texts. notes: the deliveries looked at (None:
+    every one on the dock). The cache folders emptied."""
+    dock = api.settings_dock(dock)
+    return [folder for note in (api.deliveries_on(dock=dock) if notes is None else notes)
+            if is_corpus(note) and reached(note) for folder in tokenized.forget(dock, note)]
+
+
 def has_held_out(corpus: dict) -> bool:
     """Whether a corpus delivery's note has a held-out part (wpt_corpus.roles.HELD_OUT)."""
     return any(one["name"] == roles.HELD_OUT for one in parts_of(corpus))
@@ -400,6 +428,10 @@ def build(data: dict) -> dict:
     say(f"vocabulary {vocabulary_result(vocabulary)['sha256']}: {label(vocabulary)}")
     notes = {"vocabulary": vocabulary}
     ratio = vocabulary_result(vocabulary).get("bytes_per_token")
+    if ratio is None and before_contract(vocabulary):
+        raise Unanswered(f"the vocabulary's delivery {vocabulary['key']} holds no measure of its bytes per token, and "
+                         "was made before the freight's current contract, so the freight takes it as no measure's "
+                         "input: let the order learn its vocabulary, {\"size\", \"sample_bytes\"}")
     if ratio is None:
         asking = measure_request(data, vocabulary)
         notes["measure"] = _asked(asking, api.key(asking), "measure")
@@ -407,6 +439,8 @@ def build(data: dict) -> dict:
     say(f"bytes per token of the vocabulary: {ratio}")
     asking = corpus_request(data, ratio)
     corpus = notes["corpus"] = _asked(asking, api.key(asking), "corpus")
+    for folder in forget_reached():  # the requests looked for erasures first
+        say(f"{folder}: token files of a corpus delivery an erasure reached, deleted")
     say(f"corpus {corpus['id']} (delivery {corpus['key']}): {label(corpus)}; "
         + ", ".join(f"{one['name']}: {one['plain_bytes']:,} bytes of plain text, "
                     f"{one['items_bytes']:,} of conversations and tasks, {one['items']['texts']:,} texts"
