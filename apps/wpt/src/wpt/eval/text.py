@@ -1,5 +1,5 @@
 """Deterministic readings of a text, the checks of the tests that judge
-what a model writes (docs/evaluation.md, "Checks on text"): no model
+what a model writes: no model
 reads anything here, every check is a rule in code.
 
     language(text)            "fr", "en" or "other", by the share of the commonest words of each

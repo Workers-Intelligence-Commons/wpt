@@ -20,14 +20,13 @@ and its scores (wpt.eval.scores.Score): each a value with its error, its
 items for pairing, its chance, ceiling and human reference, and the mark
 they give it.
 
-The model is on a gpu worker (wpt.eval.remote, docs/machines.md,
-"Evaluation"): the first of WPT_GPU_WORKERS, or a local one; a test reaches
+The model is on a gpu worker (wpt.eval.remote): the first of WPT_GPU_WORKERS, or a local one; a test reaches
 it through the context only: context.model.config, .device (where it runs,
 in words), .generator(seed), .writer(prompt, rows, ...),
 .written(prompts, steps, seeds, ...), .losses(windows), .ranks(windows),
 .measures(windows) and .health(windows). --kernels FORM (WPT_KERNELS:
 tilelang, triton or pytorch) names what computes the model's attention on
-the gpu worker, as for wpt train (docs/model.md, "Attention"); a form that
+the gpu worker, as for wpt train; a form that
 cannot work there refuses the evaluation before any test runs.
 
 The tests of the held-out text read the held-out part of one corpus
@@ -54,11 +53,11 @@ as a failure does; run as one of its battery (no test named), its
 result says it was not measured and why, with no figure, the report names
 it, and the run goes on.
 
-The run is recorded in its own folder of the dock's runs/ (wpt_telemetry; docs/observability.md): the weights it measured, each test
+The run is recorded in its own folder of the dock's runs/ (wpt_telemetry): the weights it measured, each test
 with its file's sha256 and its result, and every file written. A test can
 record its own events through context.telemetry. When the record cannot be
 written, the run stops (at its next record call, or sooner when a send
-in the background was refused; docs/observability.md) and exits with code
+in the background was refused) and exits with code
 3.
 """
 

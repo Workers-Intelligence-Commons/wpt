@@ -1,6 +1,5 @@
 """Hand-written probes: items whose expected words are known, made from
-templates and word lists filled from a seed (docs/evaluation.md,
-"Probes"). No item is a text of the depot: every sentence is a template
+templates and word lists filled from a seed. No item is a text of the depot: every sentence is a template
 of wpt.eval.probes.families filled with words of wpt.eval.probes.words.
 
     Item                      one probe: a prompt, the answers accepted, wrong answers of the same kind,

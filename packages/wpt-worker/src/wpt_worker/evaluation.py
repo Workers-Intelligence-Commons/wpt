@@ -98,8 +98,7 @@ class Served:
 def written(model, prompts: list[list[int]], steps: int, seeds: list[int] | None = None, *, temperature=None,
             top_k=None, stops=()) -> list[list[int]]:
     """The tokens model writes after each of prompts (token lists of any
-    lengths, side by side as the rows of one generation cache, docs/model.md,
-    "Generation"): steps of them, a row ending at the first of stops it
+    lengths, side by side as the rows of one generation cache): steps of them, a row ending at the first of stops it
     writes, that token included. With seeds None, each token is the
     likeliest (greedy); otherwise row i draws each token from
     wpt_inference.probabilities(scores, temperature, top_k), with its own

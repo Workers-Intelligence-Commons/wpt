@@ -1,7 +1,7 @@
 """The report of a model folder: one table of every score its tests left in
 evals/, and, beside a reference folder, the paired gaps and the end note
-of what differs without being controlled (docs/evaluation.md, "The
-report").
+of what differs without being controlled (docs/evaluation.md, "Results"
+and "Comparing two models").
 
     write(folder, reference=None, seeds=())   the report in the folder's evals/report/: report.md and report.json
     rows(folder, reference=None, seeds=())    the report's rows, as write puts them in the JSON

@@ -1,6 +1,6 @@
 """Probes: hand-written items whose expected words are known, in French and
 in English, of every family of wpt.eval.probes.families, each at three
-levels (docs/evaluation.md, "Probes").
+levels.
 
 Continuous measures first, on its items (PER_CELL of
 each family, language and level, the same for every model), the model

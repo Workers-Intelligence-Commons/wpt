@@ -1,6 +1,6 @@
 """Continuations: what the model writes after the opening of a document,
 written by hand or the start of a held-out text, beside what the text's
-author wrote there (docs/evaluation.md, "Continuations").
+author wrote there.
 
 The prompts are OPENINGS openings written by hand
 (wpt.eval.probes.openings), with no true continuation, then the first

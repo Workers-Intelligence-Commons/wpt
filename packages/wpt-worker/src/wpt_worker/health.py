@@ -1,5 +1,5 @@
-"""What a model's parts do while it reads text, for wpt eval's health test
-(docs/evaluation.md, "Internal health"): a diagnostic read off the
+"""What a model's parts do while it reads text, for wpt eval's health test:
+a diagnostic read off the
 weights, never a measure of what the model predicts.
 
     health(model, windows)   for windows of token ids, each read from its first token in one pass of

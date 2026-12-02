@@ -1,6 +1,5 @@
 """Hand-written openings of documents, in French and English, for the test
-continuations to make a model write after (docs/evaluation.md,
-"Continuations"): text written here, never a corpus's.
+continuations to make a model write after: text written here, never a corpus's.
 
     openings(count)          up to count openings, taken in turn from each genre and language
 
