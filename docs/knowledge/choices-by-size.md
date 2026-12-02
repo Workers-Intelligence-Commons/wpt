@@ -69,6 +69,12 @@ direction for most choices and a value for few.
   of a thousand tokens and more, alpha 5 changed nothing measurable
   ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **hypothesis**,
   from one run
+- **No dynamic fine-tuning on a weak start.** It learns only the tokens
+  the model already finds likely: on a model of 32M parameters whose
+  median probability of an assistant's token was 0.02, it raised the
+  plain loss above the start, where the paper's 1.5B to 8B models gained
+  ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **measured
+  here**, one run; the threshold is a **hypothesis**
 
 ### What changes as the model grows
 

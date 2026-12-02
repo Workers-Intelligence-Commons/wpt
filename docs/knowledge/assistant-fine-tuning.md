@@ -33,11 +33,35 @@ of unequal compute, not the methods at equal FLOPs.
   spending about 2.9 times its FLOPs; dynamic fine-tuning at 4.795, 1.13
   ± 0.03 above the plain loss and 0.47 ± 0.02 above the model it started
   from. **measured here**, one run each, end points of unequal FLOPs
-- Dynamic fine-tuning, which weighs each token's loss by its probability,
-  raised the plain loss of an assistant's tokens on unseen conversations
-  above where it started: it learns less of the tokens the model finds
-  unlikely, and the plain loss counts them most. **hypothesis**, from that
-  one run; what it does to the model's answers needs a test of behavior
+- Dynamic fine-tuning weighs each token's loss by the probability p the
+  model gives it, p taken as a number: its gradient is the plain one with
+  each token's share multiplied by p. A token the model finds unlikely
+  then teaches almost nothing, and nothing in the loss holds its
+  probability up while the likely tokens are pushed higher. **proved**
+  from the loss
+- Under an optimizer whose step does not follow the scale of the
+  gradient (Adam, Muon and its variants), dynamic fine-tuning's smaller
+  gradient does not make smaller steps: at the same learning rate its
+  steps are as large as plain fine-tuning's, and only their direction
+  differs. A learning rate does not have to be raised for it, and the
+  method's authors used the same one for both. Under plain SGD it would
+  have to. **proved** from the optimizers' update rules
+- Dynamic fine-tuning helps only a start model that already gives most of
+  the target tokens a high probability. The method's paper fine-tunes
+  models of 1.5B to 8B, most of them trained on mathematics, on worked
+  mathematics, and says it fails on hard examples and data underrepresented
+  in pretraining. **published, one source**. On a start model whose
+  median probability of an assistant's token is 0.02, it learned the
+  20% of the tokens the model already gave more than 0.5, which carried
+  1% of the plain loss, and pushed down the 42% under 0.01, which carried
+  76% of it: the plain loss of an assistant's tokens rose from 4.32 to
+  4.80 nats while its own loss fell from 0.107 to 0.072. **measured
+  here**, one run, read token by token on the 64 conversations below.
+  Before choosing it, measure the start model's median probability of
+  the target tokens. **hypothesis**: where that probability is high it
+  may help, as the paper finds; where it is low, as in a model of tens of
+  millions of parameters on conversations, it does the opposite of
+  learning them. What the threshold is stays open
 - NEFTune's noise, alpha / sqrt(L d) on each element of the input
   embeddings (L the pass's padded length, d the width), shrinks as the
   width and the length grow: at width 256 and passes of conversations of
@@ -52,9 +76,26 @@ of unequal compute, not the methods at equal FLOPs.
 ### Sources
 
 - *On the Generalization of SFT: A Reinforcement Learning Perspective
-  with Reward Rectification* (2025, arXiv 2508.05629): dynamic
-  fine-tuning, the loss of each token weighed by its probability.
-  **unchecked**
+  with Reward Rectification* (2025, arXiv 2508.05629, code at
+  https://github.com/yongliang-wu/DFT): dynamic fine-tuning, the loss of
+  each token weighed by its probability, without a gradient through the
+  weight (equation 9; the code multiplies each token's cross-entropy by
+  the softmax probability of its target, detached), reduced as plain
+  fine-tuning reduces it. Its settings: Qwen2.5-Math 1.5B and 7B,
+  LLaMA-3.2-3B, LLaMA-3.1-8B and DeepSeekMath-7B, on 100,000 worked
+  problems of NuminaMath-CoT, AdamW at 5e-5 (2e-5 for LLaMA-3.1-8B), 256
+  sequences of up to 2,048 tokens per update, a warm-up of 10% then a
+  cosine decay, 1 epoch in its published command. Its ablation tried
+  2e-4, 1e-4, 5e-5 and 1e-5 for both methods on Qwen2.5-Math-1.5B: 1e-4
+  and 5e-5 did best for both, and it found no trend with batches of 32 to
+  256. It reports that the method lowered the accuracy on Natural
+  Questions where plain fine-tuning raised it (30.1% against 36.6%, from
+  31.2%), that it "may also not be an ideal choice for hard examples or
+  domains underrepresented in the training data", and that it splits the
+  training tokens' probabilities in two, raising some and pushing others
+  down. It reports no perplexity or plain loss. Checked against the
+  paper's HTML version 3 and the code's README, read through a summary
+  of their text, not line by line.
 - *NEFTune: Noisy Embeddings Improve Instruction Finetuning* (2023, arXiv
   2310.05914): uniform noise on the input embeddings during fine-tuning,
   scaled by alpha / sqrt(L d). **unchecked**
@@ -109,6 +150,31 @@ conversations is not the end of learning, so the rank may change along
 the run; and every model read all 259 conversations, so nothing here
 says how each method does with fewer.
 
+Why dynamic fine-tuning ended above its start, read token by token on
+the same 64 conversations (25,338 tokens of the assistant's), on the
+CPU, at commit de7af23745. Its loss and its gradient match the paper's
+formula (the method's tests check both against the formula), and nothing
+in the run scales its steps by the loss: the optimizer is NorMuon for
+the matrices, whose update has a fixed size, and AdamW for the rest. The
+run did minimize its own loss, the mean of -p log p, from 0.107 at the
+start to 0.072, where plain fine-tuning raised it to 0.118. Grouped by
+the probability the start model gives each token:
+
+| start p | tokens | share of the start's plain loss | share of DFT's weight | change of log p, plain | change of log p, DFT |
+| --- | --- | --- | --- | --- | --- |
+| under 0.001 | 21.9% | 49.2% | 0.0% | +1.93 | -1.76 |
+| 0.001 to 0.01 | 20.3% | 26.7% | 0.4% | +0.59 | -0.87 |
+| 0.01 to 0.1 | 22.4% | 18.0% | 4.0% | +0.44 | -0.00 |
+| 0.1 to 0.5 | 15.0% | 5.2% | 17.2% | +0.18 | +0.43 |
+| 0.5 and above | 20.4% | 0.9% | 78.4% | -0.02 | +0.12 |
+
+Plain fine-tuning raised the probability of 68% of the tokens; dynamic
+fine-tuning of 51%, and the others fell by 1.77 nats on average. The
+share of tokens above 0.5 went from 20% to 31% under it, the split in
+two the paper describes. A smaller check, a few updates of each method
+from the start model on half of these conversations, was stopped by the
+machine running short of memory and gave no figure.
+
 ## Open
 
 - The methods at equal FLOPs: their curves of the plain loss of the
@@ -130,3 +196,13 @@ says how each method does with fewer.
 - Whether dynamic fine-tuning's higher plain loss goes with worse
   answers, or with answers as good on the tokens that matter: a test of
   behavior.
+- A fair retrial of dynamic fine-tuning gives it a start that already
+  predicts the conversations well: the model after plain fine-tuning,
+  then dynamic fine-tuning for a part of the same budget, against plain
+  fine-tuning for the whole budget, both with the paper's warm-up and
+  cosine decay, its learning rates of 1e-4 and 5e-5, at equal FLOPs and
+  3 seeds. Dynamic fine-tuning is worth keeping only if it then lowers
+  the plain loss, or improves a test of behavior, by more than the
+  seeds' spread.
+- The start model's median probability of the target tokens above which
+  dynamic fine-tuning stops pushing most of them down.
