@@ -32,7 +32,6 @@ from freight.job import Job
 from wpt import resources
 from wpt.resources import main as build_resources
 from wpt.eval import BUILT_IN, Context
-from wpt.eval import corpus as eval_corpus
 from wpt_corpus import corpora, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus.parts.shares import LEFT_OUT
@@ -228,12 +227,12 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
                 for window in windows]
 
     note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
-    monkeypatch.setattr(eval_corpus, "HELD_OUT", note["key"])  # the held-out text wpt eval measures on
     found = {}
     for name, tokenizer in (("own", cut.tokenizer), ("other", other)):
         model = SimpleNamespace(config=SimpleNamespace(block_size=16, vocab_size=tokenizer.vocab_size),
                                 measures=one_nat_each)
-        context = Context(tmp_path / "model", model, tokenizer, "cpu", {}, cut.dock, name="bits_per_byte")
+        context = Context(tmp_path / "model", model, tokenizer, "cpu", {}, cut.dock, name="bits_per_byte",
+                          held_out_from=note["key"])
         found[name] = bits_per_byte.run(context).data
     # every byte of the same held-out texts, read in tokens of two vocabularies
     (held_out,) = [one for one in note["parts"] if one["name"] == "held_out"]

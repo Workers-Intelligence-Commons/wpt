@@ -288,7 +288,7 @@ def run(context) -> Result:
     try:
         held = prompts_of(texts(context))
         reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
-    except NotMeasured as error:  # with --own-held-out, a model whose corpora hold none: the openings alone
+    except NotMeasured as error:  # a model whose corpora hold no held-out part: the openings alone
         held, reason = [], str(error)
     if reason is not None:
         data["held_out"] = {"measured": False, "reason": reason}

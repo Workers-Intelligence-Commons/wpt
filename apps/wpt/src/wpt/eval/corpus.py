@@ -1,27 +1,27 @@
-"""The held-out text a model is measured on: by default the held-out part
-of one corpus delivery, HELD_OUT, named here and the same for every model,
-whatever corpus it learned from (docs/evaluation.md, "The held-out text");
-with --own-held-out, the held-out part of the model's own corpus, or of
-its start's, the nearest along its chain of starts that has one.
+"""The held-out text a model is measured on: the held-out part of its own
+corpus, or of its start's, the nearest along its chain of starts that has
+one; with --held-out-from KEY, the held-out part of the corpus delivery
+KEY instead (docs/evaluation.md, "The held-out text").
 
     held_out_part(context)   (the corpus delivery's key, its held-out part, the tokenizer its tokens
                              are made with, the start model whose corpus it is or None); NotMeasured
                              when no corpus of the chain has one, EvalError for a delivery not to be read
     learned_plain(provenance)   whether the steps of that model learned plain text
 
-HELD_OUT is the corpus of the loop45 runs, made from change 32195 of the
-public depot. A corpus delivered as tokens (the preparation wpt-tokens)
-holds its held-out part as tokens of the vocabulary delivery its note
-names; a corpus delivered as texts is turned into tokens with the model's
-own vocabulary (wpt_corpus.tokens).
+A corpus delivered as tokens (the preparation wpt-tokens) holds its
+held-out part as tokens of the vocabulary delivery its note names, which
+a model of another vocabulary reads made again into its own tokens; a
+corpus delivered as texts is turned into tokens with the model's own
+vocabulary (wpt_corpus.tokens).
 
 A start's held-out part stays out of reach only while no model after that
 start learned plain text: one whose steps did (provenance.json's
 `learned`, else a step that reads text windows), the model or any model
 between it and that start, read plain texts of another corpus, which may
 be held-out texts of the start's. Such a model is not measured on it. A
-held-out part whose delivery an erasure reached (stale) or that was
-deleted is refused: its texts are not to be read again.
+corpus named by --held-out-from is read as named: nothing checks what the
+model learned of it. A held-out part whose delivery an erasure reached
+(stale) or that was deleted is refused: its texts are not to be read again.
 """
 
 import hashlib
@@ -37,25 +37,21 @@ from wpt import resources
 
 from . import EvalError, NotMeasured
 
-# the corpus delivery whose held-out part every model is measured on, unless --own-held-out
-HELD_OUT = "c20e08aa407ba9a8d8840fbbe89fea84de57b995475d0a569fc5be2f4641d034"
-
 
 def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
     """(the key of the corpus delivery measured on, its held-out part as resources.held_out gives it, the
-    tokenizer its tokens are made with, the start model whose corpus it is, {"model", "sha256"}, None for
-    HELD_OUT and the model's own). NotMeasured when the model's own is asked and no corpus along the chain of
-    starts has one; EvalError for a delivery the dock does not hold, or stale or deleted."""
-    if not context.own_held_out:
-        note = freight.delivery(HELD_OUT, dock=context.dock)
+    tokenizer its tokens are made with, the start model whose corpus it is, {"model", "sha256"}, None for the
+    model's own and for one --held-out-from names). NotMeasured when no corpus along the chain of starts has
+    one; EvalError for a delivery the dock does not hold, one named that has no held-out part, or one stale or
+    deleted."""
+    if context.held_out_from is not None:
+        key = context.held_out_from
+        note = freight.delivery(key, dock=context.dock)
         if note is None:
-            raise EvalError(f"the dock holds no corpus delivery {HELD_OUT}, whose held-out part wpt eval measures "
-                            "every model on")
+            raise EvalError(f"the dock holds no corpus delivery {key}, the one --held-out-from names")
         if not resources.has_held_out(note) and not _tokens_held_out(note):
-            raise EvalError(f"the corpus delivery {HELD_OUT}, which wpt eval measures every model on, has no "
-                            "held-out part")
-        return (*_part(context, note, f"the corpus delivery {HELD_OUT}, whose held-out part wpt eval measures "
-                                       "every model on,"), None)
+            raise EvalError(f"the corpus delivery {key}, the one --held-out-from names, has no held-out part")
+        return (*_part(context, note, f"the corpus delivery {key}, the one --held-out-from names,"), None)
     passed = []  # why each model of the chain gave no held-out part, for the reason
     readers = []  # the models passed over that learned plain text
     for start, provenance in lineage(context.provenance):

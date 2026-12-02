@@ -24,7 +24,7 @@ PROVENANCE = {
                "optimizer": {"name": "by-part", "file_sha256": "o", "settings": {"lr": 0.004}},
                "settings": {"prefix_tokens": 128}, "learned": {"plain": 128},
                "stages": [{"block_size": 16, "batch_size": 4, "steps": 2, "first_step": 1}]}]}
-HELD_OUT = {"kind": "held-out part", "delivery": "k" * 64, "start": None}
+HELD_OUT = {"kind": "held-out part", "delivery": "k" * 64, "start": None, "named": False}
 
 
 def score(name, items, chance=0.0, **fields):
@@ -34,7 +34,7 @@ def score(name, items, chance=0.0, **fields):
             **fields}
 
 
-def folder(tmp_path, name, change=None, scores=(), file_sha256="t" * 64):
+def folder(tmp_path, name, change=None, scores=(), file_sha256="t" * 64, held_out=HELD_OUT):
     """A model folder: PROVENANCE changed by change, a training log, and a probes result holding scores."""
     path = tmp_path / name
     (path / "evals").mkdir(parents=True)
@@ -45,7 +45,7 @@ def folder(tmp_path, name, change=None, scores=(), file_sha256="t" * 64):
     (path / "train.log").write_text("".join(f"update {n} | train loss {5 - n / 10:.2f}\n" for n in range(1, 3)))
     (path / "evals" / "probes.json").write_text(json.dumps({
         "name": "probes", "test": "probes", "file": "wpt/eval/evals/probes.py", "file_sha256": file_sha256,
-        "held_out": HELD_OUT, "device": "cpu", "kernels": None, "data": {}, "scores": list(scores)}))
+        "held_out": held_out, "device": "cpu", "kernels": None, "data": {}, "scores": list(scores)}))
     return path
 
 
@@ -111,6 +111,18 @@ def test_a_score_of_another_test_file_is_shown_and_not_compared(tmp_path):
     row = rows(a, b)[0]
     assert row["compared"] is False and row["why_not"] == "another test file" and "gap" not in row
     assert any(entry["kind"] == "test" for entry in differences(a, b))
+
+
+def test_two_models_are_compared_only_on_the_held_out_part_of_one_corpus(tmp_path):
+    # the same corpus's held-out part compares, however each model came to read it; another corpus's does not
+    items = {f"p{n}": [float(n), 1.0] for n in range(5)}
+    pocket = {"model": "pocket", "sha256": "p" * 64}
+    a = folder(tmp_path, "a", None, [score("probes.margin", items)], held_out={**HELD_OUT, "start": pocket})
+    b = folder(tmp_path, "b", None, [score("probes.margin", items)], held_out={**HELD_OUT, "named": True})
+    c = folder(tmp_path, "c", None, [score("probes.margin", items)], held_out={**HELD_OUT, "delivery": "m" * 64})
+    assert rows(a, b)[0]["compared"] is True
+    row = rows(a, c)[0]
+    assert row["compared"] is False and row["why_not"] == "other held-out texts"
 
 
 def test_the_seed_spread_of_a_score_comes_from_the_runs_of_other_seeds(tmp_path):

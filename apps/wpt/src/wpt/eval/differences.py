@@ -247,5 +247,10 @@ def _held(source) -> str:
 
 
 def held_key(source):
-    """What names held-out texts, whatever folder holds them."""
-    return None if not source else {key: value for key, value in source.items() if key != "folder_name"}
+    """What names held-out texts, whatever folder holds them and however they were chosen: the corpus delivery
+    whose held-out part they are."""
+    if not source:
+        return None
+    if "delivery" in source:
+        return {"delivery": source["delivery"]}
+    return {key: value for key, value in source.items() if key != "folder_name"}

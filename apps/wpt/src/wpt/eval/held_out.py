@@ -76,8 +76,8 @@ class Text:
 @dataclass
 class Texts:
     texts: list
-    source: dict  # what the texts are, which a result records: {"kind": "held-out part", "delivery"}, or with
-    # --own-held-out {"kind": "own held-out part", "delivery", "start": the start model whose corpus it is or None}
+    source: dict  # what the texts are, which a result records: {"kind": "held-out part", "delivery", "start": the
+    # start model whose corpus it is or None, "named": whether --held-out-from named the delivery}
     total_bytes: int
 
 
@@ -116,9 +116,7 @@ def _from_part(context) -> Texts:
         sizes = sizes_of[tokens]
         texts.append(Text(document, pool, language(written.decode("utf-8", "replace")), tokens, sizes, at))
         at += int(sizes.sum())
-    source = {"kind": "held-out part", "delivery": key}
-    if context.own_held_out:
-        source |= {"kind": "own held-out part", "start": start}
+    source = {"kind": "held-out part", "delivery": key, "start": start, "named": context.held_out_from is not None}
     return Texts(texts, source, at)
 
 
