@@ -6,7 +6,7 @@ SUBCOMMAND --help`).
     wpt runs, wpt run FOLDER     the runs recorded on the dock, and one of them
     wpt agent ...                the images of agentic tasks, locked and built
     wpt build-resources ORDER    ask the freight for an order's vocabulary and corpus
-    wpt noise SNAPSHOT           ask the freight for the noise of a snapshot's plain texts
+    wpt noise ORDER              ask the freight for the noise of the plain texts of an order's snapshot
     wpt train ...                train a model order on its corpus
     wpt eval ...                 run tests on a trained model, into its model card
     wpt chat ...                 continue text with a trained model, or chat with one
