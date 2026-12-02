@@ -123,16 +123,6 @@ and items, the decisions on them, its snapshots and erasures.
                                           from them, as depot scores records a change: one decision under
                                           review on every text it changes; a text whose scores stay as they
                                           are is left out
-    depot measure WHERE --out FOLDER [--lines N]
-                                          measure every plain text the SQL condition WHERE matches, from its
-                                          text alone (depot.measures): symbols, the share of its
-                                          characters that are neither letters, marks, digits nor white
-                                          space, and running-text, the share that stands in ordinary lines
-                                          (not a table row or a heading, image placeholders and link
-                                          targets left out); writes them as scores files of at most N lines
-                                          (1,000,000 by default) into the new folder FOLDER, each made from
-                                          the text's current content version, for depot scores to
-                                          record; reads the depot only, and leaves items out
     depot score-names                 every name of a score a text has now, with how many texts have it;
                                           one JSON row per line, from the depot's counts
     depot score-values NAME           the values the score NAME has across every current text, read at
@@ -212,13 +202,13 @@ from depot.kinds import PLAIN
 from depot.parts import FileText
 from depot.schema import ADMITTED, FORMAT, REFUSED, UNDER_REVIEW
 from depot.settings import depot_address
-from depot import measures, snapshots, upgrade
+from depot import snapshots, upgrade
 from dock import api as dock_api
 from dock.api import DockError, DockSettingError
 from wic_utils.lines import ERROR, say
 
 from .jobs import Jobs
-from .shared import CONFIRMATION, env_file, jsonable, opened, viewed
+from .shared import CONFIRMATION, env_file, jsonable, opened
 
 PASSAGE_CHARACTERS = 200_000  # the characters depot show --from prints unless told
 
@@ -448,37 +438,6 @@ def cmd_retag(args):
     else:
         say(f"decision {decision}: under review, tags changed on {changed:,} texts"
             + (f"; {left_out:,} texts left out, their tags unchanged" if left_out else ""))
-    return 0
-
-
-def cmd_measure(args):
-    out = Path(args.out)
-    if out.exists():
-        raise FileExistsError(f"{out} exists already: the scores files go into a new folder")
-    if args.lines < 1:
-        raise ValueError("--lines is 1 at least")
-    out.mkdir(parents=True)
-    walked, files, written, held, said = measures.Walked(), 0, 0, None, [0]
-
-    def progress(state):
-        if state["texts"] // 100_000 > said[0]:
-            said[0] = state["texts"] // 100_000
-            say(f"{state['texts']:,} texts measured")
-    try:
-        for line in measures.score_lines(viewed(depot_address(env_file=env_file())), args.where, walked, progress):
-            if held is None or written == args.lines:
-                if held is not None:
-                    held.close()
-                files += 1
-                held, written = open(out / f"scores-{files:05d}.jsonl", "w", encoding="utf-8"), 0
-            held.write(json.dumps(line, ensure_ascii=False) + "\n")
-            written += 1
-    finally:
-        if held is not None:
-            held.close()
-    say(f"{walked.measured:,} texts measured into {files:,} files in {out}"
-        + (f"; {walked.items:,} items left out" if walked.items else "")
-        + ("" if files else ": no plain text matches"))
     return 0
 
 
@@ -746,12 +705,6 @@ def parser() -> argparse.ArgumentParser:
     retagging.add_argument("--yes", action="store_true", help="write the change; without it, only say its cost")
     _declares(retagging)
     retagging.set_defaults(run=cmd_retag)
-    measuring = commands.add_parser("measure", help="measure how much of each plain text a condition matches is "
-                                                    "writing, as scores files for depot scores")
-    measuring.add_argument("where", help="an SQL condition over the texts table, in SQLite's SQL")
-    measuring.add_argument("--out", required=True, help="the new folder the scores files go into")
-    measuring.add_argument("--lines", type=int, default=1_000_000, help="the most lines of one file (1,000,000)")
-    measuring.set_defaults(run=cmd_measure)
     naming_scores = commands.add_parser("score-names", help="every name of a score a text has, with how many texts "
                                                             "have it")
     naming_scores.set_defaults(run=cmd_score_names)

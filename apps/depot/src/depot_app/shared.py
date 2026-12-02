@@ -58,11 +58,6 @@ def public_url() -> str | None:
     return depot_url(env_file=env_file())
 
 
-def viewed(address: str) -> Depot:
-    """The depot at address, to read."""
-    return Depot.view(address)
-
-
 def jsonable(value):
     """value with every time as ISO 8601 text and every byte string as
     hexadecimal text, the rest as it is: what a row of the depot's tables
