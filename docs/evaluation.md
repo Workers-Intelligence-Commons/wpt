@@ -10,8 +10,8 @@ uv run wpt eval runs/new --battery pretraining --reference runs/old  # with the 
 ```
 
 - `--battery` names the tests run. A test may be in several batteries.
-- `--own-held-out` measures the model on the held-out part of its own
-  corpus instead of the held-out text every model shares.
+- `--held-out-from KEY` measures the model on the held-out part of the
+  corpus delivery `KEY` instead of its own corpus's.
 - `--reference` and `--seeds` add the comparison with models evaluated
   already.
 
@@ -27,17 +27,16 @@ uv run wpt eval runs/new --battery pretraining --reference runs/old  # with the 
 
 ### The held-out text
 
-By default every model is measured on the held-out part of one corpus
-delivery, which `wpt.eval.corpus.HELD_OUT` names. Nothing of the model
-folder chooses it, so models of different corpora and vocabularies are
-measured on the same texts. A model of another vocabulary reads those
-texts made into its own tokens.
+A model is measured on the held-out part of its own corpus, or of its
+nearest start's that has one. A model that learned plain text after that
+start is not measured on it, since those texts may be among what it read.
+A model with no such part is not measured by the tests that need one: no
+other text takes its place. The code never names a corpus.
 
-With `--own-held-out`, a model is measured on the held-out part of its own
-corpus, or of its nearest start's that has one. A model that learned plain
-text after that start is not measured on it, since those texts may be
-among what it read. A model with no such part is not measured by the
-tests that need one: no other text takes its place.
+`--held-out-from KEY` measures the model on the held-out part of the
+corpus delivery `KEY` instead. Nothing then checks what the model learned of
+that corpus. A model of another vocabulary than the corpus's reads its
+texts made into its own tokens.
 
 A held-out part the dock no longer holds, or that an erasure reached,
 refuses the evaluation.
@@ -78,17 +77,17 @@ figure. In a battery the run goes on. A test named alone stops the run.
 Each test's result goes to `evals/<name>.json` in the model folder, and
 the report to `evals/report/`. The model's own files, its weights,
 licenses, notice and model card, are never changed. A result records the
-test file's sha256 and the held-out text read, so it names the exact code
-and text that produced it. Training a new model into the folder removes
+test file's sha256 and the corpus delivery whose held-out part it read,
+so it names the exact code and text that produced it. Training a new model into the folder removes
 the old results.
 
 ## Comparing two models
 
 Two models are compared on the same fixed sets, item by item, so what an
 item's difficulty adds to both cancels in the gap. A gap is significant
-only after a correction for the number of scores compared. A score whose
-test file or held-out text differs between the two is shown and not
-compared.
+only after a correction for the number of scores compared. A score is compared only when both models read the held-out
+part of the same corpus delivery and the same test file; otherwise it is
+shown and not compared.
 
 The report ends with what differs between the two models without the
 comparison controlling it, such as their corpus, code, hardware,

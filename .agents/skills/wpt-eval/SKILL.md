@@ -21,11 +21,11 @@ know what everyone knows.
 ## Its items come from nowhere the model could have read
 
 A test never reads the depot or the texts of pretraining, in any form.
-Its items are made from a seed, written by hand, or taken from a held-out
-text. By default that text is the held-out part of one corpus named in the
-code, the same for every model. When a model is measured on the held-out
-part of its own corpus instead, a model without one is not measured by
-the tests that need it: no other text takes its place.
+Its items are made from a seed, written by hand, or taken from the
+held-out part of the model's corpus, or of its nearest start's. A model
+without one is not measured by the tests that need it: no other text
+takes its place. The code never names a corpus: only the person running
+the evaluation may name another one.
 
 A test leans on what the model outputs. Reading the rest of the model
 folder, such as its vocabulary or its printed training lines, is a
@@ -63,6 +63,7 @@ An evaluation writes its results and its report in the model folder's
 
 ## Compared fairly
 
-Two models are compared on the same fixed sets, paired item by item, and
-only at the end of their training, on the same corpus, as their
+Two models are compared on the same fixed sets and the held-out part of
+the same corpus, paired item by item. A comparison holds only at the end
+of their training, between models trained on the same corpus, as their
 provenance shows.
