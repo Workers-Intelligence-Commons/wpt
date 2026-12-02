@@ -1,7 +1,8 @@
 """Run tests on a trained model, record their results beside it, and report them as one table, beside a reference model's when one is given.
 
 Usage:
-    wpt eval MODEL_FOLDER --battery NAME [EVAL ...] [--reference FOLDER] [--seeds FOLDER ...] [--kernels FORM]
+    wpt eval MODEL_FOLDER --battery NAME [EVAL ...] [--own-held-out] [--reference FOLDER] [--seeds FOLDER ...]
+             [--kernels FORM]
 
 --battery NAME, required, names the battery run: a list of built-in tests
 (the files in wpt/eval/evals/) written in BATTERIES, pretraining or
@@ -28,6 +29,11 @@ in words), .generator(seed), .writer(prompt, rows, ...),
 tilelang, triton or pytorch) names what computes the model's attention on
 the gpu worker, as for wpt train (docs/model.md, "Attention"); a form that
 cannot work there refuses the evaluation before any test runs.
+
+The tests of the held-out text read the held-out part of one corpus
+delivery, the same for every model (wpt.eval.corpus). With --own-held-out,
+they read instead the held-out part of the model's own corpus, or of its
+nearest start's that has one; a model with none is not measured by them.
 
 Each test runs once and reads its whole fixed set (wpt.eval.sets), the
 same items for every model; its result goes to
@@ -122,6 +128,7 @@ class Context:
     name: str = ""  # the result being measured: the test's name
     reference: Path | None = None  # --reference: the model the report pairs each score with
     seeds: list = field(default_factory=list)  # --seeds: the runs of other seeds whose spread is measured
+    own_held_out: bool = False  # --own-held-out: the held-out part of the model's own corpus (wpt.eval.corpus)
 
 
 def built_in_names() -> list[str]:
@@ -242,6 +249,9 @@ def main(argv=None):
                         help=f"what computes the attention on the gpu worker: {', '.join(FORMS)}; one that cannot "
                              "work there refuses the evaluation (WPT_KERNELS; default: the first kernels installed "
                              "for its GPU, else pytorch)")
+    parser.add_argument("--own-held-out", action="store_true",
+                        help="measure the model on the held-out part of its own corpus, or of its nearest start's "
+                             "that has one, instead of the one every model is measured on")
     parser.add_argument("--reference", type=Path, metavar="FOLDER",
                         help="a reference model folder, evaluated already: the report pairs every score with its own")
     parser.add_argument("--seeds", type=Path, nargs="+", metavar="FOLDER", default=[],
@@ -264,7 +274,7 @@ def main(argv=None):
         with Telemetry.start(dock, "wpt eval", sys.argv[1:] if argv is None else list(argv),
                              short(next(iter(weights.values()), "none")),
                              inputs={"model_folder": args.model, "battery": args.battery, "evals": evals, "kernels": args.kernels,
-                                     "reference": None if args.reference is None else str(args.reference)},
+                                     "own_held_out": args.own_held_out, "reference": None if args.reference is None else str(args.reference)},
                              env_file=Path.cwd() / ".env") as telemetry:
             try:
                 with telemetry.span("inputs"):
@@ -273,6 +283,7 @@ def main(argv=None):
                     context = open_context(args.model, dock, telemetry)
                     context.shared["kernels"] = args.kernels
                     context.reference, context.seeds = args.reference, list(args.seeds)
+                    context.own_held_out = args.own_held_out
                     telemetry.input(weights=weights, corpus=corpus_id(context.provenance))
                 with telemetry.span("gpu_worker.model"), Remote(args.model, environ, telemetry.log, args.kernels) as model:
                     context.model, context.device = model, model.device

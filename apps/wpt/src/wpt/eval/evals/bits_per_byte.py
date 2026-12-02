@@ -108,7 +108,10 @@ def run(context) -> Result:
             "figures": {one.name: one.value for one in scores}}
     if not data["bytes"]:
         return Result(data, "The held-out text holds nothing: nothing measured.", tuple(scores))
-    what = f"the held-out part of corpus delivery {source.get('delivery')}"
+    start = source.get("start")
+    what = f"the held-out part of corpus delivery {source.get('delivery')}" + (
+        "" if start is None else f", the corpus of the start model {start['model']} (weights sha256 "
+                                 f"{start['sha256']})")
     lines = [f"{data['texts']:,} texts of {what} ({read.chunks:,} chunks of 64 KiB, "
              f"{data['bytes']:,} bytes, {data['tokens']:,} tokens): {whole.value:.4f} ± {whole.error or 0:.4f} bits "
              f"per byte (chance {whole.chance:.2f}). {described(summary)}", "", "| part | bits per byte | error |", "| --- | --- | --- |"]

@@ -59,7 +59,7 @@ from dataclasses import dataclass
 
 from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
-from wpt.eval import Result
+from wpt.eval import NotMeasured, Result
 from wpt.eval.held_out import in_calls, long_enough, texts
 from wpt.eval.probes.openings import openings
 from wpt.eval.scores import from_values
@@ -285,8 +285,11 @@ def run(context) -> Result:
              f"the {TOP_K} likeliest tokens, seeds of {SEED}, the prompt's id and the sample's number); no true continuation. "
              + described(summary), ""] + table(
                  "continuations.openings", scores)
-    held = prompts_of(texts(context))
-    reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
+    try:
+        held = prompts_of(texts(context))
+        reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
+    except NotMeasured as error:  # with --own-held-out, a model whose corpora hold none: the openings alone
+        held, reason = [], str(error)
     if reason is not None:
         data["held_out"] = {"measured": False, "reason": reason}
         lines += ["", f"Not measured after held-out texts: {reason}."]

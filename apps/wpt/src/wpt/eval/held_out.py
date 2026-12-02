@@ -76,7 +76,8 @@ class Text:
 @dataclass
 class Texts:
     texts: list
-    source: dict  # what the texts are: {"kind": "held-out part", "delivery", "start"}, which a result records
+    source: dict  # what the texts are, which a result records: {"kind": "held-out part", "delivery"}, or with
+    # --own-held-out {"kind": "own held-out part", "delivery", "start": the start model whose corpus it is or None}
     total_bytes: int
 
 
@@ -94,9 +95,9 @@ def byte_sizes(tokenizer) -> np.ndarray:
 
 
 def _from_part(context) -> Texts:
-    """The texts of the held-out part of HELD_OUT (wpt.eval.corpus) in the model's tokens: decoded with the
+    """The texts of the held-out part wpt.eval.corpus names in the model's tokens: decoded with the
     tokenizer they were made with and made again with the model's when it is another."""
-    key, part, made_with = held_out_part(context)
+    key, part, made_with, start = held_out_part(context)
     rows = []
     with tempfile.TemporaryDirectory(prefix="wpt-eval-held-out-") as folder:
         files = DockFiles(context.dock, folder)
@@ -115,7 +116,10 @@ def _from_part(context) -> Texts:
         sizes = sizes_of[tokens]
         texts.append(Text(document, pool, language(written.decode("utf-8", "replace")), tokens, sizes, at))
         at += int(sizes.sum())
-    return Texts(texts, {"kind": "held-out part", "delivery": key}, at)
+    source = {"kind": "held-out part", "delivery": key}
+    if context.own_held_out:
+        source |= {"kind": "own held-out part", "start": start}
+    return Texts(texts, source, at)
 
 
 def texts(context) -> Texts:
