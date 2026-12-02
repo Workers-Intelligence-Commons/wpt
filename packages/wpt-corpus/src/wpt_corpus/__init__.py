@@ -1,6 +1,6 @@
 """WPT's code for the freight: the parts of a corpus (parts: what each
 part takes, sent as code in a request, docs/api/freight.md), the programs
-that write them (docs/api/preparation.md), the text file format a
+that write them, the text file format a
 corpus is delivered in (texts) and the token file format training reads
 (shards).
 

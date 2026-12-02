@@ -1,4 +1,4 @@
-"""The update rule of WPT's weights (docs/model.md, "Training"): NorMuon
+"""The update rule of WPT's weights: NorMuon
 for matrix weights, AdamW for the rest, Adam for Engram's tables, with
 cautious weight decay. The model and its drafter each name their
 parameters' roles (optimizer_roles, by the one rule of roles()); training

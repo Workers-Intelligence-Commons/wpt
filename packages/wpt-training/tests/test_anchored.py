@@ -1,5 +1,4 @@
-"""The answer-as-assistant-anchored step and its method (docs/training.md,
-"The answer-as-assistant-anchored step"): a plain part, then rounds that
+"""The answer-as-assistant-anchored step and its method: a plain part, then rounds that
 start again from the step's first weights and distill toward a mix of the
 plain part's result and the model as each round finds it."""
 

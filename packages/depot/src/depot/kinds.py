@@ -3,7 +3,7 @@ the check of a text's content against its kind as the depot stores it.
 
 Every text has a kind, fixed when the text is made: the format of its
 content, which says how the content is read and so which tokens a training
-step takes from it (docs/training.md, "Steps"). A kind says nothing of what
+step takes from it. A kind says nothing of what
 a text is about or where it comes from: tags say that. The kind plain
 (PLAIN) is a text read as it is, any Unicode string; every other kind is
 JSON that matches the JSON Schema its row holds, and a text of such a kind

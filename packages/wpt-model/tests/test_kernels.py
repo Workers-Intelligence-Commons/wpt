@@ -1,4 +1,4 @@
-"""The two attention operations of kernels.py (docs/model.md, "Attention"):
+"""The two attention operations of kernels.py:
 the PyTorch form against the formulas, every kernel module that runs here
 against the PyTorch form, and which form a run gets. The kernel tests are
 the one place where any kernel module, Triton's or TileLang's, is compared
@@ -294,7 +294,7 @@ def fake_kernels(fails):
 
 
 def test_installed_kernels_that_cannot_work_stop_instead_of_falling_back(monkeypatch):
-    # docs/model.md: which form runs is decided once, Triton before TileLang;
+    # which form runs is decided once, Triton before TileLang;
     # TileLang installed without nvcc, or kernels that do not run on this GPU, are an error
     # with its reason, and neither TileLang nor Triton installed means
     # PyTorch. Stand-ins play the installed packages and an NVIDIA GPU
@@ -321,7 +321,7 @@ def test_installed_kernels_that_cannot_work_stop_instead_of_falling_back(monkeyp
 
 
 def test_named_kernels_that_cannot_work_stop_instead_of_another_form(monkeypatch):
-    # docs/model.md: a form a run names is the one that runs or the run
+    # a form a run names is the one that runs or the run
     # stops with the reason: kernels not installed, TileLang off an NVIDIA
     # GPU under Linux, kernels without a GPU; pytorch is PyTorch though
     # kernels are installed, and another form named once it is decided is
@@ -351,7 +351,7 @@ def test_named_kernels_that_cannot_work_stop_instead_of_another_form(monkeypatch
 
 
 def test_a_loop_kv_model_with_the_tilelang_kernels_stops_with_the_reason(monkeypatch):
-    # docs/model.md, "Loop KV": the TileLang kernels compute no own key and
+    # the TileLang kernels compute no own key and
     # value, so a loop KV model's attention that names them, or would get
     # them unnamed, stops before any form is decided, never switching to
     # another; once TileLang is decided, a loop KV call stops the same way.

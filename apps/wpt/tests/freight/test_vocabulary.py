@@ -5,8 +5,7 @@ tokenizer learns from the items in the order the delivery lists them; the
 same request gives the same vocabulary again; and without shares the
 sample balances every plain text by tag, each tag set taking the plain
 texts of the listing in order, each that fits what is left of its part,
-until a thousandth of it is left or a thousand texts in a row did not fit
-(docs/data-selection.md, "Balancing by tag", "Filling a part")."""
+until a thousandth of it is left or a thousand texts in a row did not fit."""
 
 import hashlib
 import re

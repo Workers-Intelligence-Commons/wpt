@@ -42,7 +42,7 @@ context.kinds, check_corpus's kinds); a step that names none, or one its
 environment cannot read, is refused. A setting belongs to the
 method or to the environment by its name, never both.
 
-A step trains on a gpu worker (wpt_worker; docs/machines.md), which has no
+A step trains on a gpu worker (wpt_worker), which has no
 tokenizer, no Docker and no dock of its own: everything it reads comes
 from the wpt manager. An environment that needs what only the manager
 holds (the tokenizer, the sandboxes) has a part there: manager(settings,

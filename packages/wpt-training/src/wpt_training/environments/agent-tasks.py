@@ -1,6 +1,5 @@
 """Attempts at the agentic tasks the corpus holds, tagged `tag` (its tasks.jsonl, each
-line read by wpt_agent.tasks.from_line), each scored by its task's check
-(docs/training.md, "The finish-tasks step"). A corpus with no task tagged `tag` is
+line read by wpt_agent.tasks.from_line), each scored by its task's check. A corpus with no task tagged `tag` is
 refused before any step runs (check_corpus). A task that names a Git
 repository starts from it, which the agent harness fetches on the wpt
 manager when the task is played (wpt_agent.tasks.prepared).
@@ -25,7 +24,7 @@ with an area also gets within_area); a check that prints no such score
 counts as 0.
 
 An attempt's reward, with reward "weighed", is its parts weighed together
-(agentic.combined; docs/training.md, "Rewards"): 0 without an answer or
+(agentic.combined): 0 without an answer or
 with a broken gate of the task, else the weighted sum of correct, the
 calibration of its confidence (1 - (confidence - correct)²), each rule,
 and its number of tool calls, each weighed by its weight_ setting. With

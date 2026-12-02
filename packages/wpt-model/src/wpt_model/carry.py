@@ -1,5 +1,4 @@
-"""What a layer passes on to later tokens (docs/model.md, "What a layer
-passes on"), said once per module. Every module that reads earlier tokens
+"""What a layer passes on to later tokens, said once per module. Every module that reads earlier tokens
 has passes_on(): {name: what}, each one of
 
     Tail(steps, fill)  the last `steps` time steps of a value each token

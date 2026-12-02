@@ -99,7 +99,7 @@ def test_grouped_experts_equal_each_expert_on_its_own_tokens_with_an_expert_that
 
 
 def test_a_replayed_pass_routes_each_token_through_the_experts_recorded_while_writing_it():
-    # R3 (docs/training.md): routes recorded by growing prefixes, as
+    # R3: routes recorded by growing prefixes, as
     # sampling reads them, route a later pass over the whole sequence the
     # same way, even when the routers would now choose other experts
     torch.manual_seed(0)
@@ -164,7 +164,7 @@ def training_pass(model, ids, after):
 @pytest.mark.skipif(shutil.which("g++") is None, reason="torch.compile needs a C++ compiler on the CPU")
 @pytest.mark.parametrize("recompute", [False, True], ids=["kept", "recomputed"])
 def test_a_compiled_training_pass_trains_as_the_uncompiled_one_under_the_same_names(recompute):
-    # docs/training.md, "Compiling the passes": the same scores and gradients
+    # the same scores and gradients
     # within rounding, balancing counting each token once, and weights
     # that load in either mode; evaluation and a window in parts stay uncompiled
     torch.manual_seed(0)
@@ -198,7 +198,7 @@ def test_a_compiled_training_pass_trains_as_the_uncompiled_one_under_the_same_na
                     reason="needs an NVIDIA GPU, where torch.compile writes Triton code (on the AMD Radeon 860M the "
                            "model's uncompiled pass already stops with a segmentation fault)")
 def test_a_compiled_training_pass_on_a_gpu_trains_as_the_uncompiled_one():
-    # docs/training.md, "Compiling the passes": on a GPU, through the
+    # on a GPU, through the
     # attention kernels installed there and over a window in which In-Place
     # TTT completes a chunk of 1,024 tokens, the same scores and gradients
     # within BF16 rounding. The compiled pass replays the uncompiled one's
@@ -238,7 +238,7 @@ def test_a_compiled_training_pass_on_a_gpu_trains_as_the_uncompiled_one():
 @pytest.mark.skipif(select_device().type != "cuda" or not torch.version.cuda,
                     reason="needs an NVIDIA GPU, where torch.compile writes Triton code")
 def test_a_recorded_training_pass_trains_as_the_same_pass_run_as_it_is():
-    # docs/training.md, "Compiling the passes": the compiled pass over whole
+    # the compiled pass over whole
     # windows, recorded as CUDA graphs and replayed, gives what the same
     # compiled pass gives without them, over several windows whose
     # gradients add up in one update, and in the updates after it, which
@@ -284,7 +284,7 @@ def test_a_recorded_training_pass_trains_as_the_same_pass_run_as_it_is():
 @pytest.mark.skipif(select_device().type != "cuda" or not _fused_loss(),
                     reason="needs a GPU where the fused head and loss imports")
 def test_the_fused_head_and_loss_give_the_checkpointed_form_s_loss_and_gradients(monkeypatch):
-    # docs/model.md, "Training": the summed loss and its gradients, scaled by the incoming gradient
+    # the summed loss and its gradients, scaled by the incoming gradient
     # as training scales them, are the checkpointed chunks' within BF16 rounding
     device = select_device()
     monkeypatch.setattr(model_module, "CHUNK", 8)  # several chunks in a few tokens
@@ -387,8 +387,7 @@ def test_the_same_pass_gives_the_same_gradients_every_time(few_chosen):
 
 
 def test_every_parameter_belongs_to_exactly_one_named_part():
-    # a training step locks the model's parts by these names (docs/model.md,
-    # "Parts"): a parameter outside them could never be locked, and one in
+    # a training step locks the model's parts by these names: a parameter outside them could never be locked, and one in
     # two would be locked by either name
     model = WPT(ModelConfig(**TINY))
     parts = model.parts()
@@ -495,7 +494,7 @@ def test_the_next_token_loss_alone_is_the_first_of_the_two_and_runs_no_multi_tok
 
 
 def test_the_passes_compile_only_where_a_cuda_device_triton_and_a_c_compiler_are(monkeypatch):
-    # docs/training.md, "Compiling the passes": what wpt train checks before it compiles
+    # what wpt train checks before it compiles
     import torch._inductor.cpp_builder as builder
     import torch.utils._triton as triton_check
     from wpt_model.model import compile_failure

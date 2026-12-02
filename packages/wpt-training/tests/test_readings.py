@@ -1,4 +1,4 @@
-"""How a read-text step reads its tokens (docs/training.md, "Readings"):
+"""How a read-text step reads its tokens:
 N readings train on the updates of N times its tokens; every reading
 is a pass that predicts each token once, in another order and cut at
 another place each time; a resumed step draws as the uninterrupted one,
@@ -180,8 +180,7 @@ def test_a_stage_that_starts_inside_a_pass_predicts_no_token_the_pass_predicted(
 
 
 def test_an_update_draws_the_same_windows_whether_or_not_the_update_before_it_was_drawn(positions):
-    # the next update's windows are drawn ahead while the device trains (docs/training.md, "The batch is the same
-    # on any hardware"); a batch asked out of order, after an evaluation or in a new stage is the one drawn alone
+    # the next update's windows are drawn ahead while the device trains; a batch asked out of order, after an evaluation or in a new stage is the one drawn alone
     step = load_step({"step": "read-text", "settings": {"prefix_tokens": 400, "tokens_per_update": 15, "stages": [
         {"block_size": 5, "share": 3}, {"block_size": 15, "share": 24}]}}, PARTS)
     in_order, _ = drawn(positions, step)

@@ -1,4 +1,4 @@
-"""The program wpt-texts, which the freight runs for WPT (docs/api/preparation.md):
+"""The program wpt-texts, which the freight runs for WPT:
 it reads the freight's messages on its standard input and answers on its
 standard output.
 

@@ -1,4 +1,4 @@
-"""The wpt manager's side of the link to its gpu workers (docs/machines.md).
+"""The wpt manager's side of the link to its gpu workers.
 
     start_workers(environ)   the workers the settings name: each key of WPT_GPU_WORKERS, or,
                              with none, a local worker this process starts on this machine

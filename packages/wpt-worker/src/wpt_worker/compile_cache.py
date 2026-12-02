@@ -1,6 +1,5 @@
 """The caches torch.compile and Triton write on a gpu worker, kept on the
-manager's dock from one run to the next (docs/machines.md, "The compile
-cache").
+manager's dock from one run to the next.
 
 A training job points Triton's cache (TRITON_CACHE_DIR: its compiled
 kernels and its autotuner's choices) and inductor's (TORCHINDUCTOR_CACHE_DIR:

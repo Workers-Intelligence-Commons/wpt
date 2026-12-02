@@ -1,5 +1,4 @@
-"""The trained model an order starts from, its `start` (docs/training.md,
-"Starting from a model"): found and checked before any step runs.
+"""The trained model an order starts from, its `start`: found and checked before any step runs.
 
 An order's `start` names a model folder by its name and the sha256 of its
 weights file, model.safetensors. The folder is found on the dock, under

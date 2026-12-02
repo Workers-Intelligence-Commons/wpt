@@ -1,5 +1,5 @@
 """The selections of WPT's parts, each the entry of a part's selection code
-the freight runs (docs/data-selection.md, "The parts of a corpus"): each
+the freight runs: each
 reads its settings from the freight's start and chooses by the rule of
 wpt_corpus.parts.shares, every size in bytes, alpha the exponent of the
 balancing by tag (ALPHA when the settings name none).

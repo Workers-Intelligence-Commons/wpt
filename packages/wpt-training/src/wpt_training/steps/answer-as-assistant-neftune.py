@@ -1,7 +1,6 @@
 """Answer as the assistant with noisy embeddings (NEFTune): the
 answer-as-assistant step whose training passes add uniform noise to the
-input embeddings (docs/training.md, "The answer-as-assistant-neftune
-step"), with the same environment, optimizer and locked parts."""
+input embeddings, with the same environment, optimizer and locked parts."""
 
 METHOD = "assistant-tokens-neftune"
 ENVIRONMENT = "conversations"

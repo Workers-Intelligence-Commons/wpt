@@ -1,5 +1,5 @@
 """Learning to write the assistant's tokens of conversations with dynamic
-fine-tuning (docs/training.md, "The answer-as-assistant-dft step").
+fine-tuning.
 
 The tokens learned are those of assistant-tokens: the tokens the assistant
 wrote only. Each one's loss is -p * log p, p the probability the model

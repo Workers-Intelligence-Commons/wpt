@@ -1,4 +1,4 @@
-"""Loop KV (docs/model.md, "Loop KV"; Mixture-of-Loops Transformer, arXiv
+"""Loop KV (Mixture-of-Loops Transformer, arXiv
 2611.34923, its Eqs. 2 to 5 and Appendix B): every pass after the first
 starts from the embedding, and its window and exact layers read the earlier
 tokens through keys and values made of the pass before's output, and their

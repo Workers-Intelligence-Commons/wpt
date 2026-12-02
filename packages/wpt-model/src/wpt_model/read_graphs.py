@@ -1,5 +1,4 @@
-"""Readings through the generation cache recorded as CUDA graphs (docs/model.md,
-"Generation"): WPT.extend replays them on a CUDA device, so that the CPU no
+"""Readings through the generation cache recorded as CUDA graphs: WPT.extend replays them on a CUDA device, so that the CPU no
 longer launches each of a pass's many small kernels. A reading of one token
 per row costs the GPU a few milliseconds and the CPU ten times that.
 

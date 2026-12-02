@@ -1,5 +1,4 @@
-"""The manager's side of the compile cache (wpt_worker.compile_cache;
-docs/machines.md, "The compile cache"): the caches of torch.compile and
+"""The manager's side of the compile cache (wpt_worker.compile_cache): the caches of torch.compile and
 Triton that the gpu workers' jobs wrote, kept on the dock under
 cache/compile/<key>/, the key the job's description of its machine names
 (wpt_worker.compile_cache.key).

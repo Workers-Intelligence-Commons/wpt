@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 def one_stage(steps, block_size=16, batch_size=4):
-    """A read-text step of one stage (docs/training.md, "Stages"): `steps` updates of batch_size windows of
+    """A read-text step of one stage: `steps` updates of batch_size windows of
     block_size tokens, the size's schedule in updates of that many tokens cut after them."""
     return {"stages": [{"block_size": block_size, "share": 1}], "tokens_per_update": block_size * batch_size,
             "last_update": steps}
@@ -191,7 +191,7 @@ def test_training_ends_with_the_drafter_against_the_final_weights_and_the_schedu
 @pytest.mark.drafter
 def test_a_run_without_its_drafter_saves_the_same_weights_and_the_same_command_trains_the_drafter_later(
         built, tmp_path, capsys):
-    # docs/training.md, "The drafter": --no-drafter ends the run once the last step's result is kept; the
+    # --no-drafter ends the run once the last step's result is kept; the
     # weights are those of a run that trains the drafter, bit for bit; the folder says it has none, loads,
     # and the same command without the option reuses every step and trains only the drafter
     order = built.order("three", training=one_stage(3))
@@ -296,7 +296,7 @@ def test_drafter_feature_layers_the_model_does_not_have_are_refused_before_train
 @pytest.mark.parametrize("given", ["option", "environment"])
 def test_compiling_asked_for_off_a_cuda_device_refuses_the_run_before_training(built, on_the_cpu, monkeypatch, capsys,
                                                                                given):
-    # docs/training.md, "Compiling the passes": as --kernels names what cannot work here
+    # as --kernels names what cannot work here
     if given == "environment":
         monkeypatch.setenv("WPT_COMPILE", "1")
     with pytest.raises(SystemExit) as refused:
@@ -325,7 +325,7 @@ def test_a_run_that_cannot_compile_trains_uncompiled_and_says_why_in_one_line(bu
 
 def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_run_before_training(built, on_the_cpu, monkeypatch,
                                                                                          capsys):
-    # docs/model.md, "Attention": a named form is the one that runs or the
+    # a named form is the one that runs or the
     # run stops with the reason, never another form; here a worker with no
     # GPU asked for Triton's kernels. A name that is no form is refused too
     with pytest.raises(SystemExit) as refused:
@@ -390,7 +390,7 @@ def test_a_record_the_dock_refuses_stops_the_run_once_its_checkpoint_is_saved(bu
     steps = [e["attributes"]["step"] for e in run.events if e.get("name") == "training.step"]
     assert steps == [1, 2][:len(steps)]
     assert run.end is None and [path.name for path in (tmp_path / "model").iterdir()] == ["checkpoint"]
-    # update 3's event is recorded once update 4's work is queued (docs/training.md, "The read-text step"): the
+    # update 3's event is recorded once update 4's work is queued: the
     # update the record broke in is 4, which the run finishes and saves
     assert load_state(tmp_path / "model" / "checkpoint" / "checkpoint.safetensors")["step"] == 4
 
@@ -735,7 +735,7 @@ def test_two_processes_train_the_same_model_as_one(built, on_the_cpu, tmp_path):
 
 
 def test_split_windows_in_segments_train_the_same_model_as_one_process(built, on_the_cpu, tmp_path):
-    # docs/training.md, "Long windows": 2 processes split each 512-token
+    # 2 processes split each 512-token
     # window, each running its slice in segments of 128 tokens, one window
     # per pass; the batch of 2 windows takes 2 passes in each process, and
     # the model is the one a single process trains on whole windows
@@ -813,8 +813,7 @@ def test_a_crashed_run_resumes_where_its_checkpoint_left_it(built, tmp_path, mon
 
 
 def staged(built, tmp_path, crash_at, best=None):
-    """The options of a run of two stages on the CPU (docs/training.md,
-    "Stages"): updates of 256 tokens over the size's tokens, shared 1 to
+    """The options of a run of two stages on the CPU: updates of 256 tokens over the size's tokens, shared 1 to
     11 (the corpus's 4,608 to 7,680 tokens make 2 updates of the first
     stage), cut after update 6: 2 updates of 16 windows of 16 tokens, then
     4 updates of 1 window of 256 tokens, whose optimizer raises at update
@@ -1254,7 +1253,7 @@ def refusal(capsys, argv) -> str:
 
 
 def test_a_stale_corpus_is_refused_until_it_is_built_again(built, tmp_path, capsys):
-    # an admitted erasure reached a text the corpus holds (docs/erasure.md): training on it would learn the erased passage
+    # an admitted erasure reached a text the corpus holds: training on it would learn the erased passage
     record = readers.find(built.dock, built.corpus_id)
     text = readers.rows(built.dock, record, "texts")[0]["id"]
     corpora.mark_stale(built.dock, [text], [f"{built.depot.name()}-1"])
@@ -1339,7 +1338,7 @@ def test_a_plain_order_trains_on_the_first_total_tokens_of_its_corpus(built, tmp
 
 def test_an_order_that_reads_its_text_twice_trains_twice_the_updates_and_says_so_in_its_record_and_card(built,
                                                                                                          tmp_path):
-    # docs/training.md, "Readings": the same prefix, read twice; the run's record, provenance.json and the
+    # the same prefix, read twice; the run's record, provenance.json and the
     # model card say how many times and how many tokens
     folder = tmp_path / "data" / "orders"
     order = json.loads((folder / "d.json").read_text())
@@ -1388,7 +1387,7 @@ def test_each_step_that_reads_text_says_how_many_times_its_stages_read_it_and_wa
 
 
 def test_recompute_from_narrows_recompute_and_is_refused_alone(capsys):
-    # docs/training.md, "Recomputing layers": --recompute-from (or WPT_RECOMPUTE_FROM) goes with --recompute
+    # --recompute-from (or WPT_RECOMPUTE_FROM) goes with --recompute
     from wpt.train import parse_args
 
     assert parse_args(["r", "--recompute", "--recompute-from", "8192"], environ={}).recompute_from == 8192

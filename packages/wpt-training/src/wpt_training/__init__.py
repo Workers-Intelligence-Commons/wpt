@@ -23,8 +23,7 @@ one this is, its device, how the model is wrapped, how a number is averaged
 over the processes. Built-ins (strategies/): `single`, one device; `ddp`,
 several processes on one machine, each on its own examples; `split`,
 several processes that split each text window between them (DeepSeek-V4's
-contextual parallelism). Every one runs inside a gpu worker (wpt_worker;
-docs/machines.md): the training's processes are the worker's job, and an
+contextual parallelism). Every one runs inside a gpu worker (wpt_worker): the training's processes are the worker's job, and an
 environment's part that needs what only the wpt manager holds runs there
 (plugins.py).
 

@@ -3,8 +3,7 @@ subcommands, each a controller over depot that reads its request, calls
 the depot and turns its result, or its failure, into an answer. The depot
 applies every rule, so the pages and the subcommands cannot disagree. A
 pull and a change of the depot's maintainer or takedown
-contact have no route: they are commands only (docs/architecture.md, "Two
-interfaces"). The routes over the jobs are queue.py's, those over
+contact have no route: they are commands only. The routes over the jobs are queue.py's, those over
 snapshots snapshots.py's, and those behind the Texts page's translation
 translations.py's. The follow routes only read:
 they answer a clone or a pull of another depot (depot.follow), a page

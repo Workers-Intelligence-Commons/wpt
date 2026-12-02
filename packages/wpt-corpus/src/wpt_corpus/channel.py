@@ -1,5 +1,4 @@
-"""The messages of the exchange between the freight and a preparation
-(docs/api/preparation.md), on byte streams: each one line of JSON in UTF-8
+"""The messages of the exchange between the freight and a preparation, on byte streams: each one line of JSON in UTF-8
 ended by a line feed. Only the freight's `weigh` and `take` carry content
 (CONTENT): such a message names its length in `bytes`, and exactly that
 many bytes follow the line. In any other message, `bytes` is a field like

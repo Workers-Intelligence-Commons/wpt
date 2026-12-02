@@ -23,8 +23,7 @@ for several workers, one cluster of that many nodes rented in one request
               request as rent, renting nothing; that figure is an hour of every node together
 
 A cluster is one place: its nodes reach each other on the private addresses
-their keys give, so a run on them exchanges gradients through NCCL
-(docs/machines.md, "Several machines"). Clusters of different rentals are
+their keys give, so a run on them exchanges gradients through NCCL. Clusters of different rentals are
 places of their own.
 
 SkyPilot gets its own provider keys only (environment()): never the

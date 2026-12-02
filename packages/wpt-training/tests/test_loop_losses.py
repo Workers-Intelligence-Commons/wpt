@@ -1,5 +1,4 @@
-"""A looping model whose loss weighs several passes (docs/training.md, "In-
-Place TTT and loops in training"): the run's record and log give each
+"""A looping model whose loss weighs several passes: the run's record and log give each
 weighed pass's training and validation loss, and a model that weighs the
 last pass alone records what it always did."""
 

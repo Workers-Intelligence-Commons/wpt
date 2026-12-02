@@ -1,5 +1,5 @@
 """The Docker host the sandboxes run on, measured for the sizing rule
-(wpt_agent.host; docs/machines.md)."""
+(wpt_agent.host)."""
 
 import subprocess
 

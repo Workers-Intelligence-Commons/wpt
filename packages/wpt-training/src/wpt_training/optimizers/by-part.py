@@ -1,5 +1,4 @@
-"""Each kind of weight under its own update rule (docs/model.md,
-"Training"), on a schedule, keeping an average of its last states or,
+"""Each kind of weight under its own update rule, on a schedule, keeping an average of its last states or,
 without it, its best evaluation, with an optional early stop.
 
 The update rule is wpt_model.NorMuonAdamW over the model's optimizer_roles:
@@ -27,8 +26,7 @@ meaning whatever the updates a step's stages compute, its readings
 included. `weight_decay` is the value for one reading: a step of N readings decays
 by weight_decay / N, every part that decays alike, so that the learning
 rate times the weight decay times the updates stays the same (the
-relation of "Frontier Pre-training at Microsoft AI", docs/training.md,
-"Optimizers"). Engram's tables, which never decay, stay at 0.
+relation of "Frontier Pre-training at Microsoft AI"). Engram's tables, which never decay, stay at 0.
 
 The average (IMU-1, arXiv 2602.02522): with `average_states` above 0, the
 step keeps an exponential moving average of the model's states (its whole

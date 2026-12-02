@@ -5,7 +5,7 @@
 #
 #     COMPOSE_FILE=deploy/manager/compose.yaml:deploy/manager/compose.live.yaml
 #
-# WPT_GRAFANA_PASSWORD is then required (docs/observability.md, "The live view").
+# WPT_GRAFANA_PASSWORD is then required.
 include:
   - ../otel-lgtm/compose.yaml
 

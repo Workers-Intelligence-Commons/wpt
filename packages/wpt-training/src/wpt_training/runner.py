@@ -353,7 +353,7 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
                                                      "runs the same way")
     if not choice.fits:
         raise ValueError(f"stage {index + 1}: {text}; nothing was started (--strategy split shares each window "
-                         "between several GPUs: docs/training.md, \"Long windows\")")
+                         "between several GPUs)")
     return (choice.recompute, choice.windows if choice.windows < min(windows or share, share) else 0,
             options.segment or choice.segment, text)
 

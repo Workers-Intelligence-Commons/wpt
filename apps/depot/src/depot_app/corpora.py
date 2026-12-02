@@ -2,8 +2,7 @@
 before snapshots reads their records (depot.upgrade): the dataset
 revisions they were built from become snapshots. The depot only reads
 them: the freight marks stale those an erasure reached (freight.erasures).
-The depot reaches the dock through dock.api alone (docs/architecture.md,
-"The parts"); dock is the dock's URL.
+The depot reaches the dock through dock.api alone; dock is the dock's URL.
 
     records(dock)                        every corpus the dock holds, newest first
 """

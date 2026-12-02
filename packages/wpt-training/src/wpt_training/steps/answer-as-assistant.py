@@ -1,7 +1,6 @@
 """Answer as the assistant: learn to write the assistant's turns of the
 corpus's conversations (texts of kind conversation) tagged
-`answer-as-assistant` (docs/training.md, "The answer-as-assistant
-step"), under by-part at a constant learning rate of
+`answer-as-assistant`, under by-part at a constant learning rate of
 1e-4, without weight decay, with its early stop and no
 average of its last states. The routers' balancing
 biases stay as they are."""

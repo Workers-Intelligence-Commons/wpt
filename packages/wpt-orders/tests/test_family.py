@@ -1,4 +1,4 @@
-"""Model families (docs/model.md, "Model families"): what the sizes share
+"""Model families: what the sizes share
 written once, a table of what varies, each size resolved to its model
 order, the rules of the table, the corpora the sizes share, the other
 runs of a size and the compute a size's numbers count."""

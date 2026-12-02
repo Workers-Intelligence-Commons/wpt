@@ -1,4 +1,4 @@
-"""The update rule (docs/model.md, "Training"): NorMuon for matrices, AdamW
+"""The update rule: NorMuon for matrices, AdamW
 for vectors, both with cautious weight decay, Adam for tables. Each test
 writes the papers' formulas one tensor at a time, and the optimizer, which
 batches them, must give the same weights."""
@@ -99,7 +99,7 @@ def test_adamw_decays_only_where_its_update_agrees_and_tables_never_and_a_weight
 
 @pytest.mark.skipif(select_device().type == "cpu", reason="needs a GPU")
 def test_a_state_moves_between_the_cpu_and_a_gpu_and_the_update_stays_the_same():
-    # docs/training.md, "Optimizers": the same update on every device within rounding, and a run resumes on another
+    # the same update on every device within rounding, and a run resumes on another
     device = select_device()
 
     def made(on):

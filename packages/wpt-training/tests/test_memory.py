@@ -1,7 +1,6 @@
 """How a stage runs its passes when the run leaves it to the runner: every
 activation kept or the layers recomputed, the windows of a pass, whole
-windows or segments (wpt_training.memory; docs/training.md, "Recomputing
-layers"), on faked memory numbers."""
+windows or segments (wpt_training.memory), on faked memory numbers."""
 
 import pytest
 import torch
@@ -51,7 +50,7 @@ def chosen(free, **options):
 
 
 def test_the_first_way_that_fits_is_chosen_whole_then_recomputed_then_fewer_windows_then_segments():
-    # docs/training.md, "Recomputing layers": the whole pass of 8,192 tokens with every activation kept
+    # the whole pass of 8,192 tokens with every activation kept
     # (fewer windows kept whole would hold fewer than FULL_PASS tokens); recomputing; the largest number of windows that divides the share of 8; one window in the longest
     # segments of a multiple of 128 tokens shorter than the window; and nothing when even 128 tokens do not fit
     assert chosen(left(8192, recompute=False)) == (False, 8, 0, True)

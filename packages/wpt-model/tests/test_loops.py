@@ -1,4 +1,4 @@
-"""Loops (docs/model.md, "Loops"): the text passes `loops` more times
+"""Loops: the text passes `loops` more times
 through every layer with the same weights; at 0 nothing of the loop
 remains. A text read through the cache, in any number of calls, gives
 what the forward pass gives: every pass reads its own values of the
@@ -108,8 +108,8 @@ FIRST_HALF = 3  # CONFIG's layers: window, exact, window (the first half), then 
 
 def through(found, numbers, residuals, first, ids, loop, bridge=None):
     """Layers `numbers` of the model found, in order, from first, through
-    one set of Attention Residuals' sums, each reading what docs/model.md
-    says it reads: (their output, the first half's output as the second
+    one set of Attention Residuals' sums, each reading what
+    it reads: (their output, the first half's output as the second
     half's exact layers read it)."""
     sources, handoff = residuals.start(first), None
     canonical, embedding = found.canonical[ids], found.embedding(ids)

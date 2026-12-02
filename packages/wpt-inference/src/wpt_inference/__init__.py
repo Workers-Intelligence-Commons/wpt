@@ -2,7 +2,7 @@
 
 A Writer writes the next tokens of one or several rows (attempts) that
 start from one prompt. With a model that keeps a generation cache
-(wpt_model's WPT: new_cache, extend, undo; docs/model.md, "Generation"),
+(wpt_model's WPT: new_cache, extend, undo),
 the prompt is read once and copied into every row, each row's tokens are
 read once, and the rows are read together in one batch; there is no
 length limit. Any other model that maps (B, T) token ids to (B, T, vocab)
@@ -67,7 +67,7 @@ import torch.nn.functional as F
 from wpt_model.carry import Tail
 from wpt_utils.device import processor_name
 
-DRAFT = 5  # draft tokens per row and step: the most DSpark's production drafter proposes (docs/model.md)
+DRAFT = 5  # draft tokens per row and step: the most DSpark's production drafter proposes
 TEMPERATURE, TOP_K = 0.8, 40  # the sampling a writer uses unless told otherwise: wpt chat's, and that of wpt eval's tests that sample
 COSTS_FILE = "scheduler-costs.json"  # a run's measured costs, in its record (costs_file, replayed_costs)
 

@@ -1,5 +1,5 @@
 """The output head and its summed cross-entropy in one pass, gradients
-included (docs/model.md, "Training"): the forward pass takes the tokens a
+included: the forward pass takes the tokens a
 chunk at a time and computes their scores, then in one Triton kernel
 their losses and, in place of the scores, their gradient, then the
 gradients of the chunk's hidden states and of the head weight, which the

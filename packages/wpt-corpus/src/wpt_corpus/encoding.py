@@ -1,5 +1,4 @@
-"""One item of a corpus as its tokens (docs/data-selection.md, "Tokens at
-training time"), through the model's formats (wpt_formats.render): a
+"""One item of a corpus as its tokens, through the model's formats (wpt_formats.render): a
 plain text or a piece of one, its tokens and END; a conversation, the chat
 format. A task is kept as one JSON line of tasks.jsonl, never a token file.
 

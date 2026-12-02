@@ -1,4 +1,4 @@
-"""Attention Residuals (docs/model.md, "Attention Residuals"), after Kimi's
+"""Attention Residuals, after Kimi's
 Attention Residuals (arXiv 2603.15031): the links between sublayers.
 
 Every sublayer (each layer's attention and its experts, which the paper

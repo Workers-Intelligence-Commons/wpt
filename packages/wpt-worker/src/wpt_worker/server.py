@@ -1,5 +1,5 @@
 """The gpu worker: a process that does only GPU work for one wpt manager at
-a time, on the port it opens (docs/machines.md).
+a time, on the port it opens.
 
     python -m wpt_worker            a worker, as its container starts it
     python -m wpt_worker --local    the manager's own local worker: this machine only, any free port,

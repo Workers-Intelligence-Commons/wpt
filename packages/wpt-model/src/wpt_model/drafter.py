@@ -1,4 +1,4 @@
-"""The drafter (docs/model.md, "The drafter"): a small model, with its own
+"""The drafter: a small model, with its own
 weights, that proposes the next tokens for speculative decoding, after
 DeepSeek's DSpark (arXiv 2607.05147) as it serves DeepSeek-V4, on DFlash's
 parallel backbone (arXiv 2602.06036). A model folder and its drafter are one

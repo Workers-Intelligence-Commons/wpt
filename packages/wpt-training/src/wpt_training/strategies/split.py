@@ -1,6 +1,5 @@
 """Several processes, one per GPU (or several on the CPU), that split each
-window between them: DeepSeek-V4's contextual parallelism (docs/training.md,
-"Long windows"). Every process holds a full copy of the model and takes the
+window between them: DeepSeek-V4's contextual parallelism. Every process holds a full copy of the model and takes the
 same windows; process r trains the r-th of equal, consecutive slices of
 each, and the model exchanges what crosses the slices (wpt_model's
 sequence.Split). The processes' gradients add up to the whole window's,

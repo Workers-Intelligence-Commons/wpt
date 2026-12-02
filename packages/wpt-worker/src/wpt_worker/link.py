@@ -115,8 +115,7 @@ class Key:
     sha256 of its certificate (pin) and the secret token, written as
     wpt-worker://TOKEN@HOST:PORT#PIN (what a worker prints when it starts,
     and what WPT_GPU_WORKERS lists). Two optional parts say where the
-    worker is, for a run on several machines (docs/machines.md, "Several
-    machines"): ?place=NAME, the place it is in (one home network, one
+    worker is, for a run on several machines: ?place=NAME, the place it is in (one home network, one
     provider's cluster), and &private=ADDRESS, its private address there,
     which its peers in the same place reach it at:
     wpt-worker://TOKEN@HOST:PORT?place=NAME&private=ADDRESS#PIN."""

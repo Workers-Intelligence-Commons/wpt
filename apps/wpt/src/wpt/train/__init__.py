@@ -8,13 +8,12 @@ Usage:
 ORDER is FAMILY:SIZE, one size of the family file data/orders/FAMILY.json
 of the repository holding the current folder, its model order the
 family's common settings with the size's values in place
-(wpt_orders.family; docs/model.md, "Model families"): sizes whose data
+(wpt_orders.family): sizes whose data
 parts are the same but for total_tokens read the same corpus, each its
 own start of it; or FAMILY:SIZE:RUN, another run of that size (a decay
 branch, a learning rate of the check). Everything
 that changes the resulting model comes from it: the architecture's
-numbers, the seed, and its steps, which run in order on one model
-(docs/training.md, "Steps"):
+numbers, the seed, and its steps, which run in order on one model:
 each a built-in step of wpt_training (read-text, answer-as-assistant,
 answer-as-assistant-dft, answer-as-assistant-neftune,
 answer-as-assistant-anchored, finish-tasks,
@@ -66,15 +65,14 @@ step that reads text windows reads the first prefix_tokens of the corpus
 (the size's own tokens), at most what a corpus built at the order's
 size holds; the run's record says how many it reads when that is fewer.
 Its `readings` say how many times it reads them, and its stages' shares
-how its updates spread over them (docs/training.md, "Readings" and
-"Stages"); the run's record says, for each such step, the tokens it
+how its updates spread over them; the run's record says, for each such step, the tokens it
 reads, how many times, the updates each stage computes and the tokens it
 trains on.
 
 `wpt train family NAME` prints every size of a family with its numbers and
 trains nothing.
 
-The training runs on gpu workers (wpt_worker; docs/machines.md): the
+The training runs on gpu workers (wpt_worker): the
 keys WPT_GPU_WORKERS lists, one gpu worker per machine, or with none a
 local worker this command starts on this machine, reached over the same
 link. On several workers, each runs --processes processes; workers in one
@@ -102,13 +100,12 @@ one GPU, --segment runs a longer window as consecutive segments of that
 many tokens; with `split`, each process runs its slice of a longer window
 in segments of that many tokens. Each gives the same training as whole
 windows. --kernels names what computes the attention on the gpu worker
-(wpt_model.kernels; docs/model.md, "Attention"); one that cannot work there
+(wpt_model.kernels); one that cannot work there
 refuses the run. The passes over whole text windows run through
 torch.compile wherever they can (a CUDA device with Triton and a C++
 compiler), and uncompiled elsewhere, which the log says in one line;
 --compile makes a gpu worker where they cannot refuse the run, and
---no-compile runs them uncompiled; a checkpoint resumes either way
-(docs/training.md, "Compiling the passes").
+--no-compile runs them uncompiled; a checkpoint resumes either way.
 
 A step's batch is the number of examples per update over every process
 together, so the same order trains the same way on any hardware. Each
@@ -118,8 +115,7 @@ each batch) and adds passes up until the batch is complete. Without
 conversations whose share does not fit the GPU's memory takes fewer per
 pass (conversations foreseen as long as the longest), and one whose single
 window does not fit runs it in segments; the stage chooses
-both from a measure when it starts, and a stage no pass fits is refused
-(docs/training.md, "Recomputing layers"). The training does not change.
+both from a measure when it starts, and a stage no pass fits is refused. The training does not change.
 
 Every option can also come from an environment variable, WPT_ plus the
 option name in capitals with '_' for '-' (--micro-batch ->
@@ -130,8 +126,7 @@ WPT_GPU_WORKERS and WPT_LINK_CHECKPOINTS are read the same way.
 
 From a remote dock, the corpus's shards stay in this machine's file cache
 (wpt_corpus.files.cache_folder) for later runs, each checked against its
-sha256 before it is used again, at most --shard-cache bytes together
-(docs/training.md, "The read-text step").
+sha256 before it is used again, at most --shard-cache bytes together.
 
 After each step, the dock keeps its result (cache/steps/<fingerprint>): the
 weights and the optimizer's state, under a fingerprint of the step before
@@ -162,13 +157,13 @@ its first update, which also compiles the kernels. Such a run ends by
 printing and recording what it measured from there: the tokens per second
 and the time its text windows take at that speed.
 --profile-update N runs update N of each step under torch.profiler and gives the
-run's record profile.txt (docs/training.md, "A limit and a measure").
+run's record profile.txt.
 After a crash, every process on the gpu worker starts again, up
 to --max-restarts times (default 3), and continues from the worker's own
 checkpoint; 0 starts no launcher there.
 
 This command records the run in its own folder of the dock's runs/
-(wpt_telemetry; docs/observability.md), and the gpu worker's main
+(wpt_telemetry), and the gpu worker's main
 process adds to the same folder through the link: what it read, every
 step, update, evaluation and checkpoint, every step result kept or reused,
 and every file it wrote, one folder over the worker's restarts. When that
@@ -177,8 +172,7 @@ checkpoint (which the broken record does not name), and stops with code 3.
 
 After the last step, the gpu worker trains the model's drafter for
 speculative decoding against the final weights, the model frozen, with the
-order's `drafter` section (wpt_inference.drafting; docs/model.md, "The
-drafter"): its prompts are the beginnings of the plain texts the steps
+order's `drafter` section (wpt_inference.drafting): its prompts are the beginnings of the plain texts the steps
 read, and the model alone writes the answers, which stop at the end
 of a text and, when a step trained on conversations or tasks, at
 <|im_end|>, the end of a turn (the manager sends both tokens' ids). A
@@ -221,8 +215,7 @@ against),
 provenance.json (what produced it: the depot, the snapshot with its
 change and digest, the order, the code's commit, the key, id and
 preparation of the vocabulary's and the corpus's deliveries, each step,
-its fingerprint and result, and what of the corpus each one learned from;
-docs/training.md, "What a model records"), CREDITS (every
+its fingerprint and result, and what of the corpus each one learned from), CREDITS (every
 text the steps learned from, one line each, from the corpus's tables:
 wpt.train.notice), and LICENSE, NOTICE and README.md (the model card). It is written beside the target as a hidden folder,
 recorded, then renamed into place: a run that fails before leaves the
@@ -410,7 +403,7 @@ def parse_args(argv=None, environ=None):
     parser.add_argument("--compile-cache", action=argparse.BooleanOptionalAction,
                         default=switch(parser, environ, "WPT_COMPILE_CACHE") is not False,
                         help="the gpu worker starts from the kernels the dock keeps for its machine and sends it "
-                             "those it compiles (the default; docs/machines.md, \"The compile cache\"); "
+                             "those it compiles (the default); "
                              "--no-compile-cache compiles everything and sends nothing, the same training "
                              "(WPT_COMPILE_CACHE=1 or 0)")
     parser.add_argument("--drafter", action=argparse.BooleanOptionalAction,
@@ -777,8 +770,7 @@ def readings(steps) -> list[tuple[str, bool]]:
             line += f"; it ends after update {cut:,} of its schedule (last_update)"
         if strays:
             line += (f"; its stages predict {tokens:,} tokens, not the {asked * prefix:,} that {asked} reading"
-                     f"{'s' if asked > 1 else ''} of its text would: the updates come from the stages "
-                     "(docs/training.md, \"Readings\")")
+                     f"{'s' if asked > 1 else ''} of its text would: the updates come from the stages")
         found.append((line, strays))
     return found
 

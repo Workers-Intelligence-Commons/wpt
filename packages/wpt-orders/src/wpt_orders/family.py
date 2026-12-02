@@ -1,5 +1,4 @@
-"""Model families: one file, the sizes of one model (docs/model.md,
-"Model families").
+"""Model families: one file, the sizes of one model.
 
 A family file (data/orders/<name>.json, read through the service layer)
 writes once what its sizes share, as the parts of a model order (data,
@@ -21,7 +20,7 @@ values in place. Its data part's total_tokens is the tokens the size reads.
 Sizes whose data parts are the same but for total_tokens share one corpus,
 of the most tokens any of them reads: the resolved data part asks for that
 corpus, and every step that lists text windows' `stages` reads the size's
-own tokens from its start (prefix_tokens, docs/training.md, "Prefix").
+own tokens from its start (prefix_tokens).
 Sizes of other data parts, another vocabulary among them, read corpora of
 their own.
 

@@ -5,8 +5,7 @@ without parts, the shape of the corpora under the dock's corpora/,
 which the depot built before the freight: training reads all of it as
 its pretraining part, with no held-out one (wpt_corpus.roles). So it
 builds the corpora under corpora/ the tests train on. It balances each
-part by tag as the part code wpt_corpus.parts sends does
-(docs/data-selection.md, "Balancing by tag"), written apart from it
+part by tag as the part code wpt_corpus.parts sends does, written apart from it
 (balanced_fractions) so each witnesses the other: freight/test_requests.py
 compares a delivery with this build of the same snapshot. The parts of a
 delivery are checked in freight/test_parts.py.
@@ -210,8 +209,7 @@ unmatched, and the texts of each kind it does not take, "kinds not taken",
 training step may read, `fingerprints`: "plain" (the vocabulary and the
 plain texts' token files), "conversation" (the vocabulary and the
 conversations' token files) and "task" (the vocabulary and tasks.jsonl),
-so a step's result is found again only for the same kinds it reads
-(docs/training.md, "Steps")}. A corpus whose record exists and is fresh is
+so a step's result is found again only for the same kinds it reads}. A corpus whose record exists and is fresh is
 not built again (freight.corpora says what the dock keeps of corpora, and
 corpus_room the cap a build works under).
 
@@ -570,7 +568,7 @@ def _pool_key(pool: int, tagset: tuple) -> str:
 
 def balanced_fractions(sets: dict, total: float, alpha: float) -> dict:
     """{tag set: the fraction of its size a budget of total takes}, for sets ({tag set: its size, bytes or
-    tokens}), as docs/data-selection.md, "Balancing by tag", says. Written apart from the freight's part code
+    tokens}). Written apart from the freight's part code
     (wpt_corpus.parts.balance) so the two witness each other: plain Python, the same rule."""
     keys = sorted(key for key in sets if sets[key] > 0)
     found = {key: 1.0 for key in sets}

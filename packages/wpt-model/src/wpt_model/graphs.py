@@ -1,5 +1,4 @@
-"""A compiled training pass over whole windows as two recorded CUDA graphs
-(docs/training.md, "Compiling the passes"): the forward pass up to the two
+"""A compiled training pass over whole windows as two recorded CUDA graphs: the forward pass up to the two
 summed losses, and its backward pass. Recorded once per shape of the
 windows, they replay the pass's GPU work, its many small kernels launched
 by the GPU itself, so the CPU's time per window no longer grows with them.

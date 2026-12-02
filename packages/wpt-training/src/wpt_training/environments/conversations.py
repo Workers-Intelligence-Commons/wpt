@@ -1,5 +1,4 @@
-"""The conversations the corpus holds, tagged `tag` (docs/chat-format.md;
-docs/training.md, "The answer-as-assistant step").
+"""The conversations the corpus holds, tagged `tag` (docs/chat-format.md).
 
 Each conversation whose text carries the tag is a row of the corpus's token files of conversations,
 its tokens as the chat format renders them (wpt_formats.render), and the

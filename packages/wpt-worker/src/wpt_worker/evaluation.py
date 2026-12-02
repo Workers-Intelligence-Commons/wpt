@@ -1,4 +1,4 @@
-"""wpt-eval's model as a gpu worker's job (docs/machines.md, "Evaluation"):
+"""wpt-eval's model as a gpu worker's job:
 the part of an evaluation that needs the GPUs. The wpt manager runs the
 tests, which hold the tokenizer, the dock, the sandboxes and the model
 folder; the job holds the model and answers what the tests ask of it,
@@ -7,7 +7,7 @@ through the link. It deals only in token ids, as every job does.
 The manager's spec holds the model's config, the weight files it offers
 and the form of the attention it names (spec["kernels"], one of
 wpt_model.kernels.FORMS, or None); the job decides the attention's form
-first, as wpt train's does (docs/model.md, "Attention"), and a form that
+first, as wpt train's does, and a form that
 cannot work here ends it with exit code 2 and the reason on its standard
 error. It then downloads the files (checked against their sha256), loads the
 model on the machine's best device in eval mode, with no CUDA graph
@@ -227,8 +227,7 @@ def each_token(model, windows: list[list[int]], measure, dtype) -> list[np.ndarr
     """For each window (token ids), measure(scores, tokens) of each of its
     tokens after the first, from the model's scores read with only the
     window's earlier tokens before it: one fewer than the window, of dtype.
-    The windows are read through the model's generation cache (docs/model.md,
-    "Generation"), several as the rows of one cache (batches), each row its
+    The windows are read through the model's generation cache, several as the rows of one cache (batches), each row its
     own number of tokens, at most LOSS_CHUNK tokens over the rows in one
     pass, a longer window LOSS_CHUNK tokens at a time, so the scores held at
     once stay LOSS_CHUNK x vocab_size whatever the windows' lengths."""
@@ -290,7 +289,7 @@ def run(spec, link, work: Path) -> int:
     device, named = select_device(), spec["kernels"]
     if capped := keep_to_gpu_memory(device):
         say(capped)
-    if device.type == "cuda" or named:  # decided once, before the model loads (docs/model.md, "Attention")
+    if device.type == "cuda" or named:  # decided once, before the model loads
         try:
             chosen = kernels(device, named, loop_kv=config.loop_kv)
         except KernelUnavailable as error:

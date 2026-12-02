@@ -45,7 +45,7 @@ def pytest_configure(config):
 @pytest.fixture
 def on_the_cpu(monkeypatch):
     """Every program the test starts sees no GPU, in a serial run too, where
-    this machine's GPU would otherwise be theirs (docs/architecture.md, "Checks")."""
+    this machine's GPU would otherwise be theirs."""
     for name, value in NO_GPU.items():
         monkeypatch.setenv(name, value)
 
@@ -72,8 +72,7 @@ def image(docker_runs):
 
 @pytest.fixture(scope="session")
 def routing():
-    """How two passes over the same tokens may differ in routing (docs/training.md,
-    "Comparing routing in tests"): ROUNDING, how far the passes may put a router
+    """How two passes over the same tokens may differ in routing: ROUNDING, how far the passes may put a router
     score (a sigmoid in (0, 1), in FP32), the FP32 rounding of every layer before
     the router added up; ARITHMETIC, what a deciding comparison's own arithmetic
     may round, 4 units of FP32 rounding; first_difference(model, text, routes)."""

@@ -1,7 +1,7 @@
 """Check by hand, on a GPU, that a loop KV model's attention computes
 through the Triton kernels what it computes through the PyTorch form, at
 the lengths it trains on, and how fast a loop KV model trains through each
-form (docs/model.md, "Loop KV"). Run it after a change of the attention
+form. Run it after a change of the attention
 kernels or of Triton, on the GPU that trains loop KV models.
 
     uv run packages/wpt-model/tests/check_loop_kv_kernels.py [--forms triton pytorch] [--windows 1024 8192]

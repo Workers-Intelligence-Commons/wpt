@@ -1,5 +1,4 @@
-"""Learning to write the assistant's tokens of conversations (docs/training.md,
-"The answer-as-assistant step").
+"""Learning to write the assistant's tokens of conversations.
 
 Each conversation is read whole, and the loss is the next-token loss of
 the tokens the assistant wrote only (thinking, text, tool calls and the

@@ -20,7 +20,7 @@ from wpt_telemetry import FLUSH_THREAD
 
 
 def test_a_folder_whose_drafter_was_trained_against_other_weights_is_refused(trained):
-    # a model and its drafter are one unit (docs/model.md, "The drafter")
+    # a model and its drafter are one unit
     provenance = trained.folder / "drafter" / "provenance.json"
     provenance.write_text(json.dumps({"target": {"weights": {"model.safetensors": "0" * 64}}}))
     with pytest.raises(SystemExit, match="EvalError: .*its drafter was trained against weights"):

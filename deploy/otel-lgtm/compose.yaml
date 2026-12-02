@@ -1,7 +1,6 @@
 # The live view of WPT's command runs: Grafana's otel-lgtm image (an
 # OpenTelemetry collector with Grafana, Tempo, Loki and Prometheus), one per
-# machine. docs/observability.md says how to start it and point the commands
-# at it; the record of every run is on the dock either way.
+# machine. The record of every run is on the dock either way.
 #
 # Two settings, from the environment or the .env file at the repository's
 # root (never committed):
@@ -17,8 +16,7 @@
 #
 # The image is pinned by digest: a new version is a change to its image
 # line, and its licenses, its run-grafana.sh and its start command (the
-# entrypoint below) are checked again (docs/licenses.md,
-# docs/observability.md).
+# entrypoint below) are checked again (docs/licenses.md).
 services:
   otel-lgtm:
     image: grafana/otel-lgtm:0.37.0@sha256:57b5ab1ca6619beb180174e2fccce04762470750669d043f544b4726d0582d07
@@ -39,7 +37,7 @@ services:
         fi
         exec /otel-lgtm/run-all.sh
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${WPT_GRAFANA_PASSWORD:?set WPT_GRAFANA_PASSWORD, Grafana's admin password (docs/observability.md)}
+      GF_SECURITY_ADMIN_PASSWORD: ${WPT_GRAFANA_PASSWORD:?set WPT_GRAFANA_PASSWORD, Grafana's admin password}
       # the image's run-grafana.sh turns anonymous access on, as Admin, unless
       # this says false; with false, it sets no anonymous role either
       GF_AUTH_ANONYMOUS_ENABLED: "false"

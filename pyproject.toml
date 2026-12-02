@@ -91,6 +91,6 @@ addopts = "--import-mode=importlib"
 # freight's deliveries against: test code, so no part's library holds it
 pythonpath = ["apps/wpt/tests/support"]
 # ci/tests.py runs image_build beside the others, and only when a change touches image code, and alone after the
-# others, one at a time (docs/architecture.md, "Checks")
+# others, one at a time
 markers = ["image_build: locks and builds a real image with Docker",
            "alone: needs most of a machine's memory, so no other test runs beside it"]

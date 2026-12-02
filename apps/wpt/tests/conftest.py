@@ -222,7 +222,7 @@ def _built(tmp_path, monkeypatch, kept=None, drafter=False):
 @pytest.fixture
 def worker_port():
     """Gives a port for a gpu worker that meets others on the port after its
-    own (docs/machines.md, "Several machines"): an even one below the range
+    own: an even one below the range
     the system takes the ports of its connections from, since a port there
     stays taken for a minute after a connection that used it, and PyTorch
     cannot listen on it. Even, so one worker's port is never another's next."""

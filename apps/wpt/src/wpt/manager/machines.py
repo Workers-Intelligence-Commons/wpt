@@ -1,5 +1,4 @@
-"""The gpu workers of the manager's runs (docs/machines.md, "Rented gpu
-workers"), kept on the manager's own disk, never on the dock: one file
+"""The gpu workers of the manager's runs, kept on the manager's own disk, never on the dock: one file
 per run, FOLDER/RUN.json, readable by its owner only, which holds each
 worker's key (its token included) and, for a worker the manager rents, its
 provider and the rental's name. Workers rented as one cluster (rental.py)

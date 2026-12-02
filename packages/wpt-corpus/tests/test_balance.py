@@ -1,5 +1,4 @@
-"""The balancing by tag of wpt_corpus.parts.balance (docs/data-selection.md,
-"Balancing by tag"): the tree it derives from the bytes of each tag set
+"""The balancing by tag of wpt_corpus.parts.balance: the tree it derives from the bytes of each tag set
 alone, alpha 1 giving the natural proportions and 0.5 their square root on
 disjoint tags, every fraction between 0 and 1 adding up to the part's
 bytes, and the same fractions for the same input in any order."""

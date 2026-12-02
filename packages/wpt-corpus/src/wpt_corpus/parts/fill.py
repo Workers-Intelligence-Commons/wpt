@@ -1,6 +1,5 @@
 """How a part fills its budget an item at a time in the snapshot's order
-(Fill), and the two numbers that close it: FULL and SKIPS
-(docs/data-selection.md, "Filling a part")."""
+(Fill), and the two numbers that close it: FULL and SKIPS."""
 
 FULL = 1000  # a pool closes once what is left of its budget is at most this fraction of it (1 / FULL)
 SKIPS = 1000  # or once this many of its texts in a row did not fit

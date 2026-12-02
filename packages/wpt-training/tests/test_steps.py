@@ -1,4 +1,4 @@
-"""An order's step entry read into a wpt_training.Step (docs/training.md, "Steps")."""
+"""An order's step entry read into a wpt_training.Step."""
 
 import pytest
 

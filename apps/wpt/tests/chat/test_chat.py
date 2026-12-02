@@ -137,7 +137,7 @@ def test_a_chat_is_a_conversation_in_the_current_shape(tmp_path, monkeypatch):
 
 def test_the_kernels_named_reach_the_attention_before_the_model_loads_and_one_that_cannot_work_stops_the_command(
         tmp_path, monkeypatch, capsys):
-    # docs/model.md, "Attention": --kernels and WPT_KERNELS name the form
+    # --kernels and WPT_KERNELS name the form
     # for the device; a form that cannot work stops the command
     import wpt.chat
 

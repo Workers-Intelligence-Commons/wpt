@@ -1,4 +1,4 @@
-"""The feed-forward sublayer (docs/model.md, "Experts"): 2 shared SiTU-GLU
+"""The feed-forward sublayer: 2 shared SiTU-GLU
 experts at full width, plus routed experts working in a narrower latent
 space,
 
@@ -26,7 +26,7 @@ tokens.
 A forward pass can record the experts its routers chose for each position
 of one sequence (Routes), and a later pass can replay them instead of
 choosing again: a learner then scores the tokens through the experts that
-wrote them (R3, docs/training.md). Replayed weights still come from
+wrote them (R3). Replayed weights still come from
 the current router scores. Hash-routed layers need no record. A model that
 loops routes each pass on its own, so the choices are kept by (Experts
 module, pass).

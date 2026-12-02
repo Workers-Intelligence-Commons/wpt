@@ -1,4 +1,4 @@
-"""The steps that read conversations and tasks (docs/training.md), run
+"""The steps that read conversations and tasks, run
 through wpt train on a corpus that holds them."""
 
 import base64
@@ -34,7 +34,7 @@ def reader(dock):
 
 
 def one_stage(steps, block_size=16, batch_size=4):
-    """A read-text step of one stage (docs/training.md, "Stages"): `steps` updates of batch_size windows of
+    """A read-text step of one stage: `steps` updates of batch_size windows of
     block_size tokens, the size's schedule in updates of that many tokens cut after them."""
     return {"stages": [{"block_size": block_size, "share": 1}], "tokens_per_update": block_size * batch_size,
             "last_update": steps}
@@ -168,7 +168,7 @@ def test_the_hardware_options_stay_out_of_a_step_s_fingerprint(built, tmp_path, 
 def test_the_steps_after_a_reused_one_train_as_in_a_run_of_every_step(built, on_the_cpu, tmp_path):
     # reusing a kept step gives its weights, so what follows learns the same
     # as in a run that trained every step itself; on the CPU, since two runs
-    # on a GPU differ even with no step reused (docs/training.md, "What is exactly repeatable")
+    # on a GPU differ even with no step reused
     dataset = talks(built)
     steps = [{"step": "answer-as-assistant", "settings": {"epochs": 1}}]
     train([built.order("base", training=one_stage(1, 64), snapshot="chat"), dataset, "--out", "base"])

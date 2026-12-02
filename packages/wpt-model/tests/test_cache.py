@@ -1,4 +1,4 @@
-"""The generation cache (docs/model.md, "Generation"): reading tokens
+"""The generation cache: reading tokens
 through it gives the scores the whole text gives without it, within
 rounding, for each kind of layer and the whole model, past block_size; and
 so do a prompt shared by several rows, rows read together at different

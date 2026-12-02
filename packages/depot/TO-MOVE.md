@@ -13,7 +13,7 @@ now, so that every link is mended when it moves.
   third-party packages, stays in the repository: `wpt-code`, `NOTICE`
   and the `deploy/` files point to it.
 - How an erasure is asked for and what it covers, to write in the depot.
-  `docs/erasure.md` and the issue template `erasure-request.yml` are
+  The issue template `erasure-request.yml` is
   removed; `config.yml` and `README.md` point to the public depot's
   erasures page.
 - The skill `depot-sources` (`.agents/skills/depot-sources`), and a way
@@ -34,12 +34,12 @@ now, so that every link is mended when it moves.
   containers, limits and host, with `deploy/depot-web/`. `README.md`,
   `docs/licenses.md` and
   the files of `deploy/depot-web/` point to it.
-- What `docs/architecture.md` said of the depot and of the dock (its
-  sections "The depot" and "The dock"), to write again in each: the file
-  is removed, and it is in the history at commit 2dbab4dc30.
-- What `docs/data-selection.md` said of texts, tags and snapshots (its
+- What the removed architecture document said of the depot and of the dock (its
+  sections "The depot" and "The dock"), to write again in each: it
+  is in the history at commit 2dbab4dc30.
+- What the removed data selection document said of texts, tags and snapshots (its
   sections "Texts", "Tags" and "Snapshots"), to write again in the depot:
-  the file is removed, and it is in the history at commit 3619d1edbb.
+  it is in the history at commit 3619d1edbb.
 - The part of `docs/chat-format.md` on how a conversation is recorded
   (from its start to "In a depot"), with the schema of the kind
   `conversation`.

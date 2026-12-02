@@ -2,7 +2,7 @@
 reads it.
 
 The sandboxes run wherever the docker command reaches its daemon: this
-machine, or the Docker host DOCKER_HOST names (docs/machines.md). On this
+machine, or the Docker host DOCKER_HOST names. On this
 machine the rule reads this machine (wic_utils.parallel.Machine); on a
 remote Docker host (DOCKER_HOST naming anything but a local socket), it is
 measured there, each measure through a short-lived container of an image

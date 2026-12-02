@@ -1,6 +1,6 @@
 """The wpt manager: one command that trains a model order on its corpus,
 already built onto the dock, then keeps the model on the dock under the
-run's name (docs/machines.md).
+run's name.
 
 Usage:
     uv run wpt manager
@@ -646,8 +646,7 @@ def _train(order, name, out, corpus, telemetry, environ, root, workers, stops):
 
 def kernels(workers, environ) -> dict:
     """WPT_KERNELS=triton for a training or an evaluation on rented gpu
-    workers, unless the settings name the attention's form themselves
-    (docs/machines.md)."""
+    workers, unless the settings name the attention's form themselves."""
     return {KERNELS: RENTED_KERNELS} if workers.groups() and not environ.get(KERNELS) else {}
 
 

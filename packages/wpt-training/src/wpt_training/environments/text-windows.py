@@ -1,5 +1,4 @@
-"""Text windows drawn from the corpus's token files of plain texts
-(docs/training.md, "Stages").
+"""Text windows drawn from the corpus's token files of plain texts.
 
 `stages` lists the window lengths in order, each {"block_size", "share"}:
 its windows' length and its share of the tokens the step reads, the
@@ -16,11 +15,10 @@ shorter; wpt train says what was rounded.
 The windows grow from one stage to the next, inside one step and one
 optimizer schedule; each window length divides the longest. `readings`
 (1 or more) is how many times the step reads its training tokens, the
-stages spread over the whole step (docs/training.md, "Readings").
+stages spread over the whole step.
 `last_update`, above 0, ends the step after that update of its schedule,
 the stages after it left out (`stages`): a part of a longer schedule, which
-a step that continues it goes on with (docs/training.md, "Continued
-steps"). An evaluation runs every eval_tokens tokens trained.
+a step that continues it goes on with. An evaluation runs every eval_tokens tokens trained.
 
 The step walks its training tokens in readings, each a pass without
 replacement (`_Walk`). A window of block_size + 1 tokens starts on the last
@@ -47,10 +45,10 @@ prefix_tokens, above 0, makes the training tokens the first prefix_tokens
 of the corpus's, in the token files' order, and nothing after them: the
 windows, the token files copied or streamed and the texts the step learned
 from are those of that start. Each size of a model family reads its own
-start of the corpus it shares (docs/model.md, "Model families"), and wpt
+start of the corpus it shares, and wpt
 train gives every step its prefix. A corpus with fewer tokens is refused before any step runs;
 `wpt train` gives a step no more than a corpus built at the order's size
-holds (docs/training.md, "Prefix"), so such a corpus is read
+holds, so such a corpus is read
 whole.
 
 Each process takes --micro-batch windows per pass (default: all of its

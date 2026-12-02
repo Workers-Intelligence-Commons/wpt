@@ -1,6 +1,5 @@
 """The messages of the exchanges between the freight and the programs of a
-request, a part's preparation and its selection (docs/api/preparation.md,
-docs/api/freight.md), on byte streams: each one line of JSON in UTF-8
+request, a part's preparation and its selection (docs/api/freight.md), on byte streams: each one line of JSON in UTF-8
 ended by a line feed. Only some of the freight's messages carry content (a
 preparation's `weigh` and `take`, a selection's `contents`): such a
 message names its length in `bytes`, and exactly that many bytes follow

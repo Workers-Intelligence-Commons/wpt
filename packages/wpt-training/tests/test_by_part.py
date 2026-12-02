@@ -18,7 +18,7 @@ CPU = Strategy(torch.device("cpu"))
 
 
 def read_text(**settings):
-    """A read-text step under by-part with these settings (docs/training.md, "Steps")."""
+    """A read-text step under by-part with these settings."""
     return load_step({"step": "read-text", "optimizer": {"name": "by-part", "settings": settings},
                       "settings": {"stages": [{"block_size": 128, "share": 1}], "tokens_per_update": 512,
                                    "prefix_tokens": 1000}}, PARTS)
@@ -30,7 +30,7 @@ def by_part(model, steps=100, **settings):
 
 
 def test_the_learning_rate_warms_up_then_drops_twice():
-    # docs/model.md: linear warm-up over its share of the updates, then 31.6% of the maximum after 80% of
+    # linear warm-up over its share of the updates, then 31.6% of the maximum after 80% of
     # the steps and 10% after 90%; Engram tables at 5 times the rate
     method = by_part(WPT(ModelConfig(**TINY)), steps=100, lr=0.01, warmup=0.1)
     seen = {}
@@ -41,7 +41,7 @@ def test_the_learning_rate_warms_up_then_drops_twice():
 
 
 def test_a_constant_schedule_keeps_the_learning_rate_at_every_update():
-    # docs/training.md, "Optimizers": no warm-up and no drops; Engram tables
+    # no warm-up and no drops; Engram tables
     # still at 5 times the rate
     method = by_part(WPT(ModelConfig(**TINY)), steps=100, lr=0.01, schedule="constant")
     for step in (1, 50, 95):
@@ -50,7 +50,7 @@ def test_a_constant_schedule_keeps_the_learning_rate_at_every_update():
 
 
 def test_early_stop_is_off_unless_patience_turns_it_on():
-    # docs/training.md, "Optimizers": with the average, no evaluation is the
+    # with the average, no evaluation is the
     # best; without it or patience every new lowest loss is the best and
     # nothing stops; with patience, a stage stops once the smoothed loss has
     # not improved by min_improve for patience evaluations, and an
@@ -140,7 +140,7 @@ TWO_STAGES = {"step": "read-text", "optimizer": {"name": "by-part", "settings": 
 
 
 def test_recompute_from_keeps_every_activation_in_the_shorter_stages_and_trains_the_same(dataset):
-    # docs/training.md, "Recomputing layers": through the runner, with --recompute and --recompute-from 32,
+    # through the runner, with --recompute and --recompute-from 32,
     # the stage of 16 tokens keeps every activation and the stage of 32 runs its layers again; the weights
     # are those of a run that recomputes every stage and of one that recomputes none, bit for bit, and the
     # model recomputes again once the step is over
@@ -245,7 +245,7 @@ def stages_run(dataset, monkeypatch, stages, usable, automatic=True, micro_batch
 
 @pytest.mark.parametrize("fits", [True, False], ids=["fits", "does-not-fit"])
 def test_a_stage_left_to_the_runner_chooses_from_memory_and_trains_as_chosen_by_hand(dataset, monkeypatch, fits):
-    # docs/training.md, "Recomputing layers": with nothing asked, each stage of text windows probes its
+    # with nothing asked, each stage of text windows probes its
     # memory (here real probe passes on the CPU, read through faked numbers that make every pass fit, or
     # only the first stage's pass that recomputes) and keeps every activation or recomputes; the weights are
     # bit for bit those of a run that recomputes none, and of one that recomputes every stage: the probes
@@ -294,7 +294,7 @@ def test_a_stage_left_to_the_runner_chooses_from_memory_and_trains_as_chosen_by_
 @pytest.mark.parametrize("usable, windows", [(5, (2, 2)), (3, (1, 1))], ids=["two-windows", "one-window"])
 def test_a_stage_whose_pass_does_not_fit_takes_fewer_windows_per_pass_and_trains_the_same(dataset, monkeypatch,
                                                                                          usable, windows):
-    # docs/training.md, "Recomputing layers": a stage of 4 windows per update then one of 2, each window
+    # a stage of 4 windows per update then one of 2, each window
     # foreseen at 2.1 GiB recomputing: with 5 GiB the first stage takes 2 windows per pass and the second
     # its whole pass, with 3 GiB each takes 1; the passes add up to the update of the whole batch, within
     # rounding
@@ -444,7 +444,7 @@ def test_a_way_the_run_asks_for_is_kept_while_the_stage_chooses_its_windows_per_
 
 
 def test_fewer_windows_per_pass_add_up_to_the_gradient_of_the_whole_pass(dataset):
-    # docs/training.md, "The batch is the same on any hardware": a stage's batch of 4 windows in passes of
+    # a stage's batch of 4 windows in passes of
     # 4, 2 or 1 windows (TextWindows.per_pass, the runner's choice) holds the same windows in the same
     # order, and the passes' gradients add up to the whole pass's within rounding
     dock, record = dataset

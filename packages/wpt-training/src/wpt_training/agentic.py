@@ -1,6 +1,5 @@
 """Scored attempts at agentic tasks: what the agent-tasks environment and
-the steps that train on tasks share (docs/training.md, "The finish-tasks
-step").
+the steps that train on tasks share.
 
     WEIGHTS                        the defaults of the weights of an attempt's parts, which the
                                    agent-tasks environment's SETTINGS hold
@@ -17,7 +16,7 @@ step").
                                    line of the step's attempts file as soon as it is scored
 
 Every attempt, a dropped one included, becomes one line of
-`<step>-attempts.jsonl` in the run's record folder (docs/observability.md):
+`<step>-attempts.jsonl` in the run's record folder:
 a conversation in the chat format (docs/chat-format.md) whose `metadata`
 identifies the attempt, next to the tools' real names and the answer the
 attempt's own metadata holds, the final reply's text and the confidence

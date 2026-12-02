@@ -1,5 +1,4 @@
-"""A step that continues the one before it (docs/training.md, "Continued
-steps"): a decay branch of a size of a model family is a trunk at the
+"""A step that continues the one before it: a decay branch of a size of a model family is a trunk at the
 peak rate and a decay that goes on from its last state, each a part of
 one schedule cut by last_update, and together they must train as the one
 step whose schedule drops at the same updates."""

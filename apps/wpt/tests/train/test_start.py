@@ -1,5 +1,4 @@
-"""An order that starts from a trained model (its `start`; docs/training.md,
-"Starting from a model"): what wpt train finds and checks, the steps it runs
+"""An order that starts from a trained model (its `start`): what wpt train finds and checks, the steps it runs
 from the start's weights, and what the new folder says of the start."""
 
 import json

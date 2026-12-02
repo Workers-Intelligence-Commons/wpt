@@ -1,4 +1,4 @@
-"""Tasks for agentic training (docs/training.md, "Tasks").
+"""Tasks for agentic training.
 
 A task is the content of a depot item of kind `task` (the depot checks it
 against the kind's JSON Schema when it is added):

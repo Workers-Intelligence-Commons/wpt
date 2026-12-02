@@ -1,5 +1,5 @@
 """The program wpt-vocabulary, which the freight runs to learn a
-vocabulary (docs/api/preparation.md): it reads the freight's messages on
+vocabulary: it reads the freight's messages on
 its standard input and answers on its standard output.
 
 Its one setting, vocab_size, is the size of the vocabulary it learns. It

@@ -1,6 +1,6 @@
-"""The numbers that define a WPT model (docs/model.md). Saved as config.json
+"""The numbers that define a WPT model. Saved as config.json
 next to the weights, so any saved model can be rebuilt without knowing how
-it was trained. What docs/model.md fixes for every size (the window of 128
+it was trained. What is fixed for every size (the window of 128
 tokens, the 1,024 tokens each sparse layer picks, the rotary dimensions,
 hash routing in the first 3 layers, 2 shared experts, In-Place TTT's
 layers and chunk) is in the code, not here."""
@@ -50,7 +50,7 @@ class ModelConfig:
                             # 2 * n_layer (every attention and every experts sublayer its own) is the full form
     loops: int = 0          # extra passes of the text through every layer, with the same weights; 0: one pass
     tied_tables: bool = False  # one vocabulary table: the embedding reads the output head's rows (TiedEmbedding)
-    # how the passes of the loop follow each other (docs/model.md, "Loops"); each off at its value in LOOP_RULES
+    # how the passes of the loop follow each other; each off at its value in LOOP_RULES
     loop_decay: float | None = None  # lambda: a pass after the first starts from h0 + lambda (out - h0), h0 the
                                      # first pass's first source, out the pass before's output; None: from out
     decay_last_pass: bool = False    # the last pass's output decayed the same way before the output head reads it
@@ -122,8 +122,7 @@ class ModelConfig:
                                 "change: leave loop_decay out")
             if self.loop_layers is not None:
                 problems.append("loop_kv loops every layer: the layers after a loop of the first ones would read "
-                                "their own pass of the earlier tokens, not Mixture-of-Loops' decoder (docs/model.md, "
-                                "\"Loop KV\")")
+                                "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
         return problems
 
     @property

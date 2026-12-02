@@ -1,5 +1,4 @@
-# A gpu worker a person starts (docs/machines.md, "Starting a gpu worker by
-# hand"): on any machine with Docker, the public PyTorch image, with uv
+# A gpu worker a person starts: on any machine with Docker, the public PyTorch image, with uv
 # installed when it starts, runs `python -m wpt_worker` from the server files
 # below; the libraries its jobs need come from the wpt manager's checkout,
 # installed by uv when a job starts (WPT_WORKER_INSTALL). It prints its key,

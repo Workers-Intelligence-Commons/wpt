@@ -1,4 +1,4 @@
-"""The wpt manager (docs/machines.md): one command that trains an order on
+"""The wpt manager: one command that trains an order on
 its corpus, already built onto the dock, through a local gpu worker, and
 keeps the model on the dock under the run's name."""
 

@@ -43,7 +43,7 @@ on before anything else, then sends a full copy.
 
 A change file holds the rows its change removed as they were, so an
 erased passage stays in the waiting folder until the next backup sends it,
-and in the backups for good (docs/erasure.md).
+and in the backups for good.
 
 The depot knows nothing of the dock: backup and restore take `dock`, the
 place the backups go, which answers put_from(key, path) and put_json(key,

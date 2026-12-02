@@ -1,7 +1,6 @@
 """The service layer of the orders and the task images.
 
-Every file of these kinds is opened here and nowhere else
-(docs/architecture.md, "The service layer"):
+Every file of these kinds is opened here and nowhere else:
 
     data/orders/<name>.json              a model family: what its sizes share, then the table of its sizes
     data/images/<name>/Dockerfile         a container image of agentic tasks (and any file it copies)
@@ -94,7 +93,7 @@ def validate(document, kind: str, where: str):
     for MODEL a valid model order; where names it in the message."""
     if kind == MODEL and isinstance(document, dict) and "dataset" in (document.get("data") or {}):
         raise InvalidOrder(f"{where}: at data: names a dataset; an order names a snapshot of a depot, with its "
-                           "change and digest (docs/data-selection.md, \"The data section of a model order\")")
+                           "change and digest")
     error = jsonschema.exceptions.best_match(_validator(MODEL if kind == MODEL else KINDS[kind][0])
                                              .iter_errors(document))
     while error is not None and error.validator == "oneOf" and error.context:

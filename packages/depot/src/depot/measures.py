@@ -1,5 +1,5 @@
 """Two measures of how much of a plain text is writing, made from the text
-alone (docs/data-selection.md, "Measures"): never from its tags, its kind
+alone: never from its tags, its kind
 or its language, so they read every text alike and a person chooses, from
 their values, which texts to review or refuse.
 

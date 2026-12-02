@@ -21,12 +21,11 @@ writes alone, slower, the start line says so, and --scheduler-costs is
 refused.
 
 --kernels FORM (WPT_KERNELS: tilelang, triton or pytorch) names what computes
-the model's attention on the GPU, as for wpt train (docs/model.md,
-"Attention"); a form that cannot work here stops the command before the
+the model's attention on the GPU, as for wpt train; a form that cannot work here stops the command before the
 model loads.
 
 --chat talks to a model trained on conversations (the answer-as-assistant
-step, docs/training.md; docs/chat-format.md):
+step; docs/chat-format.md):
 each line you type is a user message, the conversation so far goes through
 the chat format (wpt_formats.render), and the model writes the assistant's
 message until <|im_end|>, at the reasoning level --effort names (a number from 0
@@ -136,7 +135,7 @@ def main(argv=None):
         return
 
     device = select_device()
-    if device.type == "cuda" or args.kernels:  # decided once, before the model loads (docs/model.md, "Attention")
+    if device.type == "cuda" or args.kernels:  # decided once, before the model loads
         try:
             kernels(device, args.kernels)
         except KernelUnavailable as error:
@@ -148,7 +147,7 @@ def main(argv=None):
     # ValueError: a vocabulary of another tokenizer version, or a DrafterMismatch
     except (TokenizerMismatch, ValueError) as error:
         sys.exit(f"{type(error).__name__}: {error}")
-    if model.config.loop_kv:  # the form decided must compute its passes after the first (docs/model.md, "Loop KV")
+    if model.config.loop_kv:  # the form decided must compute its passes after the first
         try:
             kernels(device, loop_kv=True)
         except KernelUnavailable as error:

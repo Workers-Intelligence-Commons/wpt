@@ -1,5 +1,5 @@
 """Gpu workers the manager rents, a lost one replaced, and a manager that
-comes back (docs/machines.md, "Rented gpu workers"). No provider is ever
+comes back. No provider is ever
 called: a fake provider rents real gpu workers on this machine, and
 SkyPilot is a fake `sky` command."""
 
@@ -557,7 +557,7 @@ def test_the_evaluation_runs_on_the_rented_workers_before_they_are_given_back(bu
 
 def test_training_on_rented_workers_names_the_triton_kernels_unless_the_settings_name_the_kernels(
         built, fake, tmp_path, monkeypatch):
-    # docs/machines.md: the manager runs wpt train on the NVIDIA GPUs it
+    # the manager runs wpt train on the NVIDIA GPUs it
     # rents with WPT_KERNELS=triton; a WPT_KERNELS of the settings is left
     # as it is, and workers a person started get none from the manager
     real = wpt.manager.run_command
@@ -586,7 +586,7 @@ def test_training_on_rented_workers_names_the_triton_kernels_unless_the_settings
 
 def test_the_evaluation_on_rented_workers_names_the_triton_kernels_unless_the_settings_name_the_kernels(
         built, fake, tmp_path, monkeypatch):
-    # docs/machines.md: wpt eval gets what wpt train gets, WPT_KERNELS=triton
+    # wpt eval gets what wpt train gets, WPT_KERNELS=triton
     # on rented workers, a WPT_KERNELS of the settings as it is
     real = wpt.manager.run_command
     named = []

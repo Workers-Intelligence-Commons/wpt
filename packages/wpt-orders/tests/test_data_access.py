@@ -1,6 +1,5 @@
 """Only the service layer (wpt_orders/orders.py) reads or writes the
-repository's data (docs/architecture.md, "The service
-layer").
+repository's data.
 
 The test reads the source of every package and application
 (packages/*/src, apps/*/src) and of scripts/, and fails on any code outside

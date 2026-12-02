@@ -1,6 +1,5 @@
 """SiTU-GLU (layers.situ_glu) as one Triton kernel each way, for a GPU
-outside torch.compile, which fuses the same math by itself (docs/model.md,
-"Experts"). Written in PyTorch, its forward pass is seven elementwise
+outside torch.compile, which fuses the same math by itself. Written in PyTorch, its forward pass is seven elementwise
 passes over the hidden width, each rounded to the inputs' dtype (BF16 on
 a GPU), and autograd keeps several of their results for the backward
 pass. Here the forward pass reads the two branches' pre-activations once

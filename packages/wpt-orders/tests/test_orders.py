@@ -167,7 +167,7 @@ def test_an_order_that_names_a_dataset_is_refused_saying_an_order_names_a_snapsh
         orders.model_order("m:s")
     assert orders.check() == [
         "data/orders/m.json, size s: at data: names a dataset; an order names a snapshot of a depot, with its change "
-        "and digest (docs/data-selection.md, \"The data section of a model order\")"]
+        "and digest"]
 
 
 def test_a_order_of_an_earlier_shape_is_refused(orders):

@@ -97,8 +97,7 @@ def hold_rows(setattr):
     `window` tokens before it, all of them when fewer, -1 after. What the
     layer computes stays its own. The cache's passes and the whole text's
     pass then choose the same rows, whatever their arithmetic; the exact
-    layers' rule of hold_choices in packages/wpt-training/tests/test_parts.py
-    (docs/training.md, "Comparing routing in tests")."""
+    layers' rule of hold_choices in packages/wpt-training/tests/test_parts.py."""
     exact_attention = attention.exact_attention
 
     def exact(q, k, v, positions, scale, top_k, window, own=None):

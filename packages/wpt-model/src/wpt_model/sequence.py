@@ -1,4 +1,4 @@
-"""Where a pass's tokens sit (docs/model.md, "What a layer passes on"). A
+"""Where a pass's tokens sit. A
 module that reads earlier tokens says once what it passes on to later
 tokens (carry.py: Tail, Entries, Fold), and asks the place of its pass
 for what came before its first token:
@@ -20,8 +20,7 @@ for what came before its first token:
                                      chunks), apart from the rest
 
 A place also gives the pass's positions (positions) and whether training
-statistics are recorded (collect). A model that loops (docs/model.md,
-"Loops") reads the same tokens once per pass, each through at(loop), the
+statistics are recorded (collect). A model that loops reads the same tokens once per pass, each through at(loop), the
 place of that pass: every place keeps what each pass passes on apart, by
 (module, name, loop), so a window in parts, and a text read through a
 generation cache (cache.py), give what the whole window gives.

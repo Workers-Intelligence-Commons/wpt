@@ -1,5 +1,4 @@
-"""A decay branch of a family's size trained through wpt train
-(docs/model.md, "Model families"): the trunk's steps train once, and a
+"""A decay branch of a family's size trained through wpt train: the trunk's steps train once, and a
 branch goes on from the trunk's state at its start."""
 
 import json

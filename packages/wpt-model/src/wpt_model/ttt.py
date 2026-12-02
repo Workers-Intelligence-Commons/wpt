@@ -1,5 +1,4 @@
-"""In-Place Test-Time Training (arXiv 2604.06169; docs/model.md, "In-Place
-TTT"): in every EVERY-th layer, the down projection of the shared experts
+"""In-Place Test-Time Training (arXiv 2604.06169): in every EVERY-th layer, the down projection of the shared experts
 changes while the model reads a text.
 
 The two shared experts' down projections side by side are one matrix W

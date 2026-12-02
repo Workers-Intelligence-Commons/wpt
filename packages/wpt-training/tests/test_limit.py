@@ -1,5 +1,5 @@
 """A run's limit and what its speed projects (wpt train --stop-after-minutes
-and --stop-after-updates; docs/training.md, "Checkpoints and resuming")."""
+and --stop-after-updates)."""
 
 from types import SimpleNamespace
 

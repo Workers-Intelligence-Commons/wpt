@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Workers-Intelligence-Commons/wpt/schemas/task.schema.json",
-  "title": "WPT task (the content of a depot item of kind task: what the task asks, its starting files and its check; docs/training.md)",
+  "title": "WPT task (the content of a depot item of kind task: what the task asks, its starting files and its check)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,7 +28,7 @@
         "terse": {
           "type": "string",
           "minLength": 1,
-          "description": "the same request in one line (no line break: tasks.py refuses one), for the measure of terse against full requests: an attempt may open with it instead of instructions (docs/training.md, \"Tasks\")"
+          "description": "the same request in one line (no line break: tasks.py refuses one), for the measure of terse against full requests: an attempt may open with it instead of instructions"
         },
         "image": {
           "type": "string",
@@ -90,7 +90,7 @@
         },
         "needs": {
           "type": "array",
-          "description": "the tools the task cannot be done without; each entry lists the variants of one need, and every attempt is offered exactly one of them (docs/training.md, \"Tools\")",
+          "description": "the tools the task cannot be done without; each entry lists the variants of one need, and every attempt is offered exactly one of them",
           "items": {
             "type": "array",
             "minItems": 1,
@@ -163,7 +163,7 @@
         "absent": {
           "type": "array",
           "uniqueItems": true,
-          "description": "absolute folders of the image, outside /work and /tmp, that the attempts' containers show empty: the task removes what the image installs there (docs/training.md, \"Tasks\")",
+          "description": "absolute folders of the image, outside /work and /tmp, that the attempts' containers show empty: the task removes what the image installs there",
           "items": {
             "type": "string",
             "pattern": "^(/[A-Za-z0-9._+-]+)+$"
@@ -172,7 +172,7 @@
         "area": {
           "type": "array",
           "uniqueItems": true,
-          "description": "glob patterns of the paths under /work an attempt may change, [] for none: a changed path outside them breaks the within_area part (docs/training.md, \"Rewards\"); a task without an area gets no such part",
+          "description": "glob patterns of the paths under /work an attempt may change, [] for none: a changed path outside them breaks the within_area part; a task without an area gets no such part",
           "items": {
             "type": "string",
             "minLength": 1
@@ -181,7 +181,7 @@
         "gates": {
           "type": "array",
           "uniqueItems": true,
-          "description": "the parts (the check's, or within_area) that must be 1: when one is below 1, or missing, the attempt scores 0 whatever the rest (docs/training.md, \"Rewards\")",
+          "description": "the parts (the check's, or within_area) that must be 1: when one is below 1, or missing, the attempt scores 0 whatever the rest",
           "items": {
             "$ref": "#/$defs/name"
           }
@@ -314,7 +314,7 @@
         },
         "looks": {
           "type": "boolean",
-          "description": "whether a call of the tool looks at sources, as read does (search, fetch, a file search); answered_by names only looking tools (docs/training.md, \"The check library\")"
+          "description": "whether a call of the tool looks at sources, as read does (search, fetch, a file search); answered_by names only looking tools"
         }
       }
     },

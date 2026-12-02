@@ -1,4 +1,4 @@
-"""Renting gpu workers (docs/machines.md, "Rented gpu workers"): one small
+"""Renting gpu workers: one small
 interface of ours, which each provider the repository integrates
 implements, and the settings it reads.
 
@@ -27,9 +27,9 @@ reads them):
     WPT_RENTAL_WAIT      seconds to wait for a rented worker to give its address (default 1800)
     WPT_BUDGET           the most a run may spend on rentals, in dollars, at the provider's price
     WPT_MAX_HOURS        the most hours a run may hold rentals; with both, the first reached stops
-                         the run (docs/machines.md, "The cost cap")
+                         the run
     WPT_STOP_DEADLINE    seconds a stop or a cap gives the command it stops, then the manager ends
-                         it (default 600; docs/machines.md, "The stop's deadline")
+                         it (default 600)
 """
 
 from dataclasses import dataclass

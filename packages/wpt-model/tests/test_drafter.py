@@ -91,7 +91,7 @@ def test_the_markov_head_s_rank_follows_the_model_s_width():
 
 
 def test_the_drafter_s_matrices_take_muon_as_the_model_s_and_its_heads_take_adamw():
-    # docs/model.md, "The drafter": the fusing projection, attention and
+    # the fusing projection, attention and
     # experts by the model's rule (heads apart, experts apart); the mask,
     # norms, the queries of Attention Residuals, the Markov and confidence heads under
     # AdamW, as the model's embedding and output head; every parameter once

@@ -1,4 +1,4 @@
-"""Attention Residuals (docs/model.md, "Attention Residuals"): the sources
+"""Attention Residuals: the sources
 of one pass, read through one tensor with a written-out backward pass,
 give what the paper's formula gives over stacked sources, in the inputs
 of the sublayers and in every gradient, in the full form and in groups;

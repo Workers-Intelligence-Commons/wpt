@@ -1,4 +1,4 @@
-"""The three kinds of attention layer (docs/model.md, "Attention") against
+"""The three kinds of attention layer against
 HySparse2's formulas, one token at a time."""
 
 import copy
@@ -88,7 +88,7 @@ def test_a_window_layer_gives_the_formula_s_result():
 
 
 def test_a_window_layer_reading_one_new_token_per_row_computes_no_block_of_padded_queries():
-    # generation reads one new token per row (docs/model.md, "Generation"):
+    # generation reads one new token per row:
     # the window attention of 256 rows then holds at most a few copies of
     # the keys it reads at once, never the scores of a block of WINDOW
     # queries, 12.8 times those keys at these heads

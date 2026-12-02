@@ -1,7 +1,7 @@
 """How many bytes of plain text a token of a vocabulary stands for
 (docs/tokenizer.md, "Bytes per token"), and the program wpt-measure, which
 the freight runs to measure it for a vocabulary that holds no measure of
-its own (docs/api/preparation.md).
+its own.
 
     Sample               a bounded, evenly spread part of the plain texts fed to it, a block at a time
     Sample.add(content)  one more text

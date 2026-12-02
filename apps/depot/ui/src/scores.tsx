@@ -1,4 +1,4 @@
-// A text's scores (docs/data-selection.md, "Scores"): each a name, a number
+// A text's scores: each a name, a number
 // and the content version it was made from. The "Scores" tab of the open
 // text lists them, changes or removes them, and adds one under a name the
 // depot knows or a new one, all saved at once through POST

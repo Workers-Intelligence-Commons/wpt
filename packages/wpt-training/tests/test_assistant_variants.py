@@ -1,6 +1,5 @@
 """The answer-as-assistant-dft and answer-as-assistant-neftune steps and their
-methods (docs/training.md, "The answer-as-assistant-dft step", "The
-answer-as-assistant-neftune step")."""
+methods."""
 
 import contextlib
 import math

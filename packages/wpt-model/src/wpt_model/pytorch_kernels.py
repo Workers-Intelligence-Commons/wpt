@@ -26,8 +26,7 @@ Each operation is differentiable in its floating-point inputs and returns
 its output in q's dtype.
 
 Both operations also take own, (own_k, own_v) each (B, T, c) in q's dtype,
-or None: a loop KV model's passes after the first (docs/model.md, "Loop
-KV"). Each query then reads the rows before its own position and, in place
+or None: a loop KV model's passes after the first. Each query then reads the rows before its own position and, in place
 of its own row, own's key and value at its token: one more column of its
 softmax. A sparse query's window then reads the window - 1 rows before
 its own. The exact layer's choice stays among the rows at least `window`

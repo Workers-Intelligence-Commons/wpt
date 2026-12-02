@@ -1,4 +1,4 @@
-"""wpt train's side of the links to its gpu workers (docs/machines.md):
+"""wpt train's side of the links to its gpu workers:
 what the workers' training jobs (wpt_worker.training) ask, answered from
 the manager's dock, record, checkpoint and tokenizer. Each worker's link
 is served on a thread of its own (wpt_worker.manager.run_jobs); the

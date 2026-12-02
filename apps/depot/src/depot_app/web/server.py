@@ -8,8 +8,7 @@ depot's file and runs in a process of its own, stopped at a time limit
 and capped in memory (readers.py); the follow routes, which a clone or a
 pull of this depot reads, send their answers as they are made (Stream);
 the long work runs in the jobs' queue (depot_app.jobs); and a pull and a change of the
-depot's maintainer or takedown contact are commands only (what that leaves
-open: docs/architecture.md, "Two interfaces"). Each route declares the JSON
+depot's maintainer or takedown contact are commands only. Each route declares the JSON
 Schema of the body it takes and
 of its answer: the server refuses a body that does not match with 400, and
 the OpenAPI description is made from the same declarations, so it cannot
@@ -123,7 +122,7 @@ def openapi(routes: list[Route]) -> dict:
             "info": {"title": "depot web", "version": "1",
                      "description": "The depot DEPOT names, read and changed through depot, as the "
                                     "`depot` commands do: the depot applies its rules, and a refused change "
-                                    "writes nothing. docs/architecture.md, \"Two interfaces\"."},
+                                    "writes nothing."},
             "paths": paths}
 
 

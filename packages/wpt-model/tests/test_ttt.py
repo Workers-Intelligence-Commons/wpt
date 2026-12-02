@@ -1,4 +1,4 @@
-"""In-Place TTT (docs/model.md, "In-Place TTT"): the shared experts' down
+"""In-Place TTT: the shared experts' down
 projection changes chunk by chunk as the paper's apply-then-update loop
 says, returns to its trained value at each document, and segments and the
 generation cache give what the whole text gives."""

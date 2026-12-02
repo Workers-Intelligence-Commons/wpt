@@ -1,5 +1,4 @@
-"""The parts import one another only as the dependency rule allows
-(docs/architecture.md, "The parts"):
+"""The parts import one another only as the dependency rule allows:
 
 - the depot imports none of the dock, the freight and WPT;
 - the dock imports none of the depot, the freight and WPT;

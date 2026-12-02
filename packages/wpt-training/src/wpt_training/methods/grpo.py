@@ -1,5 +1,4 @@
-"""Group relative policy optimization on scored attempts (docs/training.md,
-"The finish-tasks step").
+"""Group relative policy optimization on scored attempts.
 
 The loss is minus each attempt's advantage times the log-probability of
 each token the model wrote (never the instructions, the tool results or

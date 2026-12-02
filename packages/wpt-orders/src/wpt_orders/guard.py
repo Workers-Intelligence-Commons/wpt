@@ -1,7 +1,6 @@
 """The audit hook that keeps files under data/ to the service layers.
 
-Only a service layer opens files under the repository's data folder
-(docs/architecture.md, "The service layer"): wpt_orders/orders.py, for
+Only a service layer opens files under the repository's data folder: wpt_orders/orders.py, for
 the orders and the task images. Each service layer calls guard() with its data folder and its own
 file before it hands out its first object. From then on, an audit hook
 (sys.addaudithook), set once per process, refuses with DataAccessRefused
@@ -67,8 +66,7 @@ def _audit(event, args):
             caller = _project_caller()
             if caller is not None and caller not in _SERVICES and not _is_test(caller):
                 raise DataAccessRefused(f"{caller} reaches {os.fsdecode(args[index])} ({event}): only the service "
-                                        f"layers open files under data/ (docs/architecture.md, \"The service "
-                                        f"layer\")")
+                                        "layers open files under data/")
 
 
 def _in_data(path) -> bool:

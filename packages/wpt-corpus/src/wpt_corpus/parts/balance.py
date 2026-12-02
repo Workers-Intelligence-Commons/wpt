@@ -1,5 +1,5 @@
 """How much of each plain tag set a part takes so that every tag comes near
-its target at once (docs/data-selection.md, "Balancing by tag"). Nothing
+its target at once. Nothing
 here knows what a tag means, reads a depot or talks to the freight: the
 input is the bytes of each tag set (the tags its texts carry, as a
 snapshot's summary gives them, less what earlier parts took), the bytes the

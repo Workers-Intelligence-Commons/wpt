@@ -1,4 +1,4 @@
-"""A window trained in parts (docs/training.md, "Long windows") gives the
+"""A window trained in parts gives the
 loss and gradients of the whole window at once: in segments on one
 process, and split across processes."""
 
@@ -44,8 +44,7 @@ def hold_choices(setattr):
     FP32 rounding apart, and another processor's arithmetic decides them
     the other way: an exact layer's row moves every later router score by
     up to 5e-4 and the gradients by 1.2e-4 of the largest, a token's experts
-    the gradients by 2e-2, past every bound below (docs/training.md,
-    "Comparing routing in tests"). Held choices are the same in every
+    the gradients by 2e-2, past every bound below. Held choices are the same in every
     route, and the rows chosen still cross the segments and slices as the
     exact layers' choices do; test_kernels.py and test_model.py check the
     choices themselves."""
@@ -82,13 +81,12 @@ def few_chosen(monkeypatch):
     hold_choices(monkeypatch.setattr)
 
 
-# ROUNDING (2^-14, about 6.1e-5) and ARITHMETIC are the `routing` fixture's (conftest.py; docs/training.md, "Comparing
-# routing in tests"). With the choices held (hold_choices), a window split across processes whose CPU kernels differ
+# ROUNDING (2^-14, about 6.1e-5) and ARITHMETIC are the `routing` fixture's (conftest.py). With the choices held (hold_choices), a window split across processes whose CPU kernels differ
 # from the whole window's (ATen's AVX-512, AVX2 or plain ones) gives scores within 1.2e-5 of the whole window's and
 # gradients within 7.8e-6 of the largest.
 
 
-LOOP_KV = {"loop_kv": True, "loop_losses": [1, 2]}  # docs/model.md, "Loop KV"
+LOOP_KV = {"loop_kv": True, "loop_losses": [1, 2]}
 
 
 def model_and_window(T, rules=None):
@@ -173,8 +171,7 @@ def assert_routed_alike(got, expected, routing):
     (k+1)-th biased scores are near a tie, and its count for an expert may
     move only when that offset s_j - alpha is near the edge between two
     bins, and then to the next bin. Each pass's counts are exactly the bins
-    of the scores it counted (docs/training.md, "Comparing routing in
-    tests")."""
+    of the scores it counted."""
     ROUNDING, ARITHMETIC = routing.ROUNDING, routing.ARITHMETIC
     assert len(got) == len(expected)
     for (s, cutoff, bias, k, counts), (s_w, cutoff_w, bias_w, k_w, counts_w) in zip(got, expected):
@@ -197,7 +194,6 @@ def assert_routed_alike(got, expected, routing):
 # Of the largest gradient, beyond a relative 1e-3: FP32 rounding, which depends on the processor's math path. The
 # whole window's own gradients differ by up to 4.2e-5 between two paths of one x86 CPU, and whole and in segments by
 # up to 2.3e-5 on one path (ATen's AVX2 kernels); a gradient lost at a segment's boundary moves them by 1.2e-2
-# (docs/training.md, "Comparing routing in tests")
 GRADIENT_ROUNDING = 1e-4
 
 

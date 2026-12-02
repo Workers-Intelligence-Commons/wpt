@@ -712,7 +712,7 @@ def test_after_the_run_ends_every_recording_call_is_refused(tmp_path, monkeypatc
 
 
 def test_the_end_of_a_run_waits_about_one_timeout_per_kind_for_a_backend_that_never_answers(tmp_path, monkeypatch):
-    # docs/observability.md bounds the wait at the end of a run by the
+    # bounds the wait at the end of a run by the
     # exporter's timeout for each of the three kinds of data, however many
     # batches a silent backend left waiting: at most one send of each kind
     # waits once the run ends, and each lasts the timeout set here

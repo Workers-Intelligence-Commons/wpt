@@ -1,6 +1,4 @@
-"""WPT's rule for what a part of a corpus takes in a snapshot
-(docs/data-selection.md, "Shares", "Balancing by tag", "Filling a part",
-"Conversations that quote texts"), run by a part's selection through its
+"""WPT's rule for what a part of a corpus takes in a snapshot, run by a part's selection through its
 link to the freight (wpt_corpus.parts.link). The parts held_out, pretrain,
 finetune and sample call it with their own kinds, shares, size and alpha.
 

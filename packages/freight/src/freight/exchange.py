@@ -1,7 +1,7 @@
 """The exchange between the freight and a program it runs from the code of a
 request: a child process started in the sandbox (freight.sandbox), which
 it talks to through the program's standard input and output in the
-messages of freight.messages (docs/api/preparation.md, docs/api/freight.md).
+messages of freight.messages (docs/api/freight.md).
 
 Program starts the code written in a folder from its entry, sends `start`
 and reads the answer. Its messages go to the program from a thread of

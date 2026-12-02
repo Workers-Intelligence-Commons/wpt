@@ -1,4 +1,4 @@
-"""wpt-train's steps as a gpu worker's job (docs/machines.md): the part of
+"""wpt-train's steps as a gpu worker's job: the part of
 the training that needs the GPUs, started by the wpt manager (wpt.train)
 with the spec it built.
 
@@ -368,7 +368,7 @@ def _train(spec, link, dock, work, strategy, telemetry):
     model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long))  # Engram's, from the vocabulary
     model.recompute = options["recompute"] is True  # None: each stage chooses (wpt_training.memory)
     named = options["kernels"]
-    if strategy.device.type == "cuda" or named:  # decided once, before training (docs/model.md, "Attention")
+    if strategy.device.type == "cuda" or named:  # decided once, before training
         try:
             chosen = kernels(strategy.device, named, loop_kv=model_config.loop_kv)
         except KernelUnavailable as error:

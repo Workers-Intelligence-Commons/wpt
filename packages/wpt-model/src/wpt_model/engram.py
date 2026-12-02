@@ -1,4 +1,4 @@
-"""Engram memory (docs/model.md, "Engram memory"): embeddings of the last
+"""Engram memory: embeddings of the last
 tokens' N-grams, read from hashed tables, added to the input of its layer's
 attention through a learned gate.
 

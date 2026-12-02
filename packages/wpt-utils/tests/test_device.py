@@ -88,7 +88,7 @@ def test_the_setting_forces_the_cpu_on_a_machine_with_a_gpu(monkeypatch):
 
 
 def test_the_allocator_is_capped_at_what_the_gpu_has_free_and_the_cpu_is_left_alone(monkeypatch):
-    # docs/machines.md, "The GPU's own memory": 10 GiB free of 16 and 1 GiB already held by PyTorch cap it at
+    # 10 GiB free of 16 and 1 GiB already held by PyTorch cap it at
     # 11 GiB; a device all free still gets a fraction below 1, which PyTorch reads as no cap; the CPU is
     # left as it is
     gib, capped = 2 ** 30, []
@@ -109,7 +109,7 @@ def test_the_allocator_is_capped_at_what_the_gpu_has_free_and_the_cpu_is_left_al
 
 
 def test_training_uses_tf32_on_a_cuda_device_and_leaves_the_cpu_exact():
-    # docs/training.md, "What is exactly repeatable": bit-for-bit results on the CPU
+    # bit-for-bit results on the CPU
     precision = torch.get_float32_matmul_precision()
     cuda, cudnn = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
     torch.set_float32_matmul_precision("highest")

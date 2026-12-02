@@ -1,5 +1,5 @@
 """What computes the two attention operations whose cost grows with the
-text (docs/model.md, "Attention"):
+text:
 
     exact_attention   an exact layer's attention over every earlier token,
                       which also gives each query's top rows
@@ -27,8 +27,7 @@ inside a later call is an error like any other, never a switch to another
 form. Off a GPU, PyTorch runs.
 
 A loop KV model's passes after the first give both operations own, each
-query's own key and value at its token (pytorch_kernels.py; docs/model.md,
-"Loop KV"). The PyTorch and Triton forms compute them; the TileLang form
+query's own key and value at its token (pytorch_kernels.py). The PyTorch and Triton forms compute them; the TileLang form
 does not, so a loop KV model with TileLang is KernelUnavailable too
 (LOOP_KV).
 """

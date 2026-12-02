@@ -1,4 +1,4 @@
-"""HySparse2's attention (arXiv 2609.26368; docs/model.md, "Attention"):
+"""HySparse2's attention (arXiv 2609.26368):
 three kinds of layer. Every one has a single key-value head shared by all
 its query heads (MQA), normalizes each query head and each key by RMSNorm
 before comparing them (QK-norm, IMU-1, arXiv 2602.02522), and scales the
@@ -207,7 +207,7 @@ class WindowAttention(nn.Module):
         entries = self.entries(x, positions)
         if memory is None:
             name, made, own = "window", entries, None
-        else:  # Loop KV (docs/model.md, "Loop KV"): the Memory's keys and values before, its own at the token
+        else:  # Loop KV: the Memory's keys and values before, its own at the token
             name, made, own = "memory", self.memory(memory, positions), entries
         c = self.head_dim
         q = self.queries(x, positions)

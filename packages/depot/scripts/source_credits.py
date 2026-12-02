@@ -1,7 +1,6 @@
 """Write the input files of `depot credits-file` that give titles to
 the texts of a depot that have none, and fix authors stored as the text of
-a Python dict, by the rules of docs/data-selection.md, "Titles from a
-text's source".
+a Python dict.
 
 Usage:
     uv run python packages/depot/scripts/source_credits.py --depot FILE --out FOLDER

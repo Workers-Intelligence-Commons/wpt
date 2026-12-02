@@ -1,5 +1,5 @@
 """Learning to write the assistant's tokens of conversations by Anchored
-Learning (docs/training.md, "The answer-as-assistant-anchored step"; Wang
+Learning (Wang
 et al., "Stabilizing LLM Supervised Fine-Tuning via Explicit Distributional
 Control", arXiv 2605.04468).
 

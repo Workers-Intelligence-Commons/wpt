@@ -1,4 +1,4 @@
-"""The generation cache (docs/model.md, "Generation"): what a model keeps of
+"""The generation cache: what a model keeps of
 the tokens it has read, so that the next ones cost only themselves, for B
 rows (attempts) at once. WPT.new_cache makes one, WPT.extend reads new
 tokens through it, WPT.undo takes back the last tokens of an undoable
@@ -40,15 +40,14 @@ kind of carried value says (carry.py): tails cut, entries left (one past a
 row's tokens is never read, and is written again when the row reaches
 it).
 
-A model that loops (docs/model.md, "Loops") reads a call's tokens once per
+A model that loops reads a call's tokens once per
 pass, and the cache keeps each pass's values apart, by (module, name, loop),
 as training's places do (sequence.py): every pass reads its own values of
 the earlier tokens, so a text read in any number of calls gives what the
 model's forward pass gives. The exact layers so keep one key and one value
 per token and pass. A loop KV model reads each token with one pass, under
 its last pass's key, and keeps one pass's values: the keys and values its
-layers' Memories made of each token's pass in place of their own
-(docs/model.md, "Loop KV").
+layers' Memories made of each token's pass in place of their own.
 """
 
 import torch

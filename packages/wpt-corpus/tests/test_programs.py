@@ -1,5 +1,4 @@
-"""wpt-texts spoken to as the freight speaks to it
-(docs/api/preparation.md), and its texts made into tokens where training
+"""wpt-texts spoken to as the freight speaks to it, and its texts made into tokens where training
 runs (wpt_corpus.tokens)."""
 
 import io

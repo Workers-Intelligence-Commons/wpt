@@ -1,5 +1,5 @@
 """What a model order's `model` numbers make: its layers, its parameters
-and the training compute of one token (docs/model.md, "Model families").
+and the training compute of one token.
 
 Pure functions of the numbers, counted as wpt_model builds the model
 (wpt-training's tests check the counts against the model itself):
@@ -25,7 +25,7 @@ Pure functions of the numbers, counted as wpt_model builds the model
 
 import math
 
-# what wpt_model fixes for every model, as docs/model.md says
+# what wpt_model fixes for every model
 SHARED_EXPERTS = 2
 HASH_LAYERS = 3                  # the first 3 layers' experts are hash-routed, without a router
 CONV_KERNEL = 4                  # Engram's short convolution

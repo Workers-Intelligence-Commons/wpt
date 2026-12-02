@@ -1,4 +1,4 @@
-"""The gpu worker and its link to the wpt manager (docs/machines.md).
+"""The gpu worker and its link to the wpt manager.
 
 A training run has three roles: the wpt manager, which holds the dock,
 the tokenizer, the run's record and the sandboxes; a gpu worker, which does

@@ -40,7 +40,7 @@ owner=OWNER)` (the depot asked by default), gives the snapshot's row:
 `id`, `owner`, `name`, `change`, `at_change` (the change number it reads),
 `made_at`, `origin`, `note`, `texts`, `characters`, `bytes`, `digest` and
 `summary` (texts, characters and bytes by kind, tag, plain tag set and
-license, and texts by owner; docs/architecture.md, "The depot"). The
+license, and texts by owner). The
 summary gives a corpus's census with no further call.
 
 ### Its listing

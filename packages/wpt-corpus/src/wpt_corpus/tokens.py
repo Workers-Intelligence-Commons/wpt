@@ -1,5 +1,5 @@
 """A corpus delivery's texts as tokens, made where training runs and kept
-in the dock's cache (docs/data-selection.md, "Tokens at training time").
+in the dock's cache.
 
 A corpus delivery holds texts (wpt-texts, wpt_corpus.texts). Training reads
 token files (wpt_corpus.shards): each text file of a part becomes one token

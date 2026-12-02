@@ -1,4 +1,4 @@
-"""Next-token prediction on text windows (docs/training.md, "Steps").
+"""Next-token prediction on text windows.
 
 The loss of a window is the next-token loss of every position, plus the
 multi-token prediction loss (the token after next) at mtp_weight, then at

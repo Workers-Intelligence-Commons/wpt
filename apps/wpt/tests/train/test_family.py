@@ -1,5 +1,4 @@
-"""A size of a model family trained through the commands (docs/model.md,
-"Model families"): FAMILY:SIZE goes wherever an order's name goes, and
+"""A size of a model family trained through the commands: FAMILY:SIZE goes wherever an order's name goes, and
 wpt train family NAME prints every size's numbers."""
 
 import json

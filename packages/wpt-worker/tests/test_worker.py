@@ -1,4 +1,4 @@
-"""The gpu worker and its link (docs/machines.md): who may reach it, what
+"""The gpu worker and its link: who may reach it, what
 the manager sends it, and how a job's requests and prints reach the
 manager. The worker runs here on the CPU, on ports the system picks."""
 

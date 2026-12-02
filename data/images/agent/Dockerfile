@@ -1,4 +1,4 @@
-# The first image of agentic tasks (docs/training.md, "The agent image"): Debian with bash, git
+# The first image of agentic tasks: Debian with bash, git
 # and Python, the shared check library (wpt_check.py, which every task's check calls), and the
 # programs that answer the tools of the image's pool (tools.json).
 ARG BASE=debian:trixie-slim

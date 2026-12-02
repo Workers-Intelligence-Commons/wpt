@@ -79,7 +79,7 @@ def check_attention(device, environ) -> list:
         chosen = kernels(device, environ.get("WPT_KERNELS"))
     except (KernelUnavailable, ValueError) as error:
         return [(False, f"attention: {error}", "name other kernels with --kernels or WPT_KERNELS, or fix what the "
-                 "line says (docs/model.md, \"Attention\")")]
+                 "line says")]
     found = [(True, f"attention: {chosen.NAME + ' kernels' if chosen else 'PyTorch'}", None)]
     if device.type == "cuda" and torch.version.cuda:
         compiler = nvcc()

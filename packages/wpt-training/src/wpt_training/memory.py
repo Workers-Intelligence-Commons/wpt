@@ -1,5 +1,5 @@
 """How a stage of text windows runs its passes, when the run leaves it to
-the runner (docs/training.md, "Recomputing layers"): every activation kept
+the runner: every activation kept
 or the layers recomputed, how many windows in one pass, and whole windows
 or segments. A stage of examples of no fixed length whose longest it
 knows (Stage.longest) chooses the same way, each example foreseen as a

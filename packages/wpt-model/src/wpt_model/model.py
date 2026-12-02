@@ -1,9 +1,8 @@
-"""The WPT model (docs/model.md): token ids -> next-token scores, and the
+"""The WPT model: token ids -> next-token scores, and the
 scores of the token after next from the multi-token prediction block.
 
 The model only maps token ids to scores. Loss belongs to training, sampling
-belongs to inference. On a GPU it computes in BF16, keeping FP32 where
-docs/model.md says (the attention's scores and softmax, the scores of
+belongs to inference. On a GPU it computes in BF16, keeping FP32 where it matters (the attention's scores and softmax, the scores of
 Attention Residuals, routing scores).
 
 Each layer is two sublayers, its attention and its experts, linked by
@@ -22,7 +21,7 @@ is, among those Attention Residuals can give, is open to review.
 In-Place TTT (ttt.py) changes the shared experts' down projection of every
 sixth layer, from the first, while the text is read.
 
-Loops (Ouro, arXiv 2510.25741; docs/model.md, "Loops"): with config.loops
+Loops (Ouro, arXiv 2510.25741): with config.loops
 = n, the text passes n more times through every layer with the same
 weights. Each pass after the first takes the pass before's output (the
 output head's input) as its first source, where the first pass takes the
@@ -44,8 +43,7 @@ their own sums (coda_residuals) whose first source is what follows that
 pass; once more for each other pass the loss weighs.
 Open to review: no exit gate learns when to stop (Ouro's).
 
-Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5;
-docs/model.md, "Loop KV"): with config.loop_kv, every pass starts from the
+Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5): with config.loop_kv, every pass starts from the
 embedding, and in each pass after the first the window and exact layers
 read the earlier tokens through the keys and values their Memory makes of
 z, the pass before's output through the final norm, and their own at the
@@ -121,7 +119,7 @@ HASH_LAYERS = 3   # the first 3 layers' experts are hash-routed
 CHUNK = 4096  # tokens whose scores a summed loss holds at once: the 32,768 scores of each take most of a pass's memory
 COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of layer, times window lengths, times steps
 
-# the model's parts, by the names a training step locks them by (docs/model.md, "Parts"): every parameter
+# the model's parts, by the names a training step locks them by: every parameter
 # belongs to exactly one, and BALANCING is the routers' balancing biases, which change after each update
 EMBEDDING, ATTENTION, ROUTERS, BALANCING = "embedding", "attention", "routers", "balancing"
 EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM = "experts", "engram", "residuals", "final-norm"
@@ -556,7 +554,7 @@ class WPT(nn.Module):
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
 
     def _recalled(self, idx, record, replay, sequence, features, exits):
-        """_hidden, for a loop KV model (docs/model.md, "Loop KV"): every
+        """_hidden, for a loop KV model: every
         pass starts from the embedding, and each pass after the first reads
         the earlier tokens through the keys and values its window and exact
         layers make of z, the pass before's output through the final norm
@@ -582,7 +580,7 @@ class WPT(nn.Module):
 
     def _traverse(self, ids, place, features):
         """One pass of a loop KV model over ids at place, as generation reads
-        each token (docs/model.md, "Loop KV"): from the embedding, its layers
+        each token: from the embedding, its layers
         reading the earlier tokens through the keys and values the cache
         holds and their own at each token; then what each layer's Memory
         makes of the pass's output goes into the cache for the later tokens.
@@ -696,7 +694,7 @@ class WPT(nn.Module):
 
         A loop KV model reads each token with one pass, in order, its
         layers reading the earlier tokens through the keys and values made
-        of each one's pass (docs/model.md, "Loop KV"): token t gets what
+        of each one's pass: token t gets what
         forward gives it with at least t + 1 loops, in any number of calls.
         With every_pass, on an empty cache, it reads ids instead with every
         pass of its loop at once, as forward does, and keeps what the last

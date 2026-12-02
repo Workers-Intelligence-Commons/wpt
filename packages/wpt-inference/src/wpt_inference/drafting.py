@@ -1,5 +1,4 @@
-"""Training a model's drafter (docs/model.md, "The drafter";
-wpt_model.Drafter). A model and its drafter are one unit: wpt train trains
+"""Training a model's drafter (wpt_model.Drafter). A model and its drafter are one unit: wpt train trains
 one at the end of every run, after the order's last step, against the
 final weights. The model is frozen while it does: only the drafter learns.
 

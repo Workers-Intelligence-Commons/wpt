@@ -1,5 +1,5 @@
 """The parts of a WPT corpus: what each part of a corpus is for, and the
-request that makes it (docs/data-selection.md, "The parts of a corpus").
+request that makes it.
 The freight runs the code each part sends and knows nothing of what a part
 means (docs/api/freight.md); what each one means is set here and in the
 part code of wpt_corpus.parts, never by an order. The order schemas of

@@ -1,7 +1,6 @@
 """A plug-in's settings: the defaults its file declares (SETTINGS), changed
 by those an order gives, each of its default's type. A training step's
-come from its entry in the order's `steps`, and so do its optimizer's
-(docs/training.md, "Steps")."""
+come from its entry in the order's `steps`, and so do its optimizer's."""
 
 
 def typed(defaults: dict, overrides: dict, where: str) -> dict:

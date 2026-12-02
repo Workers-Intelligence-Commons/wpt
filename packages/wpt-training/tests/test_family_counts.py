@@ -1,5 +1,4 @@
-"""The sizes of the model families against the models they train
-(docs/model.md, "Model families"): wpt_orders.counts counts the
+"""The sizes of the model families against the models they train: wpt_orders.counts counts the
 parameters each model has, and a size reads exactly the start of the
 corpus it shares."""
 

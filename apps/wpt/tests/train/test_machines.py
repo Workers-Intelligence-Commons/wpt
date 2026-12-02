@@ -1,5 +1,4 @@
-"""A run on several gpu workers, and a lost gpu worker (docs/machines.md,
-"Several machines" and "A lost gpu worker"). The workers run here on the
+"""A run on several gpu workers, and a lost gpu worker. The workers run here on the
 CPU, each a process of its own."""
 
 import json

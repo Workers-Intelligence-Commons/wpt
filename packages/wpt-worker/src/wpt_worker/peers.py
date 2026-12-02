@@ -1,5 +1,4 @@
-"""The ddp strategy for a run whose gpu workers are in different places
-(docs/machines.md, "Several machines"): the same synced training as one
+"""The ddp strategy for a run whose gpu workers are in different places: the same synced training as one
 machine (each update waits for every machine's gradients), with the
 gradients exchanged directly between the gpu workers over TLS, through
 each worker's own port and token, since NCCL's ports have no password and

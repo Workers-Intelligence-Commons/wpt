@@ -93,7 +93,7 @@ def _changes(top) -> str | None:
     file git does not ignore; None when there are none. Git reads every
     one of these files, never this process: the audit hook of
     wpt_orders.guard refuses a read of a file under data/ by any code but
-    its service layer (docs/architecture.md, "The service layer")."""
+    its service layer."""
     import hashlib
 
     top = Path(top)

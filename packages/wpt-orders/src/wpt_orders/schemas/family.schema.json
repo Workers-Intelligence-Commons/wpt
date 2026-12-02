@@ -15,11 +15,11 @@
     "note": {"type": "string", "description": "what the family is for, for people; every size's order holds it"},
     "branches": {
       "type": "array", "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}, "uniqueItems": true,
-      "description": "decay branches of every size, each a share of the size's updates: FAMILY:SIZE:branch-SHARE goes on from the size's trunk, its one step at the peak rate, at the last update before its first drop, and decays to its own updates (docs/model.md, \"Model families\"); left out, none"
+      "description": "decay branches of every size, each a share of the size's updates: FAMILY:SIZE:branch-SHARE goes on from the size's trunk, its one step at the peak rate, at the last update before its first drop, and decays to its own updates; left out, none"
     },
     "learning_rate_check": {
       "type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "uniqueItems": true,
-      "description": "factors of the learning rate the smallest size writes: FAMILY:SIZE:lr-FACTOR is that size's own run at FACTOR times it (docs/model.md, \"Model families\"); left out, none"
+      "description": "factors of the learning rate the smallest size writes: FAMILY:SIZE:lr-FACTOR is that size's own run at FACTOR times it; left out, none"
     },
     "sizes": {
       "type": "object",

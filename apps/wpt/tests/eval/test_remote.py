@@ -1,5 +1,4 @@
-"""The model of an evaluation on a gpu worker (docs/machines.md,
-"Evaluation"): the worker runs here, on the CPU, as a process of its own
+"""The model of an evaluation on a gpu worker: the worker runs here, on the CPU, as a process of its own
 that the manager's side reaches over the link."""
 
 import json
@@ -142,7 +141,7 @@ def test_a_number_of_gpu_workers_to_rent_is_refused_before_anything_runs(trained
 
 def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_evaluation_before_it_runs(trained, tmp_path,
                                                                                              monkeypatch, capsys):
-    # docs/model.md, "Attention": a named form is the one that runs or the
+    # a named form is the one that runs or the
     # run stops with the reason; here a worker with no GPU asked for Triton's
     # kernels, before the model is loaded and before any test. A name that is
     # no form is refused too

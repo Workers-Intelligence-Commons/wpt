@@ -1,4 +1,4 @@
-"""A window trained in parts (docs/training.md, "Long windows"), with the
+"""A window trained in parts, with the
 loss and gradients of the whole window at once.
 
 Segments, on one process: a window longer than the segment length runs as

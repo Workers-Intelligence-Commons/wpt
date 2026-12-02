@@ -1,6 +1,5 @@
 """Finish tasks: learn to finish the agentic tasks (texts of kind task) tagged `finish-tasks` by
-group relative policy optimization on the model's own scored attempts
-(docs/training.md, "The finish-tasks step"), under by-part at a constant
+group relative policy optimization on the model's own scored attempts, under by-part at a constant
 learning rate of 1e-6, without weight decay, with its early stop and no
 average of its last states. A task
 with a one-line form is played in both forms. The routers' weights and

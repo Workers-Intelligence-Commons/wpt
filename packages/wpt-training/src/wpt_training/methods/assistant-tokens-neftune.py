@@ -1,6 +1,5 @@
 """Learning to write the assistant's tokens of conversations with noisy
-embeddings, NEFTune (docs/training.md, "The answer-as-assistant-neftune
-step").
+embeddings, NEFTune.
 
 The loss is assistant-tokens': the next-token loss of the tokens the
 assistant wrote only, the mean over every such token of the update's

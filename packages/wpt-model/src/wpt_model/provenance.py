@@ -2,8 +2,7 @@
 from, read from any of its three shapes, so every reader (the NOTICE, the
 model card, wpt eval) says the same and never rewrites a folder.
 
-A model trained on deliveries of the freight (docs/training.md, "What a
-model records") names, in `data`, the data section of its order: the
+A model trained on deliveries of the freight names, in `data`, the data section of its order: the
 depot's address, the snapshot's name, its change and digest; in
 `deliveries`, the key, id and preparation of its vocabulary's delivery and
 of its corpus's; in `corpus`, the corpus delivery's id, key and rules; and

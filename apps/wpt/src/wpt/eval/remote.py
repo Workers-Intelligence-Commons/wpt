@@ -1,5 +1,4 @@
-"""The model of a model folder, on a gpu worker (docs/machines.md,
-"Evaluation"): what a test asks of the model goes through the link, and the
+"""The model of a model folder, on a gpu worker: what a test asks of the model goes through the link, and the
 tests, which hold the tokenizer, the dock and the sandboxes, run here.
 
     with Remote(folder, environ, log, kernels) as model:

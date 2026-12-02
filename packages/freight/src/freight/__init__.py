@@ -5,7 +5,7 @@ again, and marks what an erasure reached (docs/api/freight.md).
 
 It holds no rule on what a part takes or the form it is written in: a
 part's selection and its preparation are code the request carries, which
-the freight runs and answers (docs/api/preparation.md). It reads the depot
+the freight runs and answers. It reads the depot
 only through the depot's api module. Code outside the freight imports only
 freight.api.
 

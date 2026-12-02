@@ -1,8 +1,7 @@
 """Answer as the assistant by Anchored Learning: the answer-as-assistant
 step trained first with its plain loss, then again from the weights it
 started from, in rounds, toward a mix of that first result and the model as
-each round finds it (docs/training.md, "The answer-as-assistant-anchored
-step"), with the same environment, optimizer and locked parts. Its epochs
+each round finds it, with the same environment, optimizer and locked parts. Its epochs
 fall into 1 + rounds parts of equal length: 5 epochs each by default."""
 
 METHOD = "assistant-tokens-anchored"
