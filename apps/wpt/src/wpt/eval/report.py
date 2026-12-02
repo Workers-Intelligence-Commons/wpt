@@ -14,11 +14,10 @@ chance and ceiling), human reference, its
 seed spread: the standard deviation of its value across the reference
 and the folders of seeds (the reference's order trained with other
 seeds), else the published figure the test gave it (not measured), else
-unknown; and how many items it read, out of how many, and why it stopped
-(wpt.eval.sequential). With a reference: the reference's value, the gap
-paired on the items both hold (wpt.eval.scores.paired), its error, a
-p-value valid however often the gap was looked at while reading
-(wpt.eval.sequential.anytime_p), the gap in seed spreads (the gap over
+unknown; and how many items its fixed set holds, out of how many the test
+could read (wpt.eval.sets). With a reference: the reference's value, the
+gap paired on the items both hold (wpt.eval.scores.paired), its error, its
+two-sided p-value (wpt.eval.sets.p_value), the gap in seed spreads (the gap over
 the spread of a difference of two runs, the spread times the square root
 of 2) when the spread is known, and whether the gap stays significant
 after the Benjamini-Hochberg correction over every score that is no
@@ -36,7 +35,7 @@ from wpt_model.notice import EVALS_NAME
 
 from .differences import differences, held_key, records
 from .scores import AT_FLOOR, benjamini_hochberg, paired
-from .sequential import anytime_p
+from .sets import p_value
 
 FOLDER = "report"  # under the model folder's evals/
 
@@ -68,9 +67,8 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
             spread_from = None
         row = {"test": key[0], "name": key[1], "value": one["value"], "error": one["error"], "mark": one["mark"],
                "chance": one["chance"], "ceiling": one["ceiling"], "human": one["human"], "better": one["better"],
-               "unit": one["unit"], "diagnostic": one["diagnostic"], "about": one["about"], 
-               "seed_spread": spread, "spread_from": spread_from, "read": one.get("read"), "of": one.get("of"),
-               "stop": one.get("stop")}
+               "unit": one["unit"], "diagnostic": one["diagnostic"], "about": one["about"],
+               "seed_spread": spread, "spread_from": spread_from, "read": one.get("read"), "of": one.get("of")}
         if reference:
             other = theirs.get(key)
             row["reference"] = None if other is None else other[0]["value"]
@@ -80,7 +78,7 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
                 gap = paired(one["items"], other[0]["items"])
                 if gap is not None:
                     row |= {"gap": gap["gap"], "gap_error": gap["error"], "paired_items": gap["items"],
-                            "p": anytime_p(gap["gap"], gap["error"], gap["items"])}
+                            "p": p_value(gap["gap"], gap["error"])}
                     if spread:
                         row["z_seeds"] = gap["gap"] / (spread * math.sqrt(2))
             elif row["compared"] and one["value"] is not None and other[0]["value"] is not None:
@@ -119,7 +117,7 @@ def _comparable(record, other) -> tuple[bool, str | None]:
         return False, "other held-out texts"
     seeds = [((one.get("data") or {}).get("reading") or {}).get("seed") for one in (record, other)]
     if seeds[0] != seeds[1]:
-        return False, "another order of the items"
+        return False, "another set of items"
     return True, None
 
 
@@ -153,9 +151,8 @@ def markdown(folder, reference, found: list, note: list, seeds) -> str:
               + (f"measured from {len(seeds) + 1} runs." if seeds else
                  "not measured: the published figures of docs/knowledge/run-to-run-spread.md where one fits, "
                  "unknown otherwise.")
-              + " Read: the items each score read, out of how many, and why the reading stopped "
-                "(wpt.eval.sequential); every test reads its items in the order drawn from one seed, the same for "
-                "a model and its reference."
+              + " Read: the items of each test's fixed set, out of how many it could read (wpt.eval.sets); "
+                "every model reads the same set, picked once in the order drawn from one seed."
               + " Mark: at floor or at ceiling within 2 errors of chance or of the ceiling; a score at floor tells "
                 "nothing of the model.", ""]
     criteria = [row for row in found if not row["diagnostic"]]
@@ -184,7 +181,7 @@ def markdown(folder, reference, found: list, note: list, seeds) -> str:
 def _line(row, reference) -> str:
     spread = "unknown" if row["seed_spread"] is None else _number(row["seed_spread"]) + (
         " (published)" if row.get("spread_from") == "published" else "")
-    read = "" if row.get("read") is None else f"{row['read']:,} of {row['of']:,}: {row['stop']}"
+    read = "" if row.get("read") is None else f"{row['read']:,} of {row['of']:,}"
     cells = [row["test"], row["name"] + (f" ({row['unit']})" if row["unit"] else ""), _value(row), row["mark"],
              _number(row["chance"]), _number(row["ceiling"]), _number(row["human"]), spread, read]
     if reference:

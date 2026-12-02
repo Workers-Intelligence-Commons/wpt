@@ -40,7 +40,7 @@ class Score:
     figure shown to explain the others and never a criterion of a
     decision; about, one line on what it measures; spread, its seed
     spread as docs/knowledge/run-to-run-spread.md gives it
-    (wpt.eval.sequential.published_spread), None when it gives none."""
+    (wpt.eval.sets.published_spread), None when it gives none."""
     name: str
     value: float | None
     error: float | None = None

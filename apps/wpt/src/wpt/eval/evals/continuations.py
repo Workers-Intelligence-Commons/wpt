@@ -3,20 +3,26 @@ written by hand or the start of a held-out text, beside what the text's
 author wrote there (docs/evaluation.md, "Continuations").
 
 The prompts are OPENINGS openings written by hand
-(wpt.eval.probes.openings), with no true continuation, then, when the
-model's corpus has a held-out part, the first PROMPT tokens of up to
-PROMPTS held-out texts that hold more than PROMPT +
-SHORTEST tokens, taken in turn from each share and language so every
-kind of text has its place, each after the start of a document
-(Tokenizer.END). After each, the
-model writes CONTINUATION tokens greedily (its likeliest tokens) and
-SAMPLES texts sampled as wpt chat samples (wpt_inference.TEMPERATURE and
-TOP_K, a generator seeded with SEED and the prompt's number), each up to
-the end of a document. The prompts are read in a seeded order, a share
-and language at a time, until self_loss and the dependences, means of
-losses whose seed spread is taken as the validation loss's, are reliable
-(wpt.eval.sequential); the other figures have no known seed spread and
-are read as far. The figures, all deterministic counts, are named continuations.openings.*
+(wpt.eval.probes.openings), with no true continuation, then the first
+PROMPT tokens of PROMPTS held-out texts (wpt.eval.held_out) long enough
+for PROMPT + SHORTEST tokens in any vocabulary (held_out.long_enough),
+taken in turn from each share and language so every kind of text has its
+place, each after the start of a document (Tokenizer.END): the same texts
+for every model. After each, the model writes CONTINUATION tokens
+greedily (its likeliest tokens) and SAMPLES texts sampled as wpt chat
+samples (wpt_inference.TEMPERATURE and TOP_K, a generator seeded with
+SEED and the prompt's number), each up to the end of a document. Every
+prompt is read (wpt.eval.sets); self_loss and the dependences, means of
+losses, have the validation loss's seed spread, the other figures none
+known.
+
+Why 32 openings and 64 held-out texts: the figures are shares and means
+per prompt whose prompts differ by at most 0.5 (a share of 0 or 1 per
+prompt; measured on a 32M model: language 0.49, genre 0.41, repeated
+0.20, self_loss 0.56 nats), so 64 prompts give a share an error of at
+most 0.06 and repeated one of 0.025, and 32 openings 0.09 and 0.03: the
+order of magnitude of each, where most of the run's time goes to writing
+CONTINUATION tokens one after the other. The figures, all deterministic counts, are named continuations.openings.*
 after the openings and continuations.* after the held-out texts, where the
 same figures worked out on the text's true continuation are the human
 reference of each score:
@@ -52,15 +58,15 @@ from dataclasses import dataclass
 
 from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
-from wpt.eval import NotMeasured, Result
-from wpt.eval.held_out import in_calls, texts
+from wpt.eval import Result
+from wpt.eval.held_out import in_calls, long_enough, texts
 from wpt.eval.probes.openings import openings
 from wpt.eval.scores import from_values
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 from wpt.eval.text import distinct, first_repeat, genre, language, names, python_parses, repeated, years
 
-PROMPTS = 192
-OPENINGS = 96
+PROMPTS = 64  # held-out texts: the module's docstring says why that many
+OPENINGS = 32  # openings written by hand: the same
 PROMPT = 256
 CONTINUATION = 256
 HALF = CONTINUATION // 2
@@ -73,7 +79,7 @@ def prompts_of(found) -> list:
     """Up to PROMPTS texts long enough, taken in turn from each (share, language)."""
     groups = defaultdict(list)
     for text in found.texts:
-        if len(text.tokens) > PROMPT + SHORTEST:
+        if long_enough(text, PROMPT + SHORTEST + 1):
             groups[(text.share, text.language)].append(text)
     taken, turn = [], 0
     while len(taken) < PROMPTS and any(turn < len(group) for group in groups.values()):
@@ -235,9 +241,8 @@ def scores_of(prefix: str, found: list, measured: dict, numbers: list) -> list:
 
 
 def continued(context, prefix: str, found: list) -> tuple[list, list, list, dict]:
-    """(scores, figures of each prompt read, the greedy text of the first prompts read, the reading's summary)
-    after the prompts of found, read in a seeded order a share and language at a time until reliable
-    (wpt.eval.sequential)."""
+    """(scores, figures of each prompt read, the greedy text of the first prompts read, the set's summary)
+    after every prompt of found, in the order drawn from a seed (wpt.eval.sets)."""
     number_of = {one.id: number for number, one in enumerate(found)}
     measured = {}
 
@@ -282,11 +287,8 @@ def run(context) -> Result:
              f"the {TOP_K} likeliest tokens, seed {SEED} and the prompt's number); no true continuation. "
              + described(summary), ""] + table(
                  "continuations.openings", scores)
-    try:
-        held = prompts_of(texts(context))
-        reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
-    except NotMeasured as error:
-        held, reason = [], str(error)
+    held = prompts_of(texts(context))
+    reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
     if reason is not None:
         data["held_out"] = {"measured": False, "reason": reason}
         lines += ["", f"Not measured after held-out texts: {reason}."]

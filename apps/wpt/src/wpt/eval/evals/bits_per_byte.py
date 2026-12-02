@@ -1,6 +1,8 @@
 """Bits per byte: how well the model predicts texts no training read
 (local prediction), on the held-out text (wpt.eval.held_out): the
-held-out part of its corpus, or of its start's.
+held-out part of the corpus delivery wpt.eval.corpus names, the same for
+every model. For a fine-tuned model, it measures what it forgot of plain
+text.
 
 Bits per byte is the nats of every token counted, over ln 2, over the bytes
 those tokens decode to: a token's bytes are those of tokenizer.decode on it
@@ -26,10 +28,12 @@ on:
   well the model knows where a document ends;
 - nats_per_token, for models of one vocabulary.
 
-The chunks are read in the order every test of the held-out text shares,
-until the scores that are no diagnostics are reliable
-(wpt.eval.held_out.read_held_out); their seed spread is the validation
-loss's (wpt.eval.sequential.published_spread).
+It reads the fixed set of CHUNKS chunks every test of the held-out text
+shares (wpt.eval.held_out.read_held_out): 128 chunks of 64 KiB, about 2.6
+million tokens, give bits per byte an error of about 0.05, under 3% of a
+32M model's 1.86, its chunks varying by 0.58 from one to the next; four
+times as many would only halve that error (wpt.eval.held_out). The scores'
+seed spread is the validation loss's (wpt.eval.sets.published_spread).
 """
 
 import math
@@ -40,7 +44,7 @@ from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import from_items
-from wpt.eval.sequential import described, published_spread
+from wpt.eval.sets import described, published_spread
 
 BANDS = ((1, 100), (101, 1_000), (1_001, 10_000), (10_001, None))  # ranks of tokens by frequency, from 1
 
@@ -104,10 +108,7 @@ def run(context) -> Result:
             "figures": {one.name: one.value for one in scores}}
     if not data["bytes"]:
         return Result(data, "The held-out text holds nothing: nothing measured.", tuple(scores))
-    start = source.get("start")
-    what = f"the held-out part of corpus delivery {source.get('delivery')}" + (
-        "" if start is None else f", the corpus of the start model {start['model']} (weights sha256 "
-                                 f"{start['sha256']})")
+    what = f"the held-out part of corpus delivery {source.get('delivery')}"
     lines = [f"{data['texts']:,} texts of {what} ({read.chunks:,} chunks of 64 KiB, "
              f"{data['bytes']:,} bytes, {data['tokens']:,} tokens): {whole.value:.4f} ± {whole.error or 0:.4f} bits "
              f"per byte (chance {whole.chance:.2f}). {described(summary)}", "", "| part | bits per byte | error |", "| --- | --- | --- |"]

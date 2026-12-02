@@ -25,6 +25,7 @@ from corpus_build import build
 from freight import api as freight
 from dock import api as dock_api
 from wpt_tokenizer import Tokenizer
+from wpt.eval import corpus as eval_corpus
 from wpt.resources import main as build_resources
 from wpt.train import main as train
 
@@ -317,11 +318,13 @@ def trained(request, tmp_path, monkeypatch, _trained_once):
     file `wpt train` fetched from the dock. Each form is trained once per
     test process, and each test gets a copy of everything it made (the
     depot, the dock, the freight's home, the orders and the model), so a
-    test changes none of what another reads."""
+    test changes none of what another reads. wpt eval measures it on the
+    held-out part of that corpus (wpt.eval.corpus.HELD_OUT)."""
     root, kept, notes, fetched = _trained_once(request.param)
     shutil.copytree(root, tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*-shm"))
     built = _built(tmp_path, monkeypatch, kept, drafter=_drafter(request))
     monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
+    monkeypatch.setattr(eval_corpus, "HELD_OUT", notes["corpus"]["key"])  # wpt eval's held-out text is its corpus's
     return SimpleNamespace(**{**vars(built), "corpus_id": notes["corpus"]["id"]}, folder=tmp_path / "model",
                            notes=copy.deepcopy(notes), fetched=list(fetched))
 

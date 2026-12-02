@@ -3,11 +3,10 @@ in English, of every family of wpt.eval.probes.families, each at three
 levels (docs/evaluation.md, "Probes").
 
 Continuous measures first, on its items (PER_CELL of
-each family, language and level), the model only reading. The items are
-read in a seeded order, one of every family, language and level first,
-until accuracy, a share of right answers whose seed spread is published,
-is reliable (wpt.eval.sequential); the figures by family, language and
-level are diagnostics:
+each family, language and level, the same for every model), the model
+only reading. Every item is read (wpt.eval.sets); accuracy, a share of
+right answers, has a published seed spread; the figures by family,
+language and level are diagnostics:
 
 - margin: the cost in nats of the cheapest wrong answer less that of the
   cheapest accepted one, each read as text right after the prompt
@@ -34,11 +33,23 @@ measures:
   less the margin as written: a model that understood the item keeps it.
 
 Then what the model writes after the first
-GENERATE items of each cell among those read: its likeliest tokens (greedy) and SAMPLES
+GENERATE items of each cell: its likeliest tokens (greedy) and SAMPLES
 texts sampled as wpt chat samples, WRITTEN tokens each, judged by
 wpt.eval.probes.check: an accepted answer present, the forbidden strings
 absent, a word counted as many times as asked, what opens closed, Python
 that parses, the language and the genre kept.
+
+Why these numbers: the margin varies by about 11 nats from one item to the
+next and accuracy by 0.49 (measured on a 32M model, whose margin of -0.94
+lies 1.1 nats above chance), so the 32 items of each of the 132 cells,
+about 4,200, give the margin an error of about 0.17 nats and accuracy one
+of 0.008, and each family's figures, from about 190 items, an error near
+0.8 nats: an order of magnitude, the figures by family being diagnostics.
+The ROBUST items of each cell read again, about 500 for each change, give
+its shift an error near 0.03 nats (it varies by 0.4 to 0.65 per item);
+the GENERATE items of each cell written after, about 230, give each
+share of passed checks an error near 0.03, the writing taking WRITTEN
+tokens one after the other for each.
 """
 
 import math
@@ -52,11 +63,11 @@ from wpt.eval import Result
 from wpt.eval.held_out import in_calls
 from wpt.eval.probes import CHOICE, CONFIDENCE, LEVELS, PAIR, check, encoded, items, judged, windows
 from wpt.eval.scores import from_values, uniform_choice
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 
-PER_CELL = 100  # items of each family, language and level
-ROBUST = 10  # items of each cell read again with a changed start
-GENERATE = 6  # items of each cell the model writes after
+PER_CELL = 32  # items of each family, language and level: the module's docstring says why that many
+ROBUST = 4  # items of each cell read again with a changed start
+GENERATE = 2  # items of each cell the model writes after
 SAMPLES = 4  # sampled texts after each, beside the greedy one
 WRITTEN = 64  # tokens of each text written
 SEED = 0
@@ -260,8 +271,7 @@ def run(context) -> Result:
                                       [real_of[item.id] for item in invented])
     after = robustness_scores(context, choosing, judged_)
     written, texts = generation_scores(context, found)
-    scores += [replace(one, extra={**one.extra, "read": summary["read"], "of": summary["of"],
-                                   "stop": "on the first items of each cell read"})
+    scores += [replace(one, extra={**one.extra, "read": summary["read"], "of": summary["of"]})
                for one in after + written]
     families = list(dict.fromkeys(item.family for item in found))
     data = {"items": len(found), "per_cell": PER_CELL, "families": families,

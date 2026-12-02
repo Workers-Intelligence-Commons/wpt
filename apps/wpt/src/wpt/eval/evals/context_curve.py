@@ -9,9 +9,10 @@ context. A model that uses its context gets lower figures in the later
 bands; a stage of longer windows that taught nothing leaves its band no
 better than the one before. Each band's gain is its bits per byte less
 that of the band before, the same tokens' texts being of every length, a
-diagnostic of the bands. The chunks are read in the order every test of
-the held-out text shares, until the bands are reliable
-(wpt.eval.held_out.read_held_out); their seed spread is the validation
+diagnostic of the bands. It reads the fixed set of chunks every test of
+the held-out text shares (wpt.eval.held_out.read_held_out: CHUNKS chunks,
+and why that many); a band's error is about twice the whole text's, its
+chunks holding fewer of its tokens. Their seed spread is the validation
 loss's.
 """
 
@@ -22,7 +23,7 @@ import numpy as np
 from wpt.eval import Result
 from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import Score, from_items, paired
-from wpt.eval.sequential import described, published_spread
+from wpt.eval.sets import described, published_spread
 
 BANDS = ((1, 16), (17, 128), (129, 1_024), (1_025, 8_192), (8_193, 32_768))
 

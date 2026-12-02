@@ -28,11 +28,16 @@ letters), drawn at random. Two measures:
   place where the answer starts.
 
 Every score's items are the prompts, by measure and number. The prompts
-are drawn once from SEED, then read in a seeded order, one of each
-measure, language and kind first, until gain (a difference of losses,
-whose seed spread is taken as the validation loss's), tokens, choice and
-written (shares of right answers, whose seed spread is published) are
-reliable (wpt.eval.sequential).
+are drawn once from SEED and every one is read (wpt.eval.sets); gain, a
+difference of losses, has the validation loss's seed spread, tokens,
+choice and written, shares of right answers, the published one. The words
+are drawn from the whole-word tokens of the model's vocabulary, so two
+models of one vocabulary read the same prompts.
+
+Why PROMPTS of each: measured on a 32M model, the gain varies by 1.1 nats
+from one prompt to the next against a value of 8.1, and each share by at
+most 0.2, so 64 prompts give the gain an error of 0.14 nats and each share
+one of at most 0.025, and the 256 stated values together less than that.
 """
 
 import math
@@ -42,10 +47,10 @@ import statistics
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 
 SEED = 0
-PROMPTS = 200  # of each measure, and of each kind of stated value
+PROMPTS = 64  # of each measure, and of each kind of stated value: the module's docstring says why
 SEQUENCE = 8  # words of a sequence
 MORE = 4  # tokens written past the longest stated value: what follows it decides whether it ended
 FEWEST_WORDS = 16  # whole-word tokens the vocabulary must hold for a measure to mean something

@@ -30,11 +30,16 @@ chat starts one. Measures, for each format:
   right after the prompt.
 
 The same figures are given for each format and each kind of answer, as
-diagnostics. Every score's items are the items, by number. The items are
-read in a seeded order, one of every format first, until choice, greedy
-and sampled, shares of right answers whose seed spread is published, are
-reliable (wpt.eval.sequential); each item's sampled line is drawn from a
-generator seeded with SEED and the item's number.
+diagnostics. Every score's items are the items, by number. Every item is
+read (wpt.eval.sets); choice, greedy and sampled, shares of right
+answers, have the published seed spread; each item's sampled line is
+drawn from a generator seeded with SEED and the item's number.
+
+Why PROMPTS of each format: a share varies by at most 0.5 from one item to
+the next, so the 200 items give each share an error of at most 0.035
+(measured on a 32M model: choice 0.56 ± 0.035 against a chance of 0.24),
+and each format's, from 50, one of at most 0.07, its figures being
+diagnostics.
 """
 
 import math
@@ -46,7 +51,7 @@ from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 
 SEED = 0
 PROMPTS = 50  # of each format

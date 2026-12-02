@@ -1,8 +1,9 @@
 """Own context: whether the model uses *this* text to predict how it goes
 on, and how far back, on the held-out texts (wpt.eval.held_out).
 
-From each of up to TEXTS texts with at least SHORTEST tokens,
-the continuation is its CONTINUATION tokens after a prefix of p tokens (p
+From each of TEXTS held-out texts long enough for SHORTEST tokens in any
+vocabulary (wpt.eval.held_out.long_enough), the same for every model, the
+continuation is its CONTINUATION tokens after a prefix of p tokens (p
 its length less the continuation, at most LONGEST and within the model's
 context). The continuation's bits per byte is measured after:
 
@@ -18,9 +19,15 @@ context). The continuation's bits per byte is measured after:
 Each gain is paired text by text ([bits of the continuation in the variant
 less in the true one, its bytes]), so what the continuation itself costs
 cancels; chance is 0, a model that reads only its last tokens. The texts
-are read in a seeded order, a share and language at a time, until the
-figures are reliable (wpt.eval.sequential); their seed spread is taken as
-the validation loss's.
+are picked once from those long enough, in the order drawn from a seed,
+one of each share and language first (wpt.eval.sets); their seed spread
+is taken as the validation loss's.
+
+Why 64 texts: the gains vary by about 0.24 bits per byte from one text to
+the next (measured on a 32M model: swapped 0.23, none 0.24, truncated at
+64 tokens 0.19), so 64 texts give each an error of about 0.03, a tenth of
+the swapped gain of that model (0.28); each text is read in up to six
+windows of up to LONGEST + CONTINUATION tokens.
 """
 
 import math
@@ -29,11 +36,11 @@ import numpy as np
 
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
-from wpt.eval.held_out import in_calls, texts
+from wpt.eval.held_out import in_calls, long_enough, texts
 from wpt.eval.scores import from_items
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 
-TEXTS = 200
+TEXTS = 64  # the module's docstring says why that many
 CONTINUATION = 256
 SHORTEST = 512 + CONTINUATION
 LONGEST = 4096
@@ -41,16 +48,14 @@ CUTS = (64, 512, 4096)
 
 
 def chosen(found, block_size: int) -> list:
-    """(text, p) of up to TEXTS texts, each long enough, in the texts' order."""
+    """(text, p) of every text long enough (long_enough), in the texts' order."""
     picked = []
     for text in found.texts:
-        if len(text.tokens) < SHORTEST:
+        if not long_enough(text, SHORTEST):
             continue
         p = min(len(text.tokens) - CONTINUATION, LONGEST, block_size - CONTINUATION - 1)
         if p >= 512:
             picked.append((text, p))
-        if len(picked) == TEXTS:
-            break
     return picked
 
 
@@ -116,11 +121,11 @@ def run(context) -> Result:
             bits.update(measured(picked, windows, in_calls(context.model.losses, [w for _, _, w in windows])))
 
     scores, summary = read(context, [(text.id, (text.share, text.language)) for text, _ in picked], measure,
-                           lambda ids: figures(picked, bits, [number_of[one] for one in ids]))
-    lines = [f"{summary['read']} of {len(picked)} held-out texts: the bits per byte of {CONTINUATION} tokens after their true prefix, and "
+                           lambda ids: figures(picked, bits, [number_of[one] for one in ids]), count=TEXTS)
+    lines = [f"{summary['read']} held-out texts: the bits per byte of {CONTINUATION} tokens after their true prefix, and "
              "how much more they cost after another text's prefix (swapped), after nothing (none), or after only "
              "the last k tokens of the true prefix (truncated): above 0, the model uses that part of its context. "
              + described(summary), "", "| | bits per byte | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores if one.value is not None]
-    return Result({"texts": len(picked), "reading": summary, "figures": {one.name: one.value for one in scores}},
+    return Result({"texts": summary["read"], "reading": summary, "figures": {one.name: one.value for one in scores}},
                   "\n".join(lines), tuple(scores))

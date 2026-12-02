@@ -30,12 +30,10 @@ tilelang, triton or pytorch) names what computes the model's attention on
 the gpu worker, as for wpt train (docs/model.md, "Attention"); a form that
 cannot work there refuses the evaluation before any test runs.
 
-Each test runs once, on one fixed set, and its result goes to
-MODEL_FOLDER/evals/<name>.json, and the
-model card (README.md) is written again to show it. Every test reads its
-items in one seeded order (wpt.eval.sequential): alone, every item;
-beside the reference, by batches until each gap is decided. Then
-the run writes
+Each test runs once and reads its whole fixed set (wpt.eval.sets), the
+same items for every model; its result goes to
+MODEL_FOLDER/evals/<name>.json, and the model card (README.md) is written
+again to show it. Then the run writes
 the report (wpt.eval.report): the table of every score of the folder's
 results, Markdown in evals/report/report.md and JSON in
 evals/report/report.json, and prints where. With --reference FOLDER, a
@@ -102,10 +100,8 @@ class EvalError(Exception):
 
 
 class NotMeasured(EvalError):
-    """A test that cannot measure this model (a bits-per-byte test on a model
-    with no held-out part along its chain of starts): the reason, about the
-    model and not the machine, as the result of a run of every built-in test
-    shows it."""
+    """A test that cannot measure this model: the reason, about the model and
+    not the machine, as the result of a run of its battery shows it."""
 
 
 @dataclass(frozen=True)
@@ -126,7 +122,7 @@ class Context:
     telemetry: Telemetry = field(default_factory=Telemetry.off)  # the run's record, for a test's own events
     shared: dict = field(default_factory=dict)  # what the tests of one run read once (wpt.eval.held_out)
     name: str = ""  # the result being measured: the test's name
-    reference: Path | None = None  # --reference: the model the gaps are decided against (wpt.eval.sequential)
+    reference: Path | None = None  # --reference: the model the report pairs each score with
     seeds: list = field(default_factory=list)  # --seeds: the runs of other seeds whose spread is measured
 
 

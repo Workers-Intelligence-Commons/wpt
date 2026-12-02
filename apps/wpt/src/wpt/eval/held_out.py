@@ -1,18 +1,30 @@
 """The held-out text every test of real text reads, read once per run
 (docs/evaluation.md, "The held-out text").
 
-    texts(context)     the texts measured: the held-out part of the model's corpus (or of its
-                       start's), each with its share, language, tokens and bytes, cut into
-                       chunks of CHUNK_BYTES; NotMeasured when the corpus has none
+    texts(context)     the texts measured: the held-out part of one corpus delivery named in
+                       wpt.eval.corpus, the same for every model, each text with its share,
+                       language, tokens in the model's vocabulary and bytes, cut into chunks
+                       of CHUNK_BYTES
     reader(context)    its chunks, measured as the tests ask for them: every figure of
                        wpt_worker.evaluation.MEASURES of every token of a chunk, its texts read
                        from their start in windows of the model's context
     reading(context, chunk_ids)          those chunks' tokens measured (every chunk when None)
-    read_held_out(context, figures)      a test's scores read chunk by chunk until reliable
-                                         (wpt.eval.sequential), in the order every test shares
+    read_held_out(context, figures)      a test's scores on the fixed set of CHUNKS chunks every
+                                         test of the held-out text shares (wpt.eval.sets)
+    long_enough(text, tokens)            whether a text holds that many tokens in any vocabulary
 
 Both are kept in context.shared, so the tests of one run read the texts
 once and each chunk once.
+
+The tests of the held-out text read CHUNKS chunks of 64 KiB, about 8 MiB
+or 2.6 million tokens of a vocabulary of 16,384 entries, picked once by a
+fixed seed, one of each share and language first. Bits per byte varies
+from chunk to chunk by 0.58 (one standard deviation, measured for a 32M
+model on the 1,002 chunks of the held-out part: from 0.9 to 3.4 for 98% of
+them), so 128 chunks give it an error of about 0.05, under 3% of that
+model's 1.86; four times as many would only halve that error. Two
+models are compared on the same chunks, where the chunks' own difficulty
+cancels in the gap.
 
 The texts form one stream of bytes, in the order of their document ids. Chunk n is
 bytes n CHUNK_BYTES to (n + 1) CHUNK_BYTES of that stream, and a token
@@ -39,13 +51,14 @@ from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import read_verified, shard_file
 from wpt_tokenizer import Tokenizer
 
-from . import NotMeasured
 from .corpus import held_out_part
-from .sequential import read
+from .sets import read
 from .text import language
 
 CHUNK_BYTES = 1 << 16  # bytes of the stream a chunk holds
 CALL_TOKENS = 1 << 16  # tokens sent to the model in one call, about
+CHUNKS = 128  # the chunks every test of the held-out text reads: the module's docstring
+MOST_BYTES_PER_TOKEN = 8  # long_enough's bound: a vocabulary's tokens hold fewer bytes than this on average
 
 
 @dataclass
@@ -73,7 +86,9 @@ def token_bytes(tokenizer, tokens: np.ndarray) -> np.ndarray:
 
 
 def _from_part(context) -> Texts:
-    key, part, start = held_out_part(context)
+    """The texts of the held-out part of HELD_OUT (wpt.eval.corpus) in the model's tokens: decoded with the
+    tokenizer they were made with and made again with the model's when it is another."""
+    key, part, made_with = held_out_part(context)
     rows = []
     with tempfile.TemporaryDirectory(prefix="wpt-eval-held-out-") as folder:
         files = DockFiles(context.dock, folder)
@@ -86,21 +101,19 @@ def _from_part(context) -> Texts:
     texts, at = [], 0
     for document in sorted(found):
         pool, tokens = found[document]
+        written = made_with.decode([int(one) for one in tokens if one != Tokenizer.END])
+        if made_with is not context.tokenizer:
+            tokens = np.array(context.tokenizer.encode(written) + [Tokenizer.END], dtype=np.int64)
         sizes = token_bytes(context.tokenizer, tokens)
-        written = context.tokenizer.decode([int(one) for one in tokens if one != Tokenizer.END])
         texts.append(Text(document, pool, language(written.decode("utf-8", "replace")), tokens, sizes, at))
         at += int(sizes.sum())
-    source = {"kind": "held-out part", "delivery": key, "start": start}
-    return Texts(texts, source, at)
+    return Texts(texts, {"kind": "held-out part", "delivery": key}, at)
 
 
 def texts(context) -> Texts:
-    """The texts the model is measured on (the module's docstring); NotMeasured when there are none."""
+    """The texts every model is measured on (the module's docstring), read once a run."""
     if "texts" not in context.shared:
-        try:
-            context.shared["texts"] = _from_part(context)
-        except NotMeasured as error:
-            raise NotMeasured(f"no held-out part in this corpus ({error})") from None
+        context.shared["texts"] = _from_part(context)
     return context.shared["texts"]
 
 
@@ -239,9 +252,8 @@ def reading(context, chunk_ids=None) -> Reading:
 
 
 def read_held_out(context, figures):
-    """Read the held-out text by chunks in the order shared by every test of the held-out text
-    (wpt.eval.sequential.read): figures(reading) gives the test's scores. (scores, the last reading, the
-    reading's summary)."""
+    """Read the fixed set of CHUNKS chunks every test of the held-out text shares (wpt.eval.sets.read):
+    figures(reading) gives the test's scores. (scores, the reading, the set's summary)."""
     found = reader(context)
     last = {}
 
@@ -249,8 +261,14 @@ def read_held_out(context, figures):
         last["reading"] = found.reading(ids)
         return figures(last["reading"])
 
-    scores, summary = read(context, found.units(), found.measure, scored, key="held_out")
+    scores, summary = read(context, found.units(), found.measure, scored, count=CHUNKS, key="held_out")
     return scores, last["reading"], summary
+
+
+def long_enough(text, tokens: int) -> bool:
+    """Whether the text holds at least that many tokens in any vocabulary whose tokens hold fewer than
+    MOST_BYTES_PER_TOKEN bytes on average: decided on its bytes, so every model picks the same texts."""
+    return int(text.bytes.sum()) >= tokens * MOST_BYTES_PER_TOKEN
 
 
 def bits(nats):

@@ -17,10 +17,10 @@ Scores:
   mean loss of the right token, in nats; a calibrated model's are equal
   on average, a model too sure of itself has the lower entropy.
 
-The chunks are read in the order every test of the held-out text shares
-(wpt.eval.held_out.read_held_out), until entropy_less_loss, a mean of
-losses whose seed spread is the validation loss's, is reliable; the
-others have no known seed spread and are read as far.
+It reads the fixed set of chunks every test of the held-out text shares
+(wpt.eval.held_out.read_held_out: CHUNKS chunks, and why that many);
+entropy_less_loss, a mean of losses, has the validation loss's seed
+spread, the others none known.
 """
 
 import hashlib
@@ -31,7 +31,7 @@ import numpy as np
 from wpt.eval import Result
 from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import Score, from_items
-from wpt.eval.sequential import described, published_spread
+from wpt.eval.sets import described, published_spread
 
 BINS = 15
 GROUPS = 20

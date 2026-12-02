@@ -25,10 +25,12 @@ one. Measures, for each language and each topic:
 
 The answer follows the sentence after a space, except after an apostrophe
 ("l'" automne). Every score's items are the questions, by language and
-number; the figures by language and topic are diagnostics. The questions
-are read in a seeded order, one of every language and topic first, until
-choice and written, shares of right answers whose seed spread is
-published, are reliable (wpt.eval.sequential).
+number; the figures by language and topic are diagnostics. Every question
+of general_knowledge.json is read (wpt.eval.sets), 168 on both languages:
+choice and written, shares of right answers, have the published seed
+spread. All of them, since they are few and each is a short reading: a
+share varies by at most 0.5 from one question to the next, so its error
+stays under 0.04.
 """
 
 import json
@@ -39,7 +41,7 @@ from pathlib import Path
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
 from wpt.eval.scores import from_values, uniform_choice
-from wpt.eval.sequential import described, published_spread, read
+from wpt.eval.sets import described, published_spread, read
 
 QUESTIONS = Path(__file__).with_suffix(".json")
 LANGUAGES = ("fr", "en")

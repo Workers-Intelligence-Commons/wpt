@@ -2,10 +2,9 @@
 its training went, a diagnostic shown beside the tests and never a
 criterion of a decision (every score here is marked diagnostic).
 
-From the model, reading the first READ tokens of up to WINDOWS held-out
-texts, or, when the model's corpus has no held-out part, the openings of
-documents written by hand (wpt.eval.probes.openings), each
-after the start of a document and all cut to the shortest's length
+From the model, reading the first READ tokens of the first WINDOWS
+held-out texts (wpt.eval.held_out), the same for every model, each after
+the start of a document and all cut to the shortest's length
 (wpt_worker.health):
 
 - each routed layer: the load of each expert (the share of the choices it
@@ -36,9 +35,8 @@ import re
 import statistics
 
 from wpt_tokenizer import Tokenizer
-from wpt.eval import NotMeasured, Result
+from wpt.eval import Result
 from wpt.eval.held_out import texts
-from wpt.eval.probes.openings import openings
 from wpt.eval.scores import Score
 
 WINDOWS = 64
@@ -164,12 +162,7 @@ def training_figures(lines: list[str], starts=()) -> tuple[list, dict]:
 
 def read_windows(context) -> tuple[list, str]:
     """(the windows the model reads, what they are)."""
-    try:
-        found = texts(context)
-    except NotMeasured:
-        written = openings(WINDOWS)
-        return ([[Tokenizer.END] + context.tokenizer.encode(one.text.encode("utf-8"))[:READ - 1] for one in written],
-                "openings written by hand (no held-out part in this corpus)")
+    found = texts(context)
     return [[Tokenizer.END] + text.tokens[:READ - 1].tolist() for text in found.texts][:WINDOWS], "held-out texts"
 
 

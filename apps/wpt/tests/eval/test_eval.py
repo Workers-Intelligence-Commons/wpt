@@ -10,7 +10,8 @@ from wpt import resources
 from wpt_corpus import tokens as tokenized
 from wpt_model import load_tokenizer
 from wpt_tokenizer import Tokenizer
-from wpt.eval import BATTERIES, BUILT_IN, built_in_names, main, probes
+from wpt.eval import BATTERIES, BUILT_IN, built_in_names, held_out, main, probes
+from wpt.eval import corpus as eval_corpus
 from wpt.eval.probes import openings
 from wpt.eval.probes.families import FAMILIES
 from dock import api as dock_api
@@ -165,7 +166,7 @@ def short_continuations(tmp_path):
     test.write_text((BUILT_IN / "continuations.py").read_text(encoding="utf-8").replace(
         "PROMPT = 256", "PROMPT = 4").replace("CONTINUATION = 256", "CONTINUATION = 8").replace(
         "SHORTEST = 16", "SHORTEST = 2").replace("SAMPLES = 4", "SAMPLES = 2").replace(
-        "OPENINGS = 96", "OPENINGS = 3"), encoding="utf-8")
+        "OPENINGS = 32", "OPENINGS = 3"), encoding="utf-8")
     return test
 
 
@@ -207,7 +208,7 @@ def test_copying_measures_what_the_model_reuses_from_its_prompt(trained, tmp_pat
     # the built-in test, with fewer prompts and a lower floor of words: the test vocabulary is small
     source = (BUILT_IN / "copying.py").read_text(encoding="utf-8")
     test = tmp_path / "copying.py"
-    test.write_text(source.replace("PROMPTS = 200", "PROMPTS = 6").replace("FEWEST_WORDS = 16", "FEWEST_WORDS = 8"),
+    test.write_text(source.replace("PROMPTS = 64", "PROMPTS = 6").replace("FEWEST_WORDS = 16", "FEWEST_WORDS = 8"),
                     encoding="utf-8")
     main(["--battery", "pretraining", str(trained.folder), str(test)])
     data = json.loads((trained.folder / "evals" / "copying.json").read_text())["data"]
@@ -229,7 +230,7 @@ def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(train
     assert "sequence" not in record["data"] and "nothing measured" in record["text"]
 
 
-def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(trained):
+def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_the_delivery_wpt_eval_names(trained):
     # the part's two short texts lie in chunk 0
     main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
@@ -250,142 +251,75 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(tra
     assert f"{whole['value']:.4f}" in (trained.folder / "README.md").read_text()
 
 
-def without_held_out(provenance, notes):
-    """A corpus delivery without a held-out part: the vocabulary's stands for one here."""
-    provenance["deliveries"]["corpus"].update(key=notes["vocabulary"]["key"])
-
-
-def started(provenance, start, name="base"):
-    """provenance, now of a model trained from the model of the provenance start, named name, on conversations
-    alone."""
-    provenance["start"] = {"model": name, "sha256": name[0] * 64, "provenance": start}
-    provenance["learned"] = {"conversation": 3}
-
-
-def chain_without_held_out(provenance, notes):
-    """A fine-tuning without a held-out part, of a start whose corpus has none either."""
-    start = copy.deepcopy(provenance)
-    without_held_out(start, notes)
-    without_held_out(provenance, notes)
-    started(provenance, start)
-
-
-NO_HELD_OUT = [
-    (lambda provenance, notes: provenance.pop("deliveries"), "a corpus the freight did not deliver"),
-    (without_held_out, "has no held-out part"),
-    (chain_without_held_out, "the model's corpus delivery .* has no held-out part .*; its start model base's corpus "
-                             "delivery .* has no held-out part"),
-]
-
-
 def changed(trained, change):
-    """The model folder's provenance.json, changed by change(provenance, the delivery notes)."""
+    """The model folder's provenance.json, changed by change(provenance)."""
     path = trained.folder / "provenance.json"
     provenance = json.loads(path.read_text())
-    change(provenance, trained.notes)
+    change(provenance)
     path.write_text(json.dumps(provenance))
 
 
-def fine_tuning(provenance, notes):
-    """The model as a fine-tuning without a held-out part of a start, base, whose corpus no freight delivered,
-    itself trained from the model as it was, pocket, whose corpus has one."""
-    pocket = copy.deepcopy(provenance)
-    base = copy.deepcopy(provenance)
-    base.pop("deliveries")
-    started(base, pocket, "pocket")
-    without_held_out(provenance, notes)
-    started(provenance, base)
+def fine_tuning(provenance):
+    """The model as a fine-tuning on conversations of a start, pocket, on a corpus no freight delivered."""
+    start = copy.deepcopy(provenance)
+    provenance.pop("deliveries")
+    provenance["start"] = {"model": "pocket", "sha256": "p" * 64, "provenance": start}
+    provenance["learned"] = {"conversation": 3, "plain": 100}
 
 
-def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_the_nearest_start_with_one(trained):
-    # the held-out part of a fine-tuning's own corpus, of another snapshot, could hold texts its start read: the
-    # model is measured on its start's, along the chain of starts, the same figure as the start's weights give there
+def test_every_model_reads_the_same_held_out_text_whatever_its_provenance_says(trained):
+    # the held-out text is named in wpt eval's code: nothing of the folder chooses it
     main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
-    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
-    assert own["held_out"]["start"] is None and own["held_out"]["delivery"] == trained.notes["corpus"]["key"]
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     changed(trained, fine_tuning)
     main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
-    pocket = {"model": "pocket", "sha256": "p" * 64}
-    assert record["data"] == {**own, "held_out": {**own["held_out"], "start": pocket}}
-    said = (f"held-out part of corpus delivery {own['held_out']['delivery']}, the corpus of the start model pocket "
-            "(weights sha256 ")
-    assert said in record["text"] and said in (trained.folder / "README.md").read_text()
+    assert record["data"] == own["data"] and record["held_out"] == {"kind": "held-out part",
+                                                                     "delivery": trained.notes["corpus"]["key"]}
 
 
-@pytest.mark.parametrize("reader", ["model", "base"])
-def test_bits_per_byte_refuses_a_start_s_held_out_part_after_a_model_that_learned_plain_text(trained, reader):
-    # the model, or base between it and pocket, read plain texts of another corpus, which may be held-out texts of
-    # pocket's: nothing held out is known to be unread
-    def read_plain(provenance, notes):
-        fine_tuning(provenance, notes)
-        (provenance if reader == "model" else provenance["start"]["provenance"])["learned"] = {"plain": 100}
+def test_a_held_out_part_of_tokens_of_another_vocabulary_is_read_in_the_model_s_tokens(trained, monkeypatch):
+    # a corpus delivered as tokens holds them in the vocabulary it was made with: wpt eval decodes them with it and
+    # makes them again with the model's, so the model reads what it would read of the same texts
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+    note, made_with = trained.notes["corpus"], Tokenizer([])  # no merge: a token is a byte
+    bytes_only = resources.held_out(note, tokenized.tokenized(dock_api.url(), note, made_with, "b" * 64,
+                                                              ["held_out"])["held_out"])
+    monkeypatch.setattr(held_out, "held_out_part", lambda context: (note["key"], bytes_only, made_with))
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+    assert bytes_only["total_tokens"] > own["data"]["tokens"]  # the bytes were read as other tokens
+    assert record["data"] == own["data"]
 
-    changed(trained, read_plain)
-    whose = "the model" if reader == "model" else "its start model base"
-    with pytest.raises(SystemExit, match=f"EvalError: .*{whose} learned plain text of a corpus other than the one of "
-                                         "its start model pocket"):
-        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
-    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
-
-def test_bits_per_byte_refuses_a_start_s_held_out_part_an_erasure_reached(trained):
-    # checked as the model's own held-out part is: its texts are not to be read again
-    def tuned(provenance, notes):
-        pocket = copy.deepcopy(provenance)
-        without_held_out(provenance, notes)
-        started(provenance, pocket, "pocket")
-
-    changed(trained, tuned)
+def test_a_held_out_part_the_dock_does_not_hold_or_an_erasure_reached_refuses_the_evaluation(trained, monkeypatch):
     note = trained.notes["corpus"]
     dock_api.put_json(dock_api.url(), f"{deliveries.folder_of(note['key'])}/{deliveries.NOTE}",
                       deliveries.reached(note, ["erasure-1"]))
-    with pytest.raises(SystemExit, match=f"EvalError: .*the corpus delivery {note['key']}, the one its start model "
-                                         "pocket learned from, is stale"):
+    with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {note['key']}, whose held-out part wpt "
+                                         "eval measures every model on, is stale"):
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
+    monkeypatch.setattr(eval_corpus, "HELD_OUT", "0" * 64)
+    with pytest.raises(SystemExit, match="EvalError: the dock holds no corpus delivery 0{64}"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 
 
-@pytest.mark.parametrize("change, refused", [
-    *NO_HELD_OUT,
-    (lambda provenance, notes: provenance["deliveries"]["corpus"].update(key="0" * 64), "holds no corpus delivery"),
-])
-def test_bits_per_byte_named_refuses_a_model_whose_corpus_has_no_held_out_part(trained, change, refused):
-    changed(trained, change)
-    with pytest.raises(SystemExit, match=f"EvalError: .*{refused}"):
-        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
-    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
-
-
-# one case of NO_HELD_OUT: each reason comes from the check the refusal test above runs for both, and a whole run
-# of every test is a minute on the CPU
-@pytest.mark.parametrize("change, reason", NO_HELD_OUT[1:2])
-def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_which_is_not_measured(
-        trained, change, reason, monkeypatch):
-    changed(trained, change)
-    # one probe of each language and level of two families: the full set is hours on the CPU
+# a whole run of the battery is a minute on the CPU
+def test_the_pretraining_battery_runs_each_of_its_tests_once_on_its_fixed_set(trained, monkeypatch):
+    # one probe of each language and level of two families: the full set is long on the CPU
     every, two = probes.items, {name: FAMILIES[name] for name in ("stated_rule", "secret_word")}
     monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, two))
     written = openings.openings
     monkeypatch.setattr(openings, "openings", lambda count: written(4))
     main(["--battery", "pretraining", str(trained.folder)])
     records = {path.stem: json.loads(path.read_text()) for path in (trained.folder / "evals").glob("*.json")}
-    assert set(records) == {"answer_from_context", "copying", "general_knowledge", "health", "bits_per_byte",
-                            "calibration", "context_curve", "continuations", "own_context", "probes",
-                            "recall"}  # the run went on past them
-    data = records["bits_per_byte"]["data"]
-    assert data["measured"] is False and set(data) == {"measured", "reason"}
-    assert data["reason"].startswith("no held-out part in this corpus") and reason in data["reason"]
-    assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
-    assert records["continuations"]["data"]["held_out"]["measured"] is False  # the openings alone
-    # every score but health's, a diagnostic of a fixed reading, says how many items it read and why it stopped
+    assert set(records) == set(BATTERIES["pretraining"])
+    # every score but health's, a diagnostic of a fixed reading, says how many items its fixed set holds
     for record in records.values():
         for one in record["scores"] if record["test"] != "health" else []:
-            assert 0 < one["read"] <= one["of"] and one["stop"], (record["name"], one["name"])
-    card = (trained.folder / "README.md").read_text()
-    shown = card[card.index("### bits_per_byte"):card.index("Data: [evals/bits_per_byte.json]")]
-    assert "Not measured: " in shown and reason in shown and "bits per byte" not in shown
-    # the report, written by every run, opens with the tests not measured
+            assert 0 < one["read"] <= one["of"], (record["name"], one["name"])
     report = (trained.folder / "evals" / "report" / "report.md").read_text()
-    assert "bits_per_byte, " in report.split("## Scores")[0]
+    assert "## Not measured" not in report
     assert "| probes | probes.margin (nats) |" in report

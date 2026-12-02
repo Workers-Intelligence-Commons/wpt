@@ -24,9 +24,10 @@ uv run wpt eval runs/new --battery pretraining --reference runs/old   # with the
 
 Tests named after the folder run instead of the battery's.
 
-It reads the model folder that `wpt train` wrote, and the corpus the model
-was trained on from the dock named by `DOCK`, the one its
-`provenance.json` names; it never reads the depot. Each result goes to
+It reads the model folder that `wpt train` wrote, and the held-out text
+from the dock named by `DOCK`; it never reads the depot, nor the texts a
+model learned from. Each test runs once, on its fixed set, and its result
+goes to
 `<model folder>/evals/<name>.json` and the model card (`README.md`) is
 written again to show it. Then the run writes the report, the table of
 every score of the folder's results, to `<model folder>/evals/report/`,
@@ -40,18 +41,17 @@ judges another's text, the model under test included.
 ## The held-out text
 
 The tests of real text read one held-out text, read once per run and
-shared by them (`wpt.eval.held_out`): the held-out part of the model's
-corpus ([data-selection.md](data-selection.md), "The parts of a corpus"),
-or, for a model whose corpus has none and that started from another
-model ([training.md](training.md), "Starting from a model"), the held-out
-part of the nearest start along its chain of starts whose corpus has one.
-That holds only while no model after that start learned plain text: such
-a model may have read held-out texts of the start's, and is not measured
-there. A corpus delivery of the chain the dock no longer holds, and a
-held-out part an erasure reached, are refused. A corpus delivered as
-tokens (the preparation `wpt-tokens`) holds its held-out part's token
-files already; they are read when the vocabulary they were made with is
-the model's.
+shared by them (`wpt.eval.held_out`): the held-out part
+([data-selection.md](data-selection.md), "The parts of a corpus") of one
+corpus delivery that `wpt.eval.corpus.HELD_OUT` names, the same for every
+model, whatever corpus it learned from. Nothing of the model folder
+chooses it. It is the corpus of the loop45 runs, made from change 32195 of
+the public depot, about 8,300 texts and 65 MB. That corpus was delivered
+as tokens (the preparation `wpt-tokens`) of one vocabulary: a model of
+that vocabulary reads those tokens, and a model of another one reads the
+same texts, decoded and made into tokens again with its own vocabulary.
+A held-out part the dock no longer holds, or that an erasure reached,
+refuses the evaluation.
 
 Its texts form one stream of bytes, cut into chunks of 64 KiB. A token
 belongs to the chunk of its first byte, so two models of different
@@ -61,14 +61,8 @@ text from its start, END first, in windows of the model's context that
 each start on the last token of the window before, so a token's context
 is the same whichever chunks are read. One pass gives every token's
 loss, rank, entropy and likeliest token's probability
-(`model.measures`). The chunks are read in one order shared by every test
-of the held-out text, each chunk once a run, as far as the test that
-needs the most asks.
-
-A corpus the depot built under `corpora/`, or one whose order leaves the
-held-out part out, has no held-out part. The tests of the held-out text
-then raise `NotMeasured`, and the report opens with them: "no held-out
-part in this corpus", the tests not measured, and why.
+(`model.measures`). The tests of the held-out text share one fixed set of
+128 chunks, read once a run.
 
 ## Scores
 
@@ -100,60 +94,47 @@ is measured from the runs of other seeds when `--seeds` names them;
 otherwise it is the published figure of
 [knowledge/run-to-run-spread.md](knowledge/run-to-run-spread.md) where
 one fits the score, which the test gives it
-(`wpt.eval.sequential.published_spread`): 0.01 nats per token for a mean
+(`wpt.eval.sets.published_spread`): 0.01 nats per token for a mean
 of losses (bits per byte converted at the tokens per byte read), 2 points
 for a share of right answers. Any other score's seed spread is unknown.
 
-## How many items a test reads
+## Fixed sets
 
-Every test reads its items in one seeded order (`wpt.eval.sequential`).
-A model measured alone reads every item: that full measurement is what a
-later comparison pairs with, and never runs again. Beside a reference
-(`--reference`), it reads by batches and stops once each gap is decided.
-Items are
-whatever the test is made of: chunks of the held-out text, probes,
-prompts. The order puts one item of every stratum first (a family and
-language, a share and language), then spreads the rest so every first
-part of it holds each stratum in its share. The seed is fixed, so a model
-and its reference read the same items in the same order, and the result
-records it.
+Every test reads a fixed set of items, the same for every model
+(`wpt.eval.sets`): picked once from all it could read, in an order drawn
+from one seed that puts one item of every stratum first (a family and
+language, a share and language) and then spreads the rest so each part of
+the order holds each stratum in its share. Nothing is drawn at run time,
+and nothing of the model picks the items, so two models evaluated apart
+give scores that compare directly. Every model reads its whole set.
 
-Beside a reference, after each batch, one rule decides for every score
-that is no diagnostic and has a known seed spread s, its decisive scores:
-stop once the gap paired on the items both read is decided, its
-confidence interval excluding 0 (significant) or lying within s of 0
-(smaller than what another seed gives). The reference's per-item results
-come from its own result files; its items bound what can be paired, and a
-gap still undecided when they run out stops there, and says so. A
-reference measured alone holds every item.
+A set holds enough items for an order of magnitude its error makes
+reliable, and no more: the error then comes mostly from how much the
+items differ from one another, which a larger set barely shrinks. Bits
+per byte, for instance, varies by 0.58 from one chunk of the held-out text
+to the next, so its 128 chunks give it an error of about 0.05 on a value
+near 1.9; four times as many would only halve that error. Each test's
+docstring gives its number and why. Two models are compared on the same
+set, where what an item's difficulty adds to both cancels in the paired
+gap.
 
-Before it, a floor of 50 items, at which the standard error is
-itself known to about 10%, and one item of every stratum; at most, every
-item. The intervals are a confidence sequence (the normal mixture of
-Robbins, as in Waudby-Smith et al., *Time-uniform central limit theory*,
-2021): they hold the true value at every batch at once with probability
-95%, so looking after each batch is valid, which a z test repeated after
-each batch is not. A test stops when all its decisive scores may stop; a
-score with no known seed spread decides nothing and is read as far, and
-a test with none reads every item. Each score's row says how many items
-it read, out of how many, and why the reading stopped. `health`, a
-diagnostic, reads a fixed number of windows.
-
-One model's figure on items drawn from a few million tokens moves with the
-items far more than with the seed (the loss of a model on its held-out
-text has a standard error of about 0.025 bits per byte from its chunks,
-against a seed spread of about 0.005), so no early stop could make a model
-measured alone reliable to the seed spread: it reads every item. Nor does
-a score at chance or at ceiling stop early, since the model may yet be a
-reference. Beside a reference, the items' own spread cancels in the paired
-gap, and a gap is decided on far fewer.
+| Test | Its fixed set |
+| --- | --- |
+| `bits_per_byte`, `context_curve`, `recall`, `calibration` | 128 chunks of the held-out text, about 2.6 million tokens, shared |
+| `own_context` | 64 held-out texts |
+| `continuations` | 32 openings written by hand and 64 held-out texts |
+| `probes` | 32 items of each family, language and level, about 4,200; 4 of each read again with a changed start, 2 of each written after |
+| `general_knowledge` | its 168 questions |
+| `copying` | 64 prompts of each measure and kind |
+| `answer_from_context` | 50 items of each of its 4 formats |
+| `health` | 64 windows of 1,024 tokens |
 
 ## The report
 
 Every run writes the table of every score in the folder's results to
 `evals/report/report.md`, and the same rows to `evals/report/report.json`.
 It opens with the tests not measured and why. Each row gives the score's value and error, mark, chance, ceiling, human
-reference and seed spread; the diagnostics come in a table of
+reference, seed spread and the items of its set; the diagnostics come in a table of
 their own. `--seeds FOLDER ...` names the runs of the same order with
 other seeds, from which the seed spread of each score is worked out.
 
@@ -161,11 +142,11 @@ other seeds, from which the seed spread of each score is worked out.
 
 `--reference FOLDER`, a model folder evaluated already, adds to the same
 report, for each score, the reference's value and the
-gap between the two, paired on the items both hold: each model's
-deviation from its own value is compared item by item, so what an item's
-difficulty adds to both cancels. The row gives the gap's error, a p-value
-that stays valid however often the gap was looked at while reading
-(`wpt.eval.sequential.anytime_p`), the gap in seed spreads when the
+gap between the two, paired on the items both hold, the same fixed set:
+each model's deviation from its own value is compared item by item, so
+what an item's difficulty adds to both cancels. The row gives the gap's
+error, its two-sided p-value (`wpt.eval.sets.p_value`), the gap in seed
+spreads when the
 spread is known, and whether the gap stays significant after the Benjamini-Hochberg
 correction over every score that is not a diagnostic (a false discovery
 rate of 5%). A score whose test file or held-out text differs
@@ -233,8 +214,8 @@ def run(context):
   what the model's experts, attention heads and Engram do while it reads
   them; all in token ids, and it holds no tensors on this machine;
 - `name`, the result being measured, and `reference` and `seeds`, the
-  folders `--reference` and `--seeds` name, which
-  `wpt.eval.sequential.read` reads to decide when to stop;
+  folders `--reference` and `--seeds` name, from which
+  `wpt.eval.sets.read` works out each score's seed spread;
 - `shared`, what the tests of one run read once: the held-out text and
   its reading;
 - `device`: where the model runs, in words;
@@ -257,12 +238,12 @@ test named refuses the model as any failure does, and the run stops. Any
 other exception a test raises stops the run, and the results already
 written stay.
 
-A test of many items reads them through `wpt.eval.sequential.read(context, units,
-measure, figures)`: `units` are its items' ids with their strata,
-`measure(ids)` measures a batch, and `figures(ids)` gives the scores of
-the items read so far; a score gets its published seed spread from
-`published_spread`, and the figures that only explain the others are
-diagnostics.
+A test of many items reads them through `wpt.eval.sets.read(context,
+units, measure, figures, count)`: `units` are its items' ids with their
+strata, `count` the size of its fixed set (all of them when `None`),
+`measure(ids)` measures the set, and `figures(ids)` gives its scores; a
+score gets its published seed spread from `published_spread`, and the
+figures that only explain the others are diagnostics.
 
 A test is plain code, not an order file, so it can measure whatever the
 question needs. The result file records the test file's sha256 and
@@ -287,7 +268,7 @@ Each file's docstring says what it measures and how.
 | `general_knowledge` | What everyone knows: the questions of `general_knowledge.json`, in French and in English, each against three wrong answers of the same kind: the margin, the share of right choices, the first token's rank and probability; whether the model writes the answer. |
 | `copying` | Whether the model reuses what its context says: how much cheaper a sequence of words is the third time it is read, and a value stated then asked for, against three others; whether it writes them back. |
 | `answer_from_context` | Whether the model answers a question with what a short text just told it, in the formats of questions and conversations, against other values of the same kind; the line it writes, greedily and sampled. |
-| `continuations` | What the model writes after openings written by hand and, when the corpus has a held-out part, after the start of held-out texts across shares and both languages, greedily and sampled, beside the author's true continuation: repeated runs of tokens and loops, the spread between samples, the language and genre kept, code that parses, where a document ends, what the text costs the model, the names of the prompt kept and the years it does not hold, and how much the continuation still follows from its prompt early and late. |
+| `continuations` | What the model writes after openings written by hand and after the start of held-out texts across shares and both languages, greedily and sampled, beside the author's true continuation: repeated runs of tokens and loops, the spread between samples, the language and genre kept, code that parses, where a document ends, what the text costs the model, the names of the prompt kept and the years it does not hold, and how much the continuation still follows from its prompt early and late. |
 
 ### Probes
 
@@ -309,7 +290,8 @@ read as text right after its prompt; the margin is what the cheapest
 wrong answer costs less what the cheapest accepted one costs, in nats.
 The same items come on every run. The
 figures by family, language and level are diagnostics. The model writes
-after the first items read of each family, language and level, and what it writes is checked: an accepted answer
+after the first items of each family, language and level, and what it
+writes is checked: an accepted answer
 present, the forbidden strings absent, a word written exactly as many
 times as the item says, what opens closed, Python that parses, the
 language and the genre kept.
@@ -317,11 +299,10 @@ language and the genre kept.
 ### Continuations
 
 `continuations` makes the model write 256 tokens, greedily and in four
-samples, after 96 openings of documents written by hand
+samples, after 32 openings of documents written by hand
 (`wpt.eval.probes.openings`: stories, letters, news, encyclopedia
 entries, recipes, dialogues, lists and Python, in French and in English),
-which have no true continuation, and, when the corpus has a held-out
-part, after the first 256 tokens of held-out texts, in turn from each
-share and language. After a held-out text, each figure is measured on the
+which have no true continuation, and after the first 256 tokens of 64
+held-out texts, in turn from each share and language. After a held-out text, each figure is measured on the
 true continuation too, its human reference; the prompts and the true
 texts stay out of the result, which keeps only the texts' ids.

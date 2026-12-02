@@ -9,10 +9,10 @@ for a model that does not look back, the more the better. The pairs are
 grouped by the distance between the two occurrences, in tokens: 1-64,
 65-512, 513-4,096 and past 4,096, so the figure says how far back the
 model still finds what it read, as diagnostics. Each pair is counted in
-the chunk of its second occurrence. The chunks are read in the order
-every test of the held-out text shares (wpt.eval.held_out.read_held_out),
-until the gain, a difference of losses whose seed spread is taken as the
-validation loss's, is reliable.
+the chunk of its second occurrence. It reads the fixed set of chunks every
+test of the held-out text shares (wpt.eval.held_out.read_held_out:
+CHUNKS chunks, and why that many); the gain, a difference of losses, has
+the validation loss's seed spread.
 """
 
 import numpy as np
@@ -20,7 +20,7 @@ import numpy as np
 from wpt.eval import Result
 from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import from_items
-from wpt.eval.sequential import described, published_spread
+from wpt.eval.sets import described, published_spread
 
 COMMON = 1000
 DISTANCES = ((1, 64), (65, 512), (513, 4_096), (4_097, None))
