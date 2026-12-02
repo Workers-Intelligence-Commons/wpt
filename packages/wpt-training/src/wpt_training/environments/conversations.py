@@ -15,8 +15,10 @@ in an order drawn from the order's seed and the step's number in the order,
 `batch` conversations per update (the last update of an epoch may hold
 fewer). Conversation j of an update goes to process j % world_size, and
 each process takes --micro-batch of its conversations per pass (default:
-all of them); a process left with fewer passes than the others makes
-passes that learn nothing, so that every process makes as many.
+all of them, or the number the runner chose from the device's memory,
+per_pass, foreseeing each conversation as long as the longest); a process
+left with fewer passes than the others makes passes that learn nothing,
+so that every process makes as many.
 
 A corpus with no conversation tagged `tag` is refused before any step runs
 (check_corpus). Each conversation must fit the model's context
@@ -110,7 +112,9 @@ class Conversations(Environment):
         self.learned = found["learned"]
         self.tokens = sum(len(ids) for ids, _, _ in self.examples)
         self.per_epoch = math.ceil(len(self.examples) / settings["batch"])
-        self.stage_list = (Stage(settings["epochs"] * self.per_epoch, settings["batch"]),)
+        longest = max((len(ids) - 1 for ids, _, _ in self.examples), default=None)  # a pass's inputs
+        self.stage_list = (Stage(settings["epochs"] * self.per_epoch, settings["batch"], longest=longest),)
+        self.micro = data.micro_batch
         order = torch.Generator().manual_seed(data.step_seed)
         self.orders = [torch.randperm(len(self.examples), generator=order).tolist() for _ in range(settings["epochs"])]
         self.losses = []
@@ -126,13 +130,18 @@ class Conversations(Environment):
         learned = sum(sum(learn[1:]) for _, learn in chosen)
         mine = chosen[strategy.rank::strategy.world_size]
         share = math.ceil(len(chosen) / strategy.world_size)
-        micro = self.data.micro_batch or share
+        micro = self.micro or share
         passes = []
         for a in range(math.ceil(share / micro)):
             examples = mine[a * micro:(a + 1) * micro]
             # a pass that learns nothing: every process makes as many passes, each process's gradients shared at once
             passes.append((*_batch(examples or chosen[:1], strategy.device, learn=bool(examples)), learned))
         return passes
+
+    def per_pass(self, index, examples):
+        """Each process takes `examples` of its conversations per pass: the
+        runner's choice (wpt_training.memory)."""
+        self.micro = examples
 
     def after_update(self, step, loss):
         self.losses.append(loss)

@@ -355,10 +355,13 @@ class Optimizer:
 class Stage:
     """Part of a step: `steps` updates of batch_size examples each, over
     every process together; block_size is the windows' length for text
-    windows, None for other examples."""
+    windows, None for other examples. longest: for examples of no fixed
+    length, the tokens of the longest a pass may hold, by which the runner
+    foresees a pass's memory; None when unknown."""
     steps: int
     batch_size: int
     block_size: int | None = None
+    longest: int | None = None
 
 
 def step_seed(seed: int, number: int) -> int:
@@ -461,11 +464,11 @@ class Environment:
     evaluations measure, "held_out" (text no step trains on) or "training"
     (text the step trains on), None for an environment that does not
     evaluate. An environment whose stages have a
-    window length may define per_pass(index, examples): stage index (from
-    0) then takes that many examples per pass in each process, which the
-    runner chooses for a stage whose whole share does not fit the device's
-    memory (memory.py); without it, the runner leaves its passes as they
-    are."""
+    window length, or the length of their longest example, may define
+    per_pass(index, examples): stage index (from 0) then takes that many
+    examples per pass in each process, which the runner chooses for a
+    stage whose whole share does not fit the device's memory (memory.py);
+    without it, the runner leaves its passes as they are."""
 
     stage_list: tuple = ()
     tokens: int = 0

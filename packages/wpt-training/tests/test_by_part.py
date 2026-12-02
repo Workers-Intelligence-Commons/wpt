@@ -336,6 +336,49 @@ def test_the_windows_per_pass_the_options_ask_for_are_kept(dataset, monkeypatch)
         stages_run(dataset, monkeypatch, [(16, 4)], 3, micro_batch=2)
 
 
+def test_a_stage_of_conversations_takes_fewer_per_pass_foreseen_as_long_as_the_longest(monkeypatch):
+    # 6 conversations of 12 to 22 tokens, 4 per update, each foreseen as the longest (21 tokens of inputs)
+    # at 4 GiB kept and 2 GiB recomputing: with 5 GiB the stage recomputes, 2 conversations per pass; the
+    # passes add up to the whole update's, within rounding
+    from types import SimpleNamespace
+
+    from wpt_training import in_process, memory
+
+    generator = torch.Generator().manual_seed(7)
+    found = []
+    for length in (12, 16, 20, 14, 22, 18):
+        ids = torch.randint(50, (length,), generator=generator).tolist()
+        found.append((ids, [index >= length // 2 for index in range(length)], ids))
+    manager = SimpleNamespace(examples=lambda: {"examples": found, "learned": {"conversation": len(found)}})
+    step = load_step({"step": "answer-as-assistant", "settings": {"epochs": 1, "batch": 4}}, PARTS)
+    results = []
+    for automatic in (False, True):
+        torch.manual_seed(1337)
+        model = WPT(ModelConfig(**{**TINY, "block_size": 32}))
+        monkeypatch.setattr(memory, "reader", lambda device, model=model: FakeMemory((5 * GIB, 0, 0), model,
+                                                                                      (4 * GIB, 2 * GIB)))
+        passes, run_pass, said = [], model._pass, []
+
+        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass):
+            if torch.is_grad_enabled():
+                passes.append((*idx.shape, model.recompute))
+            return run_pass(first, idx, *args)
+
+        model._pass = counted
+        environment = step.start_environment(Data(step.name, None, {}, None, CPU, Telemetry.off(), lambda *_: None,
+                                                  1337, 1, call=in_process(manager)))
+        train(model, CPU, step, step.start_method(), environment, 1337, 1, options=Options(automatic=automatic),
+              log=lambda text, *_: said.append(text))
+        results.append(({k: v.clone() for k, v in model.state_dict().items()}, passes, said))
+    (whole, whole_passes, _), (chosen, chosen_passes, said) = results
+    assert {(rows, recomputed) for rows, _, recomputed in whole_passes} == {(4, False), (2, False)}
+    trained = [(rows, recomputed) for rows, _, recomputed in chosen_passes if rows <= 4]  # beside the probes
+    assert set(trained) == {(2, True)} and len(trained) == 1 + 3  # the trial, then 4 and 2 conversations
+    assert any("stage 1: recompute the layers, 2 windows per pass: a pass of 84 tokens" in line for line in said)
+    for name, value in whole.items():
+        torch.testing.assert_close(chosen[name], value, rtol=1e-4, atol=1e-6)
+
+
 def test_every_process_runs_a_stage_as_the_one_with_the_least_memory_left(monkeypatch):
     # 2 processes share a batch of 8 windows of 256 tokens, 4 each; this one has 9 GiB and foresees its pass
     # of 4 windows at 8.4 GiB recomputing; the other's choice, as the processes exchange it, is taken where
@@ -378,7 +421,7 @@ def test_every_process_runs_a_stage_as_the_one_with_the_least_memory_left(monkey
 def test_a_way_the_run_asks_for_is_kept_while_the_stage_chooses_its_windows_per_pass(monkeypatch, asked):
     # --recompute or --no-recompute: a batch of 8 windows of 256 tokens, each window foreseen at 4.2 GiB
     # kept and 2.1 GiB recomputing, with 9 GiB left: recomputing, 4 windows per pass; every activation kept,
-    # 2; a stage of examples with no fixed length runs as asked, unmeasured
+    # 2; a stage of examples with no fixed length runs as asked, unmeasured, unless it knows its longest
     from types import SimpleNamespace
 
     from wpt_training import Stage, memory, runner
@@ -397,6 +440,7 @@ def test_a_way_the_run_asks_for_is_kept_while_the_stage_chooses_its_windows_per_
     assert (recompute, windows, segment) == (asked, 4 if asked else 2, 0)
     assert said.startswith(f"{'recompute the layers' if asked else 'every activation kept'}, {windows} windows ")
     assert chosen(Stage(1, 8, None))[:3] == (asked, 0, 0)
+    assert chosen(Stage(1, 8, None, longest=256))[:3] == (asked, 4 if asked else 2, 0)
 
 
 def test_fewer_windows_per_pass_add_up_to_the_gradient_of_the_whole_pass(dataset):

@@ -105,8 +105,9 @@ class Options:
     that runs under the profiler: profiling.py; 0 none), recompute_from
     (with a model that recomputes its layers, model.recompute, a stage of
     windows shorter than this many tokens keeps every activation instead;
-    0 every stage recomputes), automatic (each stage of text windows
-    chooses from a measure of the device's memory: every activation kept
+    0 every stage recomputes), automatic (each stage of text windows, or
+    of examples whose longest it knows (Stage.longest), chooses from a
+    measure of the device's memory: every activation kept
     or the layers recomputed, unless recompute_asked, and, where
     micro_batch or segment is 0, the windows of a pass or the length of
     its segments; memory.py), micro_batch (the examples per pass in one
@@ -296,7 +297,7 @@ def _part(model, method, stage, strategy) -> int:
     from . import parts
 
     part = getattr(model, "PART", 1)
-    if not isinstance(method, TextMethod):
+    if not isinstance(method, TextMethod) or stage.block_size is None:  # segments are of windows
         return 0
     try:
         parts.check(model, method, (stage,), part, strategy)
@@ -319,12 +320,13 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
 
     found = memory.reader(strategy.device)
     way = "the layers recomputed" if asked else "every activation kept"
-    if stage.block_size is None:
+    if stage.block_size is None and stage.longest is None:
         return bool(asked), 0, options.segment, f"{way}: its examples have no fixed length to measure the memory of"
     if found is None or not hasattr(model, "carried"):
         return bool(asked), 0, options.segment, f"{way}: nothing measures the memory of {strategy.device.type}"
     split = strategy.splits_windows
-    length = stage.block_size // strategy.world_size if split else stage.block_size
+    # examples of no fixed length are foreseen as long as the longest
+    length = stage.block_size // strategy.world_size if split else stage.block_size or stage.longest
     share = stage.batch_size if split else -(-stage.batch_size // strategy.world_size)
     # an environment that cannot take another number of windows per pass keeps its own
     windows = options.micro_batch or (0 if hasattr(environment, "per_pass") else share)

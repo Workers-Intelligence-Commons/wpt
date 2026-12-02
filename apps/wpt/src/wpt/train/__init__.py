@@ -114,9 +114,10 @@ A step's batch is the number of examples per update over every process
 together, so the same order trains the same way on any hardware. Each
 process takes --micro-batch examples per pass (default: all of its share of
 each batch) and adds passes up until the batch is complete. Without
---micro-batch, --recompute or --no-recompute, a stage of text windows whose
-share does not fit the GPU's memory takes fewer windows per pass, and one
-whose single window does not fit runs it in segments; the stage chooses
+--micro-batch, --recompute or --no-recompute, a stage of text windows or
+conversations whose share does not fit the GPU's memory takes fewer per
+pass (conversations foreseen as long as the longest), and one whose single
+window does not fit runs it in segments; the stage chooses
 both from a measure when it starts, and a stage no pass fits is refused
 (docs/training.md, "Recomputing layers"). The training does not change.
 
@@ -313,8 +314,8 @@ def parse_size(text):
 OPTIONS = [
     ("out", str, "runs/default", "model folder to write"),
     ("micro-batch", int, None, "examples per pass in one process (default: its whole share of each batch, or for "
-                               "a stage of text windows, see --recompute, the windows that fit "
-                               "the GPU's memory)"),
+                               "a stage of text windows or conversations, see --recompute, the examples "
+                               "that fit the GPU's memory)"),
     ("checkpoint-every", int, 500, "write a checkpoint every N updates of a step (0: none during a step); each "
                                    "step's result is kept on the dock when it ends"),
     ("segment", int, 0, "run a window longer than this many tokens as consecutive segments (with --strategy split, "
