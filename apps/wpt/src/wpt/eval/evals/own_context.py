@@ -1,13 +1,13 @@
 """Own context: whether the model uses *this* text to predict how it goes
 on, and how far back, on the held-out texts (wpt.eval.held_out).
 
-From each of up to TEXTS texts of the split with at least SHORTEST tokens,
+From each of up to TEXTS texts with at least SHORTEST tokens,
 the continuation is its CONTINUATION tokens after a prefix of p tokens (p
 its length less the continuation, at most LONGEST and within the model's
 context). The continuation's bits per byte is measured after:
 
 - its true prefix (true);
-- the prefix of another text of the same split, its first p tokens
+- the prefix of another text of the held-out text, its first p tokens
   (swapped): the gain swapped - true says how much the model draws from
   this very text rather than from text in general;
 - the last k tokens of its true prefix, for each k of CUTS below p
@@ -29,11 +29,10 @@ import numpy as np
 
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
-from wpt.eval.held_out import CHUNK_BYTES, in_calls, split_of, texts
+from wpt.eval.held_out import in_calls, texts
 from wpt.eval.scores import from_items
 from wpt.eval.sequential import described, published_spread, read
 
-BY_SPLIT = True
 TEXTS = 200
 CONTINUATION = 256
 SHORTEST = 512 + CONTINUATION
@@ -41,11 +40,11 @@ LONGEST = 4096
 CUTS = (64, 512, 4096)
 
 
-def chosen(found, split: str, block_size: int) -> list:
-    """(text, p) of up to TEXTS texts of the split, each long enough, in the texts' order."""
+def chosen(found, block_size: int) -> list:
+    """(text, p) of up to TEXTS texts, each long enough, in the texts' order."""
     picked = []
     for text in found.texts:
-        if len(text.tokens) < SHORTEST or split_of(text.start // CHUNK_BYTES) != split:
+        if len(text.tokens) < SHORTEST:
             continue
         p = min(len(text.tokens) - CONTINUATION, LONGEST, block_size - CONTINUATION - 1)
         if p >= 512:
@@ -105,9 +104,9 @@ def figures(picked, bits, numbers) -> list:
 
 def run(context) -> Result:
     found = texts(context)
-    picked = chosen(found, context.split, context.model.config.block_size)
+    picked = chosen(found, context.model.config.block_size)
     if not picked:
-        return Result({"texts": 0}, f"No held-out text of this split holds {SHORTEST} tokens: nothing measured.")
+        return Result({"texts": 0}, f"No held-out text holds {SHORTEST} tokens: nothing measured.")
     number_of = {text.id: number for number, (text, _) in enumerate(picked)}
     bits = {}
 
@@ -123,5 +122,5 @@ def run(context) -> Result:
              "the last k tokens of the true prefix (truncated): above 0, the model uses that part of its context. "
              + described(summary), "", "| | bits per byte | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores if one.value is not None]
-    return Result({"texts": len(picked), "split": context.split, "reading": summary, "figures": {one.name: one.value for one in scores}},
+    return Result({"texts": len(picked), "reading": summary, "figures": {one.name: one.value for one in scores}},
                   "\n".join(lines), tuple(scores))

@@ -4,7 +4,7 @@
     texts(context)     the texts measured: the held-out part of the model's corpus (or of its
                        start's), each with its share, language, tokens and bytes, cut into
                        chunks of CHUNK_BYTES; NotMeasured when the corpus has none
-    reader(context)    the split's chunks, measured as the tests ask for them: every figure of
+    reader(context)    its chunks, measured as the tests ask for them: every figure of
                        wpt_worker.evaluation.MEASURES of every token of a chunk, its texts read
                        from their start in windows of the model's context
     reading(context, chunk_ids)          those chunks' tokens measured (every chunk when None)
@@ -12,17 +12,15 @@
                                          (wpt.eval.sequential), in the order every test shares
 
 Both are kept in context.shared, so the tests of one run read the texts
-once and each chunk once a split.
+once and each chunk once.
 
 The texts form one stream of bytes, in the order of their document ids. Chunk n is
 bytes n CHUNK_BYTES to (n + 1) CHUNK_BYTES of that stream, and a token
 belongs to the chunk of its first byte: chunks are the items two models
 are paired on, whatever their vocabularies, since both read the same
-bytes. A chunk is of the dev split or of the test split by its number
-(split_of); a run measures the tokens of its split's chunks only, reading
-the windows of its texts that hold them, each text read from its start,
-so a token's context is the same in either split and whichever chunks
-are read.
+bytes. A run reads the windows of the texts that hold the chunks asked
+for, each text read from its start, so a token's context is the same
+whichever chunks are read.
 
 Each text is read as training reads a document: END, its tokens, the END
 that closes it, in windows of block_size + 1 tokens from its first token,
@@ -31,7 +29,6 @@ position is how many tokens of its window come before it (1 for the token
 right after END).
 """
 
-import hashlib
 import math
 import tempfile
 from dataclasses import dataclass
@@ -66,11 +63,6 @@ class Texts:
     texts: list
     source: dict  # what the texts are: {"kind": "held-out part", "delivery", "start"}, which a result records
     total_bytes: int
-
-
-def split_of(chunk: int) -> str:
-    """dev or test: by the first byte of the sha256 of the chunk's number, even for dev."""
-    return "dev" if hashlib.sha256(f"chunk:{chunk}".encode()).digest()[0] % 2 == 0 else "test"
 
 
 def token_bytes(tokenizer, tokens: np.ndarray) -> np.ndarray:
@@ -128,9 +120,8 @@ class Reading:
     rank: np.ndarray
     entropy: np.ndarray
     top_probability: np.ndarray
-    split: str
     block_size: int
-    chunks: int  # the chunks of the split measured
+    chunks: int  # the chunks measured
 
     def chunk_items(self, values: np.ndarray, weights: np.ndarray, mask=None) -> dict:
         """{chunk id: [sum of values, sum of weights]} over the tokens mask keeps (every token when None)."""
@@ -153,26 +144,24 @@ COLUMNS = ("text", "window", "chunk", "position", "token", "bytes", "loss", "ran
 
 
 class Reader:
-    """The held-out text of one split, measured chunk by chunk as the tests ask for chunks: the windows that hold
+    """The held-out text, measured chunk by chunk as the tests ask for chunks: the windows that hold
     a chunk's tokens (the module's docstring), each window measured once a run, whichever chunk asked for it
-    first, and every token of the split it holds kept for every test of the run."""
+    first, and every token it holds kept for every test of the run."""
 
     def __init__(self, context, found: Texts):
         self.context, self.texts = context, found
         self.block = context.model.config.block_size
-        self.windows = []  # (text number, start, end) of every window holding a token of the split
+        self.windows = []  # (text number, start, end) of every window holding a measured token
         self.chunk_windows = {}  # chunk number -> the windows holding its tokens
         self.stratum = {}  # chunk number -> (share, language) of the text of its first token
-        self.streams = []  # per text: (stream, sizes, chunk of each token), None when no token is of the split
-        self.measured = {}  # window -> {column: array} of the tokens of the split it holds
+        self.streams = []  # per text: (stream, sizes, chunk of each token), None when it holds no measured token
+        self.measured = {}  # window -> {column: array} of the measured tokens it holds
         for number, text in enumerate(found.texts):
             stream = np.concatenate([[Tokenizer.END], text.tokens])
             sizes = np.concatenate([[0], text.bytes])
             offsets = text.start + np.concatenate([[0], np.cumsum(sizes)[:-1]])  # each token's first byte
             chunk = offsets // CHUNK_BYTES
-            inside = np.array([split_of(int(n)) == context.split
-                               for n in range(int(chunk.min()), int(chunk.max()) + 1)])
-            wanted = inside[chunk - chunk.min()]
+            wanted = np.ones(len(chunk), dtype=bool)
             wanted[0] = False  # the first END has no loss
             if not wanted.any():
                 self.streams.append(None)
@@ -189,7 +178,7 @@ class Reader:
                 self.windows.append((number, start, end))
 
     def units(self) -> list[tuple[str, tuple]]:
-        """(chunk id, its stratum) of every chunk of the split."""
+        """(chunk id, its stratum) of every chunk."""
         return [(f"chunk:{n}", self.stratum[n]) for n in sorted(self.chunk_windows)]
 
     def measure(self, chunk_ids) -> None:
@@ -201,8 +190,8 @@ class Reader:
             figures = self.context.model.measures([window for window, _ in pending])
             for (_, meta), measured in zip(pending, figures):
                 number, window, start, end = meta
-                stream, sizes, chunk, keep_split = self.streams[number]
-                keep = keep_split[start + 1:end]
+                stream, sizes, chunk, kept = self.streams[number]
+                keep = kept[start + 1:end]
                 count = int(keep.sum())
                 one = {"text": np.full(count, number), "window": np.full(count, window),
                        "chunk": chunk[start + 1:end][keep], "position": np.arange(1, end - start)[keep],
@@ -223,7 +212,7 @@ class Reader:
             send()
 
     def reading(self, chunk_ids=None) -> "Reading":
-        """The Reading of these chunks (every chunk of the split when None), measuring those not measured yet."""
+        """The Reading of these chunks (every chunk when None), measuring those not measured yet."""
         ids = [f"chunk:{n}" for n in sorted(self.chunk_windows)] if chunk_ids is None else list(chunk_ids)
         self.measure(ids)
         numbers = {int(one.split(":")[1]) for one in ids}
@@ -233,24 +222,24 @@ class Reader:
         keep = np.isin(joined["chunk"], list(numbers)) if windows else np.zeros(0, bool)
         kinds = {"loss": np.float64, "entropy": np.float64, "top_probability": np.float64}
         columns = {name: joined[name][keep].astype(kinds.get(name, np.int64)) for name in COLUMNS}
-        return Reading(self.texts, **columns, split=self.context.split, block_size=self.block, chunks=len(numbers))
+        return Reading(self.texts, **columns, block_size=self.block, chunks=len(numbers))
 
 
 def reader(context) -> Reader:
-    """The split's Reader, made once a run and split."""
-    key = ("reader", context.split)
+    """The Reader, made once a run."""
+    key = ("reader",)
     if key not in context.shared:
         context.shared[key] = Reader(context, texts(context))
     return context.shared[key]
 
 
 def reading(context, chunk_ids=None) -> Reading:
-    """Every token of these chunks of the split (all of them when None), measured (the module's docstring)."""
+    """Every token of these chunks (all of them when None), measured (the module's docstring)."""
     return reader(context).reading(chunk_ids)
 
 
 def read_held_out(context, figures):
-    """Read the held-out text of the split by chunks in the order shared by every test of the held-out text
+    """Read the held-out text by chunks in the order shared by every test of the held-out text
     (wpt.eval.sequential.read): figures(reading) gives the test's scores. (scores, the last reading, the
     reading's summary)."""
     found = reader(context)
@@ -260,7 +249,7 @@ def read_held_out(context, figures):
         last["reading"] = found.reading(ids)
         return figures(last["reading"])
 
-    scores, summary = read(context, found.units(), found.measure, scored, key=f"held_out.{context.split}")
+    scores, summary = read(context, found.units(), found.measure, scored, key="held_out")
     return scores, last["reading"], summary
 
 

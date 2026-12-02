@@ -5,7 +5,7 @@ held-out part of its corpus, or of its start's.
 Bits per byte is the nats of every token counted, over ln 2, over the bytes
 those tokens decode to: a token's bytes are those of tokenizer.decode on it
 alone (none for END), so the bytes counted are every byte of the texts of
-the split's chunks, the same for two vocabularies, and two models of
+the held-out text, the same for two vocabularies, and two models of
 different vocabularies on the same held-out text are compared. The loss of
 each END that closes a text is counted, with no byte: the model pays for
 not knowing where a text ends. Each text is read from its start, in
@@ -42,7 +42,6 @@ from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import from_items
 from wpt.eval.sequential import described, published_spread
 
-BY_SPLIT = True
 BANDS = ((1, 100), (101, 1_000), (1_001, 10_000), (10_001, None))  # ranks of tokens by frequency, from 1
 
 
@@ -99,17 +98,17 @@ def run(context) -> Result:
     scores, read, summary = read_held_out(context, lambda one: figures(one, context.model.config.vocab_size))
     whole = scores[0]
     source = read.texts.source
-    data = {"held_out": source, "split": read.split, "chunks": read.chunks, "tokens": int(len(read.loss)),
+    data = {"held_out": source, "chunks": read.chunks, "tokens": int(len(read.loss)),
             "bytes": int(read.bytes.sum()), "block_size": read.block_size,
             "texts": len(set(read.text.tolist())), "reading": summary,
             "figures": {one.name: one.value for one in scores}}
     if not data["bytes"]:
-        return Result(data, "The held-out text holds nothing of this split: nothing measured.", tuple(scores))
+        return Result(data, "The held-out text holds nothing: nothing measured.", tuple(scores))
     start = source.get("start")
     what = f"the held-out part of corpus delivery {source.get('delivery')}" + (
         "" if start is None else f", the corpus of the start model {start['model']} (weights sha256 "
                                  f"{start['sha256']})")
-    lines = [f"{data['texts']:,} texts of {what}, {read.split} split ({read.chunks:,} chunks of 64 KiB, "
+    lines = [f"{data['texts']:,} texts of {what} ({read.chunks:,} chunks of 64 KiB, "
              f"{data['bytes']:,} bytes, {data['tokens']:,} tokens): {whole.value:.4f} ± {whole.error or 0:.4f} bits "
              f"per byte (chance {whole.chance:.2f}). {described(summary)}", "", "| part | bits per byte | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores[1:] if one.value is not None]

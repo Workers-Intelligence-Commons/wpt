@@ -43,9 +43,9 @@ def folder(tmp_path, name, change=None, scores=(), file_sha256="t" * 64):
         change(provenance)
     (path / "provenance.json").write_text(json.dumps(provenance))
     (path / "train.log").write_text("".join(f"update {n} | train loss {5 - n / 10:.2f}\n" for n in range(1, 3)))
-    (path / "evals" / "probes.dev.json").write_text(json.dumps({
-        "name": "probes.dev", "test": "probes", "file": "wpt/eval/evals/probes.py", "file_sha256": file_sha256,
-        "split": "dev", "held_out": HELD_OUT, "device": "cpu", "kernels": None, "data": {}, "scores": list(scores)}))
+    (path / "evals" / "probes.json").write_text(json.dumps({
+        "name": "probes", "test": "probes", "file": "wpt/eval/evals/probes.py", "file_sha256": file_sha256,
+        "held_out": HELD_OUT, "device": "cpu", "kernels": None, "data": {}, "scores": list(scores)}))
     return path
 
 
@@ -100,7 +100,7 @@ def test_the_report_pairs_each_score_on_the_items_both_models_hold(tmp_path):
     assert markdown == a / "evals" / "report" / "report.md" and data == a / "evals" / "report" / "report.json"
     text = markdown.read_text()
     assert "## What differs without being controlled" in text and "Architecture: loops: 0 → 2." in text
-    assert "| probes.dev | probes.margin |" in text and "unknown" in text
+    assert "| probes | probes.margin |" in text and "unknown" in text
     assert json.loads(data.read_text())["invalid"] is False
 
 
@@ -135,13 +135,13 @@ def test_the_report_and_its_end_note_name_the_tests_a_model_was_not_measured_on(
     items = {f"p{n}": [float(n), 1.0] for n in range(5)}
     a, b = (folder(tmp_path, name, None, [score("probes.margin", items)]) for name in ("a", "b"))
     reason = "no held-out part in this corpus (the model learned from corpus c, which has no held-out part)"
-    for split in ("dev", "test"):
-        (a / "evals" / f"bits_per_byte.{split}.json").write_text(json.dumps({
-            "name": f"bits_per_byte.{split}", "test": "bits_per_byte", "file": "wpt/eval/evals/bits_per_byte.py",
-            "file_sha256": "b" * 64, "split": split, "held_out": None, "device": "cpu", "kernels": None,
+    for name in ("bits_per_byte", "recall"):
+        (a / "evals" / f"{name}.json").write_text(json.dumps({
+            "name": name, "test": name, "file": f"wpt/eval/evals/{name}.py",
+            "file_sha256": "b" * 64, "held_out": None, "device": "cpu", "kernels": None,
             "data": {"measured": False, "reason": reason}, "scores": []}))
     text = write(a, b)[0].read_text()
-    assert f"- a: **bits_per_byte.dev, bits_per_byte.test not measured**: {reason}." in text
+    assert f"- a: **bits_per_byte, recall not measured**: {reason}." in text
     assert text.index("## Not measured") < text.index("## Scores")
-    assert any(entry["kind"] == "not_measured" and "bits_per_byte.dev, bits_per_byte.test" in entry["text"]
+    assert any(entry["kind"] == "not_measured" and "bits_per_byte, recall" in entry["text"]
                for entry in differences(a, b))

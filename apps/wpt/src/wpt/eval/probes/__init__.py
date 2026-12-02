@@ -5,7 +5,7 @@ of wpt.eval.probes.families filled with words of wpt.eval.probes.words.
 
     Item                      one probe: a prompt, the answers accepted, wrong answers of the same kind,
                               and what the model's writing must hold or not
-    items(split, per_cell)    every item of a split: per_cell items for each family, language and level
+    items(per_cell)           every item: per_cell items for each family, language and level
     windows(tokenizer, item)  the token windows that judge an item, each candidate read as text after it
     judged(item, figures)     an item's margin, choice, first token's rank and probability, from them
     check(item, text)         whether what the model wrote after an item passes its checks
@@ -73,15 +73,8 @@ def _seed(*parts) -> int:
     return int.from_bytes(hashlib.sha256(":".join(map(str, parts)).encode()).digest()[:8], "big")
 
 
-def split_of(item) -> str:
-    """dev or test, by the first byte of the sha256 of the item's prompt and accepted answers: even for dev. An
-    item is of one split only, whatever draw made it."""
-    text = "\x00".join((item.prompt,) + tuple(item.expected))
-    return "dev" if hashlib.sha256(text.encode("utf-8")).digest()[0] % 2 == 0 else "test"
-
-
-def items(split: str, per_cell: int, families=None) -> list[Item]:
-    """per_cell items of each family, language and level of the split, in a fixed order, each with its id
+def items(per_cell: int, families=None) -> list[Item]:
+    """per_cell items of each family, language and level in a fixed order, each with its id
     (family/language/level/number)."""
     from .families import FAMILIES, FIXED
     found = []
@@ -100,7 +93,7 @@ def items(split: str, per_cell: int, families=None) -> list[Item]:
                     if item is None:
                         continue
                     key = (item.prompt, item.expected)
-                    if key in seen or split_of(item) != split:
+                    if key in seen:
                         continue
                     seen.add(key)
                     found.append(Item(**{**item.__dict__, "family": name, "language": language_, "level": level,

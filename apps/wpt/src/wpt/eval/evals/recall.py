@@ -22,7 +22,6 @@ from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import from_items
 from wpt.eval.sequential import described, published_spread
 
-BY_SPLIT = True
 COMMON = 1000
 DISTANCES = ((1, 64), (65, 512), (513, 4_096), (4_097, None))
 
@@ -82,5 +81,5 @@ def run(context) -> Result:
              "two. " + described(summary), "", "| distance | gain | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name.split('recall.gain')[1].lstrip('.') or 'all'} | {one.value:.3f} | {one.error or 0:.3f} |"
               for one in scores if one.value is not None]
-    return Result({"split": read.split, "reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
+    return Result({"reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
                   tuple(scores))

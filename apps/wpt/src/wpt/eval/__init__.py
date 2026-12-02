@@ -8,13 +8,10 @@ EVAL is the name of a built-in test (the files in wpt/eval/evals/) or the
 path of any Python file; with none, every built-in test runs. A test file
 defines
 
-    BY_SPLIT = True        # when its figures depend on context.split: it runs once for each split
     def run(context: wpt.eval.Context) -> wpt.eval.Result
 
 The context gives the model, its tokenizer, the folder's provenance, the
-dock named by DOCK (environment or .env), the split measured
-(context.split: dev or test, the part of the held-out text and of the
-probes, docs/evaluation.md, "Splits") and context.shared, what the tests
+dock named by DOCK (environment or .env), and context.shared, what the tests
 of one run share (the held-out text, read once: wpt.eval.held_out). The
 result carries data for programs, the same findings as text for people,
 and its scores (wpt.eval.scores.Score): each a value with its error, its
@@ -31,8 +28,8 @@ tilelang, triton or pytorch) names what computes the model's attention on
 the gpu worker, as for wpt train (docs/model.md, "Attention"); a form that
 cannot work there refuses the evaluation before any test runs.
 
-Each result goes to MODEL_FOLDER/evals/<name>.json, or, for a test run
-once a split, to evals/<name>.dev.json and evals/<name>.test.json, and the
+Each test runs once, on one fixed set, and its result goes to
+MODEL_FOLDER/evals/<name>.json, and the
 model card (README.md) is written again to show it. Every test reads its
 items in one seeded order (wpt.eval.sequential): alone, every item;
 beside the reference, by batches until each gap is decided. Then
@@ -87,7 +84,6 @@ from wpt_worker.link import LinkError
 from .remote import Remote, WorkerError
 
 BUILT_IN = Path(__file__).parent / "evals"
-SPLITS = ("dev", "test")  # the parts of the held-out text and of the probes, each measured apart
 
 
 class EvalError(Exception):
@@ -119,9 +115,8 @@ class Context:
     provenance: dict
     dock: str  # the dock's URL, read through dock.api
     telemetry: Telemetry = field(default_factory=Telemetry.off)  # the run's record, for a test's own events
-    split: str = "dev"  # the part of the held-out text and of the probes measured (SPLITS)
     shared: dict = field(default_factory=dict)  # what the tests of one run read once (wpt.eval.held_out)
-    name: str = ""  # the result being measured: the test's name, with its split for a test run once a split
+    name: str = ""  # the result being measured: the test's name
     reference: Path | None = None  # --reference: the model the gaps are decided against (wpt.eval.sequential)
     seeds: list = field(default_factory=list)  # --seeds: the runs of other seeds whose spread is measured
 
@@ -143,8 +138,7 @@ def find(eval_) -> tuple[str, Path, str]:
 
 
 def run_eval(context, eval_, named: bool = True) -> list[dict]:
-    """Run one test, once, or once for each split when it declares BY_SPLIT, write each result into the folder
-    and return them. A test that raises NotMeasured is refused as EvalError when it was named, and gets the
+    """Run one test, once, write its result into the folder and return it in a list. A test that raises NotMeasured is refused as EvalError when it was named, and gets the
     result not_measured gives when it runs as one of every built-in test (named false)."""
     name, path, file_name = find(eval_)
     spec = importlib.util.spec_from_file_location(f"wpt_eval_test_{name}", path)
@@ -152,18 +146,12 @@ def run_eval(context, eval_, named: bool = True) -> list[dict]:
     spec.loader.exec_module(module)
     if not callable(getattr(module, "run", None)):
         raise EvalError(f"{path.name}: defines no run(context)")
-    if not getattr(module, "BY_SPLIT", False):
-        return [_run_once(context, module, name, path, file_name, None, named)]
-    found = []
-    for split in SPLITS:
-        context.split = split
-        found.append(_run_once(context, module, name, path, file_name, split, named))
-    return found
+    return [_run_once(context, module, name, path, file_name, named)]
 
 
-def _run_once(context, module, test, path, file_name, split, named) -> dict:
-    """One result of the test: of context.split when split is given, of no split otherwise."""
-    name = test if split is None else f"{test}.{split}"
+def _run_once(context, module, test, path, file_name, named) -> dict:
+    """The result of the test."""
+    name = test
     context.name = name
     file_sha256 = sha256_file(path)
     telemetry = context.telemetry
@@ -179,7 +167,7 @@ def _run_once(context, module, test, path, file_name, split, named) -> dict:
         texts = context.shared.get("texts")
         record = {"name": name, "test": test, "file": file_name, "file_sha256": file_sha256,
                   "code": code(), "device": context.device, "kernels": context.shared.get("kernels"),
-                  "split": split, "held_out": None if texts is None or split is None else texts.source,
+                  "held_out": None if texts is None else texts.source,
                   "data": result.data, "text": result.text, "scores": [score.record() for score in result.scores]}
         telemetry.event("eval.result", name=name, data=result.data)
         folder = context.folder / EVALS_NAME

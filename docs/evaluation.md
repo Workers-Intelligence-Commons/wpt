@@ -23,15 +23,6 @@ Every check is deterministic code: an expected word at its place, an exact
 count, a regular expression, Python's `ast`, a sum of losses. No model
 judges another's text, the model under test included.
 
-## Splits
-
-The held-out text and the probes are each cut into two splits, `dev` and
-`test`. A test whose figures depend on them declares `BY_SPLIT = True`
-and runs once for each: its results are `<name>.dev.json` and
-`<name>.test.json`, and the report's rows name the split. Loops of trials
-choose on the dev split, and the test split checks a choice on scores no
-choice saw.
-
 ## The held-out text
 
 The tests of real text read one held-out text, read once per run and
@@ -51,8 +42,7 @@ the model's.
 Its texts form one stream of bytes, cut into chunks of 64 KiB. A token
 belongs to the chunk of its first byte, so two models of different
 vocabularies read the same chunks, and a chunk is the item two models are
-paired on. A chunk is of the dev or the test split by a hash of its
-number. A chunk's tokens are read as training reads a document: their
+paired on. A chunk's tokens are read as training reads a document: their
 text from its start, END first, in windows of the model's context that
 each start on the last token of the window before, so a token's context
 is the same whichever chunks are read. One pass gives every token's
@@ -112,7 +102,7 @@ prompts. The order puts one item of every stratum first (a family and
 language, a share and language), then spreads the rest so every first
 part of it holds each stratum in its share. The seed is fixed, so a model
 and its reference read the same items in the same order, and the result
-records it. Each split is read the same way and apart.
+records it.
 
 Beside a reference, after each batch, one rule decides for every score
 that is no diagnostic and has a known seed spread s, its decisive scores:
@@ -149,7 +139,7 @@ gap, and a gap is decided on far fewer.
 Every run writes the table of every score in the folder's results to
 `evals/report/report.md`, and the same rows to `evals/report/report.json`.
 It opens with the tests not measured and why. Each row gives the score's value and error, mark, chance, ceiling, human
-reference, split and seed spread; the diagnostics come in a table of
+reference and seed spread; the diagnostics come in a table of
 their own. `--seeds FOLDER ...` names the runs of the same order with
 other seeds, from which the seed spread of each score is worked out.
 
@@ -164,7 +154,7 @@ that stays valid however often the gap was looked at while reading
 (`wpt.eval.sequential.anytime_p`), the gap in seed spreads when the
 spread is known, and whether the gap stays significant after the Benjamini-Hochberg
 correction over every score that is not a diagnostic (a false discovery
-rate of 5%). A score whose test file, split or held-out text differs
+rate of 5%). A score whose test file or held-out text differs
 between the two models is shown and not compared.
 
 The report ends with a note of what differs between the two folders
@@ -203,8 +193,7 @@ runs. Unnamed, the worker chooses by what is installed for its GPU.
 
 ## Writing a test
 
-A test is one Python file that defines `run`, and declares `BY_SPLIT =
-True` when it reads `context.split`:
+A test is one Python file that defines `run`:
 
 ```python
 from wpt.eval import Result
@@ -229,7 +218,6 @@ def run(context):
   likeliest token's probability in one pass, and `model.health(windows)`,
   what the model's experts, attention heads and Engram do while it reads
   them; all in token ids, and it holds no tensors on this machine;
-- `split`, `dev` or `test`, for a test that runs once for each;
 - `name`, the result being measured, and `reference` and `seeds`, the
   folders `--reference` and `--seeds` name, which
   `wpt.eval.sequential.read` reads to decide when to stop;
@@ -263,8 +251,8 @@ the items read so far; a score gets its published seed spread from
 diagnostics.
 
 A test is plain code, not an order file, so it can measure whatever the
-question needs. The result file records the test file's sha256, the
-split, and the held-out texts read, so a result names the
+question needs. The result file records the test file's sha256 and
+the held-out texts read, so a result names the
 exact code and text that produced it.
 
 ## The built-in tests
@@ -305,8 +293,7 @@ pairs, the ordinary world, and words and their opposites.
 An item's accepted answers and wrong answers of the same kind are each
 read as text right after its prompt; the margin is what the cheapest
 wrong answer costs less what the cheapest accepted one costs, in nats.
-An item is of the dev or the test split by a hash of its prompt and
-answers, and the same split gives the same items on every run. The
+The same items come on every run. The
 figures by family, language and level are diagnostics. The model writes
 after the first items read of each family, language and level, and what it writes is checked: an accepted answer
 present, the forbidden strings absent, a word written exactly as many

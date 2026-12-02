@@ -9,9 +9,8 @@ report").
 
 The report opens with the tests not measured and why (a corpus with no
 held-out part leaves every test of the held-out text unmeasured). Each row
-is one score: its test (with its split, dev or test, for a test run once a
-split), name, value and error, mark (against its
-chance and ceiling), human reference, the split it was measured on, its
+is one score: its test, name, value and error, mark (against its
+chance and ceiling), human reference, its
 seed spread: the standard deviation of its value across the reference
 and the folders of seeds (the reference's order trained with other
 seeds), else the published figure the test gave it (not measured), else
@@ -24,7 +23,7 @@ the spread of a difference of two runs, the spread times the square root
 of 2) when the spread is known, and whether the gap stays significant
 after the Benjamini-Hochberg correction over every score that is no
 diagnostic. A
-score whose test file, split or held-out text differs between the two is
+score whose test file or held-out text differs between the two is
 shown and not compared; the end note says why (wpt.eval.differences).
 """
 
@@ -69,7 +68,7 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
             spread_from = None
         row = {"test": key[0], "name": key[1], "value": one["value"], "error": one["error"], "mark": one["mark"],
                "chance": one["chance"], "ceiling": one["ceiling"], "human": one["human"], "better": one["better"],
-               "unit": one["unit"], "diagnostic": one["diagnostic"], "about": one["about"], "split": record["split"],
+               "unit": one["unit"], "diagnostic": one["diagnostic"], "about": one["about"], 
                "seed_spread": spread, "spread_from": spread_from, "read": one.get("read"), "of": one.get("of"),
                "stop": one.get("stop")}
         if reference:
@@ -116,8 +115,6 @@ def _comparable(record, other) -> tuple[bool, str | None]:
         return False, "the reference has no such score"
     if record.get("file_sha256") != other.get("file_sha256"):
         return False, "another test file"
-    if record.get("split") != other.get("split"):
-        return False, "another split"
     if held_key(record.get("held_out")) != held_key(other.get("held_out")):
         return False, "other held-out texts"
     seeds = [((one.get("data") or {}).get("reading") or {}).get("seed") for one in (record, other)]
@@ -152,9 +149,7 @@ def markdown(folder, reference, found: list, note: list, seeds) -> str:
                   + ("**The comparison is not valid: " + " ".join(entry["text"] for entry in invalid) + "** "
                      if invalid else "")
                   + f"Read the end note, *What differs without being controlled*: {len(note)} entries.", ""]
-    lines += ["Splits: a test of the held-out text or of the probes is measured on each split, its rows named "
-              "test.dev and test.test; the dev split is what trials iterate on, the test split what confirms. "
-              "Seed spread: "
+    lines += ["Seed spread: "
               + (f"measured from {len(seeds) + 1} runs." if seeds else
                  "not measured: the published figures of docs/knowledge/run-to-run-spread.md where one fits, "
                  "unknown otherwise.")

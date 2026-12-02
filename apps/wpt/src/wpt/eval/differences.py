@@ -48,7 +48,7 @@ def _stages_tokens(step: dict) -> int:
 
 
 def folder_facts(folder) -> dict:
-    """What the note compares, read from the folder: its corpus, vocabulary, held-out text and split, code,
+    """What the note compares, read from the folder: its corpus, vocabulary, held-out text, code,
     hardware, kernels, model, optimizers, seed, budgets, training losses and the scores at floor."""
     folder = Path(folder)
     provenance = _read(folder / "provenance.json") or {}
@@ -91,7 +91,7 @@ def folder_facts(folder) -> dict:
     found["training"] = {"updates_printed": logged["updates_printed"], "spikes": len(logged["spikes"]),
                          "rose": logged["rose"]}
     tests = records(folder)
-    found["tests"] = {name: {"file_sha256": record.get("file_sha256"), "split": record.get("split"),
+    found["tests"] = {name: {"file_sha256": record.get("file_sha256"),
                              "held_out": record.get("held_out"),
                              "measured": (record.get("data") or {}).get("measured", True),
                              "reason": (record.get("data") or {}).get("reason"),
@@ -139,7 +139,7 @@ def differences(model, reference, seeds_known: bool = False) -> list[dict]:
         if a[key] != b[key]:
             note.append(_entry(key, f"Another {what}: {_shown(a[key])} against {_shown(b[key])}. The scores are "
                                     "not comparable.", invalid=True))
-    held = {name: (one["held_out"], one["split"]) for name, one in a["tests"].items()}
+    held = {name: one["held_out"] for name, one in a["tests"].items()}
     for name, other in b["tests"].items():
         if name not in held:
             continue
@@ -151,9 +151,6 @@ def differences(model, reference, seeds_known: bool = False) -> list[dict]:
         if mine["file_sha256"] != theirs["file_sha256"]:
             note.append(_entry("test", f"{name}: the test file differs (sha256 {mine['file_sha256'][:12]} against "
                                        f"{(theirs['file_sha256'] or '')[:12]}). Its scores are not compared."))
-        if mine["split"] != theirs["split"]:
-            note.append(_entry("split", f"{name}: the {mine['split']} split against the {theirs['split']}. Its "
-                                        "scores are not compared."))
     for facts in (a, b):
         reasons = {}
         for name, one in facts["tests"].items():

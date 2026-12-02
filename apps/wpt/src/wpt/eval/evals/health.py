@@ -4,7 +4,7 @@ criterion of a decision (every score here is marked diagnostic).
 
 From the model, reading the first READ tokens of up to WINDOWS held-out
 texts, or, when the model's corpus has no held-out part, the openings of
-documents written by hand of both splits (wpt.eval.probes.openings), each
+documents written by hand (wpt.eval.probes.openings), each
 after the start of a document and all cut to the shortest's length
 (wpt_worker.health):
 
@@ -167,7 +167,7 @@ def read_windows(context) -> tuple[list, str]:
     try:
         found = texts(context)
     except NotMeasured:
-        written = openings("dev", WINDOWS // 2) + openings("test", WINDOWS // 2)
+        written = openings(WINDOWS)
         return ([[Tokenizer.END] + context.tokenizer.encode(one.text.encode("utf-8"))[:READ - 1] for one in written],
                 "openings written by hand (no held-out part in this corpus)")
     return [[Tokenizer.END] + text.tokens[:READ - 1].tolist() for text in found.texts][:WINDOWS], "held-out texts"

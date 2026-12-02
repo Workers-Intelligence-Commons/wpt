@@ -160,12 +160,12 @@ def short_continuations(tmp_path):
 
 
 def test_continuations_compare_what_the_model_writes_with_the_true_continuation(trained, tmp_path):
-    # the held-out part holds two short texts, in the test split (chunk 0)
+    # the held-out part holds two short texts (chunk 0)
     test = short_continuations(tmp_path)
     main([str(trained.folder), str(test)])
-    record = json.loads((trained.folder / "evals" / "continuations.test.json").read_text())
+    record = json.loads((trained.folder / "evals" / "continuations.json").read_text())
     scores = {one["name"]: one for one in record["scores"]}
-    assert record["data"]["prompts"] == 2 and record["split"] == "test"
+    assert record["data"]["prompts"] == 2
     # each figure of what the model writes beside the same figure on the true continuation
     for name in ("repeated", "language", "self_loss", "dependence_early"):
         assert scores[f"continuations.sampled.{name}"]["human"] is not None
@@ -174,11 +174,8 @@ def test_continuations_compare_what_the_model_writes_with_the_true_continuation(
         assert scores[f"continuations.openings.sampled.{name}"]["human"] is None
     assert all("prompt" not in one for one in record["data"]["shown"])  # held-out text stays out of the result
     main([str(trained.folder), str(test)])  # the seed gives the same texts again
-    assert json.loads((trained.folder / "evals" / "continuations.test.json").read_text())["data"] == record["data"]
-    # the dev split holds no held-out text: only the openings
-    dev = json.loads((trained.folder / "evals" / "continuations.dev.json").read_text())
-    assert dev["data"]["held_out"]["measured"] is False and len(dev["data"]["openings"]) == 3
-    assert all(one["name"].startswith("continuations.openings.") for one in dev["scores"])
+    assert json.loads((trained.folder / "evals" / "continuations.json").read_text())["data"] == record["data"]
+    assert len(record["data"]["openings"]) == 3
 
 
 def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_path):
@@ -223,9 +220,9 @@ def test_copying_measures_nothing_with_a_vocabulary_of_too_few_whole_words(train
 
 
 def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(trained):
-    # the part's two short texts lie in chunk 0, of the test split
+    # the part's two short texts lie in chunk 0
     main([str(trained.folder), "bits_per_byte"])
-    record = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     data, note = record["data"], trained.notes["corpus"]
     vocabulary = load_tokenizer(trained.folder)  # the tokens the test read, which it made into the dock's cache
     held = resources.held_out(note, tokenized.tokenized(dock_api.url(), note, Tokenizer.from_bytes(vocabulary),
@@ -241,9 +238,6 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(tra
                                                                  data["bytes"]]}
     assert scores["bits_per_byte.share.en"]["value"] == pytest.approx(whole["value"])
     assert f"{whole['value']:.4f}" in (trained.folder / "README.md").read_text()
-    # the dev split holds none of it: nothing measured there
-    dev = json.loads((trained.folder / "evals" / "bits_per_byte.dev.json").read_text())
-    assert dev["split"] == "dev" and dev["data"]["bytes"] == 0 and "nothing measured" in dev["text"]
 
 
 def without_held_out(provenance, notes):
@@ -297,11 +291,11 @@ def test_bits_per_byte_measures_a_model_without_a_held_out_part_on_the_one_of_th
     # the held-out part of a fine-tuning's own corpus, of another snapshot, could hold texts its start read: the
     # model is measured on its start's, along the chain of starts, the same figure as the start's weights give there
     main([str(trained.folder), "bits_per_byte"])
-    own = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())["data"]
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
     assert own["held_out"]["start"] is None and own["held_out"]["delivery"] == trained.notes["corpus"]["key"]
     changed(trained, fine_tuning)
     main([str(trained.folder), "bits_per_byte"])
-    record = json.loads((trained.folder / "evals" / "bits_per_byte.test.json").read_text())
+    record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
     pocket = {"model": "pocket", "sha256": "p" * 64}
     assert record["data"] == {**own, "held_out": {**own["held_out"], "start": pocket}}
     said = (f"held-out part of corpus delivery {own['held_out']['delivery']}, the corpus of the start model pocket "
@@ -361,28 +355,27 @@ def test_every_built_in_test_runs_on_a_model_whose_corpus_has_no_held_out_part_w
     changed(trained, change)
     # one probe of each language and level of two families: the full set is hours on the CPU
     every, two = probes.items, {name: FAMILIES[name] for name in ("stated_rule", "secret_word")}
-    monkeypatch.setattr(probes, "items", lambda split, per_cell, families=None: every(split, 1, two))
+    monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, two))
     written = openings.openings
-    monkeypatch.setattr(openings, "openings", lambda split, count: written(split, 2))
+    monkeypatch.setattr(openings, "openings", lambda count: written(4))
     main([str(trained.folder)])
     records = {path.stem: json.loads(path.read_text()) for path in (trained.folder / "evals").glob("*.json")}
-    by_split = ("bits_per_byte", "calibration", "context_curve", "continuations", "own_context", "probes", "recall")
-    assert set(records) == {"answer_from_context", "copying", "general_knowledge", "health"} | {
-        f"{name}.{split}" for name in by_split for split in ("dev", "test")}  # the run went on past them
-    for split in ("dev", "test"):
-        data = records[f"bits_per_byte.{split}"]["data"]
-        assert data["measured"] is False and set(data) == {"measured", "reason"}
-        assert data["reason"].startswith("no held-out part in this corpus") and reason in data["reason"]
-        assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
-    assert records["continuations.dev"]["data"]["held_out"]["measured"] is False  # the openings alone
+    assert set(records) == {"answer_from_context", "copying", "general_knowledge", "health", "bits_per_byte",
+                            "calibration", "context_curve", "continuations", "own_context", "probes",
+                            "recall"}  # the run went on past them
+    data = records["bits_per_byte"]["data"]
+    assert data["measured"] is False and set(data) == {"measured", "reason"}
+    assert data["reason"].startswith("no held-out part in this corpus") and reason in data["reason"]
+    assert str(trained.folder) not in data["reason"]  # the folder never records where it lives
+    assert records["continuations"]["data"]["held_out"]["measured"] is False  # the openings alone
     # every score but health's, a diagnostic of a fixed reading, says how many items it read and why it stopped
     for record in records.values():
         for one in record["scores"] if record["test"] != "health" else []:
             assert 0 < one["read"] <= one["of"] and one["stop"], (record["name"], one["name"])
     card = (trained.folder / "README.md").read_text()
-    shown = card[card.index("### bits_per_byte.dev"):card.index("Data: [evals/bits_per_byte.dev.json]")]
+    shown = card[card.index("### bits_per_byte"):card.index("Data: [evals/bits_per_byte.json]")]
     assert "Not measured: " in shown and reason in shown and "bits per byte" not in shown
     # the report, written by every run, opens with the tests not measured
     report = (trained.folder / "evals" / "report" / "report.md").read_text()
-    assert "bits_per_byte.dev, bits_per_byte.test" in report.split("## Scores")[0]
-    assert "| probes.dev | probes.margin (nats) |" in report
+    assert "bits_per_byte, " in report.split("## Scores")[0]
+    assert "| probes | probes.margin (nats) |" in report

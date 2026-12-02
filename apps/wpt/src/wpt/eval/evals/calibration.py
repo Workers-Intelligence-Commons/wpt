@@ -33,7 +33,6 @@ from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import Score, from_items
 from wpt.eval.sequential import described, published_spread
 
-BY_SPLIT = True
 BINS = 15
 GROUPS = 20
 
@@ -87,5 +86,5 @@ def run(context) -> Result:
              "and the mean entropy less the mean loss (below 0: too sure of itself). " + described(summary), "",
              "| | value | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores if one.value is not None]
-    return Result({"split": read.split, "reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
+    return Result({"reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
                   tuple(scores))

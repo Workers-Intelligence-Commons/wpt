@@ -2,7 +2,7 @@
 in English, of every family of wpt.eval.probes.families, each at three
 levels (docs/evaluation.md, "Probes").
 
-Continuous measures first, on the items of the run's split (PER_CELL of
+Continuous measures first, on its items (PER_CELL of
 each family, language and level), the model only reading. The items are
 read in a seeded order, one of every family, language and level first,
 until accuracy, a share of right answers whose seed spread is published,
@@ -54,7 +54,6 @@ from wpt.eval.probes import CHOICE, CONFIDENCE, LEVELS, PAIR, check, encoded, it
 from wpt.eval.scores import from_values, uniform_choice
 from wpt.eval.sequential import described, published_spread, read
 
-BY_SPLIT = True
 PER_CELL = 100  # items of each family, language and level
 ROBUST = 10  # items of each cell read again with a changed start
 GENERATE = 6  # items of each cell the model writes after
@@ -230,7 +229,7 @@ def table(scores: list, families: list) -> list[str]:
 
 
 def run(context) -> Result:
-    every = items(context.split, PER_CELL)
+    every = items(PER_CELL)
     by_id = {item.id: item for item in every}
     judged_of, real_of = {}, {}
 
@@ -265,13 +264,13 @@ def run(context) -> Result:
                                    "stop": "on the first items of each cell read"})
                for one in after + written]
     families = list(dict.fromkeys(item.family for item in found))
-    data = {"split": context.split, "items": len(found), "per_cell": PER_CELL, "families": families,
+    data = {"items": len(found), "per_cell": PER_CELL, "families": families,
             "reading": summary,
             "confidence": confidence, "written": texts,
             "judged": {item.id: one for item, one in zip(choosing, judged_)}}
     total = next(one for one in scores if one.name == "probes.margin")
     accuracy = next(one for one in scores if one.name == "probes.accuracy")
-    lines = [f"{len(found):,} hand-written items of the {context.split} split read, of {PER_CELL} of each family, "
+    lines = [f"{len(found):,} hand-written items read, of {PER_CELL} of each family, "
              f"language and level. {described(summary)} Over all: margin {total.value:.3f} ± {total.error:.3f} nats (chance {total.chance:.3f}), accuracy "
              f"{accuracy.value:.1%} (chance {accuracy.chance:.1%}). margin: the cheapest wrong answer's cost less "
              "the accepted one's; accuracy by level and language; written: the share of the first "

@@ -2,10 +2,10 @@
 written by hand or the start of a held-out text, beside what the text's
 author wrote there (docs/evaluation.md, "Continuations").
 
-The prompts are OPENINGS openings of the run's split written by hand
+The prompts are OPENINGS openings written by hand
 (wpt.eval.probes.openings), with no true continuation, then, when the
 model's corpus has a held-out part, the first PROMPT tokens of up to
-PROMPTS held-out texts of the run's split that hold more than PROMPT +
+PROMPTS held-out texts that hold more than PROMPT +
 SHORTEST tokens, taken in turn from each share and language so every
 kind of text has its place, each after the start of a document
 (Tokenizer.END). After each, the
@@ -53,13 +53,12 @@ from dataclasses import dataclass
 from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import NotMeasured, Result
-from wpt.eval.held_out import CHUNK_BYTES, in_calls, split_of, texts
+from wpt.eval.held_out import in_calls, texts
 from wpt.eval.probes.openings import openings
 from wpt.eval.scores import from_values
 from wpt.eval.sequential import described, published_spread, read
 from wpt.eval.text import distinct, first_repeat, genre, language, names, python_parses, repeated, years
 
-BY_SPLIT = True
 PROMPTS = 192
 OPENINGS = 96
 PROMPT = 256
@@ -70,11 +69,11 @@ SAMPLES = 4
 SEED = 0
 
 
-def prompts_of(found, split: str) -> list:
-    """Up to PROMPTS texts of the split long enough, taken in turn from each (share, language)."""
+def prompts_of(found) -> list:
+    """Up to PROMPTS texts long enough, taken in turn from each (share, language)."""
     groups = defaultdict(list)
     for text in found.texts:
-        if split_of(text.start // CHUNK_BYTES) == split and len(text.tokens) > PROMPT + SHORTEST:
+        if len(text.tokens) > PROMPT + SHORTEST:
             groups[(text.share, text.language)].append(text)
     taken, turn = [], 0
     while len(taken) < PROMPTS and any(turn < len(group) for group in groups.values()):
@@ -273,19 +272,19 @@ def table(prefix: str, scores: list) -> list[str]:
 def run(context) -> Result:
     encode = context.tokenizer.encode
     written = [Prompted(one.id, one.genre, one.language, encode(one.text.encode("utf-8")), None)
-               for one in openings(context.split, OPENINGS)]
+               for one in openings(OPENINGS)]
     scores, rows, shown, summary = continued(context, "continuations.openings", written)
-    data = {"split": context.split, "continuation": CONTINUATION, "samples": SAMPLES, "seed": SEED,
+    data = {"continuation": CONTINUATION, "samples": SAMPLES, "seed": SEED,
             "temperature": TEMPERATURE, "top_k": TOP_K, "openings": rows, "openings_shown": shown,
             "reading": summary}
-    lines = [f"After {len(written)} openings written by hand ({context.split} split, wpt.eval.probes.openings), the "
+    lines = [f"After {len(written)} openings written by hand (wpt.eval.probes.openings), the "
              f"model writes {CONTINUATION} tokens greedily and {SAMPLES} sampled texts (temperature {TEMPERATURE}, "
              f"the {TOP_K} likeliest tokens, seed {SEED} and the prompt's number); no true continuation. "
              + described(summary), ""] + table(
                  "continuations.openings", scores)
     try:
-        held = prompts_of(texts(context), context.split)
-        reason = None if held else f"no held-out text of the {context.split} split holds {PROMPT + SHORTEST} tokens"
+        held = prompts_of(texts(context))
+        reason = None if held else f"no held-out text holds {PROMPT + SHORTEST} tokens"
     except NotMeasured as error:
         held, reason = [], str(error)
     if reason is not None:
@@ -298,7 +297,7 @@ def run(context) -> Result:
     # the held-out texts are named by id: their prompts are not kept
     data |= {"held_out": {"measured": True, "reading": held_summary}, "prompts": len(found), "prompt_tokens": PROMPT, "texts": rows,
              "shown": shown}
-    lines += ["", f"After the first {PROMPT} tokens of {len(found)} held-out texts of the {context.split} split, the "
+    lines += ["", f"After the first {PROMPT} tokens of {len(found)} held-out texts, the "
                   "same; the author's true continuation is the human reference. " + described(held_summary), ""] + table("continuations", more)
     return Result(data, "\n".join(lines), tuple(scores + more))
 

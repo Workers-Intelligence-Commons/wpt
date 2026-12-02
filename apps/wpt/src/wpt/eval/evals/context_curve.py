@@ -24,7 +24,6 @@ from wpt.eval.held_out import read_held_out
 from wpt.eval.scores import Score, from_items, paired
 from wpt.eval.sequential import described, published_spread
 
-BY_SPLIT = True
 BANDS = ((1, 16), (17, 128), (129, 1_024), (1_025, 8_192), (8_193, 32_768))
 
 
@@ -57,5 +56,5 @@ def run(context) -> Result:
              "| positions | bits per byte | error |", "| --- | --- | --- |"]
     lines += [f"| {one.name.split('context_curve.')[1]} | {one.value:.4f} | {one.error or 0:.4f} |" for one in scores
               if one.value is not None]
-    return Result({"split": read.split, "reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
+    return Result({"reading": summary, "figures": {one.name: one.value for one in scores}}, "\n".join(lines),
                   tuple(scores))

@@ -2,7 +2,7 @@
 continuations to make a model write after (docs/evaluation.md,
 "Continuations"): text written here, never a corpus's.
 
-    openings(split, count)   up to count openings of the split, taken in turn from each genre and language
+    openings(count)          up to count openings, taken in turn from each genre and language
 
 Each opening is a template of one genre (a story, a letter, a news item,
 an encyclopedia entry, a recipe, a dialogue, a list, Python code) filled
@@ -75,18 +75,14 @@ TEMPLATES = [  # (genre, language, template)
 ]
 
 
-def split_of(text: str) -> str:
-    return "dev" if hashlib.sha256(text.encode("utf-8")).digest()[0] % 2 == 0 else "test"
-
-
-def openings(split: str, count: int) -> list[Opening]:
-    """Up to count distinct openings of the split, taken in turn from each (genre, language)."""
+def openings(count: int) -> list[Opening]:
+    """Up to count distinct openings, taken in turn from each (genre, language)."""
     groups = {}
     for number, (genre, language, template) in enumerate(TEMPLATES):
         found = groups.setdefault((genre, language), [])
         for draw in range(DRAWS):
             text = template.format(**_fill(random.Random(f"opening:{number}:{draw}"), language))
-            if split_of(text) == split and all(text != one.text for one in found):
+            if all(text != one.text for one in found):
                 key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
                 found.append(Opening(f"opening:{key}", genre, language, text))
     taken, turn = [], 0
