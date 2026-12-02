@@ -85,6 +85,12 @@ def token_bytes(tokenizer, tokens: np.ndarray) -> np.ndarray:
     return sizes[where.reshape(-1)]
 
 
+def byte_sizes(tokenizer) -> np.ndarray:
+    """token_bytes of every token of the vocabulary, by id: indexed by a text's tokens, it gives their bytes
+    with one decoding of each token for every text."""
+    return token_bytes(tokenizer, np.arange(tokenizer.vocab_size, dtype=np.int64))
+
+
 def _from_part(context) -> Texts:
     """The texts of the held-out part of HELD_OUT (wpt.eval.corpus) in the model's tokens: decoded with the
     tokenizer they were made with and made again with the model's when it is another."""
@@ -98,13 +104,13 @@ def _from_part(context) -> Texts:
     found = {}
     for tokens, _, document, pool, _ in rows:
         found.setdefault(document, (pool, np.asarray(tokens, dtype=np.int64)))  # a document repeated comes once
-    texts, at = [], 0
+    texts, at, sizes_of = [], 0, byte_sizes(context.tokenizer)
     for document in sorted(found):
         pool, tokens = found[document]
         written = made_with.decode([int(one) for one in tokens if one != Tokenizer.END])
         if made_with is not context.tokenizer:
             tokens = np.array(context.tokenizer.encode(written) + [Tokenizer.END], dtype=np.int64)
-        sizes = token_bytes(context.tokenizer, tokens)
+        sizes = sizes_of[tokens]
         texts.append(Text(document, pool, language(written.decode("utf-8", "replace")), tokens, sizes, at))
         at += int(sizes.sum())
     return Texts(texts, {"kind": "held-out part", "delivery": key}, at)
