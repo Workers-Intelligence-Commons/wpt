@@ -411,19 +411,6 @@ def test_the_decision_that_admits_an_erasure_and_its_carrying_out_are_one_change
     assert depot.erasures()[0]["erased"] is not None
 
 
-def test_a_problem_reported_before_reports_went_is_still_shown_by_its_decision(tmp_path):
-    # the fixture depot holds two problems reported by the code of format 12; nothing writes one any more, and the
-    # decision that recorded one is shown as any other decision, its reason in its own words
-    copy = tmp_path / "fixture.sqlite"
-    copy.write_bytes((Path(__file__).parent / "fixtures" / "format-12.sqlite").read_bytes())
-    depot, _ = Depot.upgrade(str(copy))
-
-    found = depot.decision("fixture-8")
-
-    assert found["decision"]["status"] == "under review" and set(found) == {"decision", "texts", "erasures"}
-    assert any(one["id"] == "fixture-8" for one in depot.latest_decisions(1000))
-
-
 def test_every_id_carries_the_depot_s_name_so_a_clone_adds_its_own_rows_beside_the_upstream_s(serve, make_depot, me, tmp_path):
     upstream = make_depot("upstream")
     [theirs] = upstream.add([plain("upstream text", "a")], me)

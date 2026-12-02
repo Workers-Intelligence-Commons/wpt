@@ -168,8 +168,8 @@ from .filters import (Filter, Score, changed_since, condition, is_id, score_cond
                       listed as listed_ids, literal, number, words)
 from .kinds import PLAIN
 from .parts import WINDOW, FileText, Parted, Reader, Source, listed, made, pack, parted, split
-from .schema import (ADMITTED, CONTENT_JOIN, FORMAT, JSON_COLUMNS, LISTED_COLUMNS, REFUSED, SIZES, UNDER_REVIEW,
-                     tags_now)
+from .schema import (ADMITTED, CONTENT_JOIN, FORMAT, JSON_COLUMNS, LISTED_COLUMNS, OLDEST, REFUSED, SIZES,
+                     UNDER_REVIEW, tags_now)
 
 # texts an operation works on: an SQL condition over the texts view, matched when the operation runs, a filter
 # (depot.filters) matched then, less the texts changed since its change number, or the exact ids of chosen texts
@@ -558,12 +558,11 @@ class Depot:
         return depot
 
     @classmethod
-    def upgrade(cls, address: str, to: str | None = None, upstream: str | None = None,
-                records: list[dict] | None = None, public: str | None = None, checked=None) -> tuple["Depot", int]:
+    def upgrade(cls, address: str) -> tuple["Depot", int]:
         """(the depot at address brought up to this code's format, the
         format it had), as depot.upgrade.upgrade does."""
         from .upgrade import upgrade
-        return upgrade(address, to, upstream, records=records, public=public, checked=checked)
+        return upgrade(address)
 
     def format(self) -> int:
         """The format of the depot's layout (depot.schema): its current about row's."""
@@ -2796,6 +2795,10 @@ def _check_format(depot: "Depot", found: int):
 
 def other_format(address: str, found: int) -> str:
     """Why a depot of the format found is not read: what OtherFormat says."""
+    if found < OLDEST:
+        return (f"{address} is a depot of format {found}, older than the format {OLDEST}, the oldest this wpt "
+                f"upgrades to the format {FORMAT} it reads: bring it to format {OLDEST} or newer first, with a wpt "
+                "from the repository's history that still upgrades it")
     if found < FORMAT:
         return (f"{address} is a depot of format {found}, older than the format {FORMAT} this wpt reads: "
                 f"run `depot upgrade` to bring it up to format {FORMAT}")

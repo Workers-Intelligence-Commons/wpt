@@ -1,11 +1,7 @@
-import hashlib
 import json
 import re
-import shutil
 import threading
-from pathlib import Path
 
-import apsw
 import pytest
 
 import depot_app
@@ -39,7 +35,6 @@ def depot(tmp_path, monkeypatch):
     return address
 
 
-REPOSITORY = Path(__file__).parents[3]  # this checkout, whose orders give a model part that passes its schema
 
 
 def depot_command(*argv) -> int:
@@ -507,68 +502,6 @@ def test_the_scores_command_reads_one_text_per_line_and_records_one_decision_for
     assert depot_command("scores", str(tmp_path / "broken.jsonl"), *ME) == 2
     assert "NaN is no JSON number" in bare(capsys.readouterr().err)
     assert Depot.open(depot).show(first)["revisions"] == 3
-
-
-FIXTURES = REPOSITORY / "packages" / "depot" / "tests" / "fixtures"
-
-
-@pytest.fixture
-def older_depot(tmp_path, monkeypatch):
-    """A copy of the fixture depot of format 12, named by DEPOT, and of its dock, named by DOCK, in a
-    folder that holds no .env."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEPOT_URL", raising=False)
-    path = tmp_path / "depot.sqlite"
-    shutil.copy(FIXTURES / "format-12.sqlite", path)
-    shutil.copytree(FIXTURES / "format-12-dock", tmp_path / "dock")
-    monkeypatch.setenv("DEPOT", str(path))
-    monkeypatch.setenv("DOCK", (tmp_path / "dock").as_uri())
-    return path
-
-
-def test_the_upgrade_says_what_it_would_do_and_writes_nothing_until_yes(older_depot, capsys):
-    before = hashlib.sha256(older_depot.read_bytes()).hexdigest()
-
-    assert depot_command("upgrade", "--check") == 0
-    checked = bare(capsys.readouterr().out)
-    assert "What converts (step 12 to 13):" in checked and "-> snapshot ds-two-r2" in checked  # the dock's revision
-    assert "every revision equal" in checked and "Cost of the steps left together:" in checked
-    assert checked.strip().splitlines()[-2:] == [
-        "Run: depot upgrade --yes",
-        "Nothing was written: run `depot upgrade --yes` to upgrade, which runs this check again first."]
-    saved = older_depot.with_name(older_depot.name + ".upgrade-check.json")
-    assert saved.is_file()  # beside the depot's file, which stays as it was
-    assert depot_command("upgrade") == 0  # the check is what it does by default, taking what the first one saved
-    again = bare(capsys.readouterr().out)
-    assert "Saved check: the check saved in " in again and "reading what each snapshot" not in again
-
-    def timeless(said):  # what it measured as it read, the lines of the saved check aside
-        return [line for line in said.splitlines() if "seconds" not in line and "saved" not in line.lower()
-                and "reading what each snapshot" not in line]
-    assert timeless(again) == timeless(checked)
-    assert hashlib.sha256(older_depot.read_bytes()).hexdigest() == before
-
-    assert depot_command("upgrade", "--yes") == 0
-
-    said = bare(capsys.readouterr().out)
-    assert "What converts" in said and f"brought up to format {FORMAT}" in said
-    assert "those the check right before read" in said and not saved.exists()
-    depot = Depot.open(str(older_depot))
-    assert sorted(one["name"] for one in depot.snapshots()) == ["ds-mixed", "ds-two", "ds-two-r2", "lib-a", "lib-b"]
-
-
-def test_the_upgrade_writes_nothing_when_its_check_fails(older_depot, capsys):
-    con = apsw.Connection(str(older_depot))  # a pin of a revision newer than its lock, which no snapshot can read
-    con.execute("UPDATE pins SET revision = (SELECT max(r.revision) FROM texts_revisions r WHERE r.id = pins.text) "
-                "WHERE library = (SELECT id FROM libraries_revisions WHERE name = 'lib-a' AND latest)")
-    con.close()
-    before = hashlib.sha256(older_depot.read_bytes()).hexdigest()
-
-    assert depot_command("upgrade", "--yes") == 2
-
-    printed = capsys.readouterr()
-    assert "The check FAILED" in bare(printed.out) and "Nothing was written." in bare(printed.err)
-    assert hashlib.sha256(older_depot.read_bytes()).hexdigest() == before
 
 
 def test_a_depot_of_a_newer_format_is_refused_and_the_upgrade_says_when_there_is_nothing_to_do(depot, capsys):

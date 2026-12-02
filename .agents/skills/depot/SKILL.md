@@ -44,6 +44,14 @@ format:
 - it touches only the tables its change concerns, and running it again
   changes nothing.
 
+The upgrade keeps a chain of steps only from `OLDEST` (`depot.schema`)
+up: a depot of an older format is refused, and the code of the steps below
+stays in git history. Drop the oldest steps, with their tests, by raising
+`OLDEST`, once no depot of those formats is left to upgrade. A test of a
+step builds a depot with the current code and makes it older by hand
+(`made_older` in `test_format.py`); the repository holds no binary depot
+of an old format.
+
 Every table has a primary key: the backups name each row by it.
 
 ## Adding an operation
