@@ -249,8 +249,10 @@ def _learned_from(provenance):
 
 
 def _made_by(vocabulary) -> str:
-    """The preparation that made a vocabulary delivery: its parts' code entries, or, in a folder whose delivery
-    names no parts, its preparation's name."""
+    """The code that made a vocabulary delivery: its job's code entry; in a folder of a model trained before
+    deliveries were one job, its parts' code entries, or, before deliveries had parts, its preparation's name."""
+    if "code" in vocabulary:
+        return vocabulary["code"]["entry"]
     if "parts" in vocabulary:
         return ", ".join(one["preparation"]["code"]["entry"] for one in vocabulary["parts"])
     return (vocabulary.get("preparation") or {}).get("name", "an unnamed preparation")
@@ -260,8 +262,10 @@ def _corpus_lines(provenance):
     """The model card's lines on the corpus."""
     delivered = deliveries(provenance)
     if delivered:
-        size = ((provenance["corpus"].get("request") or {}).get("selection") or {}).get("size") or {}
-        built, wanted = size.get("amount"), (provenance.get("data") or {}).get("total_tokens")
+        corpus = provenance["corpus"]
+        size = ((corpus.get("request") or {}).get("selection") or {}).get("size") or {}  # before parts
+        built = corpus["max_tokens"] if "max_tokens" in corpus else size.get("amount")
+        wanted = (provenance.get("data") or {}).get("total_tokens")
         again = "the same request to the freight makes it again"
         if built != wanted:
             again = (f"made at {_tokens(built)} tokens, not the order's {_tokens(wanted)}: the same request to the "

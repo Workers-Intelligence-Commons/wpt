@@ -17,7 +17,7 @@ being built or downloaded; a build that alone needs more than the cap fails
 from datetime import UTC, datetime
 
 from dock import api as dock_api
-from freight.corpora import FOLDER, RECORD, files, folder_of
+from corpus_marks import FOLDER, RECORD, files, folder_of
 
 CAPPED = "the dock's cap needed its room"
 

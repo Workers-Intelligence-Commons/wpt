@@ -1,14 +1,13 @@
 """The corpus of an order made of the parts of its roles
-(wpt_corpus.roles), asked of the freight and prepared by wpt-texts: the
-held-out part first, on HELD_OUT_BYTES bytes with the order's shares, the
-others on the bytes of the order's sizes in tokens; wpt-texts writes each
-part's files under the folder of its name, by kind, and lists them by
+(wpt_corpus.roles), asked of the freight and written by the corpus job:
+the held-out part first, on HELD_OUT_BYTES bytes with the order's shares,
+the others on the bytes of the order's sizes in tokens; the job writes
+each part's files under the folder of its name, by kind, and lists them by
 part; training's view of the delivery, its texts made into tokens, names
 no file of the held-out part; two corpora of one snapshot and one set of
 shares hold the same held-out texts whatever their sizes, one corpus gives
 the tokens of each vocabulary, and wpt eval's bits_per_byte measures two
-vocabularies on the same bytes;
-a job cut short goes on to the same delivery; the order schemas and
+vocabularies on the same bytes; the order schemas and
 checks of wpt-orders, which cannot import wpt_corpus, name the roles and
 refuse a held-out part in too small a corpus as wpt_corpus.roles does;
 and wpt build-resources refuses such an order before it asks for
@@ -28,7 +27,6 @@ import pytest
 
 from depot import Declaration, NewText
 from freight import api
-from freight.job import Job
 from wpt import resources
 from wpt.resources import main as build_resources
 from wpt.eval import BUILT_IN, Context
@@ -40,6 +38,7 @@ from wpt_orders import orders
 from wpt_tokenizer import Tokenizer
 from wic_utils.lines import bare
 import dock_files
+import freight_stand_in
 
 ME = Declaration("Ada Writer", "ada@example.org", True)
 HELD_OUT = 4000  # the held-out part's bytes here: a few of the test texts
@@ -75,10 +74,9 @@ def cut(built, monkeypatch):
         talk([{"role": "user", "content": [{"type": "text", "text": "What is it?"}, quoted]},
               {"role": "assistant", "content": [{"type": "text", "text": "A crow."}]}]),
         NewText(kind="task", content=json.dumps(TASK), licenses=("MIT",), tags=("en",))])
-    key = f"{api.ADOPTED}{built.vocabulary}"
-    api.adopt(key, {"vocabulary.json": built.tokenizer.to_bytes()},
-              {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size}, {"by": "a test"}, on_erasure="note",
-              dock=built.dock)
+    key = f"vocabulary-{built.vocabulary}"
+    freight_stand_in.deliver(built.dock, key, {"vocabulary.json": built.tokenizer.to_bytes()},
+                             {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size})
 
     def data(**changes) -> dict:
         return {**built.data("talk", 1500), "roles": ["held_out", "pretrain", "finetune"],
@@ -90,8 +88,7 @@ def cut(built, monkeypatch):
 
 def short(request: dict) -> dict:
     """The request with its text files closing every SHORT bytes."""
-    return {**request, "parts": [{**one, "preparation": {**one["preparation"], "settings": {"shard_bytes": SHORT}}}
-                                 for one in request["parts"]]}
+    return {**request, "settings": {**request["settings"], "shard_bytes": SHORT}}
 
 
 def asked(built, tmp_path, request: dict) -> dict:
@@ -103,41 +100,51 @@ def asked(built, tmp_path, request: dict) -> dict:
     return done["answer"]
 
 
-def documents(dock: str, note: dict, part: str, path: str) -> list[str]:
-    (file,) = [one for one in note["files"] if (one["part"], one["path"]) == (part, path)]
-    return pq.read_table(io.BytesIO(dock_files.fetch(dock, file)), columns=["document"])["document"].to_pylist()
+def placed(note: dict, path: str) -> dict:
+    (file,) = [one for one in note["files"] if one["path"] == path]
+    return file
+
+
+def documents(dock: str, note: dict, path: str) -> list[str]:
+    return pq.read_table(io.BytesIO(dock_files.fetch(dock, placed(note, path))),
+                         columns=["document"])["document"].to_pylist()
+
+
+def items(dock: str, note: dict) -> list[dict]:
+    """The rows of the items tables of every part of a corpus delivery, in order."""
+    return [row for part in note["result"]["parts"] for path in part["items_files"]
+            for row in pq.read_table(io.BytesIO(dock_files.fetch(dock, placed(note, path)))).to_pylist()]
 
 
 def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_path):
     request = resources.corpus_request(cut.cut_data(), 4.0)
-    parts = request["parts"]
-    assert [one["name"] for one in parts] == ["held_out", "pretrain", "finetune"]
-    assert [one["selection"]["settings"] for one in parts] == [
-        {"shares": cut.cut_data()["shares"], "alpha": 0.7, "bytes": HELD_OUT},
+    shares = cut.cut_data()["shares"]
+    assert request["settings"]["parts"] == [
+        {"name": "held_out", "kinds": ["plain"], "shares": shares, "alpha": 0.7, "bytes": HELD_OUT},
         # 1,500 tokens at 4 bytes a token and 2 percent more
-        {"shares": cut.cut_data()["shares"], "alpha": 0.7, "bytes": 6120, "tokens": 1500},
-        {"bytes": None, "tokens": None}]
+        {"name": "pretrain", "kinds": ["plain"], "shares": shares, "alpha": 0.7, "bytes": 6120, "tokens": 1500},
+        {"name": "finetune", "kinds": ["conversation", "task"], "bytes": None, "tokens": None}]
     note = asked(cut, tmp_path, request)
-    made, rows = {one["name"]: one for one in note["parts"]}, api.items(note["key"], dock=cut.dock)
+    made, rows = {one["name"]: one for one in note["result"]["parts"]}, items(cut.dock, note)
     assert list(made) == ["held_out", "pretrain", "finetune"]
     for name, part in made.items():
         taken = [row for row in rows if row["part"] == name]
-        for kind, files in part["result"]["files"].items():
+        for kind, files in part["files"].items():
             # the text files of a part and a kind hold its items of that kind, in order, from the row 0
-            assert all(one["path"].startswith(f"{kind}-") for one in files)
-            held = [document for one in files for document in documents(cut.dock, note, name, one["path"])]
+            assert all(one["path"].startswith(f"{name}/{kind}-") for one in files)
+            held = [document for one in files for document in documents(cut.dock, note, one["path"])]
             mine = [row for row in taken if row["kind"] == kind]
             assert held == [row["id"] if row["piece"] is None else f"{row['id']}#{row['piece']}" for row in mine]
             assert [row["row"] for row in mine] == list(range(len(mine)))
     assert {row["kind"] for row in rows if row["part"] != "finetune"} == {"plain"}
-    assert len(made["held_out"]["result"]["files"]["plain"]) >= 1
-    assert len(made["pretrain"]["result"]["files"]["plain"]) > 1
-    assert made["finetune"]["result"]["tasks"] == {"path": "tasks.jsonl", "count": 1}
-    assert made["held_out"]["result"]["tasks"] is None and made["finetune"]["result"]["files"]["plain"] == []
+    assert len(made["held_out"]["files"]["plain"]) >= 1
+    assert len(made["pretrain"]["files"]["plain"]) > 1
+    assert made["finetune"]["tasks"] == {"path": "finetune/tasks.jsonl", "count": 1}
+    assert made["held_out"]["tasks"] is None and made["finetune"]["files"]["plain"] == []
     # the conversation that quotes a fable takes it in its own part only: the fable is plain, so it is left out
     finetune = made["finetune"]
     assert finetune["items"]["kinds"] == {"conversation": 1, "task": 1}
-    assert finetune["selection"]["result"]["left_out"][LEFT_OUT] == 1
+    assert finetune["selection"]["left_out"][LEFT_OUT] == 1
     assert made["held_out"]["bytes"] <= HELD_OUT
     # every text in one part at most, and each of its pieces once
     parts_of = {}
@@ -150,7 +157,7 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
     tokens = resources.corpus_tokens(cut.dock, note, vocabulary)
     record = resources.corpus_record(note, vocabulary, tokens)
     # training is told of the held-out part's token files alone, which its validation reads, never of its rows
-    held_out = ({one["key"] for one in note["files"] if one["part"] == "held_out"}
+    held_out = ({one["key"] for one in note["files"] if one["path"].startswith("held_out/")}
                 | {one["key"] for one in tokens["held_out"]["shards"]["plain"]})
     plain = {one["key"] for one in tokens["held_out"]["shards"]["plain"]}
     assert plain and {one["key"] for one in record["held_out"]["shards"]} == plain
@@ -162,7 +169,7 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
     pretrain, tuning = (part_view(record, name) for name in ("pretrain", "finetune"))
     assert [one["token_sha256"] for one in pretrain["shards"]["plain"]] == [
         one["token_sha256"] for one in tokens["pretrain"]["shards"]["plain"]]
-    assert len(pretrain["shards"]["plain"]) == len(made["pretrain"]["result"]["files"]["plain"])
+    assert len(pretrain["shards"]["plain"]) == len(made["pretrain"]["files"]["plain"])
     assert [one["token_sha256"] for one in tuning["shards"]["conversation"]] == [
         one["token_sha256"] for one in tokens["finetune"]["shards"]["conversation"]]
     assert tuning["tasks"]["count"] == 1 and "tasks" not in pretrain
@@ -186,13 +193,13 @@ def test_an_order_s_alpha_reaches_every_part_of_plain_texts_and_changes_the_keys
     data = cut.cut_data(vocabulary={"size": 600, "sample_bytes": 1000})
     for alpha, given in ((None, 0.7), (0.5, 0.5), (1, 1.0)):
         section = {**data, "alpha": alpha} if alpha is not None else data
-        parts = resources.corpus_request(section, 4.0)["parts"]
+        parts = resources.corpus_request(section, 4.0)["settings"]["parts"]
         plain = [one for one in parts if one["name"] != "finetune"]
-        assert [one["selection"]["settings"]["alpha"] for one in plain] == [given, given]
-        assert "alpha" not in parts[-1]["selection"]["settings"]  # the fine-tuning part balances nothing
-        (sample,) = resources.vocabulary_request(section)["parts"]
-        (measure,) = roles.measure_parts(section, {"delivery": "v", "part": None})
-        assert sample["selection"]["settings"]["alpha"] == measure["selection"]["settings"]["alpha"] == given
+        assert [one["alpha"] for one in plain] == [given, given]
+        assert "alpha" not in parts[-1]  # the fine-tuning part balances nothing
+        sample = resources.vocabulary_request(section)["settings"]
+        measure = resources.measure_request(section, {"key": "v"})["settings"]
+        assert sample["alpha"] == measure["alpha"] == given
     keys = {alpha: api.key(resources.corpus_request({**data, "alpha": alpha}, 4.0)) for alpha in (0.5, 0.7, 1)}
     assert len(set(keys.values())) == 3
     assert keys[0.7] == api.key(resources.corpus_request(data, 4.0))
@@ -202,7 +209,7 @@ def test_an_order_s_alpha_reaches_every_part_of_plain_texts_and_changes_the_keys
 def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_whatever_their_sizes(cut, tmp_path):
     small = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(roles=["held_out", "pretrain"]), 4.0))
     large = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=4000, finetune_tokens=100), 4.0))
-    held = [[(row["id"], row["piece"]) for row in api.items(note["key"], dock=cut.dock) if row["part"] == "held_out"]
+    held = [[(row["id"], row["piece"]) for row in items(cut.dock, note) if row["part"] == "held_out"]
             for note in (small, large)]
     assert held[0] and held[0] == held[1]
     assert small["key"] != large["key"]
@@ -235,36 +242,12 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
                           held_out_from=note["key"])
         found[name] = bits_per_byte.run(context).data
     # every byte of the same held-out texts, read in tokens of two vocabularies
-    (held_out,) = [one for one in note["parts"] if one["name"] == "held_out"]
+    (held_out,) = [one for one in note["result"]["parts"] if one["name"] == "held_out"]
     own, theirs = found["own"], found["other"]
     assert own["bytes"] == theirs["bytes"] == held_out["bytes"] > 0 and own["texts"] == theirs["texts"]
     assert own["tokens"] != theirs["tokens"]
     for data in (own, theirs):  # one nat a token
         assert data["figures"]["bits_per_byte"] == pytest.approx(data["tokens"] / math.log(2) / data["bytes"])
-
-
-@pytest.mark.parametrize("stop", [1, 3, 5])
-def test_a_job_of_parts_cut_short_goes_on_to_the_same_files(cut, tmp_path, stop):
-    request = short(resources.corpus_request(cut.cut_data(), 4.0))
-    docks = {name: (tmp_path / name).as_uri() for name in ("whole", "cut")}
-    whole = Job(request, cut.depot.address, docks["whole"], tmp_path / "first").run()
-    assert len(whole["files"]) > stop
-    saved = []
-
-    class Stop(Exception):
-        pass
-
-    def save(state):
-        saved.append(state)
-        if len(saved) == stop:
-            raise Stop()
-    dock = docks["cut"]
-    with pytest.raises(Stop):
-        Job(request, cut.depot.address, dock, tmp_path / "work", save=save).run()
-    note = Job(request, cut.depot.address, dock, tmp_path / "work", checkpoint=saved[-1]).run()
-    assert (note["id"], note["parts"]) == (whole["id"], whole["parts"])
-    assert [(one["part"], one["path"], one["sha256"]) for one in note["files"]] == [
-        (one["part"], one["path"], one["sha256"]) for one in whole["files"]]
 
 
 def _roles_field(schema):

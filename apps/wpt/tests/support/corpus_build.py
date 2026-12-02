@@ -210,7 +210,7 @@ training step may read, `fingerprints`: "plain" (the vocabulary and the
 plain texts' token files), "conversation" (the vocabulary and the
 conversations' token files) and "task" (the vocabulary and tasks.jsonl),
 so a step's result is found again only for the same kinds it reads}. A corpus whose record exists and is fresh is
-not built again (freight.corpora says what the dock keeps of corpora, and
+not built again (corpus_marks says what the dock keeps of corpora, and
 corpus_room the cap a build works under).
 
 An erasure carried out while the build ran is checked before the record is
@@ -252,7 +252,7 @@ from depot.errors import Refused
 from depot.fill import Fill
 from depot.kinds import PLAIN
 from dock import api as dock_api
-from freight import corpora
+import corpus_marks as corpora
 import corpus_room
 from wpt_corpus.corpora import RULES as CORPUS_RULES
 from wpt_corpus.corpora import fresh
@@ -1433,7 +1433,7 @@ class _Build:
                                     "record was written; build again")
         # an erasure carried out while the build ran may have reached a text it took after the build passed it:
         # checked before the record is written, and again after, for one carried out in between (an erasure
-        # carried out once the record exists marks it itself, freight.corpora.mark_stale)
+        # carried out once the record exists is marked by corpus_marks.mark_stale)
         now, hit = self._erased_since(self.erasures, record)
         if hit:
             record["stale"] = {"erasures": hit}

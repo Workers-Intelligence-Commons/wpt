@@ -3,7 +3,9 @@ depot of 16 plain texts, and a tiny model trained through wpt train on the
 corpus the freight delivers for the same order, trained once per test
 process and copied for each test. Test files
 reach them as fixtures (they cannot import this file under
---import-mode=importlib)."""
+--import-mode=importlib). The freight is a stand-in built to its contract
+(support/freight_stand_in.py), which runs each job's code in a process of
+its own."""
 
 import copy
 import hashlib
@@ -22,7 +24,7 @@ from depot import About, Declaration, Depot, NewText
 from wpt_corpus import corpora, roles
 from depot.errors import NotFound
 from corpus_build import build
-from freight import api as freight
+import freight_stand_in
 from dock import api as dock_api
 from wpt_tokenizer import Tokenizer
 from wpt.resources import main as build_resources
@@ -71,22 +73,10 @@ def _drafter(request) -> bool:
     return request.node.get_closest_marker("drafter") is not None
 
 
-@pytest.fixture(scope="session")
-def freight_sandbox() -> str:
-    """The sandbox the freight runs the code of the tests' requests in: bwrap where it confines a program on this
-    machine, else none (freight.sandbox)."""
-    from freight import sandbox
-
-    try:
-        sandbox.check(sandbox.chosen(sandbox.BWRAP))
-        return sandbox.BWRAP
-    except sandbox.SandboxUnavailable:
-        return sandbox.NONE
-
-
 @pytest.fixture(autouse=True)
-def _freight_sandbox(monkeypatch, freight_sandbox):
-    monkeypatch.setenv("FREIGHT_SANDBOX", freight_sandbox)
+def freight(monkeypatch):
+    """The stand-in that answers freight.api's calls in this test (freight_stand_in.StandIn)."""
+    return freight_stand_in.install(monkeypatch)
 
 
 @pytest.fixture
@@ -245,7 +235,7 @@ HELD_OUT = 3500  # the held-out part's bytes in the app's tests: two of the 16 s
 
 
 @pytest.fixture(scope="session")
-def _trained_once(tmp_path_factory, freight_sandbox):
+def _trained_once(tmp_path_factory):
     """made(form): (the folder that holds what trained gives, what built gave
     there, the two delivery notes, the keys wpt train fetched) for that form
     of the order's vocabulary, made the first time this test process asks
@@ -256,7 +246,7 @@ def _trained_once(tmp_path_factory, freight_sandbox):
         if form not in made:
             root = tmp_path_factory.mktemp(f"trained-{form}")
             with pytest.MonkeyPatch.context() as monkeypatch:
-                monkeypatch.setenv("FREIGHT_SANDBOX", freight_sandbox)
+                freight_stand_in.install(monkeypatch)
                 monkeypatch.setenv("FREIGHT_HOME", str(root / "freight"))
                 built = _built(root, monkeypatch)
                 made[form] = (root, built, *_train(built, root, monkeypatch, form))
@@ -270,13 +260,10 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
     """(the delivery notes, the keys fetched): the model of the order "d:s"
     trained into root/model as trained says, from built in root."""
     if form == "named":
-        change = built.depot.snapshot(built.names["d"])["at_change"]
-        items = [{"depot": built.depot.name(), "id": row["id"], "change": change}
-                 for row in built.depot.sql("SELECT id FROM texts ORDER BY id")]
-        freight.adopt(f"{freight.ADOPTED}{built.vocabulary}", {"vocabulary.json": built.tokenizer.to_bytes()},
-                      {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size,
-                       "tokenizer_version": json.loads(built.tokenizer.to_bytes())["tokenizer_version"]},
-                      {"by": "the test", "recipe": TOKENIZER, "version": 1}, on_erasure="note", items=items)
+        freight_stand_in.deliver(built.dock, f"vocabulary-{built.vocabulary}",
+                                 {"vocabulary.json": built.tokenizer.to_bytes()},
+                                 {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size,
+                                  "tokenizer_version": json.loads(built.tokenizer.to_bytes())["tokenizer_version"]})
     else:
         path = root / "data" / "orders" / "d.json"
         order = json.loads(path.read_text())
@@ -305,9 +292,8 @@ def trained(request, tmp_path, monkeypatch, _trained_once):
     (the test's own runs of wpt train train none unless the test is marked
     drafter, as with built). By default ("named") the
     order names its vocabulary by its sha256, the test vocabulary, which
-    the dock holds as the adopted delivery `adopted-<sha256>` (put there by
-    freight.api.adopt, its items every text of the depot, as the tokenizer
-    recipe TOKENIZER version 1 read them); with the parameter "learned"
+    the dock holds as the delivery `vocabulary-<sha256>`, made elsewhere
+    (freight_stand_in.deliver), with no measure of its own; with the parameter "learned"
     (indirect), the order learns its vocabulary of VOCAB_SIZE entries from
     the stories instead (LEARNED). The order's corpus has the default roles,
     its held-out part HELD_OUT bytes. Gives what built gives, folder,

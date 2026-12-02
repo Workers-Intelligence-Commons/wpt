@@ -1,5 +1,5 @@
-"""The text file format a corpus delivery is written in (the program
-wpt-texts writes it) and training turns into token files
+"""The text file format a corpus delivery is written in (the corpus job
+writes it, wpt_corpus.writing) and training turns into token files
 (wpt_corpus.tokens).
 
 A text file is a Parquet file with one row per item taken:
@@ -48,7 +48,8 @@ class TextHash:
 
 
 def write_texts(path, rows) -> str:
-    """rows: (content, source, document, pool, pass) tuples. Returns the text hash."""
+    """Write rows, (content, source, document, pool, pass) tuples, to path, a path or a binary file. Returns the
+    text hash."""
     digest = TextHash()
     columns = {name: [] for name in SCHEMA.names}
     for row in rows:

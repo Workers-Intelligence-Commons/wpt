@@ -23,8 +23,9 @@ depot through every route, with no login; the limits below only slow each addres
   to write in that folder. It reads no `.env` file. The dock settings
   Compose passes it name the dock that keeps the backups, the Translate
   button's models, with a key that reads and writes it; without `DOCK`, the
-  Translate button has no model. It marks no corpus stale, with or without
-  `DOCK`: the freight's check does. It reads no code repository, and
+  Translate button has no model. It marks no corpus or delivery, with or
+  without `DOCK`: the freight finds the deliveries an erasure reached. It
+  reads no code repository, and
   builds no corpus and trains no vocabulary: the freight does
   ([api/freight.md](api/freight.md)).
 - **nginx**: the reverse proxy, with the limits below. It takes the

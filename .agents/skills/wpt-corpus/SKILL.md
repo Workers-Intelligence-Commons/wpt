@@ -28,3 +28,16 @@ not a random draw that the snapshot and the code do not seed, not a
 source outside the snapshot.
 
 How the data is chosen is in the code.
+
+## The corpus is WPT's code, the freight only runs it
+
+A corpus is one job of WPT's code that the freight runs on a snapshot:
+the parts, what each takes, how its texts are written and the credits it
+records are all in that code (`packages/wpt-corpus`). The freight knows
+nothing of corpora, because a depot serves other jobs too. So a rule
+about a corpus goes into WPT's job, never into the freight. The job reads
+the snapshot only through the depot's read calls, so the freight can
+credit everything it read.
+
+A job must make the same calls in the same order when it gets the same
+answers: this is how the freight resumes a job cut short.

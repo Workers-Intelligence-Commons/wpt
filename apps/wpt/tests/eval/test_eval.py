@@ -15,7 +15,6 @@ from wpt.eval import BATTERIES, BUILT_IN, built_in_names, held_out, main, probes
 from wpt.eval.probes import openings
 from wpt.eval.probes.families import FAMILIES
 from dock import api as dock_api
-from freight import deliveries
 from wpt_telemetry import FLUSH_THREAD
 
 
@@ -249,7 +248,7 @@ def test_bits_per_byte_measures_the_model_on_the_held_out_part_of_its_corpus(tra
     # every text of the held-out part, and its bytes as the depot's listing gives them
     assert data["held_out"]["delivery"] == note["key"] and record["held_out"] == data["held_out"]
     assert (data["texts"], data["bytes"]) == (held["texts"], held["bytes"]) == (
-        2, sum(one["bytes"] for one in note["parts"] if one["name"] == "held_out"))
+        2, sum(one["bytes"] for one in note["result"]["parts"] if one["name"] == "held_out"))
     assert data["tokens"] == held["total_tokens"] and data["block_size"] == 16 and data["chunks"] == 1
     scores = {one["name"]: one for one in record["scores"]}
     whole = scores["bits_per_byte"]
@@ -316,13 +315,14 @@ def test_a_held_out_part_the_dock_does_not_hold_or_an_erasure_reached_refuses_th
                                          "names, has no held-out part"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", vocabulary])
     note = trained.notes["corpus"]
-    dock_api.put_json(dock_api.url(), f"{deliveries.folder_of(note['key'])}/{deliveries.NOTE}",
-                      deliveries.reached(note, ["erasure-1"]))
+    # the freight writes an erasure that reached a delivery into its note, and deletes its files
+    dock_api.put_json(dock_api.url(), f"deliveries/{note['key']}/delivery.json",
+                      {**note, "erasures": [{"id": "erasure-1", "found": "2026-12-02T00:00:00+00:00"}]})
     with pytest.raises(SystemExit, match=f"EvalError: .*the corpus delivery {note['key']}, the one the model learned "
-                                         "from, is stale"):
+                                         "from, was reached by the erasures erasure-1"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
     with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {note['key']}, the one --held-out-from "
-                                         "names, is stale"):
+                                         "names, was reached by the erasures erasure-1"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", note["key"]])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
 

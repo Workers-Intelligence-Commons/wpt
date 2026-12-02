@@ -1,5 +1,6 @@
-"""A corpus asked of the freight, its program wpt-texts preparing it and
-its texts made into tokens as training makes them (wpt_corpus.tokens),
+"""A corpus asked of the freight, the corpus job writing it
+(wpt_corpus.jobs) and its texts made into tokens as training makes them
+(wpt_corpus.tokens),
 against the corpus corpus_build.build builds from the same snapshot and
 data section, with no size, and vocabulary: the same rows of tokens in the
 token files of each kind, cut into files at other places, and the same rows of the texts table (the bytes and weight
@@ -16,8 +17,9 @@ import pytest
 
 from freight import api
 from depot import Declaration, NewText
-from wpt_corpus import parts
+from wpt_corpus import jobs
 from wpt_corpus import tokens as tokenized
+from wpt_corpus.code import code
 from wpt_corpus.corpora import rows as corpus_rows
 from corpus_build import build
 import io
@@ -80,17 +82,17 @@ def section(built, name, kinds, shares, size) -> dict:
             "total_tokens": size, "vocabulary": {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size}}
 
 
-def request_of(built, name, kinds, shares, size, settings=None) -> dict:
-    """The request of one part, all, of that snapshot: WPT's rule on those kinds, shares and size in bytes (the
-    selection select), prepared by wpt-texts."""
+def request_of(built, name, kinds, shares, size) -> dict:
+    """The request of a corpus of one part, all, of that snapshot: WPT's rule on those kinds, shares and size in
+    bytes, its text files closing at SHORT_BYTES."""
     name = built.names.get(name, name)  # a test's label of a snapshot, the depot's name of it
     snapshot = built.depot.snapshot(name)
     return {"depot": built.depot.name(),
             "snapshot": {"name": name, "change": snapshot["at_change"], "digest": snapshot["digest"]},
-            "parts": [parts.part("all", "select", {"kinds": kinds or None,
-                                                   "shares": [{"tag": tag, "share": share} for tag, share in shares],
-                                                   "bytes": size}, "wpt-texts",
-                                 {"shard_bytes": SHORT_BYTES} if settings is None else settings)]}
+            "code": code(jobs.CORPUS), "inputs": {},
+            "settings": {"parts": [{"name": "all", "kinds": kinds or None, "bytes": size,
+                                    "shares": [{"tag": tag, "share": share} for tag, share in shares]}],
+                         "shard_bytes": SHORT_BYTES}}
 
 
 def asked(built, tmp_path, name, kinds, shares, size) -> dict:
@@ -115,33 +117,41 @@ def token_rows(dock, shards, folder) -> str:
     return digest.hexdigest()
 
 
+def placed(note: dict, path: str) -> dict:
+    """The file of a delivery at that path, as its note names it on the dock."""
+    (found,) = [one for one in note["files"] if one["path"] == path]
+    return found
+
+
 def same(built, record: dict, note: dict, folder):
     """The corpus record and the delivery note, its texts made into tokens of the record's vocabulary, hold the
     same corpus."""
-    (part,) = note["parts"]
-    dock, result = built.dock, part["result"]
+    (part,) = note["result"]["parts"]
+    dock, result = built.dock, part
     made = tokenized.tokenized(dock, note, built.tokenizer, built.vocabulary, ["all"])["all"]
     for kind in ("plain", "conversation"):
         assert token_rows(dock, made["shards"][kind], folder) == token_rows(dock, record["shards"][kind], folder), kind
     starts = {kind: tokenized.starts(dock, reference) for kind, reference in made["starts"].items()}
     built_rows = corpus_rows(dock, record, "texts")
-    rows = api.items(note["key"], dock=dock)
+    rows = [row for path in part["items_files"]
+            for row in pq.read_table(io.BytesIO(dock_files.fetch(dock, placed(note, path)))).to_pylist()]
     # the rows of the corpus's texts table, with the bytes the freight counted each at and its weight beside them,
     # each at its first token (a task at its line)
     assert [{**{key: value for key, value in row.items() if key not in ("bytes", "weight", "part", "row")},
              "tokens": row["row"] if row["kind"] == "task" else int(starts[row["kind"]][row["row"]])}
             for row in rows] == built_rows
     assert made["total_tokens"] == record["total_tokens"] and made["items_tokens"] == record["items_tokens"]
-    tasks = next((one for one in note["files"] if one["path"] == "tasks.jsonl"), None)
+    tasks = next((one for one in note["files"] if one["path"] == "all/tasks.jsonl"), None)
     assert (tasks is None) == ("tasks" not in record)
     if tasks is not None:
         assert tasks["sha256"] == record["tasks"]["file"]["sha256"] and result["tasks"]["count"] == record["tasks"]["count"]
     for table in ("licenses", "notices"):
-        assert pq.read_table(io.BytesIO(dock_files.fetch(dock, note["tables"][table]))).to_pylist() == \
+        assert pq.read_table(io.BytesIO(dock_files.fetch(dock, placed(note, note["result"]["tables"][table])))
+                             ).to_pylist() == \
             corpus_rows(dock, record, table)
-    assert (note["items"]["texts"], note["items"]["pieces"], note["items"]["kinds"].get("conversation", 0)) == (
+    assert (part["items"]["texts"], part["items"]["pieces"], part["items"]["kinds"].get("conversation", 0)) == (
         record["texts"], record["pieces"], record["conversations"])
-    left = part["selection"]["result"]["left_out"]  # the conversations WPT's rule left out, for their quotes
+    left = part["selection"]["left_out"]  # the conversations WPT's rule left out, for their quotes
     assert left == {why: record["left_out"].get(why, 0) for why in left}
     # each item weighs the bytes of its content (a piece's, of the piece alone)
     assert [row["weight"] for row in rows if row["piece"] is None] == [row["bytes"] for row in rows
@@ -160,38 +170,8 @@ def test_a_corpus_request_gives_the_token_files_and_rows_depot_build_gives(built
                    built.dock, built.tokenizer, address=built.depot.name(), shard_tokens=SHORT,
                    log=lambda *_: None)
     note = asked(built, tmp_path, name, kinds, shares, None)
-    assert len(record["shards"]["plain"]) > 1 and len(note["parts"][0]["result"]["files"]["plain"]) > 1
+    assert len(record["shards"]["plain"]) > 1 and len(note["result"]["parts"][0]["files"]["plain"]) > 1
     if not shares:  # every text: the pieces of the long one, every conversation and the task
         assert (record["pieces"], record["conversations"], record["tasks"]["count"]) == (2, 4, 1)
     same(built, record, note, tmp_path)
     assert hashlib.sha256(json.dumps(note["request"], sort_keys=True).encode()).hexdigest()  # the request kept
-
-
-def test_the_same_request_again_is_answered_at_once_with_its_delivery(built, tmp_path):
-    first = asked(built, tmp_path, "d", [], [("en", 1.0)], None)
-    record = build(built.depot, built.depot.snapshot(built.names["d"])["id"], section(built, "d", [], [("en", 1.0)], None),
-                   built.dock, built.tokenizer, address=built.depot.name(), shard_tokens=SHORT, log=lambda *_: None)
-    same(built, record, first, tmp_path)
-    request = request_of(built, "d", [], [("en", 1.0)], None)
-    state = api.request(request, home=str(tmp_path / "freight"), depot=built.depot.address,
-                        dock=built.dock)
-    assert state["state"] == "done" and state["answer"]["id"] == first["id"]
-
-
-def test_the_command_queues_a_request_waits_for_it_and_finds_its_delivery(built, tmp_path, monkeypatch, capsys):
-    from freight_app import main
-
-    request = request_of(built, "d", [], [("en", 1.0)], None, settings={})
-    (tmp_path / "request.json").write_text(json.dumps(request))
-    for name, value in (("FREIGHT_HOME", str(tmp_path / "freight")), ("DEPOT", built.depot.address),
-                        ("DOCK", built.dock)):
-        monkeypatch.setenv(name, value)
-    assert main(["request", str(tmp_path / "request.json"), "--wait"]) == 0
-    note = json.loads(capsys.readouterr().out)
-    assert note["parts"][0]["result"]["plain_bytes"] > 0
-    assert note["parts"][0]["preparation"]["code"]["entry"] == "wpt_corpus.programs:wpt_texts"
-    assert main(["delivery", note["key"]]) == 0
-    assert json.loads(capsys.readouterr().out)["id"] == note["id"]
-    assert main(["jobs"]) == 0
-    assert [one["state"] for one in json.loads(capsys.readouterr().out)] == ["done"]
-    assert main(["delivery", "0" * 64]) == 1

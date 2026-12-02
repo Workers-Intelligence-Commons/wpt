@@ -133,6 +133,7 @@ def test_a_vocabulary_delivery_that_names_its_preparation_and_no_parts_is_shown_
     vocabulary = provenance["deliveries"]["vocabulary"]
     vocabulary.pop("parts", None)
     vocabulary.pop("adopted", None)
+    vocabulary.pop("code", None)
     vocabulary["preparation"] = {"name": "wpt-vocabulary", "version": "1", "settings": {"vocab_size": 300}}
     path.write_text(json.dumps(provenance))
     card = documents(trained.folder)["README.md"]
