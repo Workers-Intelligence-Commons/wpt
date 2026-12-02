@@ -55,7 +55,9 @@ delivery an erasure reached are deleted too (forget_reached): by the
 command once its requests are answered, and by training and wpt eval when
 they find such a delivery. A delivery made before the freight's current
 contract (before_contract) is read only for what it is: a vocabulary that
-holds its measure.
+holds its measure, or a corpus that wpt eval and wpt train read through
+wpt.old_deliveries. No request is made of one: the freight refuses it as
+an input.
 
     vocabulary_request(data)            the vocabulary's request, None for a vocabulary named by its sha256
     measure_request(data, vocabulary)   the request that measures a vocabulary delivery's bytes per token
@@ -429,9 +431,12 @@ def build(data: dict) -> dict:
     notes = {"vocabulary": vocabulary}
     ratio = vocabulary_result(vocabulary).get("bytes_per_token")
     if ratio is None and before_contract(vocabulary):
-        raise Unanswered(f"the vocabulary's delivery {vocabulary['key']} holds no measure of its bytes per token, and "
-                         "was made before the freight's current contract, so the freight takes it as no measure's "
-                         "input: let the order learn its vocabulary, {\"size\", \"sample_bytes\"}")
+        raise Unanswered(f"this order cannot be built until its vocabulary is learned again under the freight's "
+                         f"current contract: the dock holds the vocabulary {vocabulary_result(vocabulary)['sha256']} "
+                         f"only in delivery {vocabulary['key']}, made before that contract, which holds no measure "
+                         "of its bytes per token, and the freight takes no such delivery as the input of a measure. "
+                         "Learn it again with an order whose vocabulary is {\"size\", \"sample_bytes\"}, then name "
+                         "the new vocabulary by its sha256")
     if ratio is None:
         asking = measure_request(data, vocabulary)
         notes["measure"] = _asked(asking, api.key(asking), "measure")

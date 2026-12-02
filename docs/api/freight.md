@@ -6,9 +6,10 @@ program's code, its settings, the snapshot, and earlier deliveries as
 inputs. The freight
 runs the code in a sandbox, answers what the code asks, and leaves on the
 dock the files the code wrote, a delivery note and a read log. The read
-log says what the code read of the depot, so the authors of everything a
-delivery holds can always be credited, and the freight finds the
-deliveries an erasure reached and deletes their files.
+log says what the code read of the depot. From the texts whose content the
+code read, the authors of everything a delivery holds can always be
+credited, and the freight finds the deliveries an erasure reached and
+deletes their files.
 
 The freight knows nothing of what the code does. It has no notion of a
 corpus, a part, a weight or a conversation. What to read, what to keep
@@ -240,8 +241,14 @@ A delivery's log also holds the logs of the inputs the code read. When the
 code reads a file of an input, it has read everything that input read, so
 the input's whole log joins the delivery's.
 
-Everything in the log is credited, because the code declares nothing
-about what it kept of what it read.
+Every read is logged, but only a read of a text's content counts: the
+flags `content`, `places` and `quotes`, which give the text's content,
+where quotes match in it and the texts it quotes. A text whose content
+was read is credited, because the code declares nothing about what it
+kept of what it read, and an erasure of it reaches the delivery
+([Erasures](#erasures)). A text only listed, held, or whose credits,
+licenses or notices were asked is neither credited nor reached by an
+erasure: its kind, tags, size and credits say nothing of what it wrote.
 
 ## The sandbox
 
@@ -306,8 +313,9 @@ when the dock holds none. `deliveries_on(dock=)` gives every note, the
 last made first.
 
 `reads(key, dock=)` gives the read log of a delivery as a stream of
-entries `{depot, id, revision, flags}`, `flags` the names of the flags
-set. It refuses (`Refused`) a delivery that has no read log.
+entries `{depot, id, revision, flags, credited}`, `flags` the names of the
+flags set and `credited` whether one of them is a content read, which
+credits the text. It refuses (`Refused`) a delivery that has no read log.
 
 `check(home=, depot=, dock=)` looks for the erasures carried out since
 the last check and gives `{mark, erasures, reached}`: the depot's mark
@@ -361,7 +369,11 @@ the dock, and the freight deletes only the files of one an erasure reached
 
 A delivery made before this contract has no read log. It stays on the
 dock as it is. The freight refuses it as an input, because nothing says
-what its code read, and it cannot tell whether an erasure reached it.
+what its code read. It stays outside the erasure check: the freight
+cannot tell whether an erasure reached it, so it never deletes its files
+nor writes an erasure into its note. A caller may still read its files
+for its own use, such as measuring a model on the corpus it was trained
+from; nothing new is built on it through the freight.
 
 The delivery note holds:
 
@@ -376,7 +388,7 @@ The delivery note holds:
 | `result` | what the code answered with `done` |
 | `files` | each file the code wrote, by its path: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
 | `code` | the `key`, `sha256` and `bytes` of `code.json` on the dock |
-| `reads` | the read log's `key`, `sha256` and `bytes` on the dock, and how many text revisions it holds |
+| `reads` | the read log's `key`, `sha256` and `bytes` on the dock, how many text revisions it holds (`revisions`), and how many of them had their content read (`credited`) |
 | `erasures` | the erasures that reached the delivery, each its `id` and `found_at`, when the freight found it, in UTC |
 | `made_at`, `format` | when the delivery was made, in UTC, and under which `FORMAT` |
 
@@ -386,7 +398,9 @@ The freight finds which deliveries an erasure reached, since the depot
 marks no delivery. It asks the depot (`depot.api.erasures`) which
 erasures the depot carried out since the last mark the freight saw,
 which its home keeps. An erasure reaches a delivery when the
-delivery's read log holds a text the erasure removed or cut. The freight
+delivery's read log says the code read the content of a text the erasure
+removed or cut ([The read log](#the-read-log)); a text the code only
+listed, or whose metadata alone it read, does not. The freight
 writes each erasure into the note of every delivery it reached. It asks
 before every job, before it answers a request, and whenever `check` runs,
 so a delivery is known to be reached only once the freight has asked. Once

@@ -2,7 +2,9 @@
 (docs/api/freight.md, "Erasures"). The freight asks the depot, through its
 api module, which erasures it carried out since the mark it saw last
 there, which the queue keeps. An erasure reaches a delivery when the
-delivery's read log holds a text the erasure removed or cut; the files of
+delivery's read log holds the content read of a text the erasure removed
+or cut (freight.reads.CREDITED); a text only listed, or whose metadata
+alone was read, reaches nothing. The files of
 each delivery reached are deleted and the erasure written into its note
 (freight.deliveries.reached). A delivery without a read log cannot be
 told, and stays as it is. The mark is kept last, so a check cut short is
@@ -24,8 +26,9 @@ def since(depot: str, mark: int) -> dict:
 
 
 def reach(dock: str, notes: list[dict], erasures: list[dict]) -> list[str]:
-    """Of the deliveries whose notes are given, those that hold in their read log a text one of the erasures ({id,
-    texts}) removed or cut: their files deleted and the erasures written into their notes. Their keys, in order."""
+    """Of the deliveries whose notes are given, those whose read log read the content of a text one of the erasures
+    ({id, texts}) removed or cut: their files deleted and the erasures written into their notes. Their keys, in
+    order."""
     found = []
     if not erasures:
         return found
@@ -33,7 +36,7 @@ def reach(dock: str, notes: list[dict], erasures: list[dict]) -> list[str]:
         if not isinstance(note.get("reads"), dict):
             continue
         log = deliveries.log(dock, note)
-        hit = [one["id"] for one in erasures if log.holds_any(one["texts"])]
+        hit = [one["id"] for one in erasures if log.reaches(one["texts"])]
         if hit:
             deliveries.reached(dock, note, hit)
             found.append(note["key"])

@@ -153,7 +153,8 @@ def deliveries_on(*, dock: str | None = None) -> list[dict]:
 
 def reads(key: str, *, dock: str | None = None) -> Iterator[dict]:
     """The read log of the delivery of that key, entry after entry: {depot, id, revision, flags (the names of the
-    flags set)}. Refused for a delivery the dock does not hold, or one without a read log."""
+    flags set), credited (whether its content was read, which credits it)}. Refused for a delivery the dock does
+    not hold, or one without a read log."""
     dock = settings_dock(dock)
     note = deliveries.of_key(dock, key)
     if note is None:
@@ -163,7 +164,7 @@ def reads(key: str, *, dock: str | None = None) -> Iterator[dict]:
 
 def check(*, home: str | None = None, depot: str | None = None, dock: str | None = None) -> dict:
     """Ask the depot which erasures it carried out since the mark the freight saw last there, delete the files of
-    every delivery whose read log holds a text one reached and write the erasure into its note: {mark (the depot's
-    mark now), erasures (their ids), reached (the keys of the deliveries they reached)}."""
+    every delivery whose read log read the content of a text one reached and write the erasure into its note:
+    {mark (the depot's mark now), erasures (their ids), reached (the keys of the deliveries they reached)}."""
     home, depot, dock = settings_home(home), _setting(depot, "DEPOT"), settings_dock(dock)
     return erasures.check(Queue(home), depot, dock)

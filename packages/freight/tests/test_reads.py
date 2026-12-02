@@ -1,5 +1,6 @@
 """The read log as written: it reads back as it was, joins another log of
-the same snapshot flag by flag, stays compact when a job reads every text
+the same snapshot flag by flag, credits and lets an erasure reach only the
+texts whose content was read, stays compact when a job reads every text
 of a large snapshot, and the messages it travels beside read back."""
 
 import io
@@ -24,11 +25,16 @@ def test_a_log_reads_back_as_written_and_joins_another_of_the_same_snapshot():
     log.join(other)
     back = Log.from_bytes(log.to_bytes())
     assert list(back.entries()) == list(log.entries()) == [
-        {"depot": "fox", "id": "fox-1", "revision": 1, "flags": ["listed"]},
-        {"depot": "fox", "id": "fox-3", "revision": 2, "flags": ["listed", "content", "credits"]},
-        {"depot": "fox", "id": "up-12", "revision": 1, "flags": ["credits"]}]
-    assert back.to_bytes() == log.to_bytes() and back.revisions() == 3
-    assert back.holds_any(["nobody-1", "up-12"]) and not back.holds_any(["fox-2"])
+        {"depot": "fox", "id": "fox-1", "revision": 1, "flags": ["listed"], "credited": False},
+        {"depot": "fox", "id": "fox-3", "revision": 2, "flags": ["listed", "content", "credits"], "credited": True},
+        {"depot": "fox", "id": "up-12", "revision": 1, "flags": ["credits"], "credited": False}]
+    assert back.to_bytes() == log.to_bytes() and (back.revisions(), back.credited()) == (3, 1)
+    # only a content read is reached: listing and credits are metadata
+    assert back.reaches(["nobody-1", "fox-3"]) and not back.reaches(["fox-1", "up-12", "fox-2"])
+    for flag in ("places", "quotes"):
+        quoted = Log()
+        quoted.section("fox", SNAPSHOT).mark("fox-4", 1, flag)
+        assert quoted.reaches(["fox-4"]) and quoted.credited() == 1
     with pytest.raises(ValueError):
         own.mark("fox-3", 3, "places")  # one revision of a text in a snapshot
     with pytest.raises(BadLog):

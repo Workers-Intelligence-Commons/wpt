@@ -18,10 +18,11 @@ between it and that start, read plain texts of another corpus, which may
 be held-out texts of the start's. Such a model is not measured on it. A
 corpus named by --held-out-from is read as named: nothing checks what the
 model learned of it. A corpus delivery made before the freight's current
-contract is not read (resources.before_contract), and the reason says so.
-A held-out part whose delivery an erasure reached is
-refused: the freight deleted its files, and its texts are not to be read
-again.
+contract is read as it is, read only (wpt.old_deliveries), so a model
+trained from one is still measured on it. A held-out part whose delivery
+an erasure reached is refused: the freight deleted its files, or, for one
+made before the contract, marked it stale, and its texts are not to be
+read again.
 """
 
 import hashlib
@@ -31,11 +32,9 @@ from wpt_corpus import roles
 from wpt_corpus import tokens as tokenized
 from wpt_model.provenance import corpus_label, deliveries, lineage
 from wpt_tokenizer import Tokenizer
-from wpt import resources
+from wpt import old_deliveries, resources
 
 from . import EvalError, NotMeasured
-
-OLD = "was made before the freight's current contract, and this WPT reads no such corpus"
 
 
 def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
@@ -49,9 +48,7 @@ def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
         note = freight.delivery(key, dock=context.dock)
         if note is None:
             raise EvalError(f"the dock holds no corpus delivery {key}, the one --held-out-from names")
-        if resources.before_contract(note):
-            raise EvalError(f"the corpus delivery {key}, the one --held-out-from names, {OLD}")
-        if not resources.has_held_out(note):
+        if not _has_held_out(note):
             raise EvalError(f"the corpus delivery {key}, the one --held-out-from names, has no held-out part")
         return (*_part(context, note, f"the corpus delivery {key}, the one --held-out-from names,"), None)
     passed = []  # why each model of the chain gave no held-out part, for the reason
@@ -68,9 +65,8 @@ def held_out_part(context) -> tuple[str, dict, Tokenizer, dict | None]:
         if note is None:
             raise EvalError(f"{context.folder}: the dock holds no corpus delivery {corpus['key']}, the one {whose} "
                             "learned from")
-        if resources.before_contract(note) or not resources.has_held_out(note):
-            passed.append(f"{whose}'s corpus delivery {corpus['key']} {OLD}" if resources.before_contract(note) else
-                          f"{whose}'s corpus delivery {corpus['key']} has no held-out part (made for an order whose "
+        if not _has_held_out(note):
+            passed.append(f"{whose}'s corpus delivery {corpus['key']} has no held-out part (made for an order whose "
                           "roles leave it out)")
             readers += [whose] if learned_plain(provenance) else []
             continue
@@ -92,9 +88,21 @@ def learned_plain(provenance) -> bool:
     return any(step.get("reads") == "windows" for step in provenance.get("steps") or [])
 
 
+def _has_held_out(note) -> bool:
+    """Whether a corpus delivery has a held-out part, one made before the contract included."""
+    return old_deliveries.has_held_out(note) if old_deliveries.old_corpus(note) else resources.has_held_out(note)
+
+
 def _part(context, note, which) -> tuple[str, dict, Tokenizer]:
     """(the delivery's key, its held-out part, the tokenizer its tokens are made with); EvalError when an erasure
     reached it. which names the delivery in the error."""
+    if old_deliveries.old_corpus(note):
+        if (why := old_deliveries.refused(note)) is not None:
+            raise EvalError(f"{which} made before the freight's current contract, {why}")
+        try:
+            return (note["key"], *old_deliveries.held_out(context.dock, note, context.tokenizer))
+        except LookupError as error:
+            raise EvalError(f"{which} made before the freight's current contract: {error}") from None
     if resources.reached(note):
         resources.forget_reached(context.dock, [note])
         raise EvalError(f"{which} was reached by the erasures {', '.join(resources.reached(note))}, which deleted "

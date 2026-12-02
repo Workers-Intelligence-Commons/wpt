@@ -1,6 +1,6 @@
 """The freight's api: a request through the queue to its delivery; what
 the delivery key covers; an erasure deletes the files of the deliveries
-whose read log holds a text it reached, and the freight refuses them as
+that read the content of a text it reached, and only those, and the freight refuses them as
 inputs and as requests; and the queue refuses a home another user may
 write."""
 
@@ -48,13 +48,20 @@ def test_the_key_covers_the_code_settings_snapshot_and_inputs_and_never_the_orig
     assert note["origin"] == origin
 
 
-def test_an_erasure_deletes_the_files_of_the_deliveries_whose_read_log_holds_its_text(freight):
-    erased_text = freight.texts[0]
+def test_an_erasure_deletes_the_files_of_the_deliveries_that_read_its_text_s_content(freight):
     reads_it = Job(freight.request(read=1), freight.depot.address, freight.dock, freight.tmp_path / "a").run()
-    assert api.check(**freight.where)["erasures"] == []
-    erased = freight.depot.ask_erasure("a word", [(erased_text, 0, 5)], freight.me)
+    log = list(api.reads(reads_it["key"], dock=freight.dock))
+    (read,) = [one["id"] for one in log if one["credited"]]
+    listed = [one["id"] for one in log if not one["credited"]]
+    assert len(listed) == 5 and api.check(**freight.where)["erasures"] == []
+    # a text only listed, or whose credits were asked, is in the log, but its erasure reaches nothing
+    skipped = freight.depot.ask_erasure("a word", [(listed[0], 0, 5)], freight.me)
+    freight.depot.decide_erasure(skipped, "admitted", freight.me)
+    checked = api.check(**freight.where)
+    assert (checked["erasures"], checked["reached"]) == ([skipped], [])
+    assert api.delivery(reads_it["key"], dock=freight.dock)["erasures"] == []
+    erased = freight.depot.ask_erasure("a word", [(read, 0, 5)], freight.me)
     freight.depot.decide_erasure(erased, "admitted", freight.me)
-    # listed only is read too: every text of the snapshot is in its log, so the erasure reaches it
     assert api.check(**freight.where)["reached"] == [reads_it["key"]]
     note = api.delivery(reads_it["key"], dock=freight.dock)
     assert [one["id"] for one in note["erasures"]] == [erased] and note["erasures"][0]["found_at"]
@@ -81,7 +88,7 @@ def test_an_erasure_carried_out_while_a_job_ran_reaches_its_delivery_once_writte
     mark = depot_api.erasures(freight.depot.address)["mark"]
     erased = freight.depot.ask_erasure("a word", [(freight.texts[0], 0, 5)], freight.me)
     freight.depot.decide_erasure(erased, "admitted", freight.me)
-    note = Job(freight.request(read=1), freight.depot.address, freight.dock, freight.tmp_path / "a",
+    note = Job(freight.request(), freight.depot.address, freight.dock, freight.tmp_path / "a",  # reads every text
                since=mark).run()
     assert [one["id"] for one in note["erasures"]] == [erased]
     assert not any(dock_api.has(freight.dock, one["key"]) for one in note["files"])
@@ -91,7 +98,7 @@ def test_an_erasure_a_resumed_job_missed_reaches_it_from_the_mark_of_its_first_r
     mark = depot_api.erasures(freight.depot.address)["mark"]
     erased = freight.depot.ask_erasure("a word", [(freight.texts[0], 0, 5)], freight.me)
     freight.depot.decide_erasure(erased, "admitted", freight.me)  # while the job runs, since it started at mark
-    request, work = freight.request(read=1), freight.tmp_path / "a"
+    request, work = freight.request(), freight.tmp_path / "a"  # it reads the content of every text
 
     def stopped(*_):
         raise KeyboardInterrupt  # the job stopped once its note is written, before its check

@@ -14,6 +14,7 @@ from wpt_tokenizer import Tokenizer
 from wpt.eval import BATTERIES, BUILT_IN, built_in_names, held_out, main, probes
 from wpt.eval.probes import openings
 from wpt.eval.probes.families import FAMILIES
+from before_contract import as_texts, as_tokens
 from dock import api as dock_api
 from wpt_telemetry import FLUSH_THREAD
 
@@ -314,13 +315,6 @@ def test_a_held_out_part_the_dock_does_not_hold_or_an_erasure_reached_refuses_th
     with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {vocabulary}, the one --held-out-from "
                                          "names, has no held-out part"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", vocabulary])
-    old = "a" * 64  # a corpus the freight made before its current contract: its parts beside its note's other fields
-    dock_api.put_json(dock_api.url(), f"deliveries/{old}/delivery.json",
-                      {"key": old, "id": "b" * 64, "parts": [{"name": "held_out"}, {"name": "pretrain"}],
-                       "made_at": "2026-01-01T00:00:00+00:00"})
-    with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {old}, the one --held-out-from names, was "
-                                         "made before the freight's current contract"):
-        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", old])
     note = trained.notes["corpus"]
     # the freight writes an erasure that reached a delivery into its note, and deletes its files
     dock_api.put_json(dock_api.url(), f"deliveries/{note['key']}/delivery.json",
@@ -332,6 +326,33 @@ def test_a_held_out_part_the_dock_does_not_hold_or_an_erasure_reached_refuses_th
                                          "names, was reached by the erasures erasure-1"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", note["key"]])
     assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
+
+
+def test_a_corpus_made_before_the_freight_s_contract_is_measured_read_only_in_either_shape(trained):
+    # a model trained from a corpus the freight made before its current contract is still measured on its held-out
+    # part, in either shape it was made in, and finds the same figures as on the same texts made now; one the
+    # freight of then marked stale is refused
+    note = trained.notes["corpus"]
+    main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
+    own = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]
+    tokenizer = Tokenizer.from_bytes((trained.folder / "vocabulary.json").read_bytes())
+    tokens = tokenized.tokenized(dock_api.url(), note, tokenizer, hashlib.sha256(tokenizer.to_bytes()).hexdigest(),
+                                 ["held_out"])["held_out"]
+    texts, tokens_key, stale = "c" * 64, "d" * 64, "e" * 64
+    for key, old in ((texts, as_texts(note, texts)),
+                     (tokens_key, as_tokens(note, tokens_key, tokens,
+                                                               trained.notes["vocabulary"]["key"])),
+                     (stale, {**as_texts(note, stale), "stale": {"erasures": ["erasure-1"]}})):
+        dock_api.put_json(dock_api.url(), f"deliveries/{key}/delivery.json", old)
+    for key in (texts, tokens_key):
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", key])
+        record = json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())
+        assert record["held_out"]["delivery"] == key
+        assert {**record["data"], "held_out": None} == {**own, "held_out": None}
+    with pytest.raises(SystemExit, match=f"EvalError: the corpus delivery {stale}, the one --held-out-from names, "
+                                         "made before the freight's current contract, was reached by the erasures "
+                                         "erasure-1"):
+        main(["--battery", "pretraining", str(trained.folder), "bits_per_byte", "--held-out-from", stale])
 
 
 def without_held_out(provenance, notes):

@@ -38,8 +38,10 @@ code is for.
 
 The freight logs every text revision the code read, and which fields of
 it, because it sees the reads and does not trust the code to declare
-them. So everything a delivery holds can be credited, and an erasure finds
-every delivery it reached. Reading an input counts as having read
+them. Only a read of a text's content (its content, quote matching in it,
+the texts it quotes) is credited and reached by an erasure; listing and
+other metadata are logged and neither. So everything a delivery holds can
+be credited, and an erasure finds every delivery it reached. Reading an input counts as having read
 everything that input read. The log holds only indexes into the depot,
 never a credit or a license, since the depot gives them again from those
 indexes.

@@ -12,7 +12,7 @@
     freight delivery KEY            one delivery's note
     freight reads KEY               one delivery's read log, an entry a line
     freight check                   apply the erasures carried out since the last check: delete the files of
-                                    each delivery whose read log holds a text one reached, and note it there
+                                    each delivery that read the content of a text one reached, and note it there
                                     (a job checks the same before it runs)
     freight sandbox                 run a probe in the sandbox the code of a request runs in, and say whether
                                     it is confined (no network, no home folder)

@@ -32,8 +32,10 @@ pretraining part (total_tokens) and its vocabulary, named by its sha256
 or learned for it from a sample of a number of bytes; `wpt build-resources ORDER` asks the
 freight for its vocabulary and corpus, which it delivers on the dock, the
 one named by DOCK (environment or .env) (wpt.resources). CORPUS_ID is a
-corpus's id (or a start of it), of a corpus delivery or of a corpus the
-depot built onto the dock's corpora/; without it, the corpus delivery
+corpus's id (or a start of it), of a corpus delivery (one of texts the
+freight made before its current contract too, read only:
+wpt.old_deliveries) or of a corpus the depot built onto the dock's
+corpora/; without it, the corpus delivery
 whose key the order's data part gives (wpt.resources.corpus_key), and
 for a vocabulary named by its sha256 without one, the latest corpus the
 depot built from that snapshot with that data part. No depot is read. No
@@ -286,7 +288,7 @@ from wpt_worker.link import LinkError
 from wpt_worker.manager import Files, NoCheckout, code_root, keys, machines, run_jobs, start_workers
 from wpt_worker.training import CHECKPOINTS, STEP_ENDS
 
-from .. import resources
+from .. import old_deliveries, resources
 from . import start as starts
 from .notice import PLAIN, model_notice, texts, with_start
 from .remote import Training
@@ -543,20 +545,23 @@ def _find_corpus(dock, given, data) -> dict:
 
 def _delivered(dock, given, data) -> dict | None:
     """The record of the corpus delivery of the dock whose id or key
-    starts with given, None when none does. ValueError when several do."""
+    starts with given, None when none does: one made before the freight's
+    current contract too, read only (wpt.old_deliveries), when it holds
+    texts. ValueError when several do."""
     found = [note for note in freight.deliveries_on(dock=dock)
-             if any(part["name"] == roles.PRETRAIN for part in resources.parts_of(note))
-             and (note["id"].startswith(given) or note["key"].startswith(given))]
+             if roles.PRETRAIN in _part_names(note)
+             and (str(note.get("id", "")).startswith(given) or str(note.get("key", "")).startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
-    if not found:
-        old = [note for note in freight.deliveries_on(dock=dock) if resources.before_contract(note)
-               and any((part or {}).get("name") == roles.PRETRAIN for part in note.get("parts") or [])
-               and (str(note.get("id", "")).startswith(given) or str(note.get("key", "")).startswith(given))]
-        if old:
-            raise ValueError(f"corpus delivery {old[0]['key']} was made before the freight's current contract, and "
-                             f"training reads no such corpus: {BUILD}")
     return _record_of(dock, found[0], data) if found else None
+
+
+def _part_names(note) -> list[str]:
+    """The names of the parts of a corpus delivery training can read: one made before the contract only when it
+    holds texts."""
+    if old_deliveries.old_corpus(note):
+        return [] if old_deliveries.as_tokens(note) else old_deliveries.part_names(note)
+    return [part["name"] for part in resources.parts_of(note)]
 
 
 def _record_of(dock, note, data) -> dict:
@@ -569,6 +574,8 @@ def _record_of(dock, note, data) -> dict:
                 else f"vocabulary delivery {named}")
         raise InputError(f"the dock holds no {said} the order names, which corpus delivery {note['key']} is made "
                          f"into tokens of: {BUILD}")
+    if old_deliveries.old_corpus(note):
+        return old_deliveries.corpus_record(dock, note, vocabulary, log=say)
     return resources.corpus_record(note, vocabulary, resources.corpus_tokens(dock, note, vocabulary, log=say))
 
 

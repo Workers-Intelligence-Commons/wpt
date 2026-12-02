@@ -48,6 +48,9 @@ def test_a_job_delivers_what_the_code_writes_with_its_note_and_its_read_log(frei
     assert sorted(flags) == sorted(freight.texts) and note["reads"]["revisions"] == 6
     assert sorted(len(one) for one in flags.values()) == [1, 1, 2, 2, 3, 3]  # listed; and content; and credits
     assert all(one[0] == "listed" for one in flags.values())
+    credited = [one["id"] for one in api.reads(note["key"], dock=freight.dock) if one["credited"]]
+    assert sorted(credited) == sorted(i for i, one in flags.items() if "content" in one)
+    assert note["reads"]["credited"] == len(credited) == 4
 
 
 @pytest.mark.parametrize("cut", [3, 9, 13])

@@ -28,8 +28,8 @@ had never stopped.
 
 An erasure the depot carried out while the job ran is looked for once the
 note is written, from the mark the queue saw before the job (since): when
-it reached a text the read log holds, the delivery's files are deleted and
-the note says so (freight.erasures.reach). The work folder keeps the mark
+it reached a text whose content the read log says was read, the
+delivery's files are deleted and the note says so (freight.erasures.reach). The work folder keeps the mark
 the job's first run started from (MARK) until the job ended, so a job
 stopped between its note and that check checks again from that mark when
 it resumes, even when another process moved the queue's mark past an
@@ -378,7 +378,7 @@ class Job:
             "snapshot": self.snapshot, "inputs": self.request["inputs"], "result": result, "files": files,
             "code": {"key": code_file["key"], "sha256": code_file["sha256"], "bytes": len(code)},
             "reads": {"key": reads["key"], "sha256": reads["sha256"], "bytes": len(log),
-                      "revisions": self.log.revisions()},
+                      "revisions": self.log.revisions(), "credited": self.log.credited()},
             "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
         }
         note = self._erased_while_made(dock_api.put_json(self.dock, f"{self.folder}/{deliveries.NOTE}", note))

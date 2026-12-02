@@ -38,6 +38,10 @@ corpus delivery `KEY` instead. Nothing then checks what the model learned of
 that corpus. A model of another vocabulary than the corpus's reads its
 texts made into its own tokens.
 
+A corpus the freight made before its current contract, without a read
+log, is still read for its held-out part, as it is, so the models trained
+from it stay measured.
+
 A held-out part the dock no longer holds, or that an erasure reached,
 refuses the evaluation.
 

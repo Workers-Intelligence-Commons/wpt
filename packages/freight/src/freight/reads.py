@@ -19,13 +19,18 @@ most of a snapshot holds runs of the same difference, which take about
 nothing once compressed, and a log of a few reads holds only those. The
 same reads of the same snapshot give the same bytes.
 
+Only the reads of a text's content are credited and reached by an
+erasure: the flags of CREDITED. The others are logged, and neither.
+
     FLAGS                         the flags, in the order of their bits
+    CREDITED                      the flags of a content read
     Log()                         an empty log
         section(depot, snapshot)  the section of a snapshot, made when absent
         join(other)               another log's sections added to this one's
-        holds_any(texts)          whether a section holds one of the texts
-        entries()                 every revision read: {depot, id, revision, flags}
+        reaches(texts)            whether a section read the content of one of the texts
+        entries()                 every revision read: {depot, id, revision, flags, credited}
         revisions()               how many revisions it holds, a revision once a section
+        credited()                how many of them had their content read
         to_bytes(), from_bytes(data)
 """
 
@@ -39,6 +44,8 @@ import numpy as np
 FORMAT = 1  # the layout of a written log
 FLAGS = ("listed", "held", "content", "places", "quotes", "credits")
 BIT = {name: 1 << at for at, name in enumerate(FLAGS)}
+CREDITED = ("content", "places", "quotes")  # the text's content, where quotes match in it, the texts it quotes
+CONTENT = sum(BIT[name] for name in CREDITED)
 NUMBERED = re.compile(r"(.+)-([0-9]+)\Z")
 
 
@@ -90,6 +97,15 @@ class Section:
             return None
         return int(revisions[number])
 
+    def content_read(self, text: str) -> bool:
+        """Whether the section read the content of the text: one of the flags of CREDITED is set."""
+        try:
+            owner, number = numbered(text)
+        except ValueError:
+            return False
+        _, flags = self.owners.get(owner, (None, None))
+        return flags is not None and number < len(flags) and bool(flags[number] & CONTENT)
+
     def join(self, other: "Section"):
         """Add what other read: its flags joined to this section's."""
         for owner, (revisions, flags) in other.owners.items():
@@ -130,22 +146,28 @@ class Log:
         for (depot, _), section in sorted(other.sections.items()):
             self.section(depot, section.snapshot).join(section)
 
-    def holds_any(self, texts) -> bool:
-        """Whether a section holds one of the texts (ids), whatever its flags."""
-        return any(section.revision(text) is not None for text in texts for section in self.sections.values())
+    def reaches(self, texts) -> bool:
+        """Whether a section read the content of one of the texts (ids): what an erasure of it reaches."""
+        return any(section.content_read(text) for text in texts for section in self.sections.values())
 
     def entries(self) -> Iterator[dict]:
-        """Every revision read, section after section: {depot, id, revision, flags (the names of those set)}."""
+        """Every revision read, section after section: {depot, id, revision, flags (the names of those set),
+        credited (whether its content was read)}."""
         for key in sorted(self.sections):
             section = self.sections[key]
             for owner, numbers, revisions, flags in section.read():
                 for number, revision, bits in zip(numbers.tolist(), revisions.tolist(), flags.tolist()):
                     yield {"depot": section.depot, "id": f"{owner}-{number}", "revision": revision,
-                           "flags": [name for name in FLAGS if bits & BIT[name]]}
+                           "flags": [name for name in FLAGS if bits & BIT[name]], "credited": bool(bits & CONTENT)}
 
     def revisions(self) -> int:
         """How many revisions the log holds, each once a section."""
         return sum(len(numbers) for section in self.sections.values() for _, numbers, _, _ in section.read())
+
+    def credited(self) -> int:
+        """How many revisions of the log had their content read, each once a section."""
+        return sum(int(np.count_nonzero(flags & CONTENT)) for section in self.sections.values()
+                   for _, _, _, flags in section.read())
 
     def to_bytes(self) -> bytes:
         """The log written, as the module says."""

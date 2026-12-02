@@ -22,6 +22,7 @@ from wpt_model import load_tokenizer
 from wic_utils.lines import bare
 from wic_utils.programs import repository
 import freight_stand_in
+from before_contract import as_texts
 
 
 def tokens_of(dock: str, corpus: dict) -> list[str]:
@@ -131,6 +132,27 @@ def test_wpt_train_given_a_corpus_delivery_by_its_id_or_key_trains_on_it_when_it
         train(["d:s", corpus["id"][:16], "--out", "other"])
     said = bare(capsys.readouterr().err)
     assert refused.value.code == 2 and "the dock holds no vocabulary delivery" in said
+
+
+@pytest.mark.parametrize("trained", ["learned"], indirect=True)
+def test_wpt_train_reads_a_corpus_of_texts_made_before_the_freight_s_contract_read_only(trained, tmp_path, capsys):
+    # a corpus delivery the freight made before its current contract has no read log; training still reads it when
+    # named, and learns from the same texts as from the same corpus made today
+    corpus, old = trained.notes["corpus"], "c" * 64
+    dock_api.put_json(trained.dock, f"deliveries/{old}/delivery.json", as_texts(corpus, old))
+    train(["d:s", old[:16], "--out", "old"])
+    provenance = json.loads((tmp_path / "old" / "provenance.json").read_text())
+    assert provenance["corpus"]["delivery"] == old
+    assert [one["name"] for one in provenance["deliveries"]["corpus"]["parts"]] == ["held_out", "pretrain"]
+    assert (tmp_path / "old" / "CREDITS").read_text() == (trained.folder / "CREDITS").read_text()
+    stale = "d" * 64  # one the freight of then marked stale is refused
+    dock_api.put_json(trained.dock, f"deliveries/{stale}/delivery.json",
+                      {**as_texts(corpus, stale), "stale": {"erasures": ["erasure-1"]}})
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        train(["d:s", stale[:16], "--out", "stale"])
+    assert "is stale: the depot carried out the erasures erasure-1" in bare(capsys.readouterr().err)
+    assert not (tmp_path / "stale").exists()
 
 
 def test_wpt_build_resources_waits_for_a_job_of_its_key_already_queued(built, tmp_path, monkeypatch, freight,
