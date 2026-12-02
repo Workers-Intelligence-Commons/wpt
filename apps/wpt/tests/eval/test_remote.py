@@ -141,3 +141,18 @@ def test_kernels_named_that_cannot_work_on_the_gpu_worker_refuse_the_evaluation_
 def test_the_kernels_named_pytorch_are_carried_to_the_job_and_the_model_still_writes(trained):
     with Remote(trained.folder, dict(os.environ), kernels="pytorch") as remote:
         assert remote.greedy(PROMPTS, 3) == Served(load_model(trained.folder)).greedy(PROMPTS, 3)
+
+
+def test_a_part_that_runs_out_of_memory_is_run_again_in_halves_and_one_item_alone_fails_at_once():
+    tried = []
+
+    def run(part):  # more than 2 items at once do not fit; the item 7 never fits
+        tried.append(len(part))
+        if len(part) > 2 or 7 in part:
+            raise torch.OutOfMemoryError("too big")
+        return [one * 10 for one in part]
+
+    assert evaluation.fitting(run, [1, 2, 3, 4, 5], 4, torch.device("cpu")) == [10, 20, 30, 40, 50]
+    assert tried == [4, 2, 2, 1]  # halved once, then the smaller parts go on
+    with pytest.raises(torch.OutOfMemoryError, match="one item alone does not fit in cpu's memory"):
+        evaluation.fitting(run, [6, 7, 8], 2, torch.device("cpu"))

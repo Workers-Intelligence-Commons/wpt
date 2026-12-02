@@ -92,15 +92,66 @@ class Served:
         return inner.health(self.model, windows)
 
 
-@torch.no_grad()
 def greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
     """The tokens model writes after each of prompts (token lists of one
-    length), steps of them, always taking the likeliest."""
+    length), steps of them, always taking the likeliest, through the
+    model's generation cache (docs/model.md, "Generation"), as wpt chat
+    writes: the prompt read once, then each token alone. On a GPU, the
+    first prompt is written alone, and what it took at most sizes how many
+    are written together after it: as many as fit in half of the memory
+    free then (fitting)."""
+    if not prompts:
+        return []
+    device = next(model.parameters()).device
+    if device.type != "cuda":
+        return _greedy(model, prompts, steps)
+    torch.cuda.reset_peak_memory_stats(device)
+    held = torch.cuda.memory_allocated(device)
+    first = fitting(lambda part: _greedy(model, part, steps), prompts[:1], 1, device)
+    one = max(torch.cuda.max_memory_allocated(device) - held, 1)
+    free, _ = torch.cuda.mem_get_info(device)
+    rows = max(1, (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)) // 2 // one)
+    return first + fitting(lambda part: _greedy(model, part, steps), prompts[1:], rows, device)
+
+
+@torch.no_grad()
+def _greedy(model, prompts: list[list[int]], steps: int) -> list[list[int]]:
     ids = torch.tensor(prompts, device=next(model.parameters()).device)
-    for _ in range(steps):
-        logits = model(ids[:, -model.config.block_size:])[:, -1, :]
-        ids = torch.cat([ids, logits.argmax(dim=-1, keepdim=True)], dim=1)
-    return ids[:, len(prompts[0]):].tolist()
+    cache, written = model.new_cache(len(prompts)), []
+    scores, _ = model.extend(ids, cache)
+    for step in range(steps):
+        token = scores[:, -1, :].argmax(dim=-1, keepdim=True)
+        written.append(token)
+        if step + 1 < steps:
+            scores, _ = model.extend(token, cache)
+    return torch.cat(written, dim=1).tolist() if written else [[] for _ in prompts]
+
+
+def fitting(run, items: list, rows: int, device) -> list:
+    """run(part) over items, rows of them at a time: a part that runs out
+    of the GPU's memory is run again in halves, and so on, so a test goes
+    on with smaller parts; one item alone that runs out of it raises
+    torch.OutOfMemoryError with what it lacked, which the manager's side
+    gets as the test's error."""
+    found, start = [], 0
+    while start < len(items):
+        part, lacked = items[start:start + rows], None
+        try:
+            found += run(part)
+        except torch.OutOfMemoryError as error:
+            lacked = str(error)  # not the error itself: its frames hold the part's tensors
+        if lacked is None:
+            start += len(part)
+            continue
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        if len(part) == 1:
+            free, total = torch.cuda.mem_get_info(device) if device.type == "cuda" else (0, 0)
+            raise torch.OutOfMemoryError(
+                f"one item alone does not fit in {describe(device)}'s memory ({free / 2 ** 30:.2f} GiB free "
+                f"of {total / 2 ** 30:.2f} GiB): {lacked}")
+        rows = max(1, len(part) // 2)
+    return found
 
 
 LOSS_CHUNK = 4096  # tokens read in one pass, over every row: the scores of one pass are LOSS_CHUNK x vocab_size
