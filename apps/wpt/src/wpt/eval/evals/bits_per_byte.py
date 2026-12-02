@@ -30,7 +30,7 @@ on:
 
 It reads the fixed set of CHUNKS chunks every test of the held-out text
 shares (wpt.eval.held_out.read_held_out): 128 chunks of 64 KiB, about 2.6
-million tokens, give bits per byte an error of about 0.05, under 3% of a
+million tokens read in windows of 4.4 million, give bits per byte an error of about 0.05, under 3% of a
 32M model's 1.86, its chunks varying by 0.58 from one to the next; four
 times as many would only halve that error (wpt.eval.held_out). The scores'
 seed spread is the validation loss's (wpt.eval.sets.published_spread).

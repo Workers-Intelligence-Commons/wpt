@@ -31,7 +31,8 @@ from freight import api
 from freight.job import Job
 from wpt import resources
 from wpt.resources import main as build_resources
-from wpt.eval import BUILT_IN, SPLITS, Context
+from wpt.eval import BUILT_IN, Context
+from wpt.eval import corpus as eval_corpus
 from wpt_corpus import corpora, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus.parts.shares import LEFT_OUT
@@ -214,7 +215,7 @@ def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_wha
     assert hashes[0] == hashes[1] != hashes[2]
 
 
-def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path):
+def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path, monkeypatch):
     other = Tokenizer.train([f"Geschichte {n}: der schnelle Fuchs springt. ".encode() * 40 for n in range(30)],
                             vocab_size=700)
     spec = importlib.util.spec_from_file_location("bits_per_byte_under_test", BUILT_IN / "bits_per_byte.py")
@@ -227,25 +228,20 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
                 for window in windows]
 
     note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
+    monkeypatch.setattr(eval_corpus, "HELD_OUT", note["key"])  # the held-out text wpt eval measures on
     found = {}
     for name, tokenizer in (("own", cut.tokenizer), ("other", other)):
         model = SimpleNamespace(config=SimpleNamespace(block_size=16, vocab_size=tokenizer.vocab_size),
                                 measures=one_nat_each)
-        for split in SPLITS:
-            context = Context(tmp_path / "model", model, tokenizer, "cpu",
-                              {"deliveries": {"corpus": {"key": note["key"]}}}, cut.dock, split=split)
-            found[name, split] = bits_per_byte.run(context).data
-    # the two splits together hold every byte of the same held-out texts, read in tokens of two vocabularies
+        context = Context(tmp_path / "model", model, tokenizer, "cpu", {}, cut.dock, name="bits_per_byte")
+        found[name] = bits_per_byte.run(context).data
+    # every byte of the same held-out texts, read in tokens of two vocabularies
     (held_out,) = [one for one in note["parts"] if one["name"] == "held_out"]
-    for name in ("own", "other"):
-        assert sum(found[name, split]["bytes"] for split in SPLITS) == held_out["bytes"] > 0
-    for split in SPLITS:
-        own, theirs = found["own", split], found["other", split]
-        assert own["bytes"] == theirs["bytes"] and own["texts"] == theirs["texts"]
-        if own["bytes"]:  # a held-out part of one chunk holds nothing of the other split
-            assert own["tokens"] != theirs["tokens"]
-            for data in (own, theirs):  # one nat a token
-                assert data["figures"]["bits_per_byte"] == pytest.approx(data["tokens"] / math.log(2) / data["bytes"])
+    own, theirs = found["own"], found["other"]
+    assert own["bytes"] == theirs["bytes"] == held_out["bytes"] > 0 and own["texts"] == theirs["texts"]
+    assert own["tokens"] != theirs["tokens"]
+    for data in (own, theirs):  # one nat a token
+        assert data["figures"]["bits_per_byte"] == pytest.approx(data["tokens"] / math.log(2) / data["bytes"])
 
 
 @pytest.mark.parametrize("stop", [1, 3, 5])

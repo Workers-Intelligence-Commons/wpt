@@ -17,7 +17,8 @@ Both are kept in context.shared, so the tests of one run read the texts
 once and each chunk once.
 
 The tests of the held-out text read CHUNKS chunks of 64 KiB, about 8 MiB
-or 2.6 million tokens of a vocabulary of 16,384 entries, picked once by a
+or 2.6 million tokens of a vocabulary of 16,384 entries (read in windows
+of 4.4 million tokens, from their texts' start), picked once by a
 fixed seed, one of each share and language first. Bits per byte varies
 from chunk to chunk by 0.58 (one standard deviation, measured for a 32M
 model on the 1,002 chunks of the held-out part: from 0.9 to 3.4 for 98% of

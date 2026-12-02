@@ -46,7 +46,7 @@ shared by them (`wpt.eval.held_out`): the held-out part
 corpus delivery that `wpt.eval.corpus.HELD_OUT` names, the same for every
 model, whatever corpus it learned from. Nothing of the model folder
 chooses it. It is the corpus of the loop45 runs, made from change 32195 of
-the public depot, about 8,300 texts and 65 MB. That corpus was delivered
+the public depot: 7,942 texts, 65.6 MB. That corpus was delivered
 as tokens (the preparation `wpt-tokens`) of one vocabulary: a model of
 that vocabulary reads those tokens, and a model of another one reads the
 same texts, decoded and made into tokens again with its own vocabulary.
@@ -120,7 +120,7 @@ gap.
 
 | Test | Its fixed set |
 | --- | --- |
-| `bits_per_byte`, `context_curve`, `recall`, `calibration` | 128 chunks of the held-out text, about 2.6 million tokens, shared |
+| `bits_per_byte`, `context_curve`, `recall`, `calibration` | 128 chunks of the held-out text, about 2.6 million tokens read in windows of 4.4 million, shared |
 | `own_context` | 64 held-out texts |
 | `continuations` | 32 openings written by hand and 64 held-out texts |
 | `probes` | 32 items of each family, language and level, about 4,200; 4 of each read again with a changed start, 2 of each written after |
