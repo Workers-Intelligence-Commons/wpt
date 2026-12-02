@@ -85,9 +85,9 @@ kind of id, the last number of the depot's own ids, so a number is never
 given twice, even once an erasure removed its row.
 
 The legacy tables (LEGACY) hold the libraries and datasets of a depot of an
-older format, as it left them: no write of the depot touches them, and only
-the upgrade to format 13 reads them, to make snapshots of them
-(depot.conversion).
+older format, as it left them: no write of the depot touches them, and no
+code reads them any more, since the upgrade that made snapshots of them
+(the step to format 13) is gone.
 Which texts a library holds is memberships: the change a text joined at and
 the change it left at (null while it is in). A locked library also has
 pins: the exact revision of each text it locked, with the change that
@@ -113,7 +113,7 @@ numbering they are read at (bound), and their numbers (the digits of their
 ids) as a portable roaring bitmap. A snapshot and its sets are written once
 and never changed nor removed, an erasure included. The upgrade to format
 13 made a snapshot of each locked library and of the dataset revisions
-models were trained on (depot.conversion); legacy_snapshot_of names,
+models were trained on; legacy_snapshot_of names,
 for each dataset revision it converted, the snapshot that holds what it
 read, its origin naming the revision or, for a revision that read one
 locked library alone, that library.
@@ -201,15 +201,16 @@ records: the depot's format when the row was written, so the current row
 holds the depot's format now. The code reads and writes a depot of its own
 FORMAT only (Depot.view). The format also covers the schemas of the
 kinds a new depot starts with (depot.kinds), which the code that builds
-corpora and checks items reads: a change of one raises it. A depot of
-format 3 or older is a folder of Delta Lake tables; `depot upgrade`
-brings it up (depot.upgrade).
+corpora and checks items reads: a change of one raises it. `depot upgrade`
+brings a depot of format OLDEST or newer up (depot.upgrade); a depot of an
+older format is refused.
 """
 
 from . import ids, titles
 from .kinds import PLAIN
 
 FORMAT = 16  # the format of the layout below: what a depot this code reads and writes is written at
+OLDEST = 13  # the oldest format `depot upgrade` brings up to FORMAT: a depot of an older one is refused
 
 UNDER_REVIEW, ADMITTED, REFUSED = "under review", "admitted", "refused"
 SQL_STRING = 1_000_000_000  # bytes: the longest value SQLite holds
@@ -332,7 +333,7 @@ REVISED = ("texts_revisions", "libraries_revisions", "erasures_revisions", "data
 JSON_COLUMNS = frozenset({"licenses", "authors", "tags", "decisions", "scores", "libraries", "parts", "problems",
                           "needles", "erased", "shares", "figures", "origin", "summary", "sample"})
 # the tables of libraries and datasets, which no write of the depot touches any more: they keep what a depot of an
-# older format held, and only the upgrade to format 13 (depot.conversion) reads them
+# older format held, and no code reads them any more
 LEGACY = ("libraries_revisions", "memberships", "pins", "library_moves", "datasets_revisions")
 
 
@@ -426,6 +427,3 @@ VIEWS = {
     "tokenizers": ("SELECT id, revision, change, name, version, depot, dataset, sample, sample_bytes, vocab_size, "
                    "note FROM tokenizers_revisions WHERE latest"),
 }
-# the view tokenizers over a file of format 12, whose tokenizers_revisions has no column sample, so a connection to
-# such a file, which the upgrade opens, makes its views (database.Database.connect)
-TOKENIZERS_12 = VIEWS["tokenizers"].replace(" sample,", " NULL AS sample,")

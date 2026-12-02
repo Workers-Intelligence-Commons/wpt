@@ -22,8 +22,7 @@ depot through every route, with no login; the limits below only slow each addres
   names the depot by. The app runs as `DEPOT_USER`, which must be able
   to write in that folder. It reads no `.env` file. The dock settings
   Compose passes it name the dock that keeps the backups, the Translate
-  button's models and the corpora built before the freight, which `depot
-  upgrade` reads, with a key that reads and writes it; without `DOCK`, the
+  button's models, with a key that reads and writes it; without `DOCK`, the
   Translate button has no model. It marks no corpus stale, with or without
   `DOCK`: the freight's check does. It reads no code repository, and
   builds no corpus and trains no vocabulary: the freight does
@@ -193,14 +192,12 @@ To update, `git pull --recurse-submodules`, then `docker compose up -d
 --build` from `deploy/depot-web/`. A change to the script or its systemd
 files needs step 4 again. A new depot format needs the upgrade first, the
 app stopped, since the app refuses a depot of another format. One run
-brings the depot up through every format between, so a depot of format 11
-goes to 12 and then to 13. The check, `--check`, only reads: it says what
-the upgrade does (each locked library and each dataset revision models were
-trained on made a snapshot, the open libraries left as they are), what it
-costs (time, WAL, disk, and the full copy the next backup sends when a
-step changes the layout) and what to
-check before, and writes nothing in the depot; it saves what it measured
-beside the depot's file, in `wpt-depot.sqlite.upgrade-check.json`. It runs
+brings the depot up through every format between, from format 13 at the
+oldest: a depot of an older format is refused, and has to be brought to
+format 13 first with a wpt from the repository's history. The check,
+`--check`, only reads: it says what the upgrade does, what it costs (time,
+WAL, disk, and the full copy the next backup sends when a step changes the
+layout) and what to check before, and writes nothing in the depot. It runs
 while the app keeps serving, from the new code's image: it holds one read
 transaction to its end, so the WAL keeps every page the app writes until
 then (`wpt-depot.sqlite-wal` grows by what the app writes, and goes back
@@ -209,9 +206,7 @@ take disk time from the app, so run it when the site is quiet. Then stop
 the app and back the depot up right before the upgrade (`depot
 backup`, which writes nothing in the depot's tables); only the wpt of the
 old format opens that backup, so restoring it means checking out that wpt
-first. `--yes` runs the check again, taking what the saved check measured
-when nothing was written in the depot since it read it (it says so, and
-reads every library again otherwise), and upgrades only when it passes; a
+first. `--yes` runs the check again and upgrades only when it passes; a
 failed check writes nothing. Both sort the depot's tables in SQLite's
 temporary folder, which `SQLITE_TMPDIR` names; inside the container it
 would default to `/var/tmp`, in the container's own layer, so the commands
@@ -232,7 +227,7 @@ docker compose up -d --build
 | --- | --- |
 | `DEPOT_FOLDER` | the host folder that holds `wpt-depot.sqlite`; required |
 | `DEPOT_USER` | `uid:gid` the app runs as; default `1000:1000` |
-| `DOCK` | the dock that keeps the backups, the Translate button's models and the corpora built before the freight, which `depot upgrade` reads (`s3://BUCKET/PREFIX`); unset, the Translate button has no model |
+| `DOCK` | the dock that keeps the backups, the Translate button's models (`s3://BUCKET/PREFIX`); unset, the Translate button has no model |
 | `DOCK_ACCESS_KEY_ID`, `DOCK_SECRET_ACCESS_KEY` | a key that reads and writes that dock |
 | `DOCK_ENDPOINT_URL`, `DOCK_REGION`, `DOCK_SESSION_TOKEN` | optional, as for any dock |
 | `CERTBOT_EMAIL` | the address Let's Encrypt writes to about the certificate; required |

@@ -24,21 +24,13 @@ and items, the decisions on them, its snapshots and erasures.
                                           after it, in order; refused on any change that does not apply
     depot pull                        fetch the updates of the depot this one follows, admitted
                                           erasures included, over the upstream's web app
-    depot upgrade [--check | --yes] [--to FILE] [--upstream URL]
-                                          what bringing a depot of an older format up to the format this wpt
-                                          reads would do, read without writing its file: the steps, what each
-                                          locked library and dataset revision becomes (a snapshot; the dataset
-                                          revisions the corpora of DOCK were built from included), the
-                                          check of every revision each snapshot reads against the libraries'
-                                          reads, the names made snapshots' names, an order data section for
-                                          each dataset revision, the cost (time, disk, WAL, the next backup's
-                                          full copy) and what to do before; --yes runs that check again and,
-                                          when it passes, upgrades: a folder runs each step up to format 3 in
-                                          it, recorded as a change, then a new SQLite file (FILE, by default
-                                          the folder's path with .sqlite added) written from it, which leaves
-                                          the folder at format 3; a clone takes its upstream's web address
-                                          (URL); every other subcommand, the web pages, clone and pull refuse
-                                          a depot of another format; run it again after a crash, it goes on
+    depot upgrade [--check | --yes]   what bringing a depot of an older format (13 or newer: older
+                                          ones are refused) up to the format this wpt reads would do, read
+                                          without writing its file: the steps, the cost (time, disk, WAL, the
+                                          next backup's full copy) and what to do before; --yes runs that
+                                          check again and, when it passes, upgrades; every other subcommand,
+                                          the web pages, clone and pull refuse a depot of another format; run
+                                          it again after a crash, it goes on
     depot sql "SELECT ..."            any read query over the depot's tables, in SQLite's SQL; one JSON
                                           row per line: texts, about and erasures are the current state
                                           (texts with their current content), <name>_revisions every
@@ -225,9 +217,8 @@ from dock import api as dock_api
 from dock.api import DockError, DockSettingError
 from wic_utils.lines import ERROR, say
 
-from . import corpora
 from .jobs import Jobs
-from .shared import CONFIRMATION, env_file, jsonable, opened, public_url, viewed
+from .shared import CONFIRMATION, env_file, jsonable, opened, viewed
 
 PASSAGE_CHARACTERS = 200_000  # the characters depot show --from prints unless told
 
@@ -302,12 +293,7 @@ def cmd_pull(args):
 
 def cmd_upgrade(args):
     address = depot_address(env_file=env_file())
-    try:
-        records = corpora.records(dock_api.url(env_file()))
-    except DockSettingError:
-        records = None  # the check says only the current dataset revisions convert
-    public = public_url()
-    found = upgrade.check(address, records, public, log=say, save=not args.yes)
+    found = upgrade.check(address)
     for line in found.lines:
         say(line)
     if not found.needed:
@@ -318,7 +304,7 @@ def cmd_upgrade(args):
     if not args.yes:
         say("Nothing was written: run `depot upgrade --yes` to upgrade, which runs this check again first.")
         return 0
-    depot, start = Depot.upgrade(address, args.to, args.upstream, records=records, public=public, checked=found)
+    depot, start = Depot.upgrade(address)
     say(f"{depot.address}: format {start} of {address} brought up to format {FORMAT}, at its change "
         f"{depot.change()}; set DEPOT to {depot.address}")
     return 0
@@ -638,8 +624,6 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("pull", help="fetch the updates of the depot this one follows").set_defaults(run=cmd_pull)
     upgrading = commands.add_parser("upgrade", help="what bringing a depot of an older format up to the format "
                                                     "this wpt reads would do and cost; with --yes, do it")
-    upgrading.add_argument("--to", metavar="FILE", help="the new file; by default the folder's path with .sqlite added")
-    upgrading.add_argument("--upstream", metavar="URL", help="for a clone: the web address of its upstream's web app")
     acting = upgrading.add_mutually_exclusive_group()
     acting.add_argument("--check", action="store_true", help="only say what the upgrade would do and cost, reading "
                                                              "the depot's file without writing it (the default)")

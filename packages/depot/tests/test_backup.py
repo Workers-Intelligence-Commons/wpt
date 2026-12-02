@@ -120,6 +120,9 @@ def test_a_restored_depot_backs_up_on_a_timeline_of_its_own(make_depot, me, tmp_
     assert table_rows(latest.address) == table_rows(branch.address)
 
 
+OLD_CONVERSATION = '{"type": "object", "description": "the conversation kind of format 14, which takes no field of a harness"}'
+
+
 def conversation_schema(path) -> str:
     con = apsw.Connection(f"file:{Path(path).as_posix()}?mode=ro", flags=apsw.SQLITE_OPEN_READONLY | apsw.SQLITE_OPEN_URI)
     try:
@@ -138,7 +141,7 @@ def test_the_step_to_format_15_is_a_change_the_backups_carry_and_restore(make_de
     depot = make_depot()
     depot.add([plain("one")], me)
     with depot.db.bulk() as con:  # the depot as a depot of format 14 holds it: the conversation schema of format 14
-        con.execute("UPDATE kinds SET schema = ? WHERE id = 'conversation'", (upgrade.CONVERSATION_12,))
+        con.execute("UPDATE kinds SET schema = ? WHERE id = 'conversation'", (OLD_CONVERSATION,))
         con.execute("UPDATE about_revisions SET format = 14")
     assert backup(depot, dock)["full"] is not None
     depot.add([plain("two")], me)
@@ -164,7 +167,7 @@ def test_the_step_to_format_15_is_a_change_the_backups_carry_and_restore(make_de
     monkeypatch.setattr(restoring, "Depot", type("Format14", (), {"open": staticmethod(str)}))
     restore(dock, str(tmp_path / "before.sqlite"), at=str(before))
     assert table_rows(tmp_path / "before.sqlite") == at_14
-    assert conversation_schema(tmp_path / "before.sqlite") == upgrade.CONVERSATION_12
+    assert conversation_schema(tmp_path / "before.sqlite") == OLD_CONVERSATION
 
 
 def test_a_restore_keeps_no_copy_of_a_passage_erased_after_the_full_copy(make_depot, me, tmp_path, dock):
