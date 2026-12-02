@@ -15,9 +15,7 @@ branch, a learning rate of the check). Everything
 that changes the resulting model comes from it: the architecture's
 numbers, the seed, and its steps, which run in order on one model:
 each a built-in step of wpt_training (read-text, answer-as-assistant,
-answer-as-assistant-dft, answer-as-assistant-neftune,
-answer-as-assistant-anchored, finish-tasks,
-finish-tasks-with-less-writing) or a .py file, with its
+finish-tasks, finish-tasks-with-less-writing) or a .py file, with its
 method, environment, optimizer, settings and locked parts. --seed N
 runs the order with the seed N in place of its own: the run's order is
 then the order with that seed, which its fingerprints, its record and

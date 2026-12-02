@@ -21,6 +21,27 @@ def test_a_step_s_settings_are_its_parts_defaults_then_its_file_s_then_the_order
     assert record["step"]["file"] == "wpt_training/steps/finish-tasks.py"
 
 
+def test_a_step_s_method_is_chosen_in_its_entry_without_the_step_s_settings_for_its_own(tmp_path):
+    # the step file's settings for its own method reach that method alone; its environment's stay
+    noisy = tmp_path / "answer-noisily.py"
+    noisy.write_text('METHOD = "assistant-tokens-neftune"\nENVIRONMENT = "conversations"\n'
+                     'KINDS = ("conversation",)\nOPTIMIZER = {"name": "by-part"}\n'
+                     'SETTINGS = {"alpha": 2.0, "epochs": 4}\n', encoding="utf-8", newline="\n")
+    own = load_step({"step": str(noisy), "method": "assistant-tokens-neftune"}, PARTS)
+    assert own.method_settings == {"alpha": 2.0} and own.environment_settings["epochs"] == 4
+    other = load_step({"step": str(noisy), "method": "assistant-tokens-dft"}, PARTS)
+    assert other.method.name == "assistant-tokens-dft" and other.method_settings == {}
+    assert other.environment_settings["epochs"] == 4 and "alpha" not in other.settings
+    assert other.record()["method"]["file"] == "wpt_training/methods/assistant-tokens-dft.py"
+    with pytest.raises(PluginError, match="no setting 'alpha'"):
+        load_step({"step": str(noisy), "method": "assistant-tokens-dft", "settings": {"alpha": 1}}, PARTS)
+    with pytest.raises(PluginError, match="its method next-token reads windows, and its environment conversations "
+                                          "gives conversations"):
+        load_step({"step": "answer-as-assistant", "method": "next-token"}, PARTS)
+    with pytest.raises(PluginError, match="kl: not a built-in method"):
+        load_step({"step": "answer-as-assistant", "method": "kl"}, PARTS)
+
+
 def test_a_step_s_optimizer_is_chosen_apart_from_its_method(tmp_path):
     # the step's own optimizer takes the step file's settings for it, then the
     # order's; another one takes its own defaults, then the order's
@@ -44,8 +65,7 @@ def test_a_step_s_optimizer_is_chosen_apart_from_its_method(tmp_path):
 def test_a_step_entry_that_cannot_be_is_refused_saying_why(tmp_path):
     cases = [
         ({"step": "read-twice"},
-         r"read-twice: not a built-in step \(answer-as-assistant, answer-as-assistant-anchored, "
-         r"answer-as-assistant-dft, "),
+         r"read-twice: not a built-in step \(answer-as-assistant, finish-tasks, "),
         ({"step": "finish-tasks", "settings": {"round": 3}}, r"finish-tasks.py: no setting 'round' \(settings: "),
         ({"step": "finish-tasks", "settings": {"rounds": "many"}}, r"setting rounds='many' is not a int"),
         ({"step": "finish-tasks", "settings": {"reward": "longer"}}, r"reward 'longer': one of weighed, shorter"),

@@ -31,6 +31,12 @@ READS = "conversations"
 SETTINGS = {"alpha": 5.0}
 
 
+def check(settings):
+    """ValueError for settings the method cannot train with."""
+    if not settings["alpha"] >= 0:
+        raise ValueError("alpha: 0 or more")
+
+
 def noisy(alpha):
     """A forward hook for an embedding module: its (B, L, d) output plus
     uniform noise in [-1, 1] times alpha / sqrt(L * d), only in training

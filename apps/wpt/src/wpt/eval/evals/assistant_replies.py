@@ -37,8 +37,8 @@ of them, about 25,000 tokens of the assistant's in a vocabulary of
 16,384. The test serves to compare post-training methods on the same
 start model, so what decides is the error of the paired gap between two
 models, not of each score. On a first 24 of these conversations, between
-the models of pocket-256x11 fine-tuned by answer-as-assistant and by
-answer-as-assistant-anchored, the two closest of four methods that
+the models of pocket-256x11 fine-tuned by answer-as-assistant with the
+methods assistant-tokens and assistant-tokens-anchored, the two closest of four methods that
 differ, a conversation's paired gap in nats per token varied by about
 0.09 from one conversation to the next (by about 0.28 against dynamic
 fine-tuning's model). 64 conversations give that closest gap an error of

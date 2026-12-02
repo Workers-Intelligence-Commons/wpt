@@ -247,6 +247,8 @@ def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_t
         order = repo.model_order(f"{name}:256")
         assert order["start"]["model"] == "pocket-256x11" and order["model"] == repo.model_order("pocket:256")["model"]
         assert family.sizes(repo.family(name)) == ["256"]
+        # one step, answer-as-assistant, whose method the order chooses
+        assert [entry["step"] for entry in order["steps"]] == ["answer-as-assistant"]
     pocket = repo.family("pocket")
     assert family.sizes(pocket) == ["64", "96", "128", "192", "256"]
     for size in family.sizes(pocket):

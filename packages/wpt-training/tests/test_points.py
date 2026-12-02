@@ -21,7 +21,8 @@ CPU = Strategy(torch.device("cpu"))
 LENGTHS = (12, 16, 20, 14, 22, 18)
 # 6 conversations, 2 per update, 3 epochs: 9 updates; anchored, 2 rounds of 3 updates after a plain part of 3
 PLAIN = {"step": "answer-as-assistant", "settings": {"epochs": 3, "batch": 2}}
-ANCHORED = {"step": "answer-as-assistant-anchored", "settings": {"rounds": 2, "epochs": 3, "batch": 2}}
+ANCHORED = {"step": "answer-as-assistant", "method": "assistant-tokens-anchored",
+            "settings": {"rounds": 2, "epochs": 3, "batch": 2}}
 
 
 def examples():

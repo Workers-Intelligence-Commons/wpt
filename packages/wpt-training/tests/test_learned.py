@@ -29,7 +29,7 @@ def quiet(final):
 def full_scores_loss(name, model, inputs, targets):
     """The summed loss as the method computed it from the scores of every token."""
     scores = model(inputs).float().reshape(-1, TINY["vocab_size"])
-    if name == "answer-as-assistant-dft":
+    if name == "assistant-tokens-dft":
         log_p = -F.cross_entropy(scores, targets.reshape(-1), reduction="none")
         return (-log_p.detach().exp() * log_p).sum()
     return F.cross_entropy(scores, targets.reshape(-1), reduction="sum")
@@ -46,7 +46,7 @@ def learned_by(name, method, inputs, targets, count, old):
         share = method.learn(model, model, (inputs, targets, count), 1, SINGLE, None, quiet)
     else:
         hook = None
-        if name == "answer-as-assistant-neftune":
+        if name == "assistant-tokens-neftune":
             noisy = _load("methods", "assistant-tokens-neftune").module.noisy
             hook = model.embedding.register_forward_hook(noisy(method.alpha))
         share = full_scores_loss(name, model, inputs, targets) / count
@@ -56,13 +56,13 @@ def learned_by(name, method, inputs, targets, count, old):
     return share.detach(), {name: p.grad for name, p in model.named_parameters() if p.grad is not None}
 
 
-@pytest.mark.parametrize("name", ["answer-as-assistant", "answer-as-assistant-dft", "answer-as-assistant-neftune"])
+@pytest.mark.parametrize("name", ["assistant-tokens", "assistant-tokens-dft", "assistant-tokens-neftune"])
 @pytest.mark.parametrize("nothing", [False, True], ids=["learned", "nothing-learned"])
 def test_the_loss_and_gradients_are_those_of_the_scores_of_every_token(monkeypatch, name, nothing):
     # 3 tokens per chunk: the 8 tokens learned take 3 chunks; a pass that learns nothing still gives every
     # weight its gradient, of 0, so that every process exchanges its gradients
     monkeypatch.setattr(learned, "SCORES", 3 * TINY["vocab_size"])
-    step = load_step({"step": name}, PARTS)
+    step = load_step({"step": "answer-as-assistant", "method": name}, PARTS)
     method = step.method.module.start(step.method_settings)
     targets = torch.full_like(TARGETS, -100) if nothing else TARGETS
     count = int((TARGETS != -100).sum())

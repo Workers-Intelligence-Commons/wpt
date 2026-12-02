@@ -13,7 +13,7 @@ Each is a Python file, a built-in by its name or any path:
 
     strategy file:     def start() -> Strategy
     method file:       READS = "<kind of examples>"; SETTINGS = {...}
-                       def start(settings) -> Method
+                       def start(settings) -> Method; optional check(settings)
     optimizer file:    SETTINGS = {...}; def start(model, settings, run) -> Optimizer;
                        optional check(settings)
     environment file:  GIVES = "<kind of examples>"; KINDS = ("<kind of texts>", ...);
@@ -26,8 +26,9 @@ Each is a Python file, a built-in by its name or any path:
                        from the dock made ready ahead, on a thread of the gpu worker from
                        the job's start (a failure there is left for start to meet), and
                        manager(settings, context) -> its part on the wpt manager (below)
-    step file:         METHOD, ENVIRONMENT, KINDS = ("<kind of texts>", ...), PART = "<part of the
-                       corpus it reads>" (part_view),
+    step file:         METHOD (an order's entry may name another), ENVIRONMENT,
+                       KINDS = ("<kind of texts>", ...), PART = "<part of the corpus it
+                       reads>" (part_view),
                        OPTIMIZER = {"name": ..., "settings": {...}}, LOCKED = (...),
                        SETTINGS = {...} (defaults of its method's and environment's
                        settings); optional check(settings)
@@ -716,14 +717,17 @@ class Step:
 
 def load_step(entry: dict, parts) -> Step:
     """The Step of an order's `steps` entry: {"step": NAME} with, optionally,
-    "optimizer" ({"name", "settings"}), "settings" and "locked", each left
-    out taking the step file's own (OPTIMIZER, SETTINGS, LOCKED). The kinds
+    "method" (a built-in method's name or a .py file), "optimizer" ({"name",
+    "settings"}), "settings" and "locked", each left out taking the step
+    file's own (METHOD, OPTIMIZER, SETTINGS, LOCKED). A method the entry
+    names takes the step's settings for it when it is the step's own, else
+    its own defaults. The kinds
     of texts it reads are its file's KINDS, each one its environment's
     KINDS names. The
     settings are the defaults of the step's method and environment, those
     the step file sets, then the entry's, each of its default's type
-    (wpt_utils.settings.typed); the step's and its environment's
-    check(settings), when they have one, then pass. An optimizer the entry
+    (wpt_utils.settings.typed); the step's, its environment's and its
+    method's check(settings), when they have one, then pass. An optimizer the entry
     names takes the step's settings for it when it is the step's own, else
     its own defaults, then the entry's, and its file's check(settings),
     when it has one, then passes. parts: the names the model gives
@@ -731,7 +735,8 @@ def load_step(entry: dict, parts) -> Step:
     PluginError says what cannot be."""
     plugin = _load("steps", entry["step"], needs=("METHOD", "ENVIRONMENT", "KINDS", "OPTIMIZER"))
     module = plugin.module
-    method = _load("methods", module.METHOD, needs=("start", "READS"))
+    own_method = entry.get("method", module.METHOD) == module.METHOD
+    method = _load("methods", entry.get("method", module.METHOD), needs=("start", "READS"))
     environment = _load("environments", module.ENVIRONMENT, needs=("start", "GIVES", "KINDS"))
     if method.module.READS != environment.module.GIVES:
         raise PluginError(f"{plugin.file}: its method {method.name} reads {method.module.READS}, and its environment "
@@ -751,9 +756,12 @@ def load_step(entry: dict, parts) -> Step:
     shared = sorted(set(method_defaults) & set(environment_defaults))
     if shared:
         raise PluginError(f"{method.file} and {environment.file} both have the setting {shared[0]!r}")
-    defaults = _typed({**method_defaults, **environment_defaults}, getattr(module, "SETTINGS", {}), plugin.file)
+    step_defaults = getattr(module, "SETTINGS", {})
+    if not own_method:  # the step's defaults for its own method do not reach another
+        step_defaults = {key: value for key, value in step_defaults.items() if key in environment_defaults}
+    defaults = _typed({**method_defaults, **environment_defaults}, step_defaults, plugin.file)
     settings = _typed(defaults, entry.get("settings", {}), plugin.file)
-    for owner in (module, environment.module):
+    for owner in (module, environment.module, method.module):
         try:
             getattr(owner, "check", lambda settings: None)(settings)
         except ValueError as error:

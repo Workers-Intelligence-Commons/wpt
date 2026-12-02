@@ -65,9 +65,12 @@ of unequal compute, not the methods at equal FLOPs.
 
 ### Measured with WPT
 
-The four models: the order family pocket-256x11-assistant with its steps
+The four models: the orders pocket-256x11-assistant, -dft, -neftune and
+-anchored, trained when each method was a step of its own,
 answer-as-assistant, -dft, -neftune (alpha 5) and -anchored (2 rounds,
-alpha 0.5 in logits, 6 epochs), each one run, seed 1337, from the same
+alpha 0.5 in logits, 6 epochs); the same training is now the step
+answer-as-assistant with the method assistant-tokens, -dft, -neftune or
+-anchored, which the order chooses. Each was one run, seed 1337, from the same
 start model pocket-256x11 (width 256, 11 layers, 32 routed experts with
 top 4, a vocabulary of 16,384 in one shared table, 32.2M parameters,
 12.9M used by a token), on the 259 conversations of snapshot

@@ -1,12 +1,13 @@
 """Training: one runner, for every step of a model order.
 
 A step is what is done to the model (steps/: `read-text`,
-`answer-as-assistant`, `answer-as-assistant-dft`,
-`answer-as-assistant-neftune`, `answer-as-assistant-anchored`,
-`finish-tasks`,
-`finish-tasks-with-less-writing`). It
+`answer-as-assistant`, `finish-tasks`,
+`finish-tasks-with-less-writing`), named by the behavior it brings, never
+by a technique. It
 chooses one of each of these roles, its settings, and the parts of the
-model it locks (wpt_model.PARTS):
+model it locks (wpt_model.PARTS); an order may give a step another method,
+which is how a technique is chosen (answer-as-assistant with
+`assistant-tokens-dft`, for one):
 
     a method       how a loss is made from a batch of examples (methods/:
                    `next-token`, `assistant-tokens`, `assistant-tokens-dft`,

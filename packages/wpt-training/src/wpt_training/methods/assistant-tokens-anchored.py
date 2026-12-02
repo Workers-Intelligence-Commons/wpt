@@ -56,6 +56,10 @@ def check(settings):
         raise ValueError("alpha: between 0 and 1, both left out")
     if settings["space"] not in SPACES:
         raise ValueError(f"space {settings['space']!r}: one of {', '.join(SPACES)}")
+    # the step's settings, its environment's among them: epochs of conversations fall into its parts
+    if "epochs" in settings and settings["epochs"] % (settings["rounds"] + 1):
+        raise ValueError(f"epochs {settings['epochs']}: a multiple of rounds + 1 ({settings['rounds'] + 1}), so that "
+                         "the plain part and every round read the conversations as many times")
 
 
 def anchor_log_probabilities(current, reference, alpha, space):
