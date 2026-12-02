@@ -88,11 +88,12 @@ from .remote import Remote, WorkerError
 
 BUILT_IN = Path(__file__).parent / "evals"
 # the tests each battery runs: pretraining, what a model learned from plain text; assistant, what a fine-tuned
-# assistant does, and bits_per_byte, what it forgot of plain text
+# assistant does, assistant_replies how well it predicts an assistant's replies, and bits_per_byte what it forgot of
+# plain text
 BATTERIES = {
     "pretraining": ("bits_per_byte", "context_curve", "own_context", "recall", "calibration", "health", "probes",
                     "general_knowledge", "copying", "answer_from_context", "continuations"),
-    "assistant": ("answer_from_context", "copying", "general_knowledge", "bits_per_byte"),
+    "assistant": ("assistant_replies", "answer_from_context", "copying", "general_knowledge", "bits_per_byte"),
 }
 
 
