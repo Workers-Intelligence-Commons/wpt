@@ -16,12 +16,10 @@ following the line.
     freight.log(text, level)          a line of the job's log
     run(job)                          the program: job(freight), then done with what it returns, or failed
 
-What the contract leaves to the freight's own choice is read here and
-nowhere else: the arguments of each read call are depot.api's, the
-snapshot left out; `listing` answers {entries, next}, its entries as
-depot.api.listing gives them; `contents` answers the length of each
-content, the contents following in order; `input` and `get` answer with
-the bytes they carry; `put` is answered once kept.
+The answers' shapes are the contract's: `listing` answers {entries,
+after}, `after` the place to ask after, null once the listing ended;
+`contents` answers the length of each content, the contents following in
+order; `input` and `get` answer with the bytes they carry.
 """
 
 import json
@@ -95,9 +93,9 @@ class Freight:
             for entry in entries:
                 if kinds is None or entry["kind"] in kinds:
                     yield entry
-            if not entries or page.get("next") is None:
+            if not entries or page.get("after") is None:
                 return
-            after = page["next"]
+            after = page["after"]
 
     def contents(self, asked: list) -> list[bytes]:
         """The content of each [id, revision, piece] asked (piece None for a whole text), in order."""

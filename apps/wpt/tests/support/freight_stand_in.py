@@ -154,7 +154,7 @@ class Snapshot:
         if call == "listing":
             after = 0 if args["after"] is None else args["after"]
             page = self.entries[after:after + args["limit"]]
-            return {"entries": page, "next": after + len(page) if after + len(page) < len(self.entries) else None}, None
+            return {"entries": page, "after": after + len(page) if after + len(page) < len(self.entries) else None}, None
         if call == "contents":
             found = []
             for text, revision, piece in args["asked"]:
@@ -245,7 +245,7 @@ class DepotSnapshot:
             last = entries[-1] if len(entries) == args["limit"] else None
             place = None if last is None else [last["key"], last["owner"], last["number"],
                                                -1 if last["piece"] is None else last["piece"]]
-            return {"entries": entries, "next": place}, None
+            return {"entries": entries, "after": place}, None
         if call == "contents":
             found = list(api.contents(depot, args["asked"]))
             return [len(one) for one in found], b"".join(found)
