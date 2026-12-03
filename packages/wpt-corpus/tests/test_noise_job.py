@@ -201,6 +201,19 @@ def test_the_job_asks_the_same_calls_in_the_same_order_on_workers_as_alone(monke
     assert sum(one["type"] == "append" for one in alone["calls"]) == 12 + 8  # each text's counts, and the passages of 8
 
 
+def test_the_contents_asked_ahead_are_those_asked_one_batch_at_a_time(monkeypatch):
+    monkeypatch.setattr(noise_job, "BATCH_TEXTS", 2)
+    held = Snapshot([{"id": f"d-{n}", "kind": "plain", "content": (PMC, WIKI, CLEAN)[n % 3] * (1 + n)}
+                     for n in range(12)])
+    monkeypatch.setattr(noise_job, "BATCHES_AHEAD", 0)
+    alone = run(jobs.noise_job, held, {})
+    monkeypatch.setattr(noise_job, "BATCHES_AHEAD", 3)
+    ahead = run(jobs.noise_job, held, {})
+    assert ahead["files"] == alone["files"]
+    asked = [one for one in ahead["calls"] if one.get("call") == "contents"]
+    assert asked == [one for one in alone["calls"] if one.get("call") == "contents"] and len(asked) == 6
+
+
 class Sized(Snapshot):
     """A snapshot whose listing says about how many characters a piece holds."""
 

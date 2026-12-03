@@ -10,6 +10,9 @@ following the line.
     freight.listing(kinds, after)     every entry of the snapshot's listing of those kinds, in the depot's order
     freight.content(text, revision, piece, span)   the content of a text, of one of its pieces, or a span of it
     freight.contents(asked)           the content of each [id, revision, piece] asked, in order
+    freight.contents_later(asked)     the same asked now, read once called: the freight reads on meanwhile
+    freight.content_later(text, ...)  content asked now, read once called
+    freight.depot_later(call, **args) depot asked now, read once called
     freight.credits(texts)            the credits of each [id, revision], in order
     freight.input(name, path)         the bytes of a file of an input
     freight.write(path, data)         a file of the delivery, in pieces when it is large
@@ -26,14 +29,29 @@ order; `input` and `get` answer with the bytes they carry.
 
 import json
 import sys
+from collections import deque
 
 PAGE = 65_536  # the most entries one listing call gives
 ASKED = 4_096  # the most entries one contents or credits call names
 PIECE = 64 << 20  # a file larger than this is written in pieces of this size (open, append, close)
+OWED = 256  # the most answers owed once an append is sent: past it, the first are read
 
 
 class Broken(Exception):
     """The freight answered with something other than what the contract says."""
+
+
+class Later:
+    """An answer the freight owes, of the type wanted (None: any): result() reads the answers owed before it, then
+    its own."""
+
+    def __init__(self, freight: "Freight", wanted: str | None):
+        self.freight, self.wanted, self.found = freight, wanted, None
+
+    def result(self) -> tuple[dict, bytes | None]:
+        while self.found is None:
+            self.freight._take()
+        return self.found
 
 
 class Freight:
@@ -41,6 +59,7 @@ class Freight:
 
     def __init__(self, stdin, stdout):
         self.stdin, self.stdout = stdin, stdout
+        self._due = deque()  # the answers the freight owes, in the order asked (Later)
         start, _ = self._read("start")
         self.settings = start.get("settings") or {}
         self.snapshot = start["snapshot"]
@@ -77,13 +96,29 @@ class Freight:
         return message, data
 
     def _ask(self, message: dict, wanted: str | None, data: bytes | None = None) -> tuple[dict, bytes | None]:
+        return self._ask_later(message, wanted, data).result()
+
+    def _ask_later(self, message: dict, wanted: str | None, data: bytes | None = None) -> "Later":
+        """Send a question now: its answer, read once asked for, after the answers due before it."""
         self._send(message, data)
-        return self._read(wanted)
+        later = Later(self, wanted)
+        self._due.append(later)
+        return later
+
+    def _take(self):
+        """Read the answer the freight owes first."""
+        first = self._due.popleft()
+        first.found = self._read(first.wanted)
 
     def depot(self, call: str, **args):
         """The answer of the read call of depot.api named call, its arguments those of depot.api but the depot and
         the snapshot."""
-        return self._ask({"type": "depot", "call": call, "args": args}, "depot")[0]["answer"]
+        return self.depot_later(call, **args)()
+
+    def depot_later(self, call: str, **args):
+        """depot(call, **args), asked now and read once called, as contents_later."""
+        later = self._ask_later({"type": "depot", "call": call, "args": args}, "depot")
+        return lambda: later.result()[0]["answer"]
 
     def listing(self, kinds=None, after=None):
         """Every entry of the snapshot's listing whose kind is one of kinds (None: every kind), in the depot's
@@ -100,20 +135,36 @@ class Freight:
 
     def content(self, text: str, revision: int, piece: int | None = None, span: list | None = None) -> bytes:
         """The content of the text at that revision: whole, its piece piece, or its characters span [start, end]."""
+        return self.content_later(text, revision, piece, span)()
+
+    def content_later(self, text: str, revision: int, piece: int | None = None, span: list | None = None):
+        """content(text, revision, piece, span), asked now and read once called, as contents_later."""
         args = {"text": text, "revision": revision, "piece": piece, "span": span}
-        return self._ask({"type": "depot", "call": "content", "args": args}, "depot")[1] or b""
+        later = self._ask_later({"type": "depot", "call": "content", "args": args}, "depot")
+        return lambda: later.result()[1] or b""
 
     def contents(self, asked: list) -> list[bytes]:
         """The content of each [id, revision, piece] asked (piece None for a whole text), in order."""
-        found = []
-        for start in range(0, len(asked), ASKED):
-            message, data = self._ask({"type": "depot", "call": "contents",
-                                       "args": {"asked": [list(one) for one in asked[start:start + ASKED]]}},
-                                      "depot")
-            at = 0
-            for size in message["answer"]:
-                found.append(data[at:at + size])
-                at += size
+        return self.contents_later(asked)()
+
+    def contents_later(self, asked: list):
+        """contents(asked), asked now and read once called: the freight reads it while the job goes on, and reads
+        on side by side the contents asked later before this one is called (docs/api/freight.md, "Reading the
+        snapshot"). Each answer the freight owes is read in the order asked, so an answer asked earlier is held in
+        memory until it is called."""
+        owed = [self._ask_later({"type": "depot", "call": "contents",
+                                 "args": {"asked": [list(one) for one in asked[start:start + ASKED]]}}, "depot")
+                for start in range(0, len(asked), ASKED)]
+
+        def found() -> list[bytes]:
+            contents = []
+            for one in owed:
+                message, data = one.result()
+                at = 0
+                for size in message["answer"]:
+                    contents.append(data[at:at + size])
+                    at += size
+            return contents
         return found
 
     def credits(self, texts: list) -> list[dict]:
@@ -140,9 +191,13 @@ class Freight:
         self._ask({"type": "open", "path": path}, "opened")
 
     def append(self, path: str, data: bytes):
-        """Add data at the end of the open file path, in pieces of PIECE bytes at most."""
+        """Add data at the end of the open file path, in pieces of PIECE bytes at most. Its answers are read with the
+        next answer the job waits for, so the job never waits on an append, nor makes the freight wait on it before
+        reading the contents asked after it."""
         for start in range(0, len(data), PIECE):
-            self._ask({"type": "append", "path": path}, "appended", data[start:start + PIECE])
+            self._ask_later({"type": "append", "path": path}, "appended", data[start:start + PIECE])
+        while len(self._due) > OWED:
+            self._take()
 
     def end(self, path: str) -> str:
         """Close the open file path, which becomes part of the delivery: its sha256."""

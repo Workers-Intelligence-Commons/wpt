@@ -25,6 +25,7 @@ import io
 import itertools
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -46,59 +47,74 @@ class Failed(Exception):
 def _talk(stdin, stdout, start: dict, answer, inputs) -> dict:
     """The freight's side of one exchange: send start on stdin, answer what the job asks on stdout ({result, files
     {path: bytes}, calls, log}). answer(call, args): (the answer, its bytes or None); inputs(name, path): bytes.
-    Failed with the reason the job gave."""
+    Failed with the reason the job gave. The answers go to the job from a thread of their own, so a job that asks
+    several questions before it reads the answers is never stuck writing one while an answer waits on it."""
     files, store, opened, calls, log = {}, {}, {}, [], []
+    outgoing = queue.Queue()
+
+    def write_all():
+        try:
+            while (one := outgoing.get()) is not None:
+                stdin.write(one)
+                stdin.flush()
+        except (OSError, ValueError):  # the job ended: its side says why
+            pass
 
     def send(message: dict, data: bytes | None = None):
         if data is not None:
             message = {**message, "bytes": len(data)}
-        stdin.write(json.dumps(message).encode() + b"\n" + (data or b""))
-        stdin.flush()
+        outgoing.put(json.dumps(message).encode() + b"\n" + (data or b""))
 
-    send(start)
-    while line := stdout.readline():
-        message = json.loads(line)
-        data = stdout.read(message["bytes"]) if "bytes" in message else None
-        calls.append(message)
-        kind = message["type"]
-        if kind == "depot":
-            found, content = answer(message["call"], message["args"])
-            send({"type": "depot", "answer": found}, content)
-        elif kind == "input":
-            send({"type": "input"}, inputs(message["name"], message["path"]))
-        elif kind == "write":
-            assert message["path"] not in files and message["path"] not in opened, message["path"]
-            files[message["path"]] = data
-            send({"type": "written", "sha256": hashlib.sha256(data).hexdigest()})
-        elif kind == "open":
-            assert message["path"] not in files and message["path"] not in opened, message["path"]
-            opened[message["path"]] = io.BytesIO()
-            send({"type": "opened"})
-        elif kind == "append":
-            opened[message["path"]].write(data)
-            send({"type": "appended"})
-        elif kind == "close":
-            files[message["path"]] = opened.pop(message["path"]).getvalue()
-            send({"type": "written", "sha256": hashlib.sha256(files[message["path"]]).hexdigest()})
-        elif kind == "put":
-            store[message["name"]] = ("bytes", data) if data is not None else ("value", message["value"])
-            send({"type": "put"})
-        elif kind == "get":
-            held = store.get(message["name"])
-            if held is not None and held[0] == "bytes":
-                send({"type": "get"}, held[1])
+    writer = threading.Thread(target=write_all, daemon=True)
+    writer.start()
+    try:
+        send(start)
+        while line := stdout.readline():
+            message = json.loads(line)
+            data = stdout.read(message["bytes"]) if "bytes" in message else None
+            calls.append(message)
+            kind = message["type"]
+            if kind == "depot":
+                found, content = answer(message["call"], message["args"])
+                send({"type": "depot", "answer": found}, content)
+            elif kind == "input":
+                send({"type": "input"}, inputs(message["name"], message["path"]))
+            elif kind == "write":
+                assert message["path"] not in files and message["path"] not in opened, message["path"]
+                files[message["path"]] = data
+                send({"type": "written", "sha256": hashlib.sha256(data).hexdigest()})
+            elif kind == "open":
+                assert message["path"] not in files and message["path"] not in opened, message["path"]
+                opened[message["path"]] = io.BytesIO()
+                send({"type": "opened"})
+            elif kind == "append":
+                opened[message["path"]].write(data)
+                send({"type": "appended"})
+            elif kind == "close":
+                files[message["path"]] = opened.pop(message["path"]).getvalue()
+                send({"type": "written", "sha256": hashlib.sha256(files[message["path"]]).hexdigest()})
+            elif kind == "put":
+                store[message["name"]] = ("bytes", data) if data is not None else ("value", message["value"])
+                send({"type": "put"})
+            elif kind == "get":
+                held = store.get(message["name"])
+                if held is not None and held[0] == "bytes":
+                    send({"type": "get"}, held[1])
+                else:
+                    send({"type": "get", "value": None if held is None else held[1]})
+            elif kind == "log":
+                log.append(message["text"])
+            elif kind == "done":
+                assert not opened, f"files still open at done: {sorted(opened)}"
+                return {"result": message["result"], "files": files, "calls": calls, "log": log}
+            elif kind == "failed":
+                raise Failed(message["reason"])
             else:
-                send({"type": "get", "value": None if held is None else held[1]})
-        elif kind == "log":
-            log.append(message["text"])
-        elif kind == "done":
-            assert not opened, f"files still open at done: {sorted(opened)}"
-            return {"result": message["result"], "files": files, "calls": calls, "log": log}
-        elif kind == "failed":
-            raise Failed(message["reason"])
-        else:
-            raise AssertionError(f"no message {kind} in the exchange")
-    raise Failed("the program exited before done or failed")
+                raise AssertionError(f"no message {kind} in the exchange")
+        raise Failed("the program exited before done or failed")
+    finally:
+        outgoing.put(None)
+        writer.join(10)
 
 
 def _start(settings: dict, snapshot: dict, inputs: dict) -> dict:
