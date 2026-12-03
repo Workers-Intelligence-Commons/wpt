@@ -4,10 +4,11 @@ and the summary of several deliveries."""
 
 import json
 
+import freight_stand_in
 import pytest
 from freight_stand_in import Failed, Snapshot, run
 
-from wpt_corpus import jobs
+from wpt_corpus import jobs, noise_job
 from wpt_corpus.noise_job import BACK, COUNTS, PASSAGES, SUMMARY, TABLE, bounds
 
 PMC = "Cells grow \\[[@B5],[@B6]\\] fast.\n\n1. Introduction {#sec1}\n\nCO~2~ rises.\n"
@@ -185,3 +186,16 @@ def test_a_piece_whose_file_begins_too_far_back_is_read_as_code_and_a_book_piece
     assert "table-padding" in lines(done["files"][COUNTS])[1]["rules"]
     assert [one["call"] for one in done["calls"] if one["type"] == "depot"].count("contents") == 1
 
+
+def test_the_job_asks_the_same_calls_in_the_same_order_on_workers_as_alone(monkeypatch):
+    """What a resume needs: the calls do not depend on how many workers there are nor on their pace."""
+    monkeypatch.setattr(noise_job, "WORK_BYTES", 100)  # an item a text
+    monkeypatch.setattr(noise_job, "AHEAD", 2)
+    held = Snapshot([{"id": f"d-{n}", "kind": "plain", "content": (PMC, WIKI, CLEAN)[n % 3] * (1 + n)}
+                     for n in range(12)])
+    alone = run(jobs.noise_job, held, {})
+    start = freight_stand_in._start
+    monkeypatch.setattr(freight_stand_in, "_start", lambda *given: {**start(*given), "threads": 3})
+    workers = run(jobs.noise_job, held, {})
+    assert workers["calls"] == alone["calls"] and workers["files"] == alone["files"]
+    assert sum(one["type"] == "append" for one in alone["calls"]) == 12 + 8  # each text's counts, and the passages of 8

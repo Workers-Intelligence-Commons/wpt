@@ -12,6 +12,10 @@ the code (Text.code) and the TeX (Text.math). A rule's name
 never changes once a delivery used it; a rule that changes what it finds
 keeps its name, since the delivery key covers the code.
 
+A measure also counts its passages and their characters without making
+them (`tally`), which is what the job writes of it: its passages are many
+and small, one per run of symbols or per line.
+
     RULES        every rule, in the order the delivery lists them
     BY_NAME      each rule by its name
     git_part     the part of a history file a stretch of it ends in
@@ -23,6 +27,8 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import numpy as np
+
 from .regions import Text, merged, outside
 
 
@@ -32,6 +38,7 @@ class Rule:
     cut: bool  # whether its passages may be cut; else counted only
     find: Callable[[Text], list[tuple[int, int]]]
     noise: bool = True  # False for a measure
+    tally: Callable[[Text], tuple[int, int]] | None = None  # (passages, characters) as find gives them, made faster
 
 
 def _line_end(text: str, end: int) -> int:
@@ -628,45 +635,84 @@ nul_char.__doc__ = """A NUL character (U+0000)."""
 
 # The measures
 
-_NOT_WRITING = re.compile(r"(?:[^\w\s]|_)+")
+_NOT_WRITING = re.compile(r"(?:[^\w\s]|_)+")  # \w: str.isalnum() and `_`; \s: str.isspace()
+_SYMBOL = None  # a symbol, for each character: neither \w nor \s nor a mark, or `_` (made at first need)
+_SYMBOLS = None  # a run of them
+
+
+def _symbol_table():
+    global _SYMBOL, _SYMBOLS
+    if _SYMBOL is None:
+        marks, start = [], None
+        table = np.zeros(0x110000, np.bool_)
+        for at in range(0x110000):
+            one = chr(at)
+            mark = unicodedata.category(one)[0] == "M"
+            table[at] = one == "_" or not (one.isalnum() or one.isspace() or mark)
+            if mark and start is None:
+                start = at
+            elif not mark and start is not None:
+                marks.append(f"\\U{start:08x}-\\U{at - 1:08x}")
+                start = None
+        _SYMBOL = table
+        _SYMBOLS = re.compile(rf"(?:[^\w\s{''.join(marks)}]|_)+")
+    return _SYMBOL, _SYMBOLS
 
 
 def symbols(text: Text):
     """Measure: the characters that are neither a letter, a mark, a digit nor white space, in any script (an
     underscore is one)."""
-    if text.text.isascii():
-        return [one.span() for one in _NOT_WRITING.finditer(text.text)]
-    spans = []
-    for one in _NOT_WRITING.finditer(text.text):
-        start, end = one.span()
-        if one.group().isascii():
-            spans.append((start, end))
-            continue
-        for at in range(start, end):
-            if text.text[at] < "\x80" or unicodedata.category(text.text[at])[0] != "M":
-                spans.append((at, at + 1))
-    return merged(spans)
+    pattern = _NOT_WRITING if text.text.isascii() else _symbol_table()[1]
+    return [one.span() for one in pattern.finditer(text.text)]
+
+
+def _tally_symbols(text: Text) -> tuple[int, int]:
+    if not text.text:
+        return 0, 0
+    marked = _symbol_table()[0][np.frombuffer(text.text.encode("utf-32-le"), np.uint32)]
+    runs = int(np.count_nonzero(marked[1:] & ~marked[:-1])) + int(marked[0])
+    return runs, int(np.count_nonzero(marked))
 
 
 _PLACED = re.compile(r"\[image(?::[^\]\n]*)?\]|\]\(<[^>\n]*>\)|\]\([^)\s]*\)")
 _LETTER = re.compile(r"[^\W\d_]")
-_LINE = re.compile(r"[^\n]*")
+
+
+def _running(text: str):
+    """The spans of running text, in order, none touching another: the ordinary lines, as outside_running_text
+    says."""
+    at = 0
+    for line in text.split("\n"):
+        end = at + len(line)
+        if line and line.lstrip()[:1] not in ("|", "#"):
+            placed = [found.span() for found in _PLACED.finditer(line)] if "[" in line or "]" in line else None
+            if placed:
+                kept = outside([(0, len(line))], placed)
+                if any(_LETTER.search(line, low, high) for low, high in kept):
+                    yield from ((at + low, at + high) for low, high in kept)
+            elif _LETTER.search(line):
+                yield at, end
+        at = end + 1
 
 
 def outside_running_text(text: Text):
     """Measure: what stands outside ordinary lines. A line is ordinary unless it is a table row (its first character
     other than a space is `|`) or a heading (`#`); in an ordinary line, image placeholders and link targets stand
     outside, and a line left without a letter stands outside whole. Line feeds stand outside."""
-    running = []
-    for one in _LINE.finditer(text.text):
-        line = one.group()
-        if not line or line.lstrip()[:1] in ("|", "#"):
-            continue
-        placed = [found.span() for found in _PLACED.finditer(line)]
-        kept = outside([(0, len(line))], placed)
-        if any(_LETTER.search(line, low, high) for low, high in kept):
-            running += [(one.start() + low, one.start() + high) for low, high in kept]
-    return outside([(0, len(text.text))], merged(running))
+    return outside([(0, len(text.text))], list(_running(text.text))) if text.text else []
+
+
+def _tally_outside(text: Text) -> tuple[int, int]:
+    count, running, first, last = 0, 0, None, None
+    for start, end in _running(text.text):
+        count += 1
+        running += end - start
+        first = start if first is None else first
+        last = end
+    length = len(text.text)
+    if not count:
+        return int(length > 0), length
+    return count - 1 + (first > 0) + (last < length), length - running
 
 
 RULES = (
@@ -714,7 +760,7 @@ RULES = (
     Rule("tokenised-punctuation", True, tokenised_punctuation),
     Rule("anonymiser-placeholder", False, anonymiser_placeholder),
     Rule("nul-char", True, nul_char),
-    Rule("symbols", False, symbols, noise=False),
-    Rule("outside-running-text", False, outside_running_text, noise=False),
+    Rule("symbols", False, symbols, noise=False, tally=_tally_symbols),
+    Rule("outside-running-text", False, outside_running_text, noise=False, tally=_tally_outside),
 )
 BY_NAME = {one.name: one for one in RULES}

@@ -37,8 +37,11 @@ summary.md of them all.
 import json
 import math
 import sys
+import time
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, wait
 
-from wic_utils.parallel import Sizing, in_order, process_pool
+from wic_utils.parallel import POLL, SETTLE, Sizing, process_pool
 
 from . import exchange
 from .noise.detect import detected
@@ -50,6 +53,8 @@ from .sampling import checked
 PLAIN = "plain"
 BATCH_TEXTS = 4096  # the most entries one batch reads, which is the most one contents call names
 BATCH_BYTES = 64 << 20  # the most bytes of content of a batch, one entry alone past it
+WORK_BYTES = 4 << 20  # the most bytes of content of one worker's item, one entry alone past it
+AHEAD = 32  # the items read and handed to the workers before the first one's lines are written
 KEYS = 1 << 64  # how many export keys there are, from -2**63 on
 LAST = ["\U0010ffff", 1 << 62, 1 << 62]  # an owner, number and piece after every entry's of the same key
 PAGE = 65_536  # the most entries one listing call gives
@@ -150,11 +155,17 @@ def _openings(freight, batch: list) -> list:
 
 def _batches(freight, entries):
     """The entries with their contents and openings, BATCH_TEXTS or BATCH_BYTES at most a batch, read one batch at a
-    time."""
+    time, in the order of the texts' numbers (which the depot most likely stores them in), given in the listing's."""
     batch, held = [], 0
 
     def read(batch):
-        found = list(zip(batch, freight.contents([[one["id"], one["revision"], one["piece"]] for one in batch])))
+        order = sorted(range(len(batch)),
+                       key=lambda at: (batch[at]["owner"], batch[at]["number"], batch[at]["piece"] or 0))
+        contents = [None] * len(batch)
+        for at, content in zip(order, freight.contents([[batch[at]["id"], batch[at]["revision"], batch[at]["piece"]]
+                                                       for at in order])):
+            contents[at] = content
+        found = list(zip(batch, contents))
         return [({key: one[key] for key in ("id", "revision", "piece", "tags")}, content, opening)
                 for (one, content), opening in zip(found, _openings(freight, found))]
     for entry in entries:
@@ -167,6 +178,56 @@ def _batches(freight, entries):
         yield read(batch)
 
 
+def _items(batches):
+    """The entries of the batches, in order, cut into the workers' items of WORK_BYTES at most."""
+    item, held = [], 0
+    for batch in batches:
+        for one in batch:
+            if item and held + len(one[1]) > WORK_BYTES:
+                yield item
+                item, held = [], 0
+            item.append(one)
+            held += len(one[1])
+    if item:
+        yield item
+
+
+def _detected(items, threads: int):
+    """detected of each item, in order, on worker processes when threads > 1. The lines of an item are given once
+    AHEAD more were read, whatever the workers' pace: so the job's calls come in the same order in every run, as a
+    resume needs, and the freight reads on while the workers work."""
+    pending = deque()
+    if threads <= 1:
+        for item in items:
+            pending.append(detected(item))
+            while len(pending) > AHEAD:
+                yield pending.popleft()
+        yield from pending
+        return
+    sizing = Sizing("noise workers")
+    count = min(sizing.limit, threads)
+    pool, started = process_pool(sizing, count), {}
+    try:
+        for item in items:
+            while True:  # one more running only as Sizing allows; behind count running, it waits its turn
+                busy = [one for one in pending if not one.done()]
+                unseen = sum(time.monotonic() - started[one] < SETTLE for one in busy)
+                if len(busy) >= count or sizing.may_start(len(busy), unseen):
+                    break
+                wait(busy, timeout=POLL, return_when=FIRST_COMPLETED)
+            future = pool.submit(detected, item)
+            started[future] = time.monotonic()
+            pending.append(future)
+            while len(pending) > AHEAD:
+                done = pending.popleft()
+                del started[done]
+                yield done.result()
+        while pending:
+            yield pending.popleft().result()
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
 def noise_job(freight) -> dict:
     """Run every rule on the plain texts of the slice of the settings, and write what they found: what the job
     answers, {slice, texts, long_texts, characters, items, rules}."""
@@ -175,23 +236,13 @@ def noise_job(freight) -> dict:
     chosen = settings.get("slice", [0, 1])
     low, high = bounds(chosen)
     left, made = [0], Summary()
-    batches = _batches(freight, _entries(freight, low, high, left))
-    if freight.threads > 1:
-        sizing = Sizing("noise workers")
-        pool = process_pool(sizing, min(sizing.limit, freight.threads))
-        found = in_order(detected, batches, pool, sizing)
-    else:
-        pool, found = None, map(detected, batches)
     freight.begin(COUNTS)
     freight.begin(PASSAGES)
-    try:
-        for counted, cut, state in found:
-            freight.append(COUNTS, counted)
-            freight.append(PASSAGES, cut)
-            made.merge(state)
-    finally:
-        if pool is not None:
-            pool.shutdown(cancel_futures=True)
+    for counted, cut, state in _detected(_items(_batches(freight, _entries(freight, low, high, left))),
+                                         freight.threads):
+        freight.append(COUNTS, counted)
+        freight.append(PASSAGES, cut)
+        made.merge(state)
     freight.end(COUNTS)
     freight.end(PASSAGES)
     every = made.groups.get("(all)", {"texts": 0, "pieced": set(), "characters": 0})

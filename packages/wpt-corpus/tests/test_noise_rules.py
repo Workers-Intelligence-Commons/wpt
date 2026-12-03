@@ -172,3 +172,14 @@ def test_the_two_measures_give_what_depot_measure_gave():
     assert text.count("|") + text.count("#") + text.count("-") + 8 <= symbols
     running = len("The river runs north,  and [here.")
     assert len(text) - outside == running
+
+
+@pytest.mark.parametrize("text", [
+    "", "\n\n", "--", "a_b, c!", "!a", "a!", "# Title\nThe river [image] runs.\n| a | b |\n---\nend",
+    "[image]\n[here](<https://example.org>) only\n", "Tiếng Việt — l’été é किताब: 東京都!\ń́x\n",
+    "  | not a row? \n#\n\n42 43\nwords\n"])
+def test_a_measure_tallies_what_it_finds(text):
+    for rule in RULES:
+        if rule.tally is not None:
+            spans = rule.find(Text(text))
+            assert rule.tally(Text(text)) == (len(spans), sum(end - start for start, end in spans)), rule.name
