@@ -28,12 +28,18 @@ A part's text is stored compressed with zstd (pack, unpack). Reading
 goes through Reader, which fetches parts by hash, and Parted, a content
 version read lazily: its length, a slice of its characters or its parts in
 order, each part fetched only when needed (per-part lengths come with its
-list). A reader of many texts at once uses scan.
+list). A reader that wants UTF-8 bytes gets them without decoding a part:
+a whole content's (Reader.encoded), or a slice's (Parted.encoded, its ends
+found by offsets). A Reader given a Cache keeps the bytes of the parts it
+read, a bounded amount, so reading the same parts again (a span after a
+piece of the same long text) decompresses nothing.
 """
 
 import bisect
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from compression import zstd
 from dataclasses import dataclass
@@ -53,6 +59,7 @@ SIZES = Sizes(minimum=1 << 20, target=4 << 20, maximum=64 << 20)
 BLOCK = 16 << 20  # characters read from a file at a time
 WINDOW = 16  # the bytes that end at a line end which the cut's hash reads
 FETCHED = 64 << 20  # characters of parts a Reader fetches in one query, about
+OFFSETS = 1 << 16  # bytes whose characters offsets counts at once
 LEVEL = 3  # the zstd level a part's stored value is compressed at
 _MIX = (np.uint64(0x9E3779B97F4A7C15), np.uint64(0xC2B2AE3D27D4EB4F), np.uint64(0x94D049BB133111EB))
 
@@ -222,30 +229,85 @@ def listed(source: Source, sizes: Sizes | None = None) -> Listed:
     return Listed(found, length, size)
 
 
+class Cache:
+    """The UTF-8 bytes of the parts read lately, at most `bound` of them in
+    memory, the part asked least lately dropped first; a part bigger than
+    the bound is never kept. A part is kept under its text's id and its
+    hash, the SHA-256 of its very bytes, so a key names the same bytes for
+    ever: a list of parts, of whatever revision or snapshot, that names it
+    names those bytes, and an erasure that cuts a content version lists new
+    parts in place of those it cut. Safe to share between threads."""
+
+    def __init__(self, bound: int):
+        self.bound, self.held = bound, 0
+        self._kept: OrderedDict = OrderedDict()  # (text, hash): the part's bytes
+        self._lock = threading.Lock()
+
+    def get(self, text: str, hash_: bytes) -> bytes | None:
+        with self._lock:
+            found = self._kept.get((text, hash_))
+            if found is not None:
+                self._kept.move_to_end((text, hash_))
+            return found
+
+    def put(self, text: str, hash_: bytes, value: bytes):
+        if len(value) > self.bound:
+            return
+        with self._lock:
+            if (text, hash_) in self._kept:
+                return
+            self._kept[text, hash_] = value
+            self.held += len(value)
+            while self.held > self.bound:
+                self.held -= len(self._kept.popitem(last=False)[1])
+
+
 class Reader:
     """Reads parts of texts from the depot's parts table through a
     connection (depot.database), which `connection()` gives each time
-    it is asked: the one of the thread that reads."""
+    it is asked: the one of the thread that reads. With a cache, a part's
+    bytes are taken from it when it holds them, and kept in it once read."""
 
-    def __init__(self, connection):
-        self.connection = connection
+    def __init__(self, connection, cache: Cache | None = None):
+        self.connection, self.cache = connection, cache
 
     def values(self, text: str, hashes: Iterable[bytes]) -> dict[bytes, str]:
         """{hash: its text} of the parts of the text named."""
+        return {hash_: value.decode("utf-8") for hash_, value in self.raw(text, hashes).items()}
+
+    def raw(self, text: str, hashes: Iterable[bytes], keep: bool = True) -> dict[bytes, bytes]:
+        """{hash: its UTF-8 bytes} of the parts of the text named, those read kept in the cache unless keep is
+        false. LookupError when one is missing."""
         wanted = list(dict.fromkeys(hashes))
-        if not wanted:
-            return {}
-        found = self.connection().execute(
-            "SELECT hash, value FROM parts WHERE id = ? AND hash IN (SELECT unhex(value) FROM json_each(?))",
-            (text, json.dumps([one.hex() for one in wanted]))).fetchall()
-        values = {bytes(hash_): unpack(value) for hash_, value in found}
-        missing = [one for one in wanted if one not in values]
+        values = {}
+        if self.cache is not None:
+            for one in wanted:
+                found = self.cache.get(text, one)
+                if found is not None:
+                    values[one] = found
+        asked = [one for one in wanted if one not in values]
+        if not asked:
+            return values
+        for hash_, value in self.connection().execute(
+                "SELECT hash, value FROM parts WHERE id = ? AND hash IN (SELECT unhex(value) FROM json_each(?))",
+                (text, json.dumps([one.hex() for one in asked]))).fetchall():
+            hash_, value = bytes(hash_), zstd.decompress(value)
+            values[hash_] = value
+            if keep and self.cache is not None:
+                self.cache.put(text, hash_, value)
+        missing = [one for one in asked if one not in values]
         if missing:
             raise LookupError(f"the depot holds no part {missing[0].hex()} of the text {text}")
         return values
 
     def stream(self, text: str, parts: list[tuple[bytes, int]]) -> Iterator[str]:
         """The text of each part listed, in order, fetched FETCHED characters or so at a time."""
+        for value in self.encoded(text, parts):
+            yield value.decode("utf-8")
+
+    def encoded(self, text: str, parts: list[tuple[bytes, int]], keep: bool = False) -> Iterator[bytes]:
+        """The UTF-8 bytes of each part listed, in order, fetched FETCHED characters or so at a time, never
+        decoded; kept in the cache only when keep is true, since a content read whole is seldom read again."""
         at = 0
         while at < len(parts):
             batch, size = [], 0
@@ -253,20 +315,9 @@ class Reader:
                 batch.append(parts[at][0])
                 size += parts[at][1]
                 at += 1
-            values = self.values(text, batch)
+            values = self.raw(text, batch, keep)
             for hash_ in batch:
                 yield values[hash_]
-
-
-def scan(reader: Reader, wanted: dict[str, list]) -> Iterator[tuple[str, str | None]]:
-    """The texts of wanted ({id: the list of its parts, as Parted takes
-    it}), read through reader one text after the other, in the order of
-    wanted: (id, the text of its next part) for each part of a text in its
-    list's order, then (id, None) once the text is whole. Only a few parts
-    are held at a time. LookupError when a part listed is missing."""
-    for text, found in wanted.items():
-        yield from ((text, value) for value in reader.stream(text, Parted.listed(found)))
-        yield text, None
 
 
 class Parted:
@@ -304,11 +355,54 @@ class Parted:
         joined = "".join(values[hash_] for hash_, _ in chosen)
         return joined[start - self.starts[first]:stop - self.starts[first]]
 
+    def encoded(self, start: int, stop: int) -> bytes:
+        """The UTF-8 bytes of its characters from start to stop (excluded),
+        self[start:stop].encode() made without decoding a part."""
+        start, stop, _ = slice(start, stop).indices(len(self))
+        if start >= stop:
+            return b""
+        first = bisect.bisect_right(self.starts, start) - 1
+        last = bisect.bisect_left(self.starts, stop)  # the parts first..last-1 hold the slice
+        chosen = [hash_ for hash_, _ in self.parts[first:last]]
+        values = self.reader.raw(self.text, chosen)
+        held = [values[hash_] for hash_ in chosen]
+        if len(held) == 1:
+            begin, end = offsets(held[0], [start - self.starts[first], stop - self.starts[first]])
+            return held[0][begin:end]
+        (begin,) = offsets(held[0], [start - self.starts[first]])
+        (end,) = offsets(held[-1], [stop - self.starts[last - 1]])
+        return b"".join([held[0][begin:], *held[1:-1], held[-1][:end]])
+
     def __iter__(self) -> Iterator[str]:
         return self.reader.stream(self.text, self.parts)
 
     def __str__(self) -> str:
         return "".join(self)
+
+
+def offsets(data: bytes, places: list[int]) -> list[int]:
+    """The place in the UTF-8 bytes data where the character at each of
+    places begins, counted in characters from data's start; len(data) for
+    one at or past its count of characters. A character begins at each byte
+    that is not one inside a character (10xxxxxx, below -64 as a signed
+    byte); they are counted OFFSETS bytes at a time from data's start up to
+    the last place asked, never further."""
+    if data.isascii():
+        return [min(place, len(data)) for place in places]
+    view = np.frombuffer(data, np.int8)
+    found = [len(data)] * len(places)
+    low, before, begins = 0, 0, None  # before: the characters that begin before the byte low; begins: low's block
+    for at in sorted(range(len(places)), key=places.__getitem__):
+        place = places[at]
+        while low < len(view):
+            if begins is None:
+                begins = np.flatnonzero(view[low:low + OFFSETS] >= -64)
+            if place < before + len(begins):
+                found[at] = low + int(begins[place - before])
+                break
+            before += len(begins)
+            low, begins = low + OFFSETS, None
+    return found
 
 
 def _hash(value) -> bytes:

@@ -167,7 +167,7 @@ from .errors import (BadContent, BelongsToUpstream, DepotExists, HalfUpgraded, N
 from .filters import (Filter, Score, changed_since, condition, is_id, score_condition,
                       listed as listed_ids, literal, number, words)
 from .kinds import PLAIN
-from .parts import WINDOW, FileText, Parted, Reader, Source, listed, made, pack, parted, split
+from .parts import WINDOW, Cache, FileText, Parted, Reader, Source, listed, made, pack, parted, split
 from .schema import (ADMITTED, CONTENT_JOIN, FORMAT, JSON_COLUMNS, LISTED_COLUMNS, OLDEST, REFUSED, SIZES,
                      UNDER_REVIEW, tags_now)
 
@@ -2417,9 +2417,10 @@ class Depot:
             found.setdefault(one["id"], {})[one["version"]] = document if one["kind"] == PLAIN else str(document)
         return found
 
-    def reader(self) -> Reader:
-        """A reader of the depot's parts (depot.parts), through the connection of the thread that reads."""
-        return Reader(self.db.reader)
+    def reader(self, cache: Cache | None = None) -> Reader:
+        """A reader of the depot's parts (depot.parts), through the connection of the thread that reads, keeping
+        what it reads in cache when given."""
+        return Reader(self.db.reader, cache)
 
     def content(self, text: str, version: int | None = None) -> str:
         """The whole content of one content version of a text (its current

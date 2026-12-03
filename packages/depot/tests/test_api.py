@@ -62,6 +62,27 @@ def test_content_comes_as_bytes_whole_by_piece_or_by_span(make_depot, me):
         list(api.content(address, long, 2))
 
 
+def test_a_part_read_before_an_erasure_cut_it_is_never_read_again(make_depot, me):
+    # the process keeps the parts a span or a piece read: the same revision read after an erasure cut it in place
+    # gives what the erasure left, never the bytes kept
+    depot = make_depot()
+    long_text = "".join(f"line {number} of a long text\n" for number in range(LONG // 20))
+    (long,), _ = admitted(depot, me, NewText(text=long_text, licenses=("CC0-1.0",)))
+    address = depot.address
+    start = long_text.index("line 1000 ")
+    before = [b"".join(api.content(address, long, 1, span=[start - 10, start + 40])),
+              b"".join(api.content(address, long, 1, 0))]
+    assert before[0] == long_text[start - 10:start + 40].encode()
+
+    erased = depot.ask_erasure("a line", [(long, start, start + 10)], me)
+    depot.decide_erasure(erased, "admitted", me)
+
+    cut = long_text[:start] + long_text[start + 10:]
+    assert b"".join(api.content(address, long, 1, span=[start - 10, start + 40])) == cut[start - 10:start + 40].encode()
+    assert b"".join(api.content(address, long, 1, 0)) == pieces.read(depot.parted(long), 0).encode()
+    assert b"line 1000 " in before[1] and b"line 1000 " not in b"".join(api.content(address, long, 1, 0))
+
+
 def test_an_erasure_carried_out_names_the_texts_it_reached_and_the_snapshot_still_holds_them(make_depot, me):
     depot = make_depot()
     (fox, dog), made = admitted(depot, me, NewText(text="the quick fox", licenses=("CC0-1.0",)),

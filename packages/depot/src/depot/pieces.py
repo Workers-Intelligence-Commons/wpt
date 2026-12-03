@@ -23,10 +23,11 @@ a token file names; no id holds '#' (depot.ids).
     count(length)                  how many pieces a plain text of that length is cut into
     name(text, n)                  the name of the piece n of the text
     read(content, n)               the text of piece n of a content version (Parted)
+    encoded(content, n)            its UTF-8 bytes, read without decoding a part
     holding(content, start, end)   the pieces that hold some of a span of its characters
 """
 
-from .parts import Parted
+from .parts import Parted, offsets
 from .schema import LONG
 
 LENGTH = LONG  # characters: a plain text longer than this is cut into pieces of about this length
@@ -51,6 +52,35 @@ def read(content: Parted, n: int) -> str:
     start = _cut(held, low, n, length)
     end = length if n + 1 == count(length) else _cut(held, low, n + 1, length)
     return held[start - low:end - low]
+
+
+def encoded(content: Parted, n: int) -> bytes:
+    """The UTF-8 bytes of the piece n of a plain content version,
+    read(content, n).encode() made without decoding a part: the same cuts,
+    each found in the bytes (a line end and MARK are ASCII, so their bytes
+    never lie inside a character)."""
+    length = len(content)
+    low, high = max(n * LENGTH - 1, 0), min((n + 2) * LENGTH, length)
+    held = content.encoded(low, high)
+    last = n + 1 == count(length)
+    cuts = [one for one in ((n,) if last else (n, n + 1)) if one]
+    places = sorted({place - low for one in cuts
+                     for place in (one * LENGTH - 1, one * LENGTH, min((one + 1) * LENGTH, length))})
+    at = dict(zip(places, offsets(held, places)))
+
+    def cut(one: int) -> int:  # where _cut cuts, as a place in held's bytes
+        if one == 0:
+            return 0
+        start = one * LENGTH
+        begin, end = at[start - 1 - low], at[min(start + LENGTH, length) - low]
+        found = held.find(b"\n" + MARK.encode(), begin, end)
+        if found < 0 and end > begin:
+            final = end - 1  # where the window's last character begins: _cut never takes the line end it is
+            while held[final] & 0xC0 == 0x80:
+                final -= 1
+            found = held.find(b"\n", begin, final)
+        return at[start - low] if found < 0 else found + 1
+    return held[cut(n):len(held) if last else cut(n + 1)]
 
 
 def holding(content: Parted, start: int, end: int) -> list[int]:

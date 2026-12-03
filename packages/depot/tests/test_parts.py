@@ -8,7 +8,7 @@ import pytest
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import read_verified
 from wpt_tokenizer import END, Tokenizer
-from depot import About, NewText, clone, erasure, parts
+from depot import About, NewText, clone, erasure, parts, pieces
 from corpus_build import _Encoder, build
 from depot.follow import pull
 from depot.parts import FileText, Sizes, listed, parted, split
@@ -204,3 +204,26 @@ def test_adding_again_the_text_an_erasure_left_makes_no_new_version_and_its_part
     assert [(bytes.fromhex(part["hash"]), part["length"]) for part in stored] == listed(cut, SMALL).parts
     assert depot.change_content(one, cut, None, me) is None
     assert [row["n"] for row in depot.sql(f"SELECT count(*) AS n FROM content_lists WHERE id = '{one}'")] == [1]
+
+
+def test_a_span_or_a_piece_read_as_bytes_is_the_text_read_then_encoded(make_depot, me, small_parts, monkeypatch):
+    # characters of one to four bytes, files of a repository, and lines longer than a piece, so cuts fall at a
+    # file, at a line end and inside a line, and spans begin and end inside characters' bytes and parts' edges
+    monkeypatch.setattr(pieces, "LENGTH", 300)
+    rng = random.Random(11)
+    text = "".join(rng.choice(["a line\n", "é ü\n", "中文字\n", "\U0001f600 x\n", "=== src/a.py\n", "y" * 700,
+                               "\U0001f600" * 400, "\n"]) for _ in range(300))
+    # and a text whose only line end in reach of a cut is the last character there, which the cut never takes
+    edge = "é" * 599 + "\n" + "z" * 700
+    depot = make_depot()
+    one, other = depot.add([plain(text), plain(edge)], me)
+    content = depot.parted(one)
+    assert len(content.parts) > 10 and pieces.count(len(text)) > 20
+
+    for read in (content, depot.parted(other)):
+        assert [pieces.encoded(read, n) for n in range(pieces.count(len(read)))] == \
+            [pieces.read(read, n).encode() for n in range(pieces.count(len(read)))]
+    spans = [(edge + before, edge + after) for edge in content.starts for before, after in ((-1, 1), (-3, 0), (0, 500))]
+    spans += [(at, at + rng.randrange(900)) for at in rng.sample(range(len(text)), 100)]
+    spans += [(0, len(text)), (5, 2), (len(text) - 3, len(text) + 50)]
+    assert [content.encoded(a, b) for a, b in spans] == [content[a:b].encode() for a, b in spans]

@@ -10,7 +10,13 @@ process, and kept while VIEWS others are not asked for after it. The
 listing of a snapshot is made once from its sets (depot.order) and
 kept until an erasure reaches the depot (depot.snapshots.last_erasure)
 or another snapshot is listed, so successive walks read the same
-listing and make it once.
+listing and make it once. The UTF-8 bytes of the parts that pieces,
+spans and quote matching read are kept in one cache of the process
+(depot.parts.Cache), at most PARTS bytes, so a span read after a piece of
+the same long text decompresses no part again. Content is given as the
+bytes its parts hold, never decoded and encoded again: a piece or a span
+is cut from them (depot.pieces.encoded, depot.parts.Parted.encoded), and
+a whole content, seldom read twice, is not kept.
 
     about(depot)                                      the depot's about row: its name, upstream and format
     snapshot(depot, snapshot_id, name, owner)         a snapshot's row and summary, by id or by name
@@ -36,14 +42,16 @@ from collections.abc import Iterator, Sequence
 from . import ids, order, pieces, quotes, snapshots
 from .depot import Depot, location
 from .order import AT_BOUND
-from .parts import Parted, scan
+from .parts import Cache, Parted
 
 VIEWS = 8  # depots this process keeps open, read-only, the last asked
+PARTS = 256 << 20  # bytes: the most of parts' bytes this process keeps (depot.parts.Cache)
 CREDITS = ("kind", "title", "authors", "address", "licenses", "tags", "notice", "scores")  # what credits gives
 
 _views: OrderedDict = OrderedDict()  # (file, device, inode): Depot, the VIEWS asked last
 _listed: list = []  # [(Depot, snapshot id, last erasure, Order)]: the listing made last
 _lock = threading.Lock()
+_parts = Cache(PARTS)
 
 
 def _view(depot: str) -> Depot:
@@ -201,15 +209,12 @@ def content(depot: str, text: str, revision: int, piece: int | None = None,
     view = _view(depot)
     parts = view.listed_text(text, revision)["parts"]
     if piece is not None:
-        yield pieces.read(Parted(view.reader(), text, parts), piece).encode("utf-8")
+        yield pieces.encoded(Parted(view.reader(_parts), text, parts), piece)
         return
     if span is not None:
-        yield Parted(view.reader(), text, parts)[span[0]:span[1]].encode("utf-8")
+        yield Parted(view.reader(_parts), text, parts).encoded(span[0], span[1])
         return
-    for _, value in scan(view.reader(), {text: parts}):
-        if value is None:
-            break
-        yield value.encode("utf-8")
+    yield from view.reader().encoded(text, Parted.listed(parts))
 
 
 def contents(depot: str, asked: Sequence[Sequence]) -> Iterator[bytes]:
@@ -231,7 +236,7 @@ def matched(depot: str, text: str, revision: int, selectors: list[dict], pieced:
     taken as pieces, depot.pieces.holding), [] when not. The text is
     read once for all the selectors, as its parts."""
     view = _view(depot)
-    document = Parted(view.reader(), text, view.listed_text(text, revision)["parts"])
+    document = Parted(view.reader(_parts), text, view.listed_text(text, revision)["parts"])
     return [None if len(places) != 1 else
             pieces.holding(document, places[0], places[0] + len(selector["exact"])) if pieced else []
             for selector, places in zip(selectors, quotes.find_each(document, selectors))]
