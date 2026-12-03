@@ -1,7 +1,8 @@
 """wpt noise run by the real freight (its queue, its sandbox and the jobs
-of wpt_corpus.noise_job) on the snapshot of an order: slices that read
-every plain text once between them, the summary of them all, and the same
-command run again finding every delivery on the dock."""
+of wpt_corpus.noise_job) on a snapshot named by its name, or the depot's
+latest: slices that read every plain text once between them, the summary
+of them all, and the same command run again finding every delivery on the
+dock."""
 
 import json
 
@@ -31,8 +32,8 @@ def _file(dock: str, note: dict, path: str) -> bytes:
 
 @pytest.fixture
 def noisy(built, tmp_path, monkeypatch):
-    """The order of a snapshot that holds the fixture's stories, TEXTS and a conversation, and the dock; the
-    freight's home and sandbox set."""
+    """The name of a snapshot, the depot's latest, that holds the fixture's stories, TEXTS and a conversation, and
+    the dock; the freight's home and sandbox set."""
     try:
         sandboxes.check(sandboxes.chosen(sandboxes.BWRAP))
         monkeypatch.setenv("FREIGHT_SANDBOX", sandboxes.BWRAP)
@@ -42,14 +43,14 @@ def noisy(built, tmp_path, monkeypatch):
     conversation = json.dumps({"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]},
                                             {"role": "assistant", "content": [{"type": "text", "text": "hello"}]}]})
     built.snapshot("noisy", [NewText(text=one) for one in TEXTS] + [NewText(kind="conversation", content=conversation)])
-    return built.order("noisy", snapshot="noisy"), built.dock
+    return built.names["noisy"], built.dock
 
 
 def test_wpt_noise_reads_every_plain_text_once_in_its_slices_and_sums_them_up(noisy, capsys):
-    order, dock = noisy
+    name, dock = noisy
     texts = STORIES + len(TEXTS)
     before = len(api.deliveries_on(dock=dock))
-    assert noise([order, "--slices", "3"]) == 0
+    assert noise([name, "--slices", "3"]) == 0
     table = capsys.readouterr().out
     assert "# Noise found" in table and f"| pmc-citation | cut | 1 | {texts} |" in table
     notes = api.deliveries_on(dock=dock)
@@ -71,16 +72,17 @@ def test_wpt_noise_reads_every_plain_text_once_in_its_slices_and_sums_them_up(no
     every = json.loads(_file(dock, summary, SUMMARY))["summary"]["(all)"]
     assert every["texts"] == texts
     # the same command again finds every delivery on the dock and makes none
-    assert noise([order, "--slices", "3"]) == 0
+    assert noise([name, "--slices", "3"]) == 0
     again = capsys.readouterr().out
     assert again[again.index("# Noise found"):] == table[table.index("# Noise found"):]
     assert len(api.deliveries_on(dock=dock)) == len(notes) == before + 4
 
 
-def test_wpt_noise_on_a_part_reads_a_sample(noisy):
-    order, dock = noisy
+def test_wpt_noise_without_a_name_reads_a_sample_of_the_latest_snapshot(noisy):
+    name, dock = noisy
     before = {one["key"] for one in api.deliveries_on(dock=dock)}
-    assert noise([order, "--part", "0.5"]) == 0
+    assert noise(["--part", "0.5"]) == 0  # no name: the depot's latest snapshot
     (note,) = [one for one in api.deliveries_on(dock=dock) if one["key"] not in before]
+    assert note["snapshot"]["name"] == name
     assert note["result"]["slice"] == [0, 0.5]
     assert note["result"]["texts"] < STORIES + len(TEXTS)
