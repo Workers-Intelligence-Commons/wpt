@@ -76,13 +76,24 @@ more conversations is open.
   may help, as the paper finds; where it is low, as in a model of tens of
   millions of parameters on conversations, it does the opposite of
   learning them. What the threshold is stays open
+- Dynamic fine-tuning is not a stronger fine-tuning: it exposes and
+  amplifies the behaviors the model already has. Weighting each token's
+  loss by the probability the model gives it, it pushes further what the
+  model already predicts and leaves what it does not. It rests on three
+  things: the loss, where an unlikely token teaches almost nothing
+  (**proved**, above); the measure where it learned only the tokens the
+  model already gave more than 0.5 and pushed the unlikely ones down; and
+  the paper's results, which are on models that already predict their
+  targets. **hypothesis**
 - Dynamic fine-tuning may be good as an extra step after enough plain
   fine-tuning, once the model already gives most of the target tokens a
-  high probability. The measures above rest it: dynamic fine-tuning
-  learned only the tokens the model already gave more than 0.5. So does
-  the paper, which fine-tunes models that already predict their targets.
-  **hypothesis**. The fair retrial under Open is the trial that would
-  test it
+  high probability. It follows from the hypothesis above: plain
+  fine-tuning would first give the model the behavior that dynamic
+  fine-tuning then amplifies. The measures above rest it: dynamic
+  fine-tuning learned only the tokens the model already gave more than
+  0.5. So does the paper, which fine-tunes models that already predict
+  their targets. **hypothesis**. The fair retrial under Open is the trial
+  that would test it
 - NEFTune's noise, uniform in [-1, 1] times alpha / sqrt(L d) on each
   element of the input embeddings (L the pass's padded length, d the
   width), has a root mean square of alpha / sqrt(3 L d), whatever the
@@ -298,7 +309,9 @@ runs of one seed is not measured.
   predicts the conversations well: the model after plain fine-tuning,
   then dynamic fine-tuning for a part of the same budget, against plain
   fine-tuning for the whole budget, both with the paper's warm-up and
-  cosine decay, its learning rates of 1e-4 and 5e-5, at equal FLOPs and
+  cosine decay and its learning rates of 1e-4 and 5e-5, where our run
+  used a constant 6e-4 for 10 epochs
+  (data/orders/pocket-256x11-assistant-dft.json), at equal FLOPs and
   3 seeds. Dynamic fine-tuning is worth keeping only if it then lowers
   the plain loss, or improves a test of behavior, by more than the
   seeds' spread. It is the trial that tests the hypothesis in the
