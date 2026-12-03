@@ -155,6 +155,18 @@ def test_a_rule_finds_its_passages_and_leaves_its_near_misses(name):
     assert rule.find(Text(near)) == []
 
 
+def test_a_commit_message_that_holds_a_dash_line_keeps_it_and_the_patch_begins_at_the_diffstat():
+    """In the shape of the sample's history files: a message's `---` line (before a YAML block, a sign-off, notes)
+    is the message's; the patch begins at the `---` line that its diffstat or its first diff follows."""
+    message = ("=== .git/history/9f8e7d6c\nSubject: [PATCH] Bump the parser\n\nBumps the parser.\n---\n"
+               "updated-dependencies:\n- dependency-name: parser\n  dependency-version: 1.2.3\n...\n\n")
+    patch = "---\n parser.lock | 2 +-\n 1 file changed\n\ndiff --git a/parser.lock b/parser.lock\n+x\n"
+    no_stat = "---\n\ndiff --git a/parser.lock b/parser.lock\n+x\n"
+    for tail in (patch, no_stat):
+        text = message + tail
+        assert [text[start:end] for start, end in BY_NAME["git-patch"].find(Text(text))] == [tail]
+
+
 def test_the_rules_that_are_counted_only_are_those_the_decisions_name():
     counted = {one.name for one in RULES if not one.cut}
     assert counted == {"anonymiser-placeholder", "pandoc-subscript", "license-file", "url", "end-matter-statement",
@@ -183,3 +195,4 @@ def test_a_measure_tallies_what_it_finds(text):
         if rule.tally is not None:
             spans = rule.find(Text(text))
             assert rule.tally(Text(text)) == (len(spans), sum(end - start for start, end in spans)), rule.name
+

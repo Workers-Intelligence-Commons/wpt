@@ -145,7 +145,10 @@ def _history(text: Text):
             for start, end, path in text.sections if path.startswith(".git/history/")]
 
 
-_PATCH_START = re.compile(r"^(?:---[ \t]*$|diff --git )", re.M)
+# the `---` line that ends a commit's message, the one its diffstat or first diff follows (a message may hold `---`
+# lines of its own), or the first `diff --git` line
+_PATCH_START = re.compile(r"^(?:---[ \t]*\n(?:[ \t]*\n)*(?=diff --git | [^\n]* \| | \d+ files? changed)|diff --git )",
+                          re.M)
 _SUBJECT = re.compile(r"^Subject:", re.M)
 _GIT_HEADER = re.compile(r"^(?:From [0-9a-f]{7,64} Mon Sep 17 00:00:00 2001|From: .*|Date: .*)$", re.M)
 
