@@ -80,3 +80,15 @@ def test_an_erasure_carried_out_names_the_texts_it_reached_and_the_snapshot_stil
     after = api.erasures(depot.address, found["mark"])
     assert after["mark"] > found["mark"] and [one["id"] for one in after["erasures"]] == [later]
     assert [one["id"] for one in api.erasures(depot.address)["erasures"]] == sorted([erased, later])
+
+
+def test_a_snapshot_named_by_nothing_is_the_one_the_depot_made_last(make_depot, me):
+    depot = make_depot()
+    with pytest.raises(NotFound):
+        api.snapshot(depot.address)
+    _, first = admitted(depot, me, NewText(text="the dog", licenses=("CC0-1.0",)))
+    assert api.snapshot(depot.address)["id"] == first["id"]
+    _, second = admitted(depot, me, NewText(text="the cat", licenses=("CC0-1.0",)))
+
+    assert api.snapshot(depot.address) == api.snapshot(depot.address, second["id"])
+    assert second["id"] != first["id"]

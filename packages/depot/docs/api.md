@@ -30,7 +30,8 @@ it follows, `null` for none), `format`, `revision` and `change`.
 ### A snapshot
 
 `snapshot(depot, snapshot_id)`, or `snapshot(depot, name=NAME,
-owner=OWNER)` (the depot asked by default), gives the snapshot's row:
+owner=OWNER)` (the depot asked by default), or `snapshot(depot)` for the
+snapshot the depot asked made last, gives the snapshot's row:
 `id`, `owner`, `name`, `change`, `at_change` (the change number it reads),
 `made_at`, `origin`, `note`, `texts`, `characters`, `bytes`, `digest` and
 `summary` (texts, characters and bytes by kind, tag, plain tag set and

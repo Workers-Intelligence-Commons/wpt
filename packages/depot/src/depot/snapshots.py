@@ -368,6 +368,17 @@ def snapshot(depot, name: str, owner: str | None = None) -> dict:
     return found[0]
 
 
+def latest(depot) -> dict:
+    """The snapshot the depot made last, as snapshot gives it. NotFound when
+    it made none."""
+    found = depot._rows(f"SELECT {COLUMNS}, {ids.owner_sql('id')} AS owner FROM snapshots "
+                        f"WHERE {ids.owner_sql('id')} = ? ORDER BY {ids.order_sql('id')} DESC LIMIT 1",
+                        (depot.name(),))
+    if not found:
+        raise NotFound(f"no snapshot of {depot.name()}")
+    return found[0]
+
+
 def owner_named(depot, address: str, public: str | None) -> str | None:
     """The name of the depot whose snapshots an order naming the depot by
     address means here: this depot's own when address is its public

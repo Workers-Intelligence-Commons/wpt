@@ -3,9 +3,12 @@ key (docs/api/freight.md, "A request", "The delivery key").
 
 A request names the depot, a snapshot of it, the code to run, its
 settings and earlier deliveries as inputs. The freight never reads the
-settings: they are the code's.
+settings: they are the code's. A request may name its snapshot by its name
+alone, or not at all for the depot's latest: it has a key once the freight
+resolved it against the depot (freight.job.resolve).
 
     canonical(request)      the request checked, its code in canonical form (freight.code)
+    resolved_snapshot(request)  whether the request says its snapshot's change and digest, which its key covers
     origin(request)         the checkout the request was sent from, which the key leaves out
     shown(request)          the request with its code named by its SHA-256, as a note and a job keep it
     delivery_key(request)   the key of its delivery
@@ -23,16 +26,18 @@ from .code import Refused
 FORMAT = 2
 ORIGIN = ("repository_commit", "repository_dirty")  # what a request's origin says
 FIELDS = {"depot", "snapshot", "code", "settings", "inputs", "origin"}
-__all__ = ["FORMAT", "ORIGIN", "Refused", "canonical", "delivery_key", "fingerprint", "origin", "shown"]
+__all__ = ["FORMAT", "ORIGIN", "Refused", "canonical", "delivery_key", "fingerprint", "origin", "resolved_snapshot",
+           "shown"]
 
 
 def canonical(request: dict) -> dict:
     """The request checked, {depot, snapshot: {name, owner, change, digest}, code, settings, inputs: {name: key}}:
     its code canonical (freight.code.canonical), settings an object ({} when absent), inputs {} when absent, owner
-    None when absent. Refused for a request that is not an object of those fields and origin, a depot that is not
-    text, a snapshot without its name, change and digest, code that cannot run, settings that are not an object,
-    an input that names no key, or an origin that is not one (origin). The origin is checked but left out: the key
-    never covers it."""
+    None when absent. A snapshot named by its name alone has change and digest None, and an absent one (the depot's
+    latest) has every field None. Refused for a request that is not an object of those fields and origin, a depot
+    that is not text, a snapshot that gives change without digest or the other way round, or either or an owner
+    without a name, code that cannot run, settings that are not an object, an input that names no key, or an origin
+    that is not one (origin). The origin is checked but left out: the key never covers it."""
     if not isinstance(request, dict):
         raise Refused(f"a request is an object: {_short(request)}")
     if unknown := sorted(set(request) - FIELDS):
@@ -41,11 +46,17 @@ def canonical(request: dict) -> dict:
     if not isinstance(request.get("depot"), str):
         raise Refused(f"a request names its depot by its public address: {_short(request.get('depot'))}")
     snapshot = request.get("snapshot")
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("name"), str) \
-            or not isinstance(snapshot.get("change"), int) or not isinstance(snapshot.get("digest"), str) \
+    snapshot = {} if snapshot is None else snapshot
+    if not isinstance(snapshot, dict) or set(snapshot) - {"name", "owner", "change", "digest"} \
+            or not isinstance(snapshot.get("name"), (str, type(None))) \
             or not isinstance(snapshot.get("owner"), (str, type(None))) \
-            or set(snapshot) - {"name", "owner", "change", "digest"}:
-        raise Refused(f"a request names its snapshot as {{name, owner, change, digest}}: {_short(snapshot)}")
+            or not isinstance(snapshot.get("change"), (int, type(None))) \
+            or not isinstance(snapshot.get("digest"), (str, type(None))) \
+            or (snapshot.get("change") is None) != (snapshot.get("digest") is None) \
+            or (snapshot.get("name") is None and any(snapshot.get(one) is not None
+                                                     for one in ("owner", "change", "digest"))):
+        raise Refused(f"a request names its snapshot as {{name, owner, change, digest}}, {{name, owner}}, or not at "
+                      f"all for the depot's latest: {_short(snapshot)}")
     settings = request.get("settings")
     settings = {} if settings is None else settings
     if not isinstance(settings, dict):
@@ -56,9 +67,14 @@ def canonical(request: dict) -> dict:
                                                for name, key in inputs.items()):
         raise Refused(f"a request's inputs are {{name: a delivery's key}}: {_short(inputs)}")
     return {"depot": request["depot"],
-            "snapshot": {"name": snapshot["name"], "owner": snapshot.get("owner"), "change": snapshot["change"],
-                         "digest": snapshot["digest"]},
+            "snapshot": {"name": snapshot.get("name"), "owner": snapshot.get("owner"),
+                         "change": snapshot.get("change"), "digest": snapshot.get("digest")},
             "code": codes.canonical(request.get("code")), "settings": settings, "inputs": dict(sorted(inputs.items()))}
+
+
+def resolved_snapshot(request: dict) -> bool:
+    """Whether the request (canonical) says its snapshot's change and digest, which its key covers."""
+    return request["snapshot"]["change"] is not None
 
 
 def origin(request: dict) -> dict:
@@ -87,8 +103,12 @@ def delivery_key(request: dict) -> str:
     """The key of the delivery of a request: the SHA-256 of the canonical JSON of the code's SHA-256, the settings,
     the snapshot's change and digest, the inputs' keys by name and FORMAT. Never the depot's address, the
     snapshot's name, the request's origin or the machine, so the same request lands under the same key wherever it
-    runs, and a caller works it out with no depot and no freight at hand."""
+    runs, and a caller works it out with no depot and no freight at hand. Refused for a request that does not say
+    its snapshot's change and digest: the freight resolves it first (freight.api.resolve)."""
     request = canonical(request)
+    if not resolved_snapshot(request):
+        raise Refused("a request that names its snapshot by its name alone, or not at all, has a key once the "
+                      "freight resolved its change and digest against the depot (resolve)")
     return fingerprint({"code": codes.digest(request["code"]), "settings": request["settings"],
                         "snapshot": {"change": request["snapshot"]["change"],
                                      "digest": request["snapshot"]["digest"]},

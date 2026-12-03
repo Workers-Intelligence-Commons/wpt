@@ -2,7 +2,8 @@
 (docs/api/freight.md).
 
 A job checks the request's snapshot against the depot and its inputs on
-the dock, writes the code into its work folder, starts it in the sandbox
+the dock (a snapshot named by its name alone, or not at all for the
+depot's latest, is resolved first: resolve), writes the code into its work folder, starts it in the sandbox
 (freight.program, freight.sandbox), sends `start`, and answers each message
 the program sends, in order:
 
@@ -36,6 +37,7 @@ it resumes, even when another process moved the queue's mark past an
 erasure meanwhile.
 
     Job(request, source, dock, work, ...).run()   the delivery note
+    resolve(request, source)                       the request with its snapshot's change and digest said
     Journal(path)                                  the messages of a job, counted as it goes
 """
 
@@ -57,7 +59,7 @@ from . import deliveries, erasures
 from . import sandbox as sandboxes
 from .program import Program, ProgramFailed
 from .reads import Log
-from .requests import FORMAT, Refused, canonical, delivery_key, fingerprint, origin, shown
+from .requests import FORMAT, Refused, canonical, delivery_key, fingerprint, origin, resolved_snapshot, shown
 from .snapshot import Refusal, Snapshot
 
 SHARE = 0.75  # the share of the cores the program may use
@@ -155,6 +157,31 @@ def _path(path) -> str:
     return path
 
 
+def snapshot_row(request: dict, source: str) -> dict:
+    """The depot's row of the snapshot the request (canonical) names: by its name, else the depot's latest; once
+    its change and digest are the request's when it says them. Refused otherwise; the depot's NotFound
+    without it."""
+    named = request["snapshot"]
+    row = api.snapshot(source) if named["name"] is None else \
+        api.snapshot(source, name=named["name"], owner=named["owner"])
+    if resolved_snapshot(request) and (named["change"] != row["at_change"] or named["digest"] != row["digest"]):
+        raise Refused(f"snapshot {row['name']} of depot {row['owner']} reads change {row['at_change']} with "
+                      f"digest {row['digest']}; the request says {named['change']}, {named['digest']}")
+    return row
+
+
+def _said(row: dict) -> dict:
+    """A snapshot row as a request names it."""
+    return {"name": row["name"], "owner": row["owner"], "change": row["at_change"], "digest": row["digest"]}
+
+
+def resolve(request: dict, source: str) -> dict:
+    """The request as given, origin kept, its snapshot {name, owner, change, digest} as the depot at the address
+    source gives it (snapshot_row): its key can then be worked out. Refused for a request that cannot run or whose
+    snapshot the depot does not hold as it says."""
+    return {**request, "snapshot": _said(snapshot_row(canonical(request), source))}
+
+
 class Job:
     """One request run, as the module says. source: the address of the depot the job reads; dock: the dock it
     delivers on; work: its local folder; resume: whether a former run of the same job may have left its journal
@@ -167,19 +194,14 @@ class Job:
         self.resume, self.since, self.say, self.box = resume, since, log, box
         self.request = canonical(request)
 
-    def snapshot_row(self) -> dict:
-        """The snapshot the request names, once its change and digest are the request's. Refused otherwise."""
-        named = self.request["snapshot"]
-        row = api.snapshot(self.source, name=named["name"], owner=named["owner"])
-        if named["change"] != row["at_change"] or named["digest"] != row["digest"]:
-            raise Refused(f"snapshot {row['name']} of depot {row['owner']} reads change {row['at_change']} with "
-                          f"digest {row['digest']}; the request says {named['change']}, {named['digest']}")
-        return row
-
     def plan(self) -> str:
-        """Check the snapshot against the depot and the inputs on the dock: the delivery key. Refused for a request
-        that cannot be met, which includes one whose delivery an erasure reached."""
-        self.row = self.snapshot_row()
+        """Check the snapshot against the depot and the inputs on the dock: the delivery key. A snapshot the
+        request names by its name alone, or not at all, is resolved: given and request then say its change and
+        digest. Refused for a request that cannot be met, which includes one whose delivery an erasure reached."""
+        self.row = snapshot_row(self.request, self.source)
+        if not resolved_snapshot(self.request):
+            self.given = {**self.given, "snapshot": _said(self.row)}
+            self.request = {**self.request, "snapshot": _said(self.row)}
         self.inputs = {name: deliveries.usable(self.dock, key, name)
                        for name, key in self.request["inputs"].items()}
         self.key = delivery_key(self.request)

@@ -6,6 +6,7 @@ write."""
 
 import pytest
 
+from depot import NewText
 from depot import api as depot_api
 from dock import api as dock_api
 from freight import api, jobs
@@ -46,6 +47,35 @@ def test_the_key_covers_the_code_settings_snapshot_and_inputs_and_never_the_orig
             api.key(wrong)
     note = Job({**request, "origin": origin}, freight.depot.address, freight.dock, freight.tmp_path / "w").run()
     assert note["origin"] == origin
+
+
+def test_a_snapshot_named_by_its_name_alone_or_not_at_all_is_resolved_and_the_job_keeps_it(freight):
+    request = freight.request(read=1)
+    by_name = {**request, "snapshot": {"name": request["snapshot"]["name"]}}
+    with pytest.raises(api.Refused, match="resolved"):
+        api.key(by_name)
+    resolved = api.resolve(by_name, depot=freight.depot.address)
+    assert resolved["snapshot"] == {**request["snapshot"], "owner": freight.depot.name()}
+    assert api.key(resolved) == api.key(request)
+    assert api.resolve({**request, "snapshot": None}, depot=freight.depot.address) == resolved
+    for wrong in ({"owner": "fox"}, {"name": "x", "change": 1}, {"name": "x", "digest": "d"}, {"change": 1}):
+        with pytest.raises(api.Refused):
+            api.canonical({**request, "snapshot": wrong})
+    queued = api.request(by_name, **freight.where)
+    assert queued["key"] == api.key(request) and queued["request"]["snapshot"] == resolved["snapshot"]
+    # a snapshot made while the job waits is not the one it reads: the queue keeps the request resolved
+    added = freight.depot.add([NewText(text="a later story", licenses=("MIT",))], freight.me)
+    freight.depot.decide("admitted", f"id = {added[0]!r}", freight.me)
+    later = freight.depot.create_snapshot()
+    done = api.wait(queued["id"], home=freight.home, seconds=120)
+    assert done["state"] == "done", done["problem"]
+    assert {name: done["answer"]["snapshot"][name] for name in ("name", "change", "digest")} == \
+        {name: request["snapshot"][name] for name in ("name", "change", "digest")}
+    latest = api.request({**request, "snapshot": None}, **freight.where)
+    assert latest["request"]["snapshot"]["digest"] == later["digest"] != request["snapshot"]["digest"]
+    assert latest["key"] != queued["key"]
+    with pytest.raises(api.Refused, match="the request says"):
+        api.resolve({**request, "snapshot": {**request["snapshot"], "change": 0}}, depot=freight.depot.address)
 
 
 def test_an_erasure_deletes_the_files_of_the_deliveries_that_read_its_text_s_content(freight):

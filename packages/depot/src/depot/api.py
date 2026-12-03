@@ -98,13 +98,15 @@ def about(depot: str) -> dict:
 def snapshot(depot: str, snapshot_id: str | None = None, *, name: str | None = None,
              owner: str | None = None) -> dict:
     """The snapshot whose id is snapshot_id, or the one called name of the
-    depot owner (this depot by default): {id, owner, name, change,
-    at_change (the change number it reads), made_at, origin, note, texts,
-    characters, bytes, digest, summary (depot.snapshots)}. NotFound
-    without one."""
+    depot owner (this depot by default), or with neither the one this depot
+    made last: {id, owner, name, change, at_change (the change number it
+    reads), made_at, origin, note, texts, characters, bytes, digest,
+    summary (depot.snapshots)}. NotFound without one."""
     view = _view(depot)
     if snapshot_id is not None:
         return snapshots.snapshot_by_id(view, snapshot_id)
+    if name is None:
+        return snapshots.latest(view)
     return snapshots.snapshot(view, name, owner)
 
 

@@ -62,10 +62,21 @@ A request is a JSON object:
 - `depot`: the public address of the depot the setting `DEPOT` names. The
   freight reads the depot `DEPOT` names, and writes `depot` into the
   delivery note and the read log as the depot's name.
-- `snapshot`: the snapshot the code reads. Its `change` and `digest` are
-  checked against the `at_change` and `digest` that `depot.api.snapshot`
-  gives for it. `owner` is the depot that made the snapshot, for a
-  snapshot of the upstream; by default, the depot asked.
+- `snapshot`: the snapshot the code reads, in one of three forms.
+  - `{name, owner, change, digest}`: its `change` and `digest` are
+    checked against the `at_change` and `digest` that
+    `depot.api.snapshot` gives for it.
+  - `{name, owner}`, by its name alone: the freight reads its `change`
+    and `digest` from `depot.api.snapshot`.
+  - absent or `null`: the freight takes the snapshot the depot made last,
+    as `depot.api.snapshot` gives it. The freight never makes a snapshot,
+    so a depot without one refuses the request.
+
+  `owner` is the depot that made the snapshot, for a snapshot of the
+  upstream; by default, the depot asked. A request resolved by the
+  freight is queued with its snapshot's `change` and `digest`, so its job
+  reads the snapshot it was resolved to, and the delivery note records
+  them.
 - `code`: the program, as Python files and the function it runs. Each
   path is relative and made of plain names. The files hold at most 8 MiB
   in all. `entry` is `module:function`, a function that takes no
@@ -89,12 +100,19 @@ text, so any change to the code is another delivery.
 
 The key never covers the depot's address, the snapshot's name, the
 request's `origin` or the machine. So the same request lands under the
-same key wherever it runs, and a caller works the key out with no depot
-and no freight at hand.
+same key wherever it runs. A caller works the key out with no depot and
+no freight at hand once the request gives its snapshot's `change` and
+`digest`. A request that names its snapshot by its name alone, or not at
+all, has a key only once resolved against the depot.
 
-`key(request)` gives the delivery key of a request, and
+`key(request)` gives the delivery key of a request, and refuses
+(`Refused`) one whose snapshot gives no `change` and `digest`.
 `canonical(request)` gives the request in the form the key covers, its
-code checked.
+code checked. `resolve(request, depot=)` gives the request as sent, its
+snapshot `{name, owner, change, digest}` read from the depot. A caller
+that sends several requests meant to read the same snapshot resolves it
+once and sends every request with that `change` and `digest`, so a
+snapshot made meanwhile cannot mix in.
 
 ## The exchange with the code
 
@@ -286,8 +304,9 @@ queues anything.
 
 `request(request, home=, depot=, dock=)` queues a request and gives its
 job's state. It first looks for the erasures carried out since the last
-check ([Erasures](#erasures)). It then checks the request, checks its
-snapshot against the depot, and checks that the dock holds its inputs. A
+check ([Erasures](#erasures)). It then checks the request, checks or
+resolves its snapshot against the depot, and checks that the dock holds
+its inputs. The job keeps the request resolved. A
 request whose delivery the dock holds is a job done at once, its answer
 that delivery's note. It refuses a request that cannot be met
 (`Refused`), which includes a request when an erasure reached its
@@ -326,8 +345,9 @@ and gives what the probe said when the sandbox confines it: no network,
 and no file of the machine it was not handed. It refuses with `SandboxUnavailable` when the sandbox
 cannot run a program or does not confine it.
 
-`settings_home(home)` and `settings_dock(dock)` give the freight's home
-and the dock's URL, each the one given, else `FREIGHT_HOME` or `DOCK`
+`settings_home(home)`, `settings_depot(depot)` and `settings_dock(dock)`
+give the freight's home, the depot's address and the dock's URL, each the
+one given, else `FREIGHT_HOME`, `DEPOT` or `DOCK`
 from the settings.
 
 The module names what its calls refuse: `Refused`, `Busy`, `Unsafe`,

@@ -10,6 +10,7 @@ freight's own files, so each can become a route without its callers
 changing.
 
     key(request), canonical(request)        the delivery key of a request, the request in the form the key covers
+    resolve(request, ...)                   the request with its snapshot's change and digest, read from the depot
     sandbox()                               run a probe in the sandbox the settings name: what it said
     request(request, ...)                   queue a request: its job (done at once when its delivery is on the dock)
     wait(job, ...), work(...)               the job once it ended; the queue run until stopped
@@ -17,7 +18,8 @@ changing.
     delivery(key), deliveries_on()          a delivery's note, every note on the dock
     reads(key)                              a delivery's read log, entry after entry
     check(...)                              apply the erasures since the last check to the deliveries
-    settings_home(home), settings_dock(dock)   the home and the dock, given or from the settings
+    settings_home(home), settings_depot(depot), settings_dock(dock)   the home, the depot and the dock, given or
+                                                                       from the settings
     Refused, Busy, Unsafe, NoJob, QueueError, SandboxUnavailable, SettingMissing   what a call refuses
 """
 
@@ -30,15 +32,16 @@ from wic_utils.env import read_env_file
 from . import deliveries, erasures
 from . import requests as requests_
 from . import sandbox as sandboxes
-from .job import Job
+from .job import Job, resolve as resolve_
 from .jobs import ENDED, Busy, NoJob, Queue, QueueError, Unsafe
 from .requests import Refused, delivery_key
 
 ENV_FILE = ".env"
 SandboxUnavailable = sandboxes.SandboxUnavailable
 __all__ = ["Busy", "NoJob", "QueueError", "Refused", "SandboxUnavailable", "SettingMissing", "Unsafe", "cancel",
-           "canonical", "check", "deliveries_on", "delivery", "job", "jobs", "key", "reads", "request", "sandbox",
-           "settings_dock", "settings_home", "wait", "work"]
+           "canonical", "check", "deliveries_on", "delivery", "job", "jobs", "key", "reads", "request", "resolve",
+           "sandbox",
+           "settings_depot", "settings_dock", "settings_home", "wait", "work"]
 
 
 class SettingMissing(Exception):
@@ -59,6 +62,11 @@ def settings_home(home: str | None) -> str:
     return _setting(home, "FREIGHT_HOME")
 
 
+def settings_depot(depot: str | None) -> str:
+    """The address of the depot the freight reads: depot, else DEPOT."""
+    return _setting(depot, "DEPOT")
+
+
 def settings_dock(dock: str | None) -> str:
     """The dock's URL: dock, else DOCK."""
     return _setting(dock, "DOCK")
@@ -66,8 +74,16 @@ def settings_dock(dock: str | None) -> str:
 
 def key(request: dict) -> str:
     """The delivery key of request (freight.requests.delivery_key), worked out from the request alone. Refused for a
-    request that cannot run."""
+    request that cannot run, and for one that does not say its snapshot's change and digest (resolve)."""
     return delivery_key(request)
+
+
+def resolve(request: dict, *, depot: str | None = None) -> dict:
+    """The request as given, its snapshot {name, owner, change, digest} as the depot gives it: the one it names by
+    its name, else the depot's latest (docs/api/freight.md, "A request"). Its key can then be worked out, and every
+    request sent with that snapshot reads the same one. Refused for a request that cannot run or whose change and
+    digest are not the snapshot's; the depot's NotFound for a snapshot it does not hold."""
+    return resolve_(request, settings_depot(depot))
 
 
 def canonical(request: dict) -> dict:
@@ -86,18 +102,20 @@ def sandbox() -> str:
 def request(request: dict, *, home: str | None = None, depot: str | None = None, dock: str | None = None) -> dict:
     """Queue request (docs/api/freight.md, "A request"): its job's state. The erasures carried out since the last
     check are applied first (check). The request is checked, its snapshot against the depot and its inputs against
-    the dock: a request whose delivery the dock holds is a job done at once, its answer that delivery's note.
+    the dock; a snapshot named by its name alone, or not at all, is resolved (resolve), and the job keeps the
+    request resolved. A request whose delivery the dock holds is a job done at once, its answer that delivery's
+    note.
     Refused for a request that cannot be met, which includes one whose delivery or one of whose inputs an erasure
     reached; Busy when its key has a job queued or running; Unsafe for a home or a queue another user owns or may
     write."""
-    home, depot, dock = settings_home(home), _setting(depot, "DEPOT"), settings_dock(dock)
+    home, depot, dock = settings_home(home), settings_depot(depot), settings_dock(dock)
     queue = Queue(home)
     erasures.check(queue, depot, dock)
     planned = Job(request, depot, dock, queue.home / "work")  # plan() reads the depot and the dock, and no folder
     found = planned.plan()
     if planned.known is not None:
-        return queue.answered(request, found, depot, dock, planned.known)
-    return queue.add(request, found, depot, dock)
+        return queue.answered(planned.given, found, depot, dock, planned.known)
+    return queue.add(planned.given, found, depot, dock)
 
 
 def wait(job: str, *, home: str | None = None, seconds: float | None = None) -> dict:
@@ -166,5 +184,5 @@ def check(*, home: str | None = None, depot: str | None = None, dock: str | None
     """Ask the depot which erasures it carried out since the mark the freight saw last there, delete the files of
     every delivery whose read log read the content of a text one reached and write the erasure into its note:
     {mark (the depot's mark now), erasures (their ids), reached (the keys of the deliveries they reached)}."""
-    home, depot, dock = settings_home(home), _setting(depot, "DEPOT"), settings_dock(dock)
+    home, depot, dock = settings_home(home), settings_depot(depot), settings_dock(dock)
     return erasures.check(Queue(home), depot, dock)
