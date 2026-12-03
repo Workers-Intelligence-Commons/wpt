@@ -16,7 +16,8 @@ part wins), with that part's bound; the export key of each id worked out;
 the long texts found (below) and their pieces added; then everything sorted
 by (key, owner, number, piece), a whole text's piece being WHOLE. The
 sort holds one int64 an entry: the key's high bits over the entry's
-position in its low ones, sorted in place; entries whose high bits are the
+position in its low ones (the keys worked out CHUNK at a time,
+ids.export_keys), sorted in place; entries whose high bits are the
 same (a few hundred pairs among 22 million) are then put in the order of
 their whole key, owner, number and piece. Once sorted, an Order holds 8
 bytes an entry (number, 4; set and piece, 2 each) and no key, 10 when a
@@ -67,7 +68,7 @@ import numpy as np
 
 from . import ids, pieces, snapshots
 from .filters import TEXTS_KEY
-from .ids import export_key
+from .ids import export_key, export_keys
 from .kinds import PLAIN
 from .schema import LONG, tags_at
 
@@ -189,8 +190,8 @@ def of(depot, snapshot: str) -> Order:
     for (index, number), one in long.items():
         low, high = starts[index], starts[index + 1]
         cut.append(low + int(np.searchsorted(numbers[low:high], np.uint32(number))))
-        text = ids.make(sets[index][0], number)
-        extra.extend((export_key(pieces.name(text, n)), number, index, n) for n in range(one.count))
+        keys = export_keys(pieces.name(ids.make(sets[index][0], number), ""), range(one.count)).tolist()  # "<id>#"
+        extra.extend((key, number, index, n) for n, key in enumerate(keys))
     size = base + len(extra)
     bits = max(LOW_BITS, (size - 1).bit_length())
     low_mask = (1 << bits) - 1
@@ -200,8 +201,7 @@ def of(depot, snapshot: str) -> Order:
         prefix = ids.prefix(owner)
         for low in range(starts[index], starts[index + 1], CHUNK):
             high = min(low + CHUNK, starts[index + 1])
-            keys = np.fromiter((export_key(f"{prefix}{number}") for number in numbers[low:high].tolist()), np.int64,
-                               high - low)
+            keys = export_keys(prefix, numbers[low:high].tolist())
             keyed[low:high] = (keys & high_mask) | np.arange(low, high, dtype=np.int64)
     for at, (key, *_) in enumerate(extra):
         keyed[base + at] = (key & int(high_mask)) | (base + at)

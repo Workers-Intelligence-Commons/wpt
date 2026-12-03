@@ -13,12 +13,17 @@ A text's export key (export_key) is the first 8 bytes of the SHA-256 of
 EXPORT_SEED and its id, read as a signed 64-bit integer, what SQLite
 stores in an INTEGER column: it depends on the id alone, so it never
 changes and two depots holding a text give it the same key. A corpus
-build works it out for each text it reads (depot.order); SQL computes
-it through the function export_key (depot.database).
+build works it out for each text it reads (depot.order), many at once
+with export_keys, the same keys with less work a key; SQL computes it
+through the function export_key (depot.database).
 """
 
 import hashlib
 import re
+from collections.abc import Iterable
+from operator import methodcaller
+
+import numpy as np
 
 from .errors import Refused
 
@@ -29,6 +34,17 @@ EXPORT_SEED = "wpt-export-1"  # fixed: another seed moves every text to another 
 def export_key(text: str) -> int:
     """The export key of the text whose id is text, as the module says."""
     return int.from_bytes(hashlib.sha256(f"{EXPORT_SEED}\0{text}".encode()).digest()[:8], "big", signed=True)
+
+
+def export_keys(prefix: str, numbers: Iterable[int]) -> np.ndarray:
+    """The export key of each id made of prefix and one of numbers in decimal, in order, as int64: what export_key
+    gives each, made with no Python call a key (the digests joined, then read as big-endian integers)."""
+    head = f"{EXPORT_SEED}\0{prefix}".encode()
+    digests = b"".join(map(_digest, map(hashlib.sha256, map(head.__add__, map(b"%d".__mod__, numbers)))))
+    return np.frombuffer(digests, ">i8")[::4].astype(np.int64)
+
+
+_digest = methodcaller("digest")
 
 
 def check_name(name: str):

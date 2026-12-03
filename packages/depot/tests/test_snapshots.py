@@ -383,3 +383,14 @@ def test_a_snapshot_read_by_length_gives_each_text_at_its_revision_then_longest_
     assert [len(one["passage"]) for one in cut["rows"]] == [44] and cut["next"] == 0  # the next text does not fit
     assert [len(one["passage"]) for one in sizes.page(depot, kept, None, limit=10, characters=20)["rows"]] == [20]
     assert sizes.load(tmp_path / "missing.npy") is None
+
+
+def test_the_export_keys_of_many_ids_at_once_are_those_of_each_alone():
+    # short and long prefixes (a message of one SHA-256 block or two), a piece's names, numbers of every width
+    prefixes = ["a-", "depot-", "x.y_z-", "depot-12#", "n" * 40 + "-", "n" * 70 + "-", "é-"]
+    numbers = [0, 1, 9, 10, 99, 100, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 1, 2 ** 40, *range(12345, 12345 + 500)]
+    for prefix in prefixes:
+        found = ids.export_keys(prefix, numbers)
+        assert found.dtype == "int64"
+        assert found.tolist() == [ids.export_key(f"{prefix}{number}") for number in numbers]
+    assert ids.export_keys("a-", []).tolist() == []
