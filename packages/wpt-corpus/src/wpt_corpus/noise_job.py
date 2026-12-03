@@ -329,7 +329,8 @@ def _items(batches):
 def _detected(items, threads: int):
     """detected of each item, in order, on worker processes when threads > 1. The lines of an item are given once
     AHEAD more were read, whatever the workers' pace: so the job's calls come in the same order in every run, as a
-    resume needs, and the freight reads on while the workers work."""
+    resume needs, and the freight reads on while the workers work. An item Sizing does not let start yet is held,
+    and the job reads on: it waits for a worker only when the first of the AHEAD items it holds has not started."""
     pending = deque()
     if threads <= 1:
         for item in items:
@@ -340,24 +341,40 @@ def _detected(items, threads: int):
         return
     sizing = Sizing("noise workers")
     count = min(sizing.limit, threads)
-    pool, started = process_pool(sizing, count), {}
+    pool, started = process_pool(sizing, count), {}  # started: each submitted item's future, when it was submitted
+    held = deque()  # the items read and not yet submitted, in order: each a [None] in pending until it is
+
+    def start():
+        """Submit the held items, in order, while Sizing lets one more start; behind count running, each waits its
+        turn in the pool."""
+        while held:
+            busy = [one for one in started if not one.done()]
+            unseen = sum(time.monotonic() - started[one] < SETTLE for one in busy)
+            if len(busy) < count and not sizing.may_start(len(busy), unseen):
+                return
+            place, item = held.popleft()
+            place[0] = pool.submit(detected, item)
+            started[place[0]] = time.monotonic()
+
+    def first():
+        """The lines of the first item, once it ran: it waits for a worker while Sizing holds it back."""
+        place = pending.popleft()
+        while place[0] is None:
+            wait([one for one in started if not one.done()], timeout=POLL, return_when=FIRST_COMPLETED)
+            start()
+        del started[place[0]]
+        return place[0].result()
+
     try:
         for item in items:
-            while True:  # one more running only as Sizing allows; behind count running, it waits its turn
-                busy = [one for one in pending if not one.done()]
-                unseen = sum(time.monotonic() - started[one] < SETTLE for one in busy)
-                if len(busy) >= count or sizing.may_start(len(busy), unseen):
-                    break
-                wait(busy, timeout=POLL, return_when=FIRST_COMPLETED)
-            future = pool.submit(detected, item)
-            started[future] = time.monotonic()
-            pending.append(future)
+            place = [None]
+            pending.append(place)
+            held.append((place, item))
+            start()
             while len(pending) > AHEAD:
-                done = pending.popleft()
-                del started[done]
-                yield done.result()
+                yield first()
         while pending:
-            yield pending.popleft().result()
+            yield first()
     finally:
         pool.shutdown(cancel_futures=True)
 
