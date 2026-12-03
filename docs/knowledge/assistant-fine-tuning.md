@@ -8,8 +8,11 @@ best for the compute spent, and what each one costs in compute.
 
 ## Answer
 
-The question is open: what is below compares end points of single runs
-of unequal compute, not the methods at equal FLOPs.
+On a model of 32M parameters fine-tuned on 259 conversations, read at
+equal FLOPs with 3 seeds each, no method learns more per FLOP than plain
+fine-tuning. NEFTune at alpha 5 equals it, while dynamic fine-tuning and
+Anchored Learning learn less. Whether that holds for larger models and
+more conversations is open.
 
 - Measured the same way for every method, the plain next-token loss of
   the assistant's tokens of conversations no model trained on is a
@@ -26,13 +29,24 @@ of unequal compute, not the methods at equal FLOPs.
   FLOPs per parameter. **proved** from the method's definition and that
   count
 - On a model of 32M parameters (12.9M used by a token) fine-tuned on 259
-  conversations, measured on 64 other conversations: the plain loss went
-  from 4.325 to 3.661 nats per token of the assistant; NEFTune at alpha 5
-  ended at the same 3.661 (a gap of 0.0000 ± 0.0002); Anchored Learning
-  with 2 rounds at 3.866, 0.205 ± 0.012 above the plain loss while
-  spending about 2.9 times its FLOPs; dynamic fine-tuning at 4.795, 1.13
-  ± 0.03 above the plain loss and 0.47 ± 0.02 above the model it started
-  from. **measured here**, one run each, end points of unequal FLOPs
+  conversations, read at equal FLOPs on 64 other conversations, no
+  method's plain loss of the assistant's tokens lies below plain
+  fine-tuning's at any budget. Plain fine-tuning lowers that loss from
+  4.12 nats per token after 11 updates to 3.66 after 99. Dynamic
+  fine-tuning raises it as it trains, from 4.26 to 4.78, so its
+  gap to plain fine-tuning grows from +0.13 to +1.12. Anchored Learning
+  equals plain fine-tuning through its plain part, then lies 0.31 to 0.52
+  above it once its rounds start. NEFTune at alpha 5 equals plain
+  fine-tuning within 0.0002 at every budget. The gaps of dynamic
+  fine-tuning and of Anchored Learning's rounds are far above the seeds'
+  spread. **measured here**, 3 seeds each
+- The spread between seeds of one fine-tuning, the seed changing only
+  the order the conversations are read in, is 0.003 to 0.015 nats per
+  token of the assistant (one standard deviation) at every budget of the
+  plain runs above. That is the size of spread published for the
+  validation loss of pretraining
+  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, 3
+  seeds
 - Dynamic fine-tuning weighs each token's loss by the probability p the
   model gives it, p taken as a number: its gradient is the plain one with
   each token's share multiplied by p. A token the model finds unlikely
@@ -62,14 +76,24 @@ of unequal compute, not the methods at equal FLOPs.
   may help, as the paper finds; where it is low, as in a model of tens of
   millions of parameters on conversations, it does the opposite of
   learning them. What the threshold is stays open
-- NEFTune's noise, alpha / sqrt(L d) on each element of the input
-  embeddings (L the pass's padded length, d the width), shrinks as the
-  width and the length grow: at width 256 and passes of conversations of
-  a thousand tokens or more it is a few percent of an embedding element's
-  spread (0.17 in that model), and it changed the weights by 2% of what
-  the fine-tuning moved them (distances 0.25 against 12.2). Its alpha
-  would have to grow with the passes' length to act at all on such a
-  model. **hypothesis**, from that one run
+- NEFTune's noise, uniform in [-1, 1] times alpha / sqrt(L d) on each
+  element of the input embeddings (L the pass's padded length, d the
+  width), has a root mean square of alpha / sqrt(3 L d), whatever the
+  embeddings' own size. Its share of an embedding then shrinks as the
+  width and the length grow, and as the embeddings grow. For example, a
+  model whose embedding multiplies its table by a fixed scale gets from
+  the same alpha a share of noise smaller by that scale. **proved** from
+  the formula
+- At width 256, on passes of 8 conversations padded to 800 to 1,300
+  tokens, alpha 5 gives noise of root mean square 0.005 to 0.006, 0.1% of
+  the embeddings' 4.8. Such noise changes a pass's gradient by 0.6% to
+  0.8% of its norm, ten times the noise by 0.8% to 1.0%, and a hundred
+  times the noise, 11% of the embeddings, by 3% to 6%. **measured
+  here**, 8 passes at each alpha on the same start model
+- The gradient change barely grows from alpha 5 to 50, so at alpha 5 it
+  is mostly the change any tiny difference makes, such as a few tokens
+  sent to other experts, and not the noise's own effect. **hypothesis**.
+  Whether a larger alpha helps is open
 
 ## Evidence
 
@@ -142,13 +166,12 @@ nats from one conversation to the next between the two closest methods
 that differ (plain and anchored), and by 0.28 against dynamic
 fine-tuning.
 
-What these figures cannot say: the four ran at different FLOPs (Anchored
-Learning about 2.9 times the others), so its higher loss mixes a method
-and a budget; each is one run, and no spread between seeds of a
-fine-tuning is measured yet; the end of a fine-tuning on 259
-conversations is not the end of learning, so the rank may change along
-the run; and every model read all 259 conversations, so nothing here
-says how each method does with fewer.
+These end points cannot separate a method from its budget, because the
+four ran at different FLOPs (Anchored Learning about 2.9 times the
+others), so Anchored Learning's higher loss mixes the two. Each is also
+one run, which is why the curves below read the methods at equal FLOPs
+with 3 seeds. Every model also read all 259 conversations, so nothing
+here says how each method does with fewer.
 
 Why dynamic fine-tuning ended above its start, read token by token on
 the same 64 conversations (25,338 tokens of the assistant's), on the
@@ -175,24 +198,85 @@ two the paper describes. A smaller check, a few updates of each method
 from the start model on half of these conversations, was stopped by the
 machine running short of memory and gave no figure.
 
+### Measured at equal FLOPs, 3 seeds
+
+The same four orders ran with seeds 1337, 1338 and 1339 (wpt train
+--seed) and were read at the same FLOPs. Each order chooses its method:
+assistant-tokens, -dft, -neftune with alpha 5, and -anchored with 2
+rounds, alpha 0.5 and 6 epochs. Each run kept a point every 11 updates
+(wpt train --points-every 11), and assistant_replies measured every
+point. scripts/compare_points.py then read each method at the same
+FLOPs, interpolating each conversation's loss between the two points
+around a budget, up to the end of the plain runs. Every run was trained
+and measured on an RTX 5080 Laptop GPU at commit d489558af3, whose
+folder held an untracked file.
+
+| FLOPs | plain | seeds' spread | DFT gap | NEFTune gap | Anchored gap |
+| --- | --- | --- | --- | --- | --- |
+| 3.94e13 | 4.1245 | 0.0154 | +0.1346 ± 0.0082 | +0.0000 ± 0.0002 | +0.0001 ± 0.0001 |
+| 7.88e13 | 3.9958 | 0.0073 | +0.2812 ± 0.0112 | -0.0000 ± 0.0001 | -0.0001 ± 0.0001 |
+| 1.18e14 | 3.9096 | 0.0073 | +0.4428 ± 0.0173 | -0.0001 ± 0.0001 | +0.0001 ± 0.0001 |
+| 1.58e14 | 3.8433 | 0.0079 | +0.6033 ± 0.0228 | +0.0001 ± 0.0001 | +0.0001 ± 0.0001 |
+| 1.97e14 | 3.7877 | 0.0044 | +0.7466 ± 0.0269 | +0.0002 ± 0.0001 | +0.3111 ± 0.0208 |
+| 2.36e14 | 3.7429 | 0.0027 | +0.8629 ± 0.0294 | +0.0000 ± 0.0001 | +0.5237 ± 0.0290 |
+| 2.76e14 | 3.7031 | 0.0055 | +0.9773 ± 0.0315 | -0.0001 ± 0.0001 | +0.4685 ± 0.0262 |
+| 3.15e14 | 3.6624 | 0.0050 | +1.1198 ± 0.0343 | -0.0002 ± 0.0001 | +0.4319 ± 0.0242 |
+
+Plain is in nats per token of the assistant, the mean of the seeds, and
+its spread one standard deviation of the seeds. Each gap is paired with
+plain conversation by conversation, its error the larger of the
+conversations' and the seeds'.
+
+Anchored Learning's plain part is plain fine-tuning, so its gap of
+0.0001 there is what two runs of nearly the same training differ by on
+this GPU. NEFTune's gap is no larger than that. **hypothesis**: that
+part reads the conversations in the plain run's order.
+
+### NEFTune's noise reaches every training pass
+
+NEFTune's noise is on in every training pass at alpha 5. The method
+adds it through a forward hook on the model's embedding, which is on for
+training passes only. To check it, 8 passes of 8 of the 64
+conversations above, padded as the conversations environment pads
+them, were each made twice by the plain method and once by NEFTune at
+the same seed, from the start model pocket-256x11, on the same RTX 5080
+Laptop GPU at commit d489558af3.
+
+| alpha | noise / embedding (root mean square) | gradient change, plain against plain | gradient change, NEFTune against plain |
+| --- | --- | --- | --- |
+| 0 | 0% | 0 to 4.5e-4 | 0 to 4.4e-4 |
+| 5 | 0.10% to 0.13% | 0 to 3.8e-4 | 5.7e-3 to 8.2e-3 |
+| 50 | 1.0% to 1.3% | 0 to 4.2e-4 | 7.6e-3 to 9.6e-3 |
+| 500 | 10% to 13% | 0 to 3.8e-4 | 3.4e-2 to 5.7e-2 |
+
+A gradient change is the norm of the difference of two gradients over
+the norm of the plain one.
+
+The embeddings' root mean square is 4.8, because the model's shared
+embedding table has a spread of 0.17 and its embedding multiplies it by
+sqrt(3 d), 27.7.
+
+At alpha 0 NEFTune's gradient differs from the plain one no more than
+two plain passes differ, and at alpha 5 it differs 15 times more, so the
+hook adds the noise. The trained weights cannot show it alone: after 99
+updates the plain and NEFTune runs of seed 1337 lie 0.24 apart, against
+12.2 between either and the start, but the distance between two plain
+runs of one seed is not measured.
+
 ## Open
 
-- The methods at equal FLOPs: their curves of the plain loss of the
-  assistant's tokens against the FLOPs spent (wpt train --points-every,
-  which records each point's FLOPs), with 3 seeds each (each order as it
-  is, seed 1337, then with wpt train --seed 1338 and --seed 1339), read
-  at the same budgets
-  (scripts/compare_points.py). A method learns more per FLOP when its
-  curve lies below the others' by more than the seeds' spread.
-- The spread between seeds of one fine-tuning: no figure exists for it,
-  here or published in this file's sources, and every gap above is read
-  against the conversations' error alone.
 - What each method forgets of plain text at equal FLOPs (bits_per_byte
   on the held-out part of the start model's corpus): Anchored Learning is
   meant to keep more of the start model.
-- NEFTune with alpha scaled so that its noise is the share of an
-  embedding element the paper's models saw: whether it then changes what
-  is learned.
+- NEFTune at an alpha large enough that its noise is a real share of the
+  embeddings, alpha 500 or more on this model: whether it then lowers the
+  plain loss of the assistant's tokens at equal FLOPs by more than the
+  seeds' spread. The share the paper's models saw, from the root mean
+  square of their embeddings, would say where to start.
+- Whether NEFTune's noise should be scaled by the embeddings' root mean
+  square, so that one alpha means the same share in every model.
+  **hypothesis**: the paper's alpha assumes embeddings of the size its
+  models have.
 - Whether dynamic fine-tuning's higher plain loss goes with worse
   answers, or with answers as good on the tokens that matter: a test of
   behavior.
