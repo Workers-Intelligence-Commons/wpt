@@ -76,6 +76,13 @@ more conversations is open.
   may help, as the paper finds; where it is low, as in a model of tens of
   millions of parameters on conversations, it does the opposite of
   learning them. What the threshold is stays open
+- Dynamic fine-tuning may be good as an extra step after enough plain
+  fine-tuning, once the model already gives most of the target tokens a
+  high probability. The measures above rest it: dynamic fine-tuning
+  learned only the tokens the model already gave more than 0.5. So does
+  the paper, which fine-tunes models that already predict their targets.
+  **hypothesis**. The fair retrial under Open is the trial that would
+  test it
 - NEFTune's noise, uniform in [-1, 1] times alpha / sqrt(L d) on each
   element of the input embeddings (L the pass's padded length, d the
   width), has a root mean square of alpha / sqrt(3 L d), whatever the
@@ -91,9 +98,17 @@ more conversations is open.
   times the noise, 11% of the embeddings, by 3% to 6%. **measured
   here**, 8 passes at each alpha on the same start model
 - The gradient change barely grows from alpha 5 to 50, so at alpha 5 it
-  is mostly the change any tiny difference makes, such as a few tokens
+  may be mostly the change any tiny difference makes, such as a few tokens
   sent to other experts, and not the noise's own effect. **hypothesis**.
   Whether a larger alpha helps is open
+- NEFTune at alpha 5 may equal plain fine-tuning because its noise is too
+  small to change what is learned, 0.1% of the embeddings. Nothing
+  measures this: the equality is measured, its cause is not.
+  **hypothesis**
+- If so, the noise would have to be scaled by the embeddings' root mean
+  square for one alpha to mean the same share of the embeddings in every
+  model. **hypothesis**: the paper's alpha assumes embeddings of the size
+  its models have
 
 ## Evidence
 
@@ -268,15 +283,14 @@ runs of one seed is not measured.
 - What each method forgets of plain text at equal FLOPs (bits_per_byte
   on the held-out part of the start model's corpus): Anchored Learning is
   meant to keep more of the start model.
-- NEFTune at an alpha large enough that its noise is a real share of the
-  embeddings, alpha 500 or more on this model: whether it then lowers the
-  plain loss of the assistant's tokens at equal FLOPs by more than the
-  seeds' spread. The share the paper's models saw, from the root mean
-  square of their embeddings, would say where to start.
-- Whether NEFTune's noise should be scaled by the embeddings' root mean
-  square, so that one alpha means the same share in every model.
-  **hypothesis**: the paper's alpha assumes embeddings of the size its
-  models have.
+- NEFTune at alpha 500 or more on this model, where its noise is 10% of
+  the embeddings or more: whether it changes the plain loss of the
+  assistant's tokens at equal FLOPs by more than the seeds' spread, which
+  would test whether alpha 5's noise is too small. The share the paper's
+  models saw, from the root mean square of their embeddings, would say
+  where to start.
+- Whether scaling NEFTune's noise by the embeddings' root mean square
+  makes one alpha mean the same effect in every model.
 - Whether dynamic fine-tuning's higher plain loss goes with worse
   answers, or with answers as good on the tokens that matter: a test of
   behavior.
@@ -287,6 +301,8 @@ runs of one seed is not measured.
   cosine decay, its learning rates of 1e-4 and 5e-5, at equal FLOPs and
   3 seeds. Dynamic fine-tuning is worth keeping only if it then lowers
   the plain loss, or improves a test of behavior, by more than the
-  seeds' spread.
+  seeds' spread. It is the trial that tests the hypothesis in the
+  Answer that dynamic fine-tuning is good as an extra step after enough
+  plain fine-tuning.
 - The start model's median probability of the target tokens above which
   dynamic fine-tuning stops pushing most of them down.

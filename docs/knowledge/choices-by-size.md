@@ -78,7 +78,8 @@ direction for most choices and a value for few.
   median probability of an assistant's token was 0.02, it raised the
   plain loss above the start, where the paper's 1.5B to 8B models gained
   ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **measured
-  here**, 3 seeds; the threshold is a **hypothesis**
+  here**, 3 seeds; the threshold is a **hypothesis**, and so is its use
+  as an extra step after enough plain fine-tuning
 
 ### What changes as the model grows
 
