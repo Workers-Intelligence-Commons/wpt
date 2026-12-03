@@ -165,3 +165,102 @@ def test_the_code_of_a_request_reaches_no_network_and_no_file_it_was_not_handed(
     hidden = [freight.depot.address, str(freight.tmp_path / "secret"), os.path.expanduser("~/.ssh")]
     note = run(freight, freight.request(walk=peek, paths=hidden))
     assert note["result"]["seen"] == []
+
+
+# The program ahead: lists the snapshot, then asks the content of each text, a span of each and the contents of all
+# without reading an answer, then reads every answer in order and writes them into read.txt, one a line; with `bad`,
+# its third question asks that revision of the first text instead.
+AHEAD = r'''
+import json, sys
+
+stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+
+
+def send(message, content=None):
+    if content is not None:
+        message = {**message, "bytes": len(content)}
+    stdout.write(json.dumps(message).encode() + b"\n")
+    if content is not None:
+        stdout.write(content)
+    stdout.flush()
+
+
+def read():
+    message = json.loads(stdin.readline())
+    return message, stdin.read(message["bytes"]) if "bytes" in message else None
+
+
+def ask(message, content=None):
+    send(message, content)
+    return read()
+
+
+def depot(call, **args):
+    return ask({"type": "depot", "call": call, "args": args})
+
+
+def main():
+    start, _ = read()
+    settings = start["settings"]
+    answer, _ = depot("listing", limit=100)
+    texts = [[one["id"], one["revision"]] for one in answer["answer"]["entries"]]
+    asked = [{"call": "content", "args": {"text": text, "revision": revision}} for text, revision in texts]
+    if "bad" in settings:
+        asked[2] = {"call": "content", "args": {"text": texts[0][0], "revision": settings["bad"]}}
+    asked += [{"call": "content", "args": {"text": text, "revision": revision, "span": [2, 9]}}
+              for text, revision in texts]
+    asked.append({"call": "contents", "args": {"asked": [[text, revision, None] for text, revision in texts]}})
+    for one in asked:
+        send({"type": "depot", **one})
+    found = [read()[1] for _ in asked]
+    ask({"type": "write", "path": "read.txt"}, b"\n".join(found))
+    send({"type": "done", "result": {"asked": len(asked)}})
+'''
+
+
+def _alone(freight, request) -> dict:
+    """The note of the request run with one reader, on a dock and in a work folder of its own; its read log."""
+    dock = (freight.tmp_path / "alone").as_uri()
+    note = Job(request, freight.depot.address, dock, freight.tmp_path / "alone-work", readers=1).run()
+    return note, {one["id"]: one["flags"] for one in api.reads(note["key"], dock=dock)}
+
+
+@pytest.mark.parametrize("readers", [1, 3])
+def test_reads_asked_ahead_are_answered_in_order_and_logged_alike_whatever_the_readers(freight, readers):
+    request = freight.request(walk=AHEAD)
+    alone, alone_log = _alone(freight, request)
+    note = run(freight, request, readers=readers)
+    assert (note["key"], note["id"], note["result"]) == (alone["key"], alone["id"], {"asked": 13})
+    assert read_log(freight, note) == alone_log
+    assert sorted(alone_log) == sorted(freight.texts) and all(one == ["listed", "content"] for one in alone_log.values())
+    assert (freight.tmp_path / "work" / "journal").read_bytes() == \
+        (freight.tmp_path / "alone-work" / "journal").read_bytes()
+    (read,) = note["files"]
+    found = dock_api.fetch(freight.dock, read["key"], read["sha256"]).split(b"\n")
+    assert sorted(found[:6]) == sorted(freight.depot.content(text).encode() for text in freight.texts)
+    assert found[6:12] == [one[2:9] for one in found[:6]] and found[12] == b"".join(found[:6])
+
+
+@pytest.mark.parametrize("cut, readers, again", [(4, 3, 1), (9, 1, 3), (11, 3, 3)])
+def test_a_job_that_reads_ahead_resumes_to_the_same_delivery_whatever_the_readers(freight, monkeypatch, cut,
+                                                                                  readers, again):
+    request = freight.request(walk=AHEAD)
+    alone, alone_log = _alone(freight, request)
+    step = job.Journal.step
+
+    def cut_short(journal, *given):
+        if journal.at == cut:
+            raise Stop()
+        step(journal, *given)
+    monkeypatch.setattr(job.Journal, "step", cut_short)
+    with pytest.raises(Stop):
+        run(freight, request, readers=readers)
+    monkeypatch.setattr(job.Journal, "step", step)
+    note = run(freight, request, resume=True, readers=again)
+    assert (note["key"], note["id"]) == (alone["key"], alone["id"]) and read_log(freight, note) == alone_log
+
+
+@pytest.mark.parametrize("readers", [1, 3])
+def test_a_read_asked_ahead_that_the_freight_refuses_fails_the_job(freight, readers):
+    with pytest.raises(ProgramFailed, match="reads .* at revision 1, not 7"):
+        run(freight, freight.request(walk=AHEAD, bad=7), readers=readers)

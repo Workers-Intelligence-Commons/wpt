@@ -35,6 +35,7 @@ working folder.
 | `DOCK` (`dock`) | the dock it delivers on, by its URL |
 | `FREIGHT_SANDBOX` | the sandbox the code runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
 | `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds the program may take; three quarters of the machine's memory and no limit by default |
+| `FREIGHT_READERS` | how many processes read the content the program asks ahead ([Reading the snapshot](#reading-the-snapshot)); 4 by default |
 
 ## Rules of every call
 
@@ -122,6 +123,15 @@ ended by a line feed. A message that carries bytes names their length in
 `bytes`, and exactly that many bytes follow the line. The program asks,
 and the freight answers each question in order.
 
+The program may send several questions before it reads the answers. The
+freight reads its questions while it writes its answers, so neither side
+waits on a full pipe, and still answers them in the order asked, each
+answer the one it would get alone. A program that asks the content of the
+snapshot ahead, with `content`, `contents`, `matched` or `quoted`, gets it
+read side by side by the freight's readers ([Reading the
+snapshot](#reading-the-snapshot)); any other question is answered once
+every question before it is.
+
 The freight's first message is `start`:
 
 ```json
@@ -135,7 +145,8 @@ The freight's first message is `start`:
 checked. `summary` is the snapshot's summary as the depot gives it, so the
 code learns what the snapshot holds without walking its rows. `inputs` lists
 the files of each input. `threads` is how many threads the program may
-use.
+use: three quarters of the machine's cores, less one for each of the
+freight's readers past the first.
 
 ### Reading the snapshot
 
@@ -162,6 +173,22 @@ The freight refuses a text the snapshot does not hold and a revision that
 is not the one the snapshot reads. So no other state of the depot reaches
 a delivery. The code never reads the depot's tables. A call the freight
 refuses, or that the depot refuses, fails the job.
+
+The freight reads the content calls (`content`, `contents`, `matched`,
+`quoted`) the program asks ahead on readers, processes of its own that
+each read the depot, as many as the setting `FREIGHT_READERS` says (4 by
+default, never more than the three quarters of the cores `threads` counts
+from). While a read goes on it takes up the program's next questions, at
+most four for each reader, and hands each content call among them to a
+reader at once, even behind a question of another kind; it answers each
+question once those before it are answered. The program's answers, the
+read log and a resumed job's journal are the same whatever the readers,
+and with one reader the freight takes up one question at a time and reads
+each call itself when its turn comes.
+The answers the freight sent wait in the pipe, and in the freight's memory,
+until the program reads them, so a program bounds that memory by how many
+questions it sends ahead. A program that asks one question at a time gets
+no read in parallel.
 
 ### Reading an input
 

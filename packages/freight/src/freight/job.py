@@ -19,6 +19,14 @@ the program sends, in order:
   last, once every file under files/ the note does not name is deleted;
   `failed`: the job fails with the code's reason.
 
+With several readers (freight.readers), the exchange takes up the
+program's messages as they come, TAKEN for each reader at most, and hands
+each content read among them (freight.snapshot.AHEAD) to the readers at
+once, checked. Every message is answered, a read's revisions marked and
+its message counted, once every message before it was: so the answers,
+the read log and the journal are those of one message at a time. With one
+reader, it takes up one message at a time.
+
 Every message and its answer are counted in the journal of the work folder,
 as two SHA-256 each. A job started again (resume) runs the program again
 from the start: each message must be the one the journal holds at its
@@ -47,8 +55,11 @@ import os
 import shutil
 import sqlite3
 import time
+from collections import deque
+from concurrent.futures import Future, wait
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from depot import api
 from dock import api as dock_api
@@ -57,20 +68,38 @@ from wic_utils.lines import say
 from . import code as codes
 from . import deliveries, erasures
 from . import sandbox as sandboxes
+from . import readers as readers_of
 from .program import Program, ProgramFailed
 from .reads import Log
 from .requests import FORMAT, Refused, canonical, delivery_key, fingerprint, origin, resolved_snapshot, shown
-from .snapshot import Refusal, Snapshot
+from .snapshot import AHEAD, Refusal, Snapshot
 
 SHARE = 0.75  # the share of the cores the program may use
 FLUSH = 1.0  # seconds between two writes of the journal to its file
 NONE = bytes(32)  # the answer's hash of a message that gets none
 MARK = "since"  # the file of the work folder that keeps the erasure mark the job's first run started from
+POLL = 0.002  # seconds the exchange waits for the program's next message while a read asked ahead goes on
+TAKEN = 4  # the messages taken up and not yet answered, for each reader, when there are several
 
 
-def threads() -> int:
-    """How many threads the program may use: SHARE of the cores."""
-    return max(1, int((os.cpu_count() or 1) * SHARE))
+def threads(readers: int = 1) -> int:
+    """How many threads the program may use: SHARE of the cores, but for the readers past the first
+    (freight.readers), which the program's reads keep busy."""
+    return max(1, int((os.cpu_count() or 1) * SHARE) - (readers - 1))
+
+
+def _refused(kind: str, error: Exception) -> ProgramFailed:
+    return ProgramFailed(f"the program sent a {kind} the freight does not answer: {error}")
+
+
+class Taken(NamedTuple):
+    """A message of the program taken up and not yet answered: its message and bytes; for a content read handed to
+    the readers, the read (a Future of freight.snapshot.fetch) and finish, which makes the answer of what it read
+    (freight.snapshot), else None and None."""
+    message: dict
+    content: bytes | None
+    read: Future | None
+    finish: object | None
 
 
 def _hash(message: dict, content: bytes | None) -> bytes:
@@ -186,12 +215,14 @@ class Job:
     """One request run, as the module says. source: the address of the depot the job reads; dock: the dock it
     delivers on; work: its local folder; resume: whether a former run of the same job may have left its journal
     there; since: the erasure mark of the depot the queue saw before the job (None: none looked for after); box: the
-    sandbox the code runs in (None: the one the settings name, freight.sandbox.configured)."""
+    sandbox the code runs in (None: the one the settings name, freight.sandbox.configured); readers: how many
+    processes read the content the code asks ahead (None: as the settings say, freight.readers.count)."""
 
     def __init__(self, request: dict, source: str, dock: str, work: Path, *, resume: bool = False,
-                 since: int | None = None, log=say, box=None):
+                 since: int | None = None, log=say, box=None, readers: int | None = None):
         self.given, self.source, self.dock, self.work = request, source, dock, Path(work)
         self.resume, self.since, self.say, self.box = resume, since, log, box
+        self.reading = readers
         self.request = canonical(request)
 
     def plan(self) -> str:
@@ -241,6 +272,7 @@ class Job:
         self.reader = Snapshot(self.source, self.row, self.log.section(self.request["depot"], self.snapshot))
         self.files, self.open, self.joined = {}, {}, set()
         self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite")
+        self.readers = readers_of.Readers(self.source, self.reading or readers_of.count(threads()))
         try:
             code_folder = self.work / "code"
             shutil.rmtree(code_folder, ignore_errors=True)
@@ -249,6 +281,7 @@ class Job:
                 self.program = program
                 return self._talk()
         finally:
+            self.readers.close()
             self.journal.close()
             self.store.close()
 
@@ -263,30 +296,81 @@ class Job:
                                              "files": [{"path": one["path"], "bytes": one["bytes"]}
                                                        for one in note.get("files") or []]}
                                       for name, note in self.inputs.items()},
-                           "threads": threads()})
-        handlers = {"depot": self._depot, "input": self._input, "write": self._write, "open": self._open,
-                    "append": self._append, "close": self._close, "put": self._put, "get": self._get}
+                           "threads": threads(self.readers.count)})
+        self.handlers = {"depot": self._depot, "input": self._input, "write": self._write, "open": self._open,
+                         "append": self._append, "close": self._close, "put": self._put, "get": self._get}
+        most = 1 if self.readers.count == 1 else TAKEN * self.readers.count
+        pending = deque()  # the messages taken up and not yet answered, in order (Taken)
         while True:
-            message, content = self.program.next()
-            kind = message["type"]
-            if kind == "done":
-                result = message.get("result")
-                result = {} if result is None else result
-                if not isinstance(result, dict):
-                    raise ProgramFailed(f"the program's result is an object: {result!r}")
-                return self._finish(result)
-            if kind == "failed":
-                raise ProgramFailed(f"the code failed: {message.get('reason') or 'no reason given'}")
-            handler = handlers.get(kind)
-            if handler is None:
-                raise ProgramFailed(f"the program sent {kind}, which the freight does not answer")
-            asked = _hash(message, content)
-            try:
-                answer, data = handler(message, content)
-            except (Refusal, KeyError, TypeError, ValueError) as error:
-                raise ProgramFailed(f"the program sent a {kind} the freight does not answer: {error}") from None
-            self.journal.step(asked, _hash(answer, data))
-            self.program.send(answer, data)
+            while pending and (pending[0].read is None or pending[0].read.done()):
+                ended = self._settle(pending.popleft())
+                if ended is not None:
+                    return ended
+            if len(pending) >= most:
+                wait([pending[0].read])
+                continue
+            found = self.program.next(POLL if pending else None)
+            if found is not None:
+                pending.append(self._take_up(*found))
+
+    def _take_up(self, message: dict, content: bytes | None) -> Taken:
+        """A message of the program taken up: a content read is checked and handed to the readers at once."""
+        if message["type"] == "depot" and message.get("call") in AHEAD:
+            return self._ahead(message, content)
+        return Taken(message, content, None, None)
+
+    def _settle(self, taken: Taken) -> dict | None:
+        """Answer a message taken up, once every one before it was: the delivery note once it says done."""
+        if taken.read is not None:
+            self._answer(taken)
+            return None
+        message, content = taken.message, taken.content
+        kind = message["type"]
+        if kind == "done":
+            result = message.get("result")
+            result = {} if result is None else result
+            if not isinstance(result, dict):
+                raise ProgramFailed(f"the program's result is an object: {result!r}")
+            return self._finish(result)
+        if kind == "failed":
+            raise ProgramFailed(f"the code failed: {message.get('reason') or 'no reason given'}")
+        handler = self.handlers.get(kind)
+        if handler is None:
+            raise ProgramFailed(f"the program sent {kind}, which the freight does not answer")
+        try:
+            answer, data = handler(message, content)
+        except (Refusal, KeyError, TypeError, ValueError) as error:
+            raise _refused(kind, error) from None
+        self._step(message, content, answer, data)
+        return None
+
+    def _step(self, message: dict, content: bytes | None, answer: dict, data: bytes | None):
+        """Count a message and its answer in the journal, and send the answer."""
+        self.journal.step(_hash(message, content), _hash(answer, data))
+        self.program.send(answer, data)
+
+    def _ahead(self, message: dict, content: bytes | None) -> Taken:
+        """A content read of the program, checked and handed to the readers."""
+        try:
+            asked, finish = self.reader.prepared(message["call"], message.get("args") or {})
+        except (Refusal, KeyError, TypeError, ValueError) as error:
+            refused = Future()
+            refused.set_exception(_refused("depot", error))
+            return Taken(message, content, refused, None)
+        return Taken(message, content, self.readers.read(message["call"], asked), finish)
+
+    def _answer(self, ahead: Taken):
+        """Answer a content read asked ahead once it was read: the log marked, the journal counted, the answer sent.
+        ProgramFailed for a read refused, by the freight or by the depot."""
+        try:
+            fetched = ahead.read.result()
+        except ProgramFailed:
+            raise
+        except Exception as error:  # noqa: BLE001 a read the depot refuses fails the job, with the depot's reason
+            raise ProgramFailed(f"the depot call {ahead.message['call']} failed: {type(error).__name__}: {error}") \
+                from None
+        answer, data = ahead.finish(fetched)
+        self._step(ahead.message, ahead.content, {"type": "depot", "answer": answer}, data)
 
     def _depot(self, message: dict, _content):
         try:

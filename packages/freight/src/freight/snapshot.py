@@ -9,8 +9,16 @@ hold and a revision other than the one the snapshot reads, so no other
 state of the depot reaches a delivery, and answers the rest as the depot
 does.
 
+The calls that read content (AHEAD) are answered in three steps, so the
+depot's reads can be made ahead on other processes (freight.readers) while
+the checks and the marks keep the order of the calls: prepared checks the
+call and gives what fetch reads, fetch reads it from the depot alone, and
+the finish prepared gave marks the log and makes the answer.
+
     Snapshot(source, row, section).answer(call, args)   (the answer, its bytes or None)
-    CALLS                                                the calls answered
+        prepared(call, args)                             (what fetch takes, finish) of a call of AHEAD
+    fetch(source, call, args)                            the depot's reads of a call of AHEAD
+    CALLS, AHEAD                                         the calls answered, those whose reads may run ahead
 """
 
 from depot import api
@@ -42,6 +50,16 @@ class Snapshot:
         Refusal for a call not in CALLS, arguments it does not take, or a text the snapshot does not read."""
         if call not in CALLS:
             raise Refusal(f"the freight answers the depot calls {', '.join(CALLS)}, not {call!r}")
+        if not isinstance(args, dict):
+            raise Refusal(f"a depot call's args are an object: {args!r}")
+        if call in AHEAD:
+            asked, finish = self.prepared(call, args)
+            return finish(fetch(self.source, call, asked))
+        return getattr(self, f"_{call}")(**args)
+
+    def prepared(self, call: str, args: dict) -> tuple[list, object]:
+        """(what fetch takes for the call, finish(what fetch gave): the answer and its bytes, the log marked) of a
+        call of AHEAD, its texts checked against the snapshot. Refusal as answer says."""
         if not isinstance(args, dict):
             raise Refusal(f"a depot call's args are an object: {args!r}")
         return getattr(self, f"_{call}")(**args)
@@ -116,31 +134,39 @@ class Snapshot:
 
     def _content(self, text, revision, piece=None, span=None):
         [(text, revision)] = self._checked([(text, revision)])
-        content = b"".join(api.content(self.source, text, revision, piece, span))
-        self.section.mark(text, revision, "content")
-        return None, content
+
+        def finish(content):
+            self.section.mark(text, revision, "content")
+            return None, content
+        return [text, revision, piece, span], finish
 
     def _contents(self, asked):
         if not isinstance(asked, list) or len(asked) > MOST_ASKED:
             raise Refusal(f"contents names at most {MOST_ASKED} entries, [id, revision, piece] each")
         asked = [(text, revision, piece) for text, revision, piece in asked]
         self._checked([(text, revision) for text, revision, _ in asked])
-        found = list(api.contents(self.source, asked))
-        for text, revision, _ in asked:
-            self.section.mark(text, revision, "content")
-        return [len(one) for one in found], b"".join(found)
+
+        def finish(found):
+            for text, revision, _ in asked:
+                self.section.mark(text, revision, "content")
+            return [len(one) for one in found], b"".join(found)
+        return [list(one) for one in asked], finish
 
     def _matched(self, text, revision, selectors, pieced=False):
         [(text, revision)] = self._checked([(text, revision)])
-        places = api.matched(self.source, text, revision, list(selectors), bool(pieced))
-        self.section.mark(text, revision, "places")
-        return places, None
+
+        def finish(places):
+            self.section.mark(text, revision, "places")
+            return places, None
+        return [text, revision, list(selectors), bool(pieced)], finish
 
     def _quoted(self, text, revision):
         [(text, revision)] = self._checked([(text, revision)])
-        found = api.quoted(self.source, text, revision)
-        self.section.mark(text, revision, "quotes")
-        return found, None
+
+        def finish(found):
+            self.section.mark(text, revision, "quotes")
+            return found, None
+        return [text, revision], finish
 
     def _credits(self, texts):
         pairs = self._checked(texts)
@@ -156,5 +182,19 @@ class Snapshot:
         return api.notices(self.source, list(named)), None
 
 
+def fetch(source: str, call: str, asked: list):
+    """What the depot at the address source gives for a call of AHEAD, its arguments as prepared gives them: the
+    content's bytes (content), each entry's (contents), the places (matched) or the texts quoted (quoted). It reads
+    the depot alone, so it runs on any thread or process."""
+    if call == "content":
+        return b"".join(api.content(source, *asked))
+    if call == "contents":
+        return list(api.contents(source, asked))
+    if call == "matched":
+        return api.matched(source, *asked)
+    return api.quoted(source, *asked)
+
+
+AHEAD = ("content", "contents", "matched", "quoted")
 CALLS = ("listing", "listing_size", "sampled", "texts", "holds", "content", "contents", "matched", "quoted",
          "credits", "licenses", "notices")
