@@ -4,7 +4,7 @@ pairs with end excluded, and the regions some rules leave alone.
     merged(spans)               the spans sorted, those that touch or overlap made one
     outside(spans, regions)     the parts of spans outside every region
     size(spans)                 how many characters spans cover, each once
-    last_file(text)             (start, path) of the last `=== path` line of a text, None without
+    last_file(text, start, end) (start, path) of the last `=== path` line of a text, None without
     Text(text, opening)         a text with its regions, each worked out once when a rule first asks
     Text.code                   fenced code blocks, and the files of a repository that are not prose
     Text.math                   TeX between dollars, and \\[ ... \\] holding a TeX command
@@ -63,12 +63,20 @@ def outside(spans, regions) -> list[tuple[int, int]]:
     return found
 
 
-def last_file(text: str) -> tuple[int, str] | None:
-    last = None
-    if "=== " in text:
-        for last in FILE.finditer(text):
-            pass
-    return None if last is None else (last.start(), last.group(1))
+def last_file(text: str | bytes, start: int = 0, end: int | None = None) -> tuple[int, str] | None:
+    """(where it begins, path) of the last `=== path` line of text (str, or UTF-8 bytes: places in bytes) that
+    begins from start to end (the text's end by default), read back from end."""
+    mark, newline = ("=== ", "\n") if isinstance(text, str) else (b"=== ", b"\n")
+    stop = len(text) if end is None else end
+    while (at := text.rfind(mark, start, stop)) >= 0:
+        if at == 0 or text[at - 1:at] == newline:
+            line_end = text.find(newline, at)
+            line = text[at:len(text) if line_end < 0 else line_end]
+            found = FILE.match(line if isinstance(line, str) else line.decode("utf-8", "replace"))
+            if found is not None:
+                return at, found.group(1)
+        stop = at + len(mark) - 1  # a mark that begins before this one may overlap it
+    return None
 
 
 def size(spans) -> int:

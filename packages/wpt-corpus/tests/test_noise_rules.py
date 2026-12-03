@@ -4,7 +4,7 @@ catalogs' examples."""
 
 import pytest
 
-from wpt_corpus.noise.regions import Text
+from wpt_corpus.noise.regions import Text, last_file
 from wpt_corpus.noise.rules import BY_NAME, RULES
 
 REPOSITORY = ("=== src/main.py\nx = [1,   2]  \nprint('a . b')\n"
@@ -196,3 +196,12 @@ def test_a_measure_tallies_what_it_finds(text):
             spans = rule.find(Text(text))
             assert rule.tally(Text(text)) == (len(spans), sum(end - start for start, end in spans)), rule.name
 
+
+def test_the_last_file_of_a_text_is_its_last_line_that_begins_one_in_text_or_bytes():
+    text = "=== a.md\nx === b.md\n==== c.md\n=== d e\n=== é.md  \nend\n=== f.md"
+    assert last_file(text) == (text.index("=== f.md"), "f.md")
+    assert last_file(text, 0, text.index("end")) == (text.index("=== é"), "é.md")
+    held = text.encode()
+    assert last_file(held, 0, held.index(b"end")) == (held.index("=== é".encode()), "é.md")
+    assert last_file(text, 0, text.index("=== é")) == (0, "a.md")  # not `x === `, `==== ` nor a path with a space
+    assert last_file(text, 1, text.index("=== é")) is None

@@ -13,9 +13,14 @@ slices, each its own request and delivery: one that ended is found on the
 dock again and never made twice, and a stopped one resumes alone.
 
 A piece of a long repository text that begins inside a file is read with
-its opening (wpt_corpus.noise.regions): the job reads the pieces before it
-until one holds the line that begins that file. The pieces of one text
-come in no order in the listing, so nothing is carried from one to the next.
+its opening (wpt_corpus.noise.regions): the job reads the text before it,
+about BACK pieces at most, back to the line that begins that file. It reads
+it as spans of characters around where the piece begins, the listing saying
+how long a piece is about, and finds the piece in them by its first
+characters; where they are not found, or found at places whose openings
+differ, it reads the pieces before it one at a time instead. The pieces of
+one text come in no order in the listing, so nothing is carried from one to
+the next.
 
 The noise job writes:
 
@@ -60,6 +65,7 @@ LAST = ["\U0010ffff", 1 << 62, 1 << 62]  # an owner, number and piece after ever
 PAGE = 65_536  # the most entries one listing call gives
 HEAD = 1024  # the characters of a long text read to tell whether it is a repository: its first `=== path` line
 BACK = 8  # the most pieces read back to find the file a piece begins in
+FOUND_BY = 4096  # the first characters of a piece by which it is found in the span read around it
 COUNTS, PASSAGES, SUMMARY, TABLE = "counts.jsonl", "passages.jsonl", "summary.json", "summary.md"
 
 
@@ -88,17 +94,18 @@ def bounds(chosen) -> tuple[int, int]:
     return -(1 << 63) + int(chosen[0] * KEYS), -(1 << 63) + int(chosen[1] * KEYS)
 
 
-def _entries(freight, low: int, high: int, left: list):
+def _entries(freight, low: int, high: int, size: int, left: list):
     """The plain entries of the listing whose keys lie from low to high excluded, in order; left[0] counts the
     others (items). Each page asks for about the entries left before high, as many as the keys read so far say, or
-    the listing's size the first time: a slice reads few entries past its end, each logged by the freight."""
+    as the listing's size (its entries) says the first time: a slice reads few entries past its end, each logged by
+    the freight."""
     after = None if low == -(1 << 63) else [str(low - 1), *LAST]
     read, last = 0, low
     while True:
         if read:
             ahead = read * (high - last) / max(last - low, 1)
         else:
-            ahead = freight.depot("listing_size")["entries"] * (high - low) / KEYS
+            ahead = size * (high - low) / KEYS
         page = freight.depot("listing", after=after,
                              limit=max(1, min(PAGE, math.ceil(ahead + 3 * math.sqrt(ahead)) + 2)))
         for entry in page["entries"]:
@@ -120,17 +127,23 @@ def _begins_a_file(content: bytes) -> bool:
     return FILE.match(content[:None if end < 0 else end].decode("utf-8", "replace")) is not None
 
 
-def _openings(freight, batch: list) -> list:
+def _openings(freight, batch: list, length: int | None) -> list:
     """The opening (wpt_corpus.noise.regions) of each (entry, content) of a batch: None but for a piece of a
-    repository that begins inside a file. Its file is the last one a piece before it begins, BACK pieces back at
-    most, and its part what that file holds up to the piece. A text is a repository when its first line begins a
-    file."""
+    repository that begins inside a file. Its file is the last one that begins in the text before it, about BACK
+    pieces back at most, and its part what that file holds up to the piece. A text is a repository when its first
+    line begins a file. length: about how many characters a piece holds (None: unknown), as the listing says."""
     openings = [None] * len(batch)
     walking = {}  # the place in batch: [the piece to read next, the parts of the pieces read, nearest first]
     for at, (entry, content) in enumerate(batch):
         if entry["piece"] and not _begins_a_file(content) and _begins_a_file(
                 freight.content(entry["id"], entry["revision"], span=[0, HEAD])):
             walking[at] = [entry["piece"] - 1, []]
+    if length:
+        for at in sorted(walking):
+            found = _opening_around(freight, *batch[at], length)
+            if found is not None:
+                openings[at] = found
+                del walking[at]
     for _ in range(BACK):
         if not walking:
             break
@@ -153,9 +166,46 @@ def _openings(freight, batch: list) -> list:
     return openings
 
 
-def _batches(freight, entries):
+def _opening_around(freight, entry: dict, content: bytes, length: int) -> list | None:
+    """The opening of a piece that begins inside a repository's file, from the text around where it begins, read
+    from about one piece before it, then from about BACK when no file begins there: [path, part], [None, None] when
+    none does; None when the piece's first characters are not found in it, or are found at places whose openings
+    differ (its own place among them unknown). The depot reads a span or a piece whole parts at a time, so a span
+    reads each part once, where the pieces read one at a time read most parts twice or more."""
+    first = content[:FOUND_BY * 4].decode("utf-8", "ignore")[:FOUND_BY]
+    guess, sought = entry["piece"] * length, first.encode("utf-8")
+    text, low = b"", guess + length + len(first)
+    for reach in (1, BACK):
+        if not first or low == 0:
+            break
+        start = max(0, guess - reach * length - 1)
+        text = freight.content(entry["id"], entry["revision"], span=[start, low]) + text
+        low = start
+        # between two places of the same opening, every place has it: the file is the last that begins before a
+        # place, and a file's part only goes on
+        found = {_before(text, place, low > 0) for place in {text.find(sought), text.rfind(sought)} if place >= 0}
+        if len(found) != 1:
+            return None
+        (found,) = found
+        if found is not None:
+            return [found[1], found[2]]
+    return [None, None] if first else None
+
+
+def _before(text: bytes, place: int, inside: bool) -> tuple | None:
+    """(where it begins, path, part) of the last file of text (UTF-8 bytes) that begins before place, None without
+    one. inside: text may begin inside a line, so the file's line is one that begins after its first line end."""
+    skip = text.find(b"\n", 0, place) + 1 if inside else 0
+    if inside and not skip:
+        return None
+    found = last_file(text, skip, place)
+    return None if found is None else (found[0], found[1], git_part(text[found[0]:place].decode("utf-8")))
+
+
+def _batches(freight, entries, length: int | None):
     """The entries with their contents and openings, BATCH_TEXTS or BATCH_BYTES at most a batch, read one batch at a
-    time, in the order of the texts' numbers (which the depot most likely stores them in), given in the listing's."""
+    time, in the order of the texts' numbers (which the depot most likely stores them in), given in the listing's.
+    length: about how many characters a piece holds (None: unknown)."""
     batch, held = [], 0
 
     def read(batch):
@@ -167,7 +217,7 @@ def _batches(freight, entries):
             contents[at] = content
         found = list(zip(batch, contents))
         return [({key: one[key] for key in ("id", "revision", "piece", "tags")}, content, opening)
-                for (one, content), opening in zip(found, _openings(freight, found))]
+                for (one, content), opening in zip(found, _openings(freight, found, length))]
     for entry in entries:
         if batch and (len(batch) == BATCH_TEXTS or held + entry["bytes"] > BATCH_BYTES):
             yield read(batch)
@@ -236,9 +286,11 @@ def noise_job(freight) -> dict:
     chosen = settings.get("slice", [0, 1])
     low, high = bounds(chosen)
     left, made = [0], Summary()
+    size = freight.depot("listing_size")
     freight.begin(COUNTS)
     freight.begin(PASSAGES)
-    for counted, cut, state in _detected(_items(_batches(freight, _entries(freight, low, high, left))),
+    entries = _entries(freight, low, high, size["entries"], left)
+    for counted, cut, state in _detected(_items(_batches(freight, entries, size.get("piece_characters"))),
                                          freight.threads):
         freight.append(COUNTS, counted)
         freight.append(PASSAGES, cut)

@@ -199,3 +199,43 @@ def test_the_job_asks_the_same_calls_in_the_same_order_on_workers_as_alone(monke
     workers = run(jobs.noise_job, held, {})
     assert workers["calls"] == alone["calls"] and workers["files"] == alone["files"]
     assert sum(one["type"] == "append" for one in alone["calls"]) == 12 + 8  # each text's counts, and the passages of 8
+
+
+class Sized(Snapshot):
+    """A snapshot whose listing says about how many characters a piece holds."""
+
+    def __init__(self, texts: list[dict], length: int | None):
+        super().__init__(texts)
+        self.length = length
+
+    def answer(self, call: str, args: dict) -> tuple:
+        answer, data = super().answer(call, args)
+        if call == "listing_size":
+            answer = {**answer, "piece_characters": self.length}
+        return answer, data
+
+
+def test_the_openings_read_as_one_span_are_those_the_pieces_read_one_at_a_time_give():
+    """A repository cut as the depot cuts one, each piece from the first line that begins at or past a multiple of
+    its length: a piece inside a patch, one inside a message, one whose file began too far back. Read as one span
+    around each piece, its openings are those of the pieces read one at a time, with no piece read back."""
+    length = 200
+    big = "=== data/table.csv\n" + "1,2,3,4,5,6,7,8,9,10,11,12,13\n" * (length * (BACK + 2) // 30)
+    text = (HEAD + MESSAGE + PATCH + IN_PATCH * 12 + "=== .git/history/1b2c3d4e\nSubject: [PATCH] Grow\n\n"
+            + IN_MESSAGE * 30 + REST + big + "=== src/after.c\nint main;\n")
+    cuts = [0]
+    while (n := len(cuts)) * length < len(text):
+        cuts.append(text.find("\n", n * length - 1) + 1 or len(text))
+    pieces = [end - start for start, end in zip(cuts, [*cuts[1:], len(text)]) if end > start]
+    texts = [{"id": "r-0", "kind": "plain", "tags": ["repository"], "content": text, "pieces": pieces}]
+    walked, spanned = (run(jobs.noise_job, Sized(texts, given), {}) for given in (None, length))
+    assert spanned["files"] == walked["files"]
+    asked = [one["args"].get("span") is not None for one in spanned["calls"] if one.get("call") == "content"]
+    assert [one["call"] for one in spanned["calls"] if one["type"] == "depot"].count("contents") == 1
+    by = {one["piece"]: one for one in lines(spanned["files"][COUNTS])}
+    starts = {n: sum(pieces[:n]) for n in by}
+    whole = [n for n, one in by.items() if n and one["rules"].get("git-patch") == [1, one["characters"]]]
+    kept = [n for n, one in by.items() if text[starts[n]:].startswith(IN_MESSAGE) and one["rules"].get(
+        "git-patch", [0, 0])[1] < one["characters"]]
+    far = [n for n in by if text[starts[n]:].startswith("1,2,3") and starts[n] - text.index(big) > (BACK + 1) * length]
+    assert whole and kept and far and all(asked)
