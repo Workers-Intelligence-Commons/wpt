@@ -188,7 +188,7 @@ def of(depot, snapshot: str) -> Order:
     cut, extra = [], []  # the positions of the long texts' whole entries; (key, number, set, piece) of their pieces
     for (index, number), one in long.items():
         low, high = starts[index], starts[index + 1]
-        cut.append(low + int(np.searchsorted(numbers[low:high], number)))
+        cut.append(low + int(np.searchsorted(numbers[low:high], np.uint32(number))))
         text = ids.make(sets[index][0], number)
         extra.extend((export_key(pieces.name(text, n)), number, index, n) for n in range(one.count))
     size = base + len(extra)
@@ -329,7 +329,7 @@ def _long(depot, sets, held, numbers, starts) -> dict:
         for index, (named, bound) in enumerate(sets):
             low, high = int(starts[index]), int(starts[index + 1])
             if named == owner and low < high:
-                at = low + int(np.searchsorted(numbers[low:high], number))
+                at = low + int(np.searchsorted(numbers[low:high], np.uint32(number)))
                 if at < high and int(numbers[at]) == number:
                     asked.append((index, number, text, bound))
                     break
