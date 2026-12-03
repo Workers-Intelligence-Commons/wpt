@@ -135,18 +135,17 @@ def _begins_a_file(content: bytes) -> bool:
     return FILE.match(content[:None if end < 0 else end].decode("utf-8", "replace")) is not None
 
 
-def _openings(freight, batch: list, heads: dict, length: int | None):
+def _openings(freight, batch: list, repositories: dict, length: int | None):
     """The opening (wpt_corpus.noise.regions) of each (entry, content) of a batch, as a generator that asks the
     freight what it reads and yields before it reads the answers (_batches), then returns the openings: None but for
     a piece of a repository that begins inside a file. Its file is the last one that begins in the text before it,
     about BACK pieces back at most, and its part what that file holds up to the piece. A text is a repository when
-    its first line begins a file: heads gives the first HEAD characters of each long text of the batch (a function
-    of exchange.Freight.content_later), asked with its contents. length: about how many characters a piece holds
-    (None: unknown), as the listing says."""
+    its first line begins a file: repositories gives, for the id of each long text of the batch, a function that
+    says so (_Repository). length: about how many characters a piece holds (None: unknown), as the listing says."""
     openings = [None] * len(batch)
     walking = {}  # the place in batch: [the piece to read next, the parts of the pieces read, nearest first]
     for at, (entry, content) in enumerate(batch):
-        if entry["piece"] and not _begins_a_file(content) and _begins_a_file(heads[entry["id"]]()):
+        if entry["piece"] and not _begins_a_file(content) and repositories[entry["id"]]():
             walking[at] = [entry["piece"] - 1, []]
     if length:
         around = {at: _opening_around(freight, *batch[at], length) for at in sorted(walking)}
@@ -183,6 +182,21 @@ def _openings(freight, batch: list, heads: dict, length: int | None):
     for at in walking:
         openings[at] = [None, None]
     return openings
+
+
+class _Repository:
+    """Whether a long text is a repository, from its first HEAD characters asked now (exchange.Freight.content_later)
+    and read once called, only the answer kept: the job asks it once per long text."""
+
+    def __init__(self, freight, entry: dict):
+        self._later = freight.content_later(entry["id"], entry["revision"], span=[0, HEAD])
+        self._found = None
+
+    def __call__(self) -> bool:
+        if self._found is None:
+            self._found = _begins_a_file(self._later())
+            self._later = None
+        return self._found
 
 
 def _opening_around(freight, entry: dict, content: bytes, length: int):
@@ -244,26 +258,32 @@ def _batches(freight, entries, length: int | None):
     length: about how many characters a piece holds (None: unknown).
 
     The job never waits on the answer it asked last, so the freight always has reads to make side by side: the
-    contents of a batch, and the head of each of its long texts, are read BATCHES_AHEAD batches after they were
-    asked; then each round of reads the openings of a batch ask (_openings) is read once one more batch was asked.
-    A round goes with the next batch asked, never with how fast an answer came, so the calls are the same in every
-    run."""
+    contents of a batch, and the head of each long text the job meets for the first time, are read BATCHES_AHEAD
+    batches after they were asked; then each round of reads the openings of a batch ask (_openings) is read once one
+    more batch was asked. A round goes with the next batch asked, never with how fast an answer came, so the calls
+    are the same in every run. Whether a long text is a repository is asked once in the job (_Repository): its
+    other pieces, which a large slice holds many of, ask nothing more."""
     asked, opening = deque(), deque()  # batches asked and not read; batches read, as [their steps, what they gave]
+    repositories = {}  # the id of each long text met: _Repository
 
     def ask(batch):
         order = sorted(range(len(batch)),
                        key=lambda at: (batch[at]["owner"], batch[at]["number"], batch[at]["piece"] or 0))
         later = freight.contents_later([[batch[at]["id"], batch[at]["revision"], batch[at]["piece"]] for at in order])
-        heads = {one["id"]: freight.content_later(one["id"], one["revision"], span=[0, HEAD])
-                 for one in batch if one["piece"]}
-        return batch, order, later, heads
+        for one in batch:
+            if one["piece"] and one["id"] not in repositories:
+                repositories[one["id"]] = _Repository(freight, one)
+        return batch, order, later
 
-    def read(batch, order, later, heads):
+    def read(batch, order, later):
         contents = [None] * len(batch)
         for at, content in zip(order, later()):
             contents[at] = content
+        for one in batch:  # the heads asked with the batch, read now: only what they say is kept
+            if one["piece"]:
+                repositories[one["id"]]()
         found = list(zip(batch, contents))
-        openings = yield from _openings(freight, found, heads, length)
+        openings = yield from _openings(freight, found, repositories, length)
         return [({key: one[key] for key in ("id", "revision", "piece", "tags")}, content, opening)
                 for (one, content), opening in zip(found, openings)]
 

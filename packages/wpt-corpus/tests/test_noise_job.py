@@ -180,6 +180,8 @@ def test_a_piece_whose_file_begins_too_far_back_is_read_as_code_and_a_book_piece
     far = run(jobs.noise_job, _repository([HEAD + MESSAGE + PATCH] + [IN_PATCH] * (BACK + 1)), {})
     last = max(lines(far["files"][COUNTS]), key=lambda one: one["piece"])
     assert last["piece"] == BACK + 1 and not {"git-patch", "table-padding"} & set(last["rules"])
+    heads = [one for one in far["calls"] if one.get("call") == "content" and one["args"]["span"] == [0, noise_job.HEAD]]
+    assert len(heads) == 1  # whether the text is a repository is asked once, whatever how many of its pieces are read
     book = Snapshot([{"id": "b-0", "kind": "plain", "content": CLEAN + IN_MESSAGE,
                       "pieces": [len(CLEAN), len(IN_MESSAGE)]}])
     done = run(jobs.noise_job, book, {})
