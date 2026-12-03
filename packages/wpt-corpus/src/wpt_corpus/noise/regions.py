@@ -24,7 +24,10 @@ import re
 
 FILE = re.compile(r"^=== (\S+)[ \t]*$", re.M)  # the line that begins each file of a repository held as one text
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.M)
-MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$|\\\[[^\n]*?\\[A-Za-z]{2,}[^\n]*?\\\]", re.S)
+# \[ ... \] reaches the first \] after the first TeX command of its line; its parts never give back what they took,
+# so a line that holds a \[ and many commands but no \] after them is read once, not once per command
+MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$"
+                  r"|\\\[(?:(?!\\[A-Za-z]{2})[^\n])*+\\[A-Za-z]{2,}+(?:(?!\\\])[^\n])*+\\\]", re.S)
 GIT_PARTS = ("header", "message", "patch")  # a history file's parts in order: before `Subject:`, its message, its patch
 PROSE = (".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".textile")  # a repository's files that are writing
 
