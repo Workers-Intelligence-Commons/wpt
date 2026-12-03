@@ -5,7 +5,8 @@ and stays out of what a text is said to have of noise.
 
 A rule gives its passages in order, none overlapping another. It reads
 the text alone, never its tags, its source or its language, so it reads
-every text alike, and a piece of a long text as it reads a whole one.
+every text alike, and a piece of a long text as it reads a whole one,
+told only which repository file the piece begins in (Text.opening).
 Each rule leaves alone the near misses its docstring names: most leave
 the code (Text.code) and the TeX (Text.math). A rule's name
 never changes once a delivery used it; a rule that changes what it finds
@@ -13,6 +14,7 @@ keeps its name, since the delivery key covers the code.
 
     RULES        every rule, in the order the delivery lists them
     BY_NAME      each rule by its name
+    git_part     the part of a history file a stretch of it ends in
 """
 
 import bisect
@@ -131,19 +133,36 @@ def _with_space_before(text: str, spans) -> list:
 # Repositories and their git history
 
 def _history(text: Text):
-    return [(start, end) for start, end, path in text.sections if path.startswith(".git/history/")]
+    """(start, end, the part it begins in) of each history file: a piece's first one may begin past its header."""
+    return [(start, end, text.part if start == 0 and text.part else "header")
+            for start, end, path in text.sections if path.startswith(".git/history/")]
 
 
 _PATCH_START = re.compile(r"^(?:---[ \t]*$|diff --git )", re.M)
+_SUBJECT = re.compile(r"^Subject:", re.M)
 _GIT_HEADER = re.compile(r"^(?:From [0-9a-f]{7,64} Mon Sep 17 00:00:00 2001|From: .*|Date: .*)$", re.M)
+
+
+def git_part(text: str, part: str = "header") -> str:
+    """The part of a history file (GIT_PARTS) reached at the end of text, a stretch of that file that begins in
+    part: what the noise job reads in the pieces before a piece."""
+    if part != "patch" and _PATCH_START.search(text):
+        return "patch"
+    if part == "header" and _SUBJECT.search(text):
+        return "message"
+    return part
 
 
 def git_patch(text: Text):
     """In each `=== .git/history/<sha>` file of a repository, the patch: from the `---` line that ends the commit's
-    message (or its first `diff --git` line) to the file's end. Keeps the message, its subject and the `=== ` line,
-    and every file of the repository outside .git/history, a .patch file among them."""
+    message (or its first `diff --git` line) to the file's end, the whole of a piece that begins in the patch. Keeps
+    the message, its subject and the `=== ` line, and every file of the repository outside .git/history, a .patch
+    file among them."""
     spans = []
-    for start, end in _history(text):
+    for start, end, part in _history(text):
+        if part == "patch":
+            spans.append((start, end))
+            continue
         found = _PATCH_START.search(text.text, start, end)
         if found:
             spans.append((found.start(), end))
@@ -154,7 +173,9 @@ def git_header(text: Text):
     """In each `=== .git/history/<sha>` file, the lines of the patch's header before its subject: `From <sha> Mon
     Sep 17 00:00:00 2001`, `From: <author>` and `Date: <date>`. Keeps the `Subject:` line and the message."""
     spans = []
-    for start, end in _history(text):
+    for start, end, part in _history(text):
+        if part != "header":
+            continue
         subject = text.text.find("\nSubject:", start, end)
         stop = end if subject < 0 else subject
         spans += [(one.start(), _line_end(text.text, one.end()))

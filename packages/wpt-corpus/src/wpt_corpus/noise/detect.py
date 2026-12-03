@@ -3,9 +3,10 @@
 A text is an entry of a snapshot's listing: a whole plain text, or a piece
 of a long one, read as the depot gives it. Its places are counted in
 characters (Python's str), from the start of the entry: a piece's from the
-piece's own start, as the depot's listing cuts it.
+piece's own start, as the depot's listing cuts it. A piece that begins
+inside a repository's file comes with its opening (regions.Text).
 
-    found(text)               {rule name: its passages}, for the rules that found any
+    found(text, opening)      {rule name: its passages}, for the rules that found any
     counts(entry, text, found)    the counts line of the entry
     passages(entry, found)        the passages line of the entry: the passages of the rules that cut, None without
     detected(batch)           the counts and passages lines of a batch of entries, and the summary of the batch:
@@ -19,8 +20,8 @@ from .rules import RULES, BY_NAME
 from .summary import Summary
 
 
-def found(text: str) -> dict[str, list[tuple[int, int]]]:
-    held = Text(text)
+def found(text: str, opening: list | None = None) -> dict[str, list[tuple[int, int]]]:
+    held = Text(text, opening)
     spans = {}
     for rule in RULES:
         one = rule.find(held)
@@ -60,12 +61,12 @@ def _lines(rows: list[dict]) -> bytes:
     return "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in rows).encode("utf-8")
 
 
-def detected(batch: list[tuple[dict, bytes]]) -> tuple[bytes, bytes, dict]:
-    """(the counts lines, the passages lines, the summary's state) of entries with their content."""
+def detected(batch: list[tuple[dict, bytes, list | None]]) -> tuple[bytes, bytes, dict]:
+    """(the counts lines, the passages lines, the summary's state) of entries with their content and opening."""
     counted, cut, summary = [], [], Summary()
-    for entry, content in batch:
+    for entry, content, opening in batch:
         text = content.decode("utf-8")
-        spans = found(text)
+        spans = found(text, opening)
         line = counts(entry, text, spans)
         counted.append(line)
         summary.add(line, pieced=entry["piece"] is not None)

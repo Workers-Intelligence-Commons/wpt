@@ -155,6 +155,16 @@ class Snapshot:
             after = 0 if args["after"] is None else args["after"]
             page = self.entries[after:after + args["limit"]]
             return {"entries": page, "after": after + len(page) if after + len(page) < len(self.entries) else None}, None
+        if call == "listing_size":
+            long = [text for text in self.texts.values() if text["pieces"] is not None]
+            return {"entries": len(self.entries), "long_texts": len(long),
+                    "pieces": sum(len(text["pieces"]) for text in long), "piece_characters": None}, None
+        if call == "content":
+            assert args["revision"] == self.texts[args["text"]]["revision"]
+            if args.get("span") is not None:
+                start, end = args["span"]
+                return None, self.texts[args["text"]]["content"][start:end].encode()
+            return None, self.content(args["text"], args.get("piece"))
         if call == "contents":
             found = []
             for text, revision, piece in args["asked"]:
@@ -249,6 +259,9 @@ class DepotSnapshot:
         if call == "contents":
             found = list(api.contents(depot, args["asked"]))
             return [len(one) for one in found], b"".join(found)
+        if call == "content":
+            return None, b"".join(api.content(depot, args["text"], args["revision"], args.get("piece"),
+                                              args.get("span")))
         if call in ("texts", "holds"):
             return getattr(api, call)(depot, snapshot, args["texts"]), None
         if call == "listing_size":

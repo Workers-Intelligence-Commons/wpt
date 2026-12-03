@@ -4,10 +4,20 @@ pairs with end excluded, and the regions some rules leave alone.
     merged(spans)               the spans sorted, those that touch or overlap made one
     outside(spans, regions)     the parts of spans outside every region
     size(spans)                 how many characters spans cover, each once
-    Text(text)                  a text with its regions, each worked out once when a rule first asks
+    last_file(text)             (start, path) of the last `=== path` line of a text, None without
+    Text(text, opening)         a text with its regions, each worked out once when a rule first asks
     Text.code                   fenced code blocks, and the files of a repository that are not prose
     Text.math                   TeX between dollars, and \\[ ... \\] holding a TeX command
     Text.sections               a repository's files: (start, end, path), its `=== path` line first
+    Text.part                   the part (GIT_PARTS) of the history file a piece begins in, None for any other
+
+A piece of a long repository text that begins inside a file has no `===
+path` line at its start. Its opening, [path, part], says which file it
+begins in and, for a `.git/history/<sha>` file, in which part of it: the
+noise job (wpt_corpus.noise_job) reads them in the pieces before it. That
+file is the piece's first section. A path None says the piece is a
+repository's but its file was not found: it is read as code up to its
+first `=== ` line.
 """
 
 import re
@@ -15,6 +25,7 @@ import re
 FILE = re.compile(r"^=== (\S+)[ \t]*$", re.M)  # the line that begins each file of a repository held as one text
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.M)
 MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$|\\\[[^\n]*?\\[A-Za-z]{2,}[^\n]*?\\\]", re.S)
+GIT_PARTS = ("header", "message", "patch")  # a history file's parts in order: before `Subject:`, its message, its patch
 PROSE = (".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".textile")  # a repository's files that are writing
 
 
@@ -52,15 +63,26 @@ def outside(spans, regions) -> list[tuple[int, int]]:
     return found
 
 
+def last_file(text: str) -> tuple[int, str] | None:
+    last = None
+    if "=== " in text:
+        for last in FILE.finditer(text):
+            pass
+    return None if last is None else (last.start(), last.group(1))
+
+
 def size(spans) -> int:
     return sum(end - start for start, end in merged(spans))
 
 
 class Text:
-    """A text and its regions (the module says which), each worked out once, when a rule first asks."""
+    """A text and its regions (the module says which), each worked out once, when a rule first asks; opening, for a
+    piece that begins inside a repository's file, [path, part], as the module says."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, opening: list | None = None):
         self.text = text
+        self.opening = opening
+        self.part = opening[1] if opening and opening[0] is not None else None
         self._code = self._math = self._sections = None
 
     @property
@@ -69,6 +91,8 @@ class Text:
             heads = list(FILE.finditer(self.text)) if "=== " in self.text else []
             self._sections = [(one.start(), heads[at + 1].start() if at + 1 < len(heads) else len(self.text),
                                one.group(1)) for at, one in enumerate(heads)]
+            if self.opening and self.opening[0] is not None:
+                self._sections.insert(0, (0, heads[0].start() if heads else len(self.text), self.opening[0]))
         return self._sections
 
     @property
@@ -81,6 +105,8 @@ class Text:
                     close = self.text.find("\n", fences[at + 1])
                     spans.append((fences[at], len(self.text) if close < 0 else close))
             sections = self.sections
+            if self.opening and self.opening[0] is None:  # a file of a repository, not found: read as code
+                spans.append((0, sections[0][0] if sections else len(self.text)))
             if sections:
                 if sections[0][0] > 0:  # a piece that begins inside a repository's file: read as code
                     spans.append((0, sections[0][0]))

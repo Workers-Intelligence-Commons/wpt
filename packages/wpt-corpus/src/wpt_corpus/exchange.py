@@ -8,6 +8,7 @@ following the line.
     Freight(stdin, stdout)            read the freight's start: settings, snapshot, inputs, threads
     freight.depot(call, **args)       the answer of one of depot.api's read calls on the snapshot
     freight.listing(kinds, after)     every entry of the snapshot's listing of those kinds, in the depot's order
+    freight.content(text, revision, piece, span)   the content of a text, of one of its pieces, or a span of it
     freight.contents(asked)           the content of each [id, revision, piece] asked, in order
     freight.credits(texts)            the credits of each [id, revision], in order
     freight.input(name, path)         the bytes of a file of an input
@@ -96,6 +97,11 @@ class Freight:
             if not entries or page.get("after") is None:
                 return
             after = page["after"]
+
+    def content(self, text: str, revision: int, piece: int | None = None, span: list | None = None) -> bytes:
+        """The content of the text at that revision: whole, its piece piece, or its characters span [start, end]."""
+        args = {"text": text, "revision": revision, "piece": piece, "span": span}
+        return self._ask({"type": "depot", "call": "content", "args": args}, "depot")[1] or b""
 
     def contents(self, asked: list) -> list[bytes]:
         """The content of each [id, revision, piece] asked (piece None for a whole text), in order."""

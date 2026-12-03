@@ -8,7 +8,7 @@ import pytest
 from freight_stand_in import Failed, Snapshot, run
 
 from wpt_corpus import jobs
-from wpt_corpus.noise_job import COUNTS, PASSAGES, SUMMARY, TABLE, bounds
+from wpt_corpus.noise_job import BACK, COUNTS, PASSAGES, SUMMARY, TABLE, bounds
 
 PMC = "Cells grow \\[[@B5],[@B6]\\] fast.\n\n1. Introduction {#sec1}\n\nCO~2~ rises.\n"
 WIKI = "| a |  |\n|  |  |\n\nRead [the facts](<https://www.example.org/x>).\n"
@@ -105,3 +105,83 @@ def test_a_slice_is_a_part_of_zero_to_one(chosen):
 def test_slices_cut_the_keys_into_parts_that_touch():
     assert bounds([0, 1]) == (-(1 << 63), 1 << 63)
     assert bounds([0, 0.5])[1] == bounds([0.5, 1])[0] == 0
+
+
+class Spread(Snapshot):
+    """Texts whose export keys spread evenly over the whole range, the listing going on after a place as the
+    depot's does; listed counts the entries its answers gave."""
+
+    def __init__(self, count: int):
+        super().__init__([{"id": f"d-{n}", "kind": "plain", "content": CLEAN} for n in range(count)])
+        for n, entry in enumerate(self.entries):
+            entry["key"] = str(-(1 << 63) + (2 * n + 1) * (1 << 63) // count)
+        self.listed = 0
+
+    def answer(self, call: str, args: dict) -> tuple:
+        if call != "listing":
+            return super().answer(call, args)
+        place = args["after"]
+        start = 0 if place is None else sum((int(one["key"]), one["owner"], one["number"], -1)
+                                            <= (int(place[0]), *place[1:]) for one in self.entries)
+        page = self.entries[start:start + args["limit"]]
+        self.listed += len(page)
+        last = page[-1] if start + len(page) < len(self.entries) else None
+        return {"entries": page,
+                "after": None if last is None else [last["key"], last["owner"], last["number"], -1]}, None
+
+
+def test_a_slice_lists_few_entries_past_its_end():
+    """The listing goes on page after page from the slice's start: its pages ask for about the entries the slice
+    holds, not for as many as a page may hold."""
+    held = Spread(2000)
+    result = run(jobs.noise_job, held, {"slice": [0.25, 0.5]})["result"]
+    assert result["texts"] == 500
+    assert held.listed <= 500 + 100
+
+# A repository held as one long text, cut into pieces where no file begins: in the shape of the pieces of the run on
+# a sample of the depot that began in the middle of a `.git/history/<sha>` file.
+HEAD = ("=== README.md\nA parser.\n=== .git/history/0a1b2c3d\n"
+        "From 0a1b2c3daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Mon Sep 17 00:00:00 2001\n"
+        "From: A Writer <writer@example.org>\nDate: Mon, 6 Jan 2020 10:00:00 +0100\n"
+        "Subject: [PATCH] Grow the table\n\n")
+MESSAGE = "The table grows by one.\n"
+PATCH = ("---\n src/parser.c | 2 +-\n 1 file changed\n\ndiff --git a/src/parser.c b/src/parser.c\n"
+         "@@ -10,3 +10,3 @@\n")
+IN_PATCH = "-    [anon_sym_use_BANG] = ACTIONS(4595),\n+    [anon_sym_use_BANG] = ACTIONS(4596),\n"
+MORE_PATCH = "+          {\"s\": [100, 100], \"t\": 120}   \n+ a \\* b  \n"
+IN_MESSAGE = "It   needed   room  \n"
+REST = "---\n x | 1 +\n\ndiff --git a/x b/x\n+y   =   1\n"
+
+
+def _repository(pieces: list[str]) -> Snapshot:
+    return Snapshot([{"id": "r-0", "kind": "plain", "tags": ["repository"], "content": "".join(pieces),
+                      "pieces": [len(one) for one in pieces]}])
+
+
+def test_a_piece_that_begins_in_a_git_patch_is_read_as_that_patch():
+    """Pieces 1 and 2 hold diff lines alone, the `=== .git/history/<sha>` line one or two pieces before: each is
+    patch whole, and the rules that leave code alone find nothing in it."""
+    done = run(jobs.noise_job, _repository([HEAD + MESSAGE + PATCH, IN_PATCH, MORE_PATCH]), {})
+    by = {one["piece"]: one for one in lines(done["files"][COUNTS])}
+    assert by[1]["rules"]["git-patch"] == [1, len(IN_PATCH)]
+    assert by[2]["rules"]["git-patch"] == [1, len(MORE_PATCH)]
+    assert not {"table-padding", "trailing-space", "markdown-escape"} & (set(by[1]["rules"]) | set(by[2]["rules"]))
+
+
+def test_a_piece_that_begins_in_a_commit_message_keeps_the_message_and_cuts_the_patch():
+    done = run(jobs.noise_job, _repository([HEAD + MESSAGE, IN_MESSAGE + REST]), {})
+    by = {one["piece"]: one for one in lines(done["files"][COUNTS])}
+    assert by[1]["rules"]["git-patch"] == [1, len(REST)]
+    assert "table-padding" not in by[1]["rules"]  # the message is a repository's file: code
+
+
+def test_a_piece_whose_file_begins_too_far_back_is_read_as_code_and_a_book_piece_as_writing():
+    far = run(jobs.noise_job, _repository([HEAD + MESSAGE + PATCH] + [IN_PATCH] * (BACK + 1)), {})
+    last = max(lines(far["files"][COUNTS]), key=lambda one: one["piece"])
+    assert last["piece"] == BACK + 1 and not {"git-patch", "table-padding"} & set(last["rules"])
+    book = Snapshot([{"id": "b-0", "kind": "plain", "content": CLEAN + IN_MESSAGE,
+                      "pieces": [len(CLEAN), len(IN_MESSAGE)]}])
+    done = run(jobs.noise_job, book, {})
+    assert "table-padding" in lines(done["files"][COUNTS])[1]["rules"]
+    assert [one["call"] for one in done["calls"] if one["type"] == "depot"].count("contents") == 1
+
