@@ -157,6 +157,12 @@ was not read to the end.
 ## The work stays apart until the user takes it
 
 The work lives on a git branch of its own, one commit per trial, never on
-main. Each kept trial gets a short report to the user: what changed, the
-gain with its error at each size, and what it cost. Nothing is merged
-without the user.
+main and never pushed. Each kept trial gets a short report to the user:
+what changed, the gain with its error at each size, and what it cost.
+Nothing is merged without the user.
+
+Because the branch keeps the work apart, the user is never asked
+anything while it runs: every commit on it, its message included, is
+approved in advance, and each choice is made by the rules above and
+written in the record of tracks. Go as fast as the compute allows: the
+GPU is never left idle while a trial could run.
