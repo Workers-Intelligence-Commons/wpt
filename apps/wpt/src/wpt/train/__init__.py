@@ -1441,7 +1441,9 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
         raise Refused(f"{type(error).__name__}: {error}") from None
     except LinkError as error:
         return _lost(error, telemetry)
-    answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="wpt-train-link-"))), Refused,
+    # the files the workers send are moved into work's checkpoint store, which a move across file systems (a
+    # /tmp in memory) cannot do: they arrive in a folder of work
+    answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="link-", dir=work))), Refused,
                        end=functools.partial(end_reads, dock, record, start))
     try:
         with telemetry.span("gpu_worker.checkout", workers=len(workers)):
