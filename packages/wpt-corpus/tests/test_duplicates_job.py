@@ -200,10 +200,54 @@ def test_runs_take_the_words_the_settings_say_and_the_groups_job_compares_only_a
         run(jobs.groups_job, held, {}, {"a": files, "b": other})
 
 
+def _swapped(text: str, place: int, word: str) -> str:
+    words = text.split(" ")
+    words[place] = word
+    return " ".join(words)
+
+
+def test_a_chain_of_pairs_makes_groups_around_a_centre_not_one_group():
+    """A-B-C-D, each near the next, A far from C and D: B, the first of the most partners, is a centre and takes A
+    and C, each near it; D's only partner went to B's group, so D is left alone. B's exact copy is at 1 with it."""
+    a = _paragraph(60)
+    b = _swapped(a, 10, "zzb")
+    c = _swapped(b, 30, "zzc")
+    d = _swapped(c, 50, "zzd")
+    assert min(_jaccard(a, b), _jaccard(b, c), _jaccard(c, d)) >= THRESHOLD > max(_jaccard(a, c), _jaccard(b, d))
+    texts = [{"id": f"d-{at}", "kind": "plain", "content": one + "\n"} for at, one in enumerate([a, b, c, d, b])]
+    files = _groups([Snapshot(texts)])["files"]
+    contents = {one["id"]: one["content"] for one in texts}
+    members = lines(files[MEMBERS])
+    text_of = {one["index"]: contents[one["id"]][one["start"]:one["end"]] for one in members}
+    assert list(_by_group(files, contents).values()) == [[a, b, c, b]]  # in order of index; D alone
+    for one in members:  # every member near its centre, at the similarity it says
+        assert text_of[one["group"]] == b
+        expected = _jaccard(text_of[one["index"]], b)
+        assert one["similarity"] == pytest.approx(expected, abs=1e-4) and expected >= THRESHOLD
+    counts = json.loads(files[SUMMARY])["counts"]
+    assert (counts["groups"], counts["left_alone"], counts["left_alone_characters"]) == (1, 1, len(d))
+    assert counts["pairs_across_groups"] == 1  # C-D
+
+
+def test_centred_groups_are_the_same_whatever_the_pairs_order():
+    first = grouping.np.array([1, 2, 3, 3, 7], dtype=grouping.np.uint64)
+    second = grouping.np.array([2, 3, 4, 5, 8], dtype=grouping.np.uint64)
+    similarity = grouping.np.array([0.9, 0.85, 0.8, 0.95, 0.99])
+    copy, head = grouping.np.array([9], dtype=grouping.np.uint64), grouping.np.array([1], dtype=grouping.np.uint64)
+    found = grouping.centred(first, second, similarity, copy, head)
+    flipped = grouping.centred(second[::-1].copy(), first[::-1].copy(), similarity[::-1].copy(), copy, head)
+    assert all(grouping.np.array_equal(one, two) for one, two in zip(found, flipped))
+    nodes, centres, near, alone = found
+    # 1 (a copy and a partner) and 3 (three partners) weigh 2 and 3: 3 first takes 2, 4, 5; then 1 takes its copy;
+    # 7 and 8 tie, 7 the least
+    assert dict(zip(nodes.tolist(), centres.tolist())) == {1: 1, 9: 1, 2: 3, 3: 3, 4: 3, 5: 3, 7: 7, 8: 7}
+    assert near[nodes.tolist().index(9)] == 1.0 and alone.tolist() == []
+
+
 def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
-    """Paragraphs and copies with a few words changed, made from a seed: every kept pair has the similarity this
-    file measures, at the threshold or above, and every pair at 0.95 or above ends in one group (the bands miss
-    one with a chance below one in a million)."""
+    """Paragraphs and copies with a few words changed, made from a seed: every kept pair, and every member with its
+    centre, has the similarity this file measures, at the threshold or above, and of every pair at 0.95 or above
+    one at least is in a group (the bands miss one with a chance below one in a million)."""
     chosen = random.Random(11)
     paragraphs = []
     for at in range(40):
@@ -222,11 +266,15 @@ def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
                          for at in (one["first"], one["second"]))
         expected = _jaccard(first, second)
         assert one["similarity"] == pytest.approx(expected, abs=1e-4) and expected >= THRESHOLD
-    group_of = {contents[one["id"]][one["start"]:one["end"]]: one["group"] for one in members.values()}
+    text_of = {index: contents[one["id"]][one["start"]:one["end"]] for index, one in members.items()}
+    for index, one in members.items():  # every member near its centre
+        expected = _jaccard(text_of[index], text_of[one["group"]])
+        assert one["similarity"] == pytest.approx(expected, abs=1e-4) and expected >= THRESHOLD
+    grouped = set(text_of.values())
     close = [(one, two) for at, one in enumerate(paragraphs) for two in paragraphs[at + 1:]
              if one != two and _jaccard(one, two) >= 0.95]
     assert close
-    assert all(group_of.get(one) is not None and group_of.get(one) == group_of.get(two) for one, two in close)
+    assert all(one in grouped or two in grouped for one, two in close)
 
 
 def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pairs_at_a_time(monkeypatch):

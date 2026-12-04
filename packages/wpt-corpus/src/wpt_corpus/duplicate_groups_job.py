@@ -6,8 +6,9 @@ covers that code alone (wpt_corpus.code). Nothing it finds is written to
 the depot:
 
 1. Exact: the paragraphs whose words are the same share an exact key;
-   each such set becomes one group, its pairs of similarity 1, and only
-   its first paragraph (the least index) goes on.
+   only each set's first paragraph (the least index) goes on, and the
+   others, its copies, follow it into its group (step 4) at its
+   similarity with the centre.
 2. Buckets: the paragraphs that go on, by the value of each LSH band; a
    bucket of two or more makes the pairs to check (groups.bucket_pairs).
 3. Check: each pair to check, once, its two paragraphs read again from the
@@ -18,8 +19,14 @@ the depot:
    piece whole. Their shingles are found on worker processes. Where each
    paragraph lies is read from the inputs' locations once, and kept in the
    job's store as numbers.
-4. Groups: the paragraphs the kept pairs join (groups.components), each
-   group named by its least index.
+4. Groups around a centre (groups.centred): greedily, the paragraph with
+   the most exact copies and partners not yet in a group (the least index
+   among equal ones) becomes a centre and takes those partners, with their
+   copies; then again among those left. So every member is at THRESHOLD or
+   more with its centre (its exact copies at 1), and no chain of pairs
+   joins paragraphs far apart. A paragraph whose partners all went to
+   other groups, with no copy, is left in no group, and counted. Each
+   group is named by its centre's index.
 
 A paragraph's index is its place among the kept paragraphs of every
 input, the inputs taken in the order of their names. Steps 1 and 2 sort
@@ -33,9 +40,10 @@ The job takes no setting. Its inputs must all be made with the same
 parameters (paragraphs.parameters). It writes:
 
     members.jsonl     one line per paragraph in a group, in order of index: {group, index, id, revision, piece,
-                      start, end}
-    pairs.jsonl       one line per kept pair, by group: {group, first, second, similarity, exact}; first and second
-                      are indexes of members.jsonl, exact when their words are the same
+                      start, end, similarity}; group is the index of its centre, similarity the paragraph's with it
+    pairs.jsonl       one line per kept pair whose two paragraphs are in one group, by group: {group, first, second,
+                      similarity, exact}; first and second are indexes of members.jsonl, exact when their words
+                      are the same
     summary.json      {parameters, threshold, counts}
     summary.md        the counts as tables
 
@@ -320,31 +328,51 @@ def _lines(rows: list[dict]) -> bytes:
     return "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in rows).encode("utf-8")
 
 
-def _written(freight, inputs: _Inputs, first, second, similarities, exact, counts: dict):
-    """Write the members and the pairs of every group, and count them."""
-    nodes, named = grouping.components(first, second) if len(first) else (np.zeros(0, np.uint64),) * 2
+def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
+    """Write the members and the pairs of every group, and count them: exact (head, copy) the exact copies, near
+    (first, second, similarity) the near pairs kept."""
+    head, copy = exact
+    near_first, near_second, near_similarity = near
+    nodes, named, to_centre, alone = grouping.centred(near_first, near_second, near_similarity, copy, head)
     lengths = np.zeros(len(nodes), dtype=np.int64)
-    texts, owner = {}, np.zeros(len(nodes), dtype=np.int64)  # each node's text, as a number
+    texts = {}  # each text, as a number
+    owner = np.zeros(len(nodes), dtype=np.int64)  # each member's text
     freight.begin(MEMBERS)
     held = []
     for place, (index, entry, start, end) in enumerate(inputs.located(nodes)):
         lengths[place] = end - start
         owner[place] = texts.setdefault(entry[0], len(texts))
         held.append({"group": int(named[place]), "index": index, "id": entry[0], "revision": entry[1],
-                     "piece": entry[2], "start": start, "end": end})
+                     "piece": entry[2], "start": start, "end": end, "similarity": round(float(to_centre[place]), 4)})
         if len(held) >= 65_536:
             freight.append(MEMBERS, _lines(held))
             held = []
     freight.append(MEMBERS, _lines(held))
     freight.end(MEMBERS)
-    left, right = np.searchsorted(nodes, first), np.searchsorted(nodes, second)
-    group = named[left] if len(first) else np.zeros(0, dtype=np.uint64)
-    order = np.lexsort((second, first, group))
+    grouped_texts = len(texts)
+    alone_owner = np.zeros(len(alone), dtype=np.int64)
+    alone_characters = 0
+    for place, (_, entry, start, end) in enumerate(inputs.located(alone)):
+        alone_owner[place] = texts.setdefault(entry[0], len(texts))
+        alone_characters += end - start
+    first = np.concatenate([head, near_first])
+    second = np.concatenate([copy, near_second])
+    similarities = np.concatenate([np.ones(len(head)), near_similarity])
+    is_exact = np.concatenate([np.ones(len(head), dtype=bool), np.zeros(len(near_first), dtype=bool)])
+    group_of = np.full(len(first), -1, dtype=np.int64)
+    if len(first):
+        place_first = np.minimum(np.searchsorted(nodes, first), max(len(nodes) - 1, 0))
+        place_second = np.minimum(np.searchsorted(nodes, second), max(len(nodes) - 1, 0))
+        found = (len(nodes) > 0) & (nodes[place_first] == first) & (nodes[place_second] == second)
+        same = found & (named[place_first] == named[place_second])
+        group_of[same] = named[place_first][same].astype(np.int64)
+    inside = np.flatnonzero(group_of >= 0)
+    order = inside[np.lexsort((second[inside], first[inside], group_of[inside]))]
     freight.begin(PAIRS)
     held = []
-    for at in order:
-        held.append({"group": int(group[at]), "first": int(first[at]), "second": int(second[at]),
-                     "similarity": round(float(similarities[at]), 4), "exact": bool(exact[at])})
+    for at in order.tolist():
+        held.append({"group": int(group_of[at]), "first": int(first[at]), "second": int(second[at]),
+                     "similarity": round(float(similarities[at]), 4), "exact": bool(is_exact[at])})
         if len(held) >= 65_536:
             freight.append(PAIRS, _lines(held))
             held = []
@@ -356,15 +384,20 @@ def _written(freight, inputs: _Inputs, first, second, similarities, exact, count
     slot = np.searchsorted(names, named)
     np.add.at(total, slot, lengths)
     np.maximum.at(largest, slot, lengths)
-    within = owner[left] == owner[right] if len(first) else np.zeros(0, dtype=bool)
+    every = np.concatenate([nodes, alone])  # every paragraph of a kept pair: in a group, or left alone
+    order = np.argsort(every)
+    every, every_owner = every[order], np.concatenate([owner, alone_owner])[order]
+    within = every_owner[np.searchsorted(every, first)] == every_owner[np.searchsorted(every, second)]
     counts.update({
-        "kept_pairs": len(first), "exact_pairs": int(exact.sum()), "near_pairs": int((~exact).sum()),
+        "kept_pairs": len(first), "exact_pairs": int(is_exact.sum()), "near_pairs": int((~is_exact).sum()),
         "pairs_within_a_text": int(within.sum()), "pairs_across_texts": int((~within).sum()),
+        "pairs_across_groups": int(len(first) - len(inside)),
         "groups": len(names), "grouped_paragraphs": len(nodes), "grouped_characters": int(lengths.sum()),
         "removable_characters": int((total - largest).sum()), "largest_group": int(sizes.max()) if len(sizes) else 0,
+        "left_alone": len(alone), "left_alone_characters": int(alone_characters),
         "group_sizes": [int(((sizes >= low) & (sizes < high)).sum())
                         for low, high in zip(GROUP_SIZES, [*GROUP_SIZES[1:], 1 << 62])],
-        "texts_with_a_grouped_paragraph": len(texts)})
+        "texts_with_a_grouped_paragraph": grouped_texts})
 
 
 def groups_job(freight) -> dict:
@@ -383,9 +416,7 @@ def groups_job(freight) -> dict:
     steps.said("buckets", f"{counts['buckets']:,} buckets")
     near_first, near_second, near_similarity = _checked(freight, inputs, pairs, counts)
     steps.said("check", f"{counts['checked']:,} pairs checked, {len(near_first):,} kept")
-    exact = np.concatenate([np.ones(len(first), dtype=bool), np.zeros(len(near_first), dtype=bool)])
-    _written(freight, inputs, np.concatenate([first, near_first]), np.concatenate([second, near_second]),
-             np.concatenate([np.ones(len(first)), near_similarity]), exact, counts)
+    _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
     steps.said("groups", f"{counts['groups']:,} groups of {counts['grouped_paragraphs']:,} paragraphs")
     freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts},
                                       sort_keys=True).encode("utf-8"))
@@ -422,6 +453,10 @@ def table(counts: dict, made_with: dict) -> str:
             ("characters past each group's longest", counts["removable_characters"],
              share(counts["removable_characters"], counts["characters"])),
             ("largest group", counts["largest_group"], ""),
+            ("paragraphs of a kept pair left in no group", counts["left_alone"], ""),
+            ("characters of those", counts["left_alone_characters"], share(counts["left_alone_characters"],
+                                                                         counts["characters"])),
+            ("kept pairs across two groups", counts["pairs_across_groups"], ""),
             ("texts with a grouped paragraph", counts["texts_with_a_grouped_paragraph"], "")]
     text = (f"# Near-duplicate paragraphs\n\nJaccard similarity of {made_with['shingle']}-word shingles at "
             f"{THRESHOLD} or above, paragraphs of {made_with['min_words']} words or more, long blocks cut into runs "

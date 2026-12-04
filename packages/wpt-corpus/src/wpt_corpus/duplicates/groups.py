@@ -1,6 +1,7 @@
 """From the signatures of every kept paragraph to groups of near-duplicates:
 the buckets of equal keys (runs), the pairs a bucket makes to check
-(bucket_pairs), the groups the checked pairs join (components), and rows
+(bucket_pairs), the groups made around a centre from the checked pairs
+(centred), and rows
 kept on disk while they wait to be sorted (Spill).
 
 Every paragraph is known by its number among all those read (its index),
@@ -8,9 +9,11 @@ so the arrays here hold numbers alone, and none holds a paragraph's text.
 
     runs(keys)                   where each run of two or more equal keys begins and ends, the keys sorted
     bucket_pairs(members, runs)  the pairs of paragraphs a bucket makes to check
-    components(first, second)    the paragraphs the pairs join, and each one's group: the least index in it
+    centred(first, second, similarity, copy, head)   the groups around a centre, every member near its centre
     Spill(put, get, name, partitions, width)   rows of 64-bit values kept by partition in the job's store
 """
+
+import heapq
 
 import numpy as np
 
@@ -54,25 +57,58 @@ def bucket_pairs(members: np.ndarray, begins: np.ndarray, ends: np.ndarray) -> t
     return np.concatenate(found_first), np.concatenate(found_second)
 
 
-def components(first: np.ndarray, second: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(the paragraphs the pairs (first[n], second[n]) name, sorted, the group of each: the least paragraph of the
-    pairs' connected part it lies in)."""
-    nodes = np.unique(np.concatenate([first, second]))
+def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy: np.ndarray, head: np.ndarray
+            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Groups around a centre, from the near pairs (first[n], second[n], similarity[n]) and the exact copies
+    (copy[n] has the same words as head[n]; only heads are in near pairs): (the paragraphs in a group, sorted, the
+    centre of each, which names its group, each one's similarity with its centre, the paragraphs of a near pair left
+    in no group, sorted).
+
+    Greedy, the same on every run: a head's weight is its exact copies and its partners not yet in a group; the
+    head of most weight, the least index among equal ones, becomes a centre, and takes every partner not yet in a
+    group, with its copies; then again among those left. So every member is at its pair's similarity or more with
+    its centre, and a head whose partners all went to other groups, with no copy, is left alone."""
+    owners, copies = np.unique(head, return_counts=True)
+    nodes = np.unique(np.concatenate([first, second, owners]))
+    weights = np.zeros(len(nodes), dtype=np.int64)
+    weights[np.searchsorted(nodes, owners)] = copies
     left, right = np.searchsorted(nodes, first), np.searchsorted(nodes, second)
-    label = np.arange(len(nodes))
-    while True:
-        least = np.minimum(label[left], label[right])
-        moved = label.copy()
-        np.minimum.at(moved, left, least)
-        np.minimum.at(moved, right, least)
-        while True:  # each label to its label's label, until none moves: a path of any length in few rounds
-            jumped = moved[moved]
-            if np.array_equal(jumped, moved):
-                break
-            moved = jumped
-        if np.array_equal(moved, label):
-            return nodes, nodes[label]
-        label = moved
+    source, target = np.concatenate([left, right]), np.concatenate([right, left])
+    order = np.lexsort((target, source))
+    target, measured = target[order], np.concatenate([similarity, similarity])[order]
+    offsets = np.concatenate([[0], np.cumsum(np.bincount(source, minlength=len(nodes)))])
+    free = np.diff(offsets)  # each head's partners not yet in a group
+    centre = np.full(len(nodes), -1, dtype=np.int64)
+    to_centre = np.zeros(len(nodes))
+    queue = [(-int(weight), at) for at, weight in enumerate((weights + free).tolist())]
+    heapq.heapify(queue)
+    while queue:
+        weight, at = heapq.heappop(queue)
+        if centre[at] >= 0:
+            continue
+        now = int(weights[at] + free[at])
+        if now != -weight:  # partners went to other groups since: back in line at its weight now
+            heapq.heappush(queue, (-now, at))
+            continue
+        if now == 0:
+            continue  # left alone
+        partners = target[offsets[at]:offsets[at + 1]]
+        open_ = centre[partners] < 0
+        taken = partners[open_]
+        centre[at], to_centre[at] = at, 1.0
+        centre[taken], to_centre[taken] = at, measured[offsets[at]:offsets[at + 1]][open_]
+        for one in [at, *taken.tolist()]:
+            np.subtract.at(free, target[offsets[one]:offsets[one + 1]], 1)
+    grouped = centre >= 0
+    alone = nodes[~grouped]
+    heads, centres, similarities = nodes[grouped], nodes[centre[grouped]], to_centre[grouped]
+    if len(copy):
+        place = np.searchsorted(nodes, head)
+        heads = np.concatenate([heads, copy])
+        centres = np.concatenate([centres, nodes[centre[place]]])
+        similarities = np.concatenate([similarities, to_centre[place]])
+    order = np.argsort(heads, kind="stable")
+    return heads[order], centres[order], similarities[order], alone
 
 
 class Spill:
