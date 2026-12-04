@@ -1,4 +1,4 @@
-"""The duplicates jobs (wpt_corpus.duplicates_job) run over the exchange,
+"""The duplicates jobs (wpt_corpus.duplicates_job, duplicate_groups_job) run over the exchange,
 against a stand-in of the freight's side (freight_stand_in): the
 paragraphs of each slice, and the groups their deliveries make. Every
 text is made up here. The expected similarities are measured by this
@@ -12,10 +12,11 @@ import re
 import pytest
 from freight_stand_in import Failed, Snapshot, run
 
-from wpt_corpus import duplicates_job, jobs
+from wpt_corpus import duplicate_groups_job, jobs
 from wpt_corpus.duplicates import groups as grouping
-from wpt_corpus.duplicates.paragraphs import MIN_WORDS, SHINGLE, THRESHOLD
-from wpt_corpus.duplicates_job import LOCATIONS, MEMBERS, PAIRS, SIGNATURES, SUMMARY, TABLE
+from wpt_corpus.duplicates.paragraphs import MIN_WORDS, RUN_WORDS, SHINGLE, THRESHOLD
+from wpt_corpus.duplicate_groups_job import MEMBERS, PAIRS, TABLE
+from wpt_corpus.duplicates_job import LOCATIONS, SIGNATURES, SUMMARY
 
 WORDS = [f"{a}{b}" for a in ("ka", "lo", "mi", "nu", "po", "ra", "si", "tu") for b in
          ("bel", "cor", "dan", "fin", "gal", "hem", "jor", "kel", "lum", "mor")]
@@ -128,6 +129,43 @@ def test_a_paragraph_of_a_long_text_is_placed_in_its_piece():
     assert found == {("d-9", 1): BASE, ("d-1", None): NEAR}
 
 
+def _words(text: str) -> int:
+    return len(re.findall(r"[0-9A-Za-z\u0080-\U0010ffff]+", text))
+
+
+def test_a_repository_is_cut_at_its_files_and_a_long_block_into_runs_at_line_ends():
+    lines = [_paragraph(200 + at, words=10) for at in range(100)]  # a block of 1,000 words, ten a line
+    one_line = _paragraph(300, words=1000)  # a line far longer than a run
+    content = ("=== src/a.py\n" + "\n".join(lines[:5]) + "\n=== src/b.py\n" + "\n".join(lines[5:10])
+               + "\n\n=== ann is now known as ann_away\n" + "\n".join(lines[10:13]) + "\n\n" + "\n".join(lines)
+               + "\n\n" + one_line + "\n")
+    files = run(jobs.paragraphs_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]), {})["files"]
+    spans = [content[start:end] for start, end in lines_of(files)]
+    assert spans[0] == "\n".join(lines[:5]) and spans[1] == "\n".join(lines[5:10])  # no file line in either
+    assert spans[2].startswith("=== ann is now known as")  # an IRC line is no file's
+    block, long_line = spans[3:8], spans[8:]
+    assert "\n".join(block) == "\n".join(lines)  # five runs, each cut at a line end
+    assert [_words(one) for one in block] == [RUN_WORDS] * 5
+    assert len(long_line) == 5 and "".join(long_line) == one_line and all(
+        abs(_words(one) - RUN_WORDS) <= 1 for one in long_line)
+
+
+def lines_of(files: dict) -> list:
+    return [span for one in lines(files[LOCATIONS]) for span in one["spans"]]
+
+
+def test_runs_take_the_words_the_settings_say_and_the_groups_job_compares_only_alike_runs():
+    content = "\n".join(_paragraph(400 + at, words=10) for at in range(40)) + "\n"  # 400 words
+    held = Snapshot([{"id": "r", "kind": "plain", "content": content}])
+    files = run(jobs.paragraphs_job, held, {"run_words": 100})["files"]
+    assert [_words(content[start:end]) for start, end in lines_of(files)] == [100] * 4
+    with pytest.raises(Failed, match="run_words"):
+        run(jobs.paragraphs_job, held, {"run_words": 5})
+    other = run(jobs.paragraphs_job, held, {})["files"]
+    with pytest.raises(Failed, match="inputs before it"):
+        run(jobs.groups_job, held, {}, {"a": files, "b": other})
+
+
 def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
     """Paragraphs and copies with a few words changed, made from a seed: every kept pair has the similarity this
     file measures, at the threshold or above, and every pair at 0.95 or above ends in one group (the bands miss
@@ -135,7 +173,7 @@ def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
     chosen = random.Random(11)
     paragraphs = []
     for at in range(40):
-        base = _paragraph(100 + at, words=chosen.randint(MIN_WORDS, 400))
+        base = _paragraph(100 + at, words=chosen.randint(MIN_WORDS, 290))  # one run each
         paragraphs.append(base)
         for copy in range(chosen.randint(0, 3)):
             paragraphs.append(_changed(base, 1000 * at + copy, chosen.randint(0, 4)))
@@ -162,8 +200,8 @@ def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pai
     texts = _texts() + [{"id": f"e-{at}", "kind": "plain", "content": _changed(BASE, 50 + at, 1) + "\n"}
                         for at in range(grouping.ALL_PAIRS + 4)]  # a bucket past ALL_PAIRS
     whole = _groups([Snapshot(texts)])["files"]
-    monkeypatch.setattr(duplicates_job, "PARTITION_BYTES", 64)
-    monkeypatch.setattr(duplicates_job, "CHECK_PAIRS", 3)
+    monkeypatch.setattr(duplicate_groups_job, "PARTITION_BYTES", 64)
+    monkeypatch.setattr(duplicate_groups_job, "CHECK_PAIRS", 3)
     monkeypatch.setattr(grouping, "SPILL_BYTES", 100)
     cut = _groups([Snapshot(texts)])["files"]
     assert {path: cut[path] for path in (MEMBERS, PAIRS)} == {path: whole[path] for path in (MEMBERS, PAIRS)}

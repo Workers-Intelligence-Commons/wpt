@@ -1,5 +1,6 @@
 """wpt duplicates run by the real freight (its queue, its sandbox, its
-readers, its store and the jobs of wpt_corpus.duplicates_job) on a
+readers, its store and the jobs of wpt_corpus.duplicates_job and
+duplicate_groups_job) on a
 snapshot named by its name: slices whose paragraphs the groups job
 gathers, a copy found across two slices, the same command run again
 finding every delivery on the dock; and a groups job cut short resuming to
@@ -20,7 +21,8 @@ from freight.job import Job
 from wpt.duplicates import main as duplicates
 from wpt_corpus import jobs
 from wpt_corpus.code import code
-from wpt_corpus.duplicates_job import LOCATIONS, MEMBERS, PAIRS
+from wpt_corpus.duplicate_groups_job import MEMBERS, PAIRS
+from wpt_corpus.duplicates_job import LOCATIONS
 
 REAL = {name: getattr(api, name) for name in ("request", "wait", "jobs", "key", "delivery", "deliveries_on")}
 WORDS = ("amber basil cedar dune ember fjord grove heron iris juniper kelp lichen moss nettle oak pine quartz reed "
@@ -63,11 +65,12 @@ def test_wpt_duplicates_groups_copies_across_slices_and_finds_its_deliveries_aga
     assert sorted(one["result"]["slice"] for one in slices) == [[0, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 1]]
     members = [json.loads(line) for line in _file(dock, groups, MEMBERS).decode().splitlines()]
     pairs = [json.loads(line) for line in _file(dock, groups, PAIRS).decode().splitlines()]
-    texts = {one["id"]: one for one in members}
-    assert len(members) == 3 and len(texts) == 3 and len({one["group"] for one in members}) == 1
-    assert sorted(one["end"] - one["start"] for one in members) == sorted([len(PARAGRAPH), len(COPY),
-                                                                           len(PARAGRAPH)])
-    assert sorted(one["exact"] for one in pairs) == [False, True]
+    # the stories of the fixture repeat runs of their own; TEXTS' copies are the members of PARAGRAPH's length
+    ours = [one for one in members if one["end"] - one["start"] in (len(PARAGRAPH), len(COPY))]
+    texts = {one["id"]: one for one in ours}
+    assert len(ours) == 3 and len(texts) == 3 and len({one["group"] for one in ours}) == 1
+    (group,) = {one["group"] for one in ours}
+    assert sorted(one["exact"] for one in pairs if one["group"] == group) == [False, True]
     holding = [one for one in slices
                if {json.loads(line)["id"] for line in _file(dock, one, LOCATIONS).decode().splitlines()} & set(texts)]
     assert len(holding) >= 2  # the copies lie in different slices

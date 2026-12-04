@@ -5,7 +5,8 @@ their near-duplicate paragraphs (jobs), each one program the freight runs on a s
 format a corpus is delivered in (texts) and the token file format training
 reads (shards).
 
-    corpus_job, vocabulary_job, measure_job, noise_job, duplicates_job   each job's entry, in a module of its own
+    corpus_job, vocabulary_job, measure_job, noise_job, duplicates_job, duplicate_groups_job   each job's entry,
+               in a module of its own
     slices     a slice of a snapshot's plain texts read, and the work on them spread over worker processes
     sampling   the sample of plain texts the vocabulary and measure jobs read
     exchange   the job's end of its exchange with the freight

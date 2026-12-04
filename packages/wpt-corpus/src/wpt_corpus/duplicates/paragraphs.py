@@ -3,11 +3,21 @@ the MinHash signature of each one's shingles, cut into LSH bands, and the
 shingles themselves, which the real similarity of two paragraphs is
 measured on.
 
-A paragraph is the text between blank lines (a line of spaces, tabs or
-carriage returns alone counts as blank): it runs from the start of its
-first line to the end of its last, its line end excluded, and its places
+A paragraph is cut in three steps. A block is the text between blank
+lines (a line of spaces, tabs or carriage returns alone counts as blank),
+a line that begins a repository's file (`=== path`, as the depot writes
+it) ending a block too and belonging to none. A block of more words than
+1.5 times the run length (run_words, RUN_WORDS by default) is then cut
+into round(words / run_words) runs of about equal words: each cut goes to
+the line end nearest the run's planned end, or, when no line end of the
+block lies within half a run of it (a line far longer than a run), to the
+start of the planned word itself, inside its line. A paragraph runs from
+the start of its first line (or word) to the end of its last line (or the
+start of the next run's first word), its line end excluded, and its places
 are counted in characters (Python's str) from the start of the entry, a
-piece's from the piece's own start, as the noise job counts them.
+piece's from the piece's own start, as the noise job counts them. A cut
+falls where a block's words reach a share of it, so a copy of a block
+with lines added near its start may be cut elsewhere than the block.
 
 Its words are the runs of letters and digits, any byte of a character
 outside ASCII counting as a letter, with ASCII capitals made small: so
@@ -31,14 +41,15 @@ same order.
 Every value is computed with numpy on whole arrays, the same on every
 machine: the same text gives the same bytes.
 
-    signed(item)          (the locations lines, the signature rows, the sizes) of a worker's item of entries
-    shingles(content)     {the character where a kept paragraph begins: its shingles, sorted and unique}
-    wanted_shingles(item)     the shingles of the paragraphs wanted of each entry of a worker's item
-    similarity(a, b)      the Jaccard similarity of two paragraphs' shingles
-    PARAMETERS            what decides the signatures, which every delivery records
+    signed(item, run_words)       (the locations lines, the signature rows, the sizes) of a worker's item of entries
+    span_shingles(text)           the shingles of one paragraph's text, sorted and unique
+    wanted_shingles(item, run_words)   the shingles of the paragraphs wanted of each entry of a worker's item
+    similarity(a, b)              the Jaccard similarity of two paragraphs' shingles
+    parameters(run_words)         what decides the signatures, which every delivery records
 """
 
 import json
+import re
 
 import numpy as np
 
@@ -48,10 +59,9 @@ BANDS, ROWS = 16, 8  # an LSH band is ROWS rows of the signature; BANDS * ROWS =
 THRESHOLD = 0.8  # the least Jaccard similarity of two paragraphs' shingles that makes them near-duplicates
 MIN_WORDS = 30  # the fewest words a kept paragraph holds: shorter ones (titles, list items, short lines) are many,
 # hold little of the text, and are the noise job's to find
-SIZES = (0, 1, 5, 10, 20, 30, 50, 100, 200, 500, 1000, 10_000)  # the least words of each row of the sizes' table
+RUN_WORDS = 200  # about the words of each run a long block is cut into
+SIZES = (0, 1, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 10_000)  # the least words of each row of the sizes' table
 COLUMNS = 2 + BANDS  # a signature row: the exact key's two values, then each band's
-PARAMETERS = {"shingle": SHINGLE, "hashes": HASHES, "bands": BANDS, "rows": ROWS, "min_words": MIN_WORDS,
-              "paragraph": "blank-line", "words": "ascii-alnum-or-non-ascii-lowered", "version": 2}
 CHUNK = 1 << 15  # shingles whose hashes are computed at once: CHUNK x HASHES x 4 bytes of memory
 
 _U = np.uint64
@@ -63,6 +73,7 @@ _WORD = np.zeros(256, dtype=bool)
 _WORD[[*range(48, 58), *range(65, 91), *range(97, 123), *range(128, 256)]] = True
 _LOWER = np.arange(256, dtype=np.uint8)
 _LOWER[65:91] += 32
+_FILE = re.compile(rb"=== \S+[ \t\r]*")  # a line that begins a repository's file, whole (noise.regions.FILE)
 
 
 def _constants(count: int, seed: int) -> np.ndarray:
@@ -93,11 +104,18 @@ def _mixed(value: np.ndarray) -> np.ndarray:
         return value ^ (value >> _U(31))
 
 
+def parameters(run_words: int = RUN_WORDS) -> dict:
+    """What decides the signatures: two deliveries made with other parameters are not compared."""
+    return {"shingle": SHINGLE, "hashes": HASHES, "bands": BANDS, "rows": ROWS, "min_words": MIN_WORDS,
+            "paragraph": "blank-line-file-line-runs", "run_words": run_words,
+            "words": "ascii-alnum-or-non-ascii-lowered", "version": 3}
+
+
 class _Cut:
     """The paragraphs of one content (UTF-8 bytes), as the module says: for every paragraph its first and last
     character (end excluded) and its words; its words' hashes and where each paragraph's begin among them."""
 
-    def __init__(self, content: bytes):
+    def __init__(self, content: bytes, run_words: int):
         data = np.frombuffer(content, dtype=np.uint8)
         size = len(data)
         characters = np.zeros(size + 1, dtype=np.int64)  # the character each byte begins, from its place
@@ -108,18 +126,56 @@ class _Cut:
         filled = np.zeros(size + 1, dtype=np.int64)
         np.cumsum(~_SPACE[data], out=filled[1:])
         full = filled[line_ends] > filled[line_starts]
+        marked = np.flatnonzero(full & (line_ends - line_starts >= 5))
+        marked = marked[(data[line_starts[marked]] == 61) & (data[line_starts[marked] + 1] == 61)
+                        & (data[line_starts[marked] + 2] == 61) & (data[line_starts[marked] + 3] == 32)]
+        for at in marked:  # a file's line is no paragraph's
+            if _FILE.fullmatch(content, line_starts[at], line_ends[at]):
+                full[at] = False
         before = np.concatenate([[False], full[:-1]])
         after = np.concatenate([full[1:], [False]])
-        starts = line_starts[full & ~before]  # bytes
+        starts = line_starts[full & ~before]  # bytes: each block's
         ends = line_ends[full & ~after]
         word = _WORD[data]
         edge = np.diff(np.concatenate([[False], word, [False]]).astype(np.int8))
         word_starts, word_ends = np.flatnonzero(edge == 1), np.flatnonzero(edge == -1)
+        starts, ends = _runs(starts, ends, line_starts, line_ends, word_starts, run_words)
         self.first_word = np.searchsorted(word_starts, starts)  # each paragraph's first word, among all
         self.words = np.searchsorted(word_starts, ends) - self.first_word
         self.starts, self.ends = characters[starts], characters[ends]
         self.length = int(characters[-1])
         self.hashes = _word_hashes(_LOWER[data], word_starts, word_ends)
+
+
+def _runs(starts, ends, line_starts, line_ends, word_starts, run_words: int) -> tuple[np.ndarray, np.ndarray]:
+    """(starts, ends) in bytes of the paragraphs of the blocks starts[n] to ends[n], each block of more than 1.5
+    run_words words cut into runs as the module says."""
+    first = np.searchsorted(word_starts, starts)
+    words = np.searchsorted(word_starts, ends) - first
+    runs = np.maximum(1, (2 * words + run_words) // (2 * run_words))  # words / run_words, rounded half up
+    cut = np.flatnonzero(runs >= 2)
+    if not len(cut):
+        return starts, ends
+    count = runs[cut] - 1
+    block = np.repeat(cut, count)
+    nth = np.arange(int(count.sum())) - np.repeat(np.cumsum(count) - count, count) + 1
+    planned = first[block] + nth * words[block] // runs[block]  # the first word of each run after the first
+    place = word_starts[planned]
+    line = np.searchsorted(line_starts, place, side="right") - 1  # the line it lies in
+    words_before = np.searchsorted(word_starts, line_starts[line])  # the words before that line
+    words_through = np.searchsorted(word_starts, line_ends[line])  # the words up to its end
+    far = np.iinfo(np.int64).max
+    before = np.where(line_starts[line] > starts[block], planned - words_before, far)  # cut at the line's start
+    after = np.where(line_ends[line] < ends[block], words_through - planned, far)  # cut at its end
+    nearest = np.minimum(before, after)
+    inside = nearest > run_words // 2
+    use_before = (before <= after) & ~inside
+    end = np.where(inside, place, np.where(use_before, line_ends[np.maximum(line - 1, 0)], line_ends[line]))
+    begin = np.where(inside, place,
+                     np.where(use_before, line_starts[line], line_starts[np.minimum(line + 1, len(line_starts) - 1)]))
+    end, keep = np.unique(end, return_index=True)  # two runs' planned ends at one line end make one cut
+    begin = begin[keep]
+    return np.sort(np.concatenate([starts, begin])), np.sort(np.concatenate([end, ends]))
 
 
 def _word_hashes(data: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
@@ -212,7 +268,7 @@ def sizes_table() -> list[list[int]]:
     return [[0, 0] for _ in SIZES]
 
 
-def signed(item: list[tuple[dict, bytes]]) -> tuple[bytes, bytes, dict]:
+def signed(item: list[tuple[dict, bytes]], run_words: int = RUN_WORDS) -> tuple[bytes, bytes, dict]:
     """(the locations lines, the signature rows, the counts) of the entries of an item, each with its content. A
     locations line is {id, revision, piece, spans [[start, end], ...]}, for an entry with a kept paragraph; the
     signature rows are COLUMNS 64-bit values each (little-endian), one a kept paragraph, in the order of the lines'
@@ -221,7 +277,7 @@ def signed(item: list[tuple[dict, bytes]]) -> tuple[bytes, bytes, dict]:
     counts = {"entries": 0, "characters": 0, "paragraphs": 0, "kept": 0, "kept_characters": 0,
               "sizes": sizes_table()}
     for entry, content in item:
-        cut = _Cut(content)
+        cut = _Cut(content, run_words)
         counts["entries"] += 1
         counts["characters"] += cut.length
         lengths = cut.ends - cut.starts
@@ -248,21 +304,27 @@ def signed(item: list[tuple[dict, bytes]]) -> tuple[bytes, bytes, dict]:
     return text.encode("utf-8"), b"".join(rows), counts
 
 
-def shingles(content: bytes) -> dict[int, np.ndarray]:
-    """{the character where a kept paragraph of content begins: its shingles' hashes, sorted and unique}."""
-    cut = _Cut(content)
-    kept = np.flatnonzero(cut.words >= MIN_WORDS)
-    shingled, offsets = _shingled(cut, kept)
-    return {int(cut.starts[at]): np.unique(shingled[offsets[n]:offsets[n + 1]]) for n, at in enumerate(kept)}
+def span_shingles(data: bytes) -> np.ndarray:
+    """The shingles' hashes of one paragraph's text (UTF-8 bytes), sorted and unique: the same as the cut gives
+    them, since a paragraph begins and ends where no word goes on past it."""
+    array = np.frombuffer(data, dtype=np.uint8)
+    edge = np.diff(np.concatenate([[False], _WORD[array], [False]]).astype(np.int8))
+    hashes = _word_hashes(_LOWER[array], np.flatnonzero(edge == 1), np.flatnonzero(edge == -1))
+    count = max(len(hashes) - SHINGLE + 1, 0)
+    with np.errstate(over="ignore"):
+        every = np.zeros(count, dtype=_U)
+        for at in range(SHINGLE):
+            every += hashes[at:at + count] * _SHINGLED[at]
+    return np.unique(_mixed(every))
 
 
 def wanted_shingles(item: list[tuple]) -> list[tuple]:
-    """[(entry, {start: its shingles})] of each (entry, content, starts) of item, for the kept paragraphs that begin
-    at those starts: what a worker process of the check gives back."""
+    """[(key, [the shingles of each span])] of each (key, content, spans) of item, a span [start, end] in characters
+    of the content: what a worker process of the check gives back."""
     found = []
-    for entry, content, starts in item:
-        held = shingles(content)
-        found.append((entry, {start: held[start] for start in starts}))
+    for key, content, spans in item:
+        text = content.decode("utf-8")
+        found.append((key, [span_shingles(text[start:end].encode("utf-8")) for start, end in spans]))
     return found
 
 

@@ -13,6 +13,7 @@ talks to the freight on its standard input and output
     duplicates   where each paragraph of the plain texts of a slice lies, and its signature
                  (wpt_corpus.duplicates_job)
     duplicate groups   the groups of near-duplicate paragraphs among duplicates jobs' deliveries, its inputs
+                 (wpt_corpus.duplicate_groups_job)
 
 Each part, and the sample of a vocabulary or a measure, is chosen by WPT's
 rule (wpt_corpus.parts.shares) from its settings: kinds, shares [{tag,
@@ -28,7 +29,7 @@ The settings of each:
     measure      {shares, alpha, bytes}
     noise        {slice}: [start, end], the part of the listing's keys read, [0, 1] when none
     noise summary   none
-    duplicates   {slice}, as noise
+    duplicates   {slice, run_words}: slice as noise; run_words, about the words of each run a long block is cut into
     duplicate groups   none
 
 What each answers with `done`, which the delivery note keeps as its
@@ -49,14 +50,16 @@ the same answers make the same calls, which is how the freight resumes a
 job.
 
 Each job lives in a module of its own (wpt_corpus.corpus_job,
-vocabulary_job, measure_job, noise_job, duplicates_job) that imports only what that job needs, so the
-code a request sends for one, and its delivery key, covers that job's code
+vocabulary_job, measure_job, noise_job, duplicates_job,
+duplicate_groups_job) that imports only what that job needs, so the code
+a request sends for one, and its delivery key, covers that job's code
 alone (wpt_corpus.code): a change to the corpus writer changes no
-vocabulary's key.
+vocabulary's key, and a change to how duplicates are grouped no slice's.
 """
 
 from .corpus_job import corpus_job
-from .duplicates_job import groups_job, paragraphs_job
+from .duplicate_groups_job import groups_job
+from .duplicates_job import paragraphs_job
 from .measure_job import INPUT, measure_job
 from .noise_job import noise_job, summary_job
 from .vocabulary_job import vocabulary_job
@@ -67,7 +70,7 @@ MEASURE = "wpt_corpus.measure_job:measure"
 NOISE = "wpt_corpus.noise_job:noise"
 NOISE_SUMMARY = "wpt_corpus.noise_job:summary"
 DUPLICATES = "wpt_corpus.duplicates_job:paragraphs"
-DUPLICATE_GROUPS = "wpt_corpus.duplicates_job:groups"
+DUPLICATE_GROUPS = "wpt_corpus.duplicate_groups_job:groups"
 __all__ = ["CORPUS", "DUPLICATES", "DUPLICATE_GROUPS", "INPUT", "MEASURE", "NOISE", "NOISE_SUMMARY", "VOCABULARY",
            "corpus_job", "groups_job", "measure_job", "noise_job", "paragraphs_job", "summary_job",
            "vocabulary_job"]
