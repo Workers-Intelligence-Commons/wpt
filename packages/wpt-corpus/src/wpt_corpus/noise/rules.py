@@ -219,8 +219,10 @@ def _long_line(text: str) -> bool:
     return (first < 0 and len(text) >= 1000) or first >= 1000 or _LONG_LINE.search(text) is not None
 
 
-machine_line = _lines(r"^(?:[ \t]*[\[{(]?[ \t]*(?:(?:0[xX])?[0-9a-fA-F]+[ \t]*[,;][ \t]*){100,}.*"
-                      r"|[ \t\"']*[A-Za-z0-9+/]{1000,}={0,2}[ \t\"',;]*)$", _long_line, skip=())
+# A run that what follows it can never begin is taken whole (*+, ++, {n,}+): given back a piece at a time, a line of
+# blanks, dots or digits is read again from each place in it, its length squared.
+machine_line = _lines(r"^(?:[ \t]*+[\[{(]?[ \t]*+(?:(?:0[xX])?[0-9a-fA-F]++[ \t]*+[,;][ \t]*+){100,}+.*"
+                      r"|[ \t\"']*+[A-Za-z0-9+/]{1000,}+={0,2}[ \t\"',;]*+)$", _long_line, skip=())
 machine_line.__doc__ = """A line of 100 numbers or more (decimal or hexadecimal) joined by commas, or a line that is
 one run of base64 of 1,000 characters or more: byte arrays and blobs, inside code too. Keeps the lines of a data file
 that hold words, and every line of numbers shorter than that, a table's rows among them."""
@@ -232,7 +234,9 @@ def issue_template_comment(text: Text):
     spans = []
     for start, end, path in text.sections:
         if path.startswith(".github/"):
-            spans += [one.span() for one in _COMMENT.finditer(text.text, start, end)]
+            # a <!-- after the file's last --> reads to the file's end: it is not tried
+            last = text.text.rfind("-->", start, end)
+            spans += [one.span() for one in _COMMENT.finditer(text.text, start, last + 3)] if last >= 0 else []
     return spans
 
 
@@ -270,7 +274,7 @@ internal_link = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(#[^)\s]*\)", "
 internal_link.__doc__ = """A link to a place of the same document, `[Table 1](#T1)`: its `[` and its `](#T1)`, the
 link's text kept. Keeps links in code."""
 
-reference_line = _lines(r"^[ \t]*(?:\d+\.|[-*])?[ \t]*↑.*$", "↑")
+reference_line = _lines(r"^[ \t]*+(?:\d+\.|[-*])?[ \t]*+↑.*$", "↑")
 reference_line.__doc__ = """A reference of an encyclopedia article: a line that begins with `↑`, numbered or listed
 (`7. ↑ ...`, `- ↑ ...`). Keeps every other numbered or listed line."""
 
@@ -498,12 +502,12 @@ def federal_register_header(text: Text):
     return outside(merged(spans), text.code)
 
 
-dot_leader = _matches(r"\.{5,}(?=[ \t]|$)", ".....", flags=re.M)
+dot_leader = _matches(r"(?<!\.)\.{5,}+(?=[ \t]|$)", ".....", flags=re.M)
 dot_leader.__doc__ = """Leader dots, five or more before a space or a line's end (`Galesburg......  IL`). Keeps an
 ellipsis, dots glued to the next word, and code."""
 
 
-_RULE = re.compile(r"^[ \t]*(?=(?:[ \t]*[-=_]){10})[-=_](?:[ \t]*[-=_])*[ \t]*$", re.M)
+_RULE = re.compile(r"^[ \t]*+(?=(?:[ \t]*+[-=_]){10})[-=_](?:[ \t]*+[-=_])*+[ \t]*+$", re.M)
 
 
 def rule_line(text: Text):
@@ -523,7 +527,7 @@ def rule_line(text: Text):
 
 
 
-trailing_space = _matches(r"[ \t]+$", lambda text: " \n" in text or "\t\n" in text or text.endswith((" ", "\t")),
+trailing_space = _matches(r"(?<![ \t])[ \t]++$", lambda text: " \n" in text or "\t\n" in text or text.endswith((" ", "\t")),
                           flags=re.M)
 trailing_space.__doc__ = """Spaces and tabs at a line's end. Keeps the line break, and code."""
 

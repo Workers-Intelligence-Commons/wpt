@@ -28,6 +28,29 @@ FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.M)
 # so a line that holds a \[ and many commands but no \] after them is read once, not once per command
 MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$"
                   r"|\\\[(?:(?!\\[A-Za-z]{2})[^\n])*+\\[A-Za-z]{2,}+(?:(?!\\\])[^\n])*+\\\]", re.S)
+_MATH_START = re.compile(r"\$|\\\[")  # where a match of MATH can begin
+
+
+def _math(text: str) -> list[tuple[int, int]]:
+    """The spans of MATH.finditer(text), each line read once. A \\[ that does not match finds no TeX command before
+    the line's end, or no \\] after the command it finds, so no later \\[ of its line matches either: they are not
+    tried, where MATH alone reads the rest of the line again from each of them."""
+    spans, at, dead = [], 0, -1  # a \[ that begins before dead does not match
+    while (start := _MATH_START.search(text, at)) is not None:
+        begin = start.start()
+        bracket = text.startswith("\\[", begin)
+        one = None if bracket and begin < dead else MATH.match(text, begin)
+        if one is not None:
+            spans.append(one.span())
+            at = one.end()
+            continue
+        if bracket and begin >= dead:
+            dead = text.find("\n", begin)
+            dead = len(text) if dead < 0 else dead
+        at = begin + 1
+    return spans
+
+
 GIT_PARTS = ("header", "message", "patch")  # a history file's parts in order: before `Subject:`, its message, its patch
 PROSE = (".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".textile")  # a repository's files that are writing
 
@@ -128,6 +151,6 @@ class Text:
     @property
     def math(self) -> list[tuple[int, int]]:
         if self._math is None:
-            self._math = merged(one.span() for one in MATH.finditer(self.text)) \
+            self._math = merged(_math(self.text)) \
                 if "$" in self.text or "\\[" in self.text else []
         return self._math

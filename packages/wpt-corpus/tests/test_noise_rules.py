@@ -2,9 +2,14 @@
 the near misses it must leave, written by hand in the shape of the noise
 catalogs' examples."""
 
+import random
+import signal
+import time
+
 import pytest
 
-from wpt_corpus.noise.regions import Text, last_file
+from wpt_corpus.noise.detect import found
+from wpt_corpus.noise.regions import MATH, Text, _math, last_file
 from wpt_corpus.noise.rules import BY_NAME, RULES
 
 REPOSITORY = ("=== src/main.py\nx = [1,   2]  \nprint('a . b')\n"
@@ -195,6 +200,45 @@ def test_a_measure_tallies_what_it_finds(text):
         if rule.tally is not None:
             spans = rule.find(Text(text))
             assert rule.tally(Text(text)) == (len(spans), sum(end - start for start, end in spans)), rule.name
+
+
+# Long runs that no rule may read again from each place in them, in the shapes of the texts that held a slice of
+# the noise job for hours: rules that did took from about 25 s to hours on these, and take well under a second now.
+LONG_RUNS = {
+    "a line of blanks": " \t" * 100_000 + "\n↑ -----\n",
+    "blanks before a word": " " * 200_000 + "x \n",
+    "dots before a word": "." * 200_000 + "x\n",
+    "escaped brackets and no TeX": "\\[" * 100_000 + "\n",
+    "comments never closed": "=== .github/ISSUE_TEMPLATE.md\n" + "<!--" * 50_000 + "\n",
+}
+LONG_RUN_SECONDS = 5
+
+
+@pytest.mark.parametrize("name", list(LONG_RUNS))
+def test_every_rule_reads_a_long_run_in_a_time_that_grows_with_its_length_not_its_square(name):
+    def stop(*_):
+        raise TimeoutError(f"the rules took more than {LONG_RUN_SECONDS} s on {name}")
+
+    alarm = hasattr(signal, "SIGALRM")  # elsewhere the time is measured once they end
+    if alarm:
+        before = signal.signal(signal.SIGALRM, stop)
+        signal.setitimer(signal.ITIMER_REAL, LONG_RUN_SECONDS)
+    start = time.perf_counter()
+    try:
+        found(LONG_RUNS[name])
+    finally:
+        if alarm:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+    assert time.perf_counter() - start < LONG_RUN_SECONDS
+
+
+def test_the_math_found_line_by_line_is_what_the_math_pattern_finds_from_every_place():
+    pieces = ["\\[", "\\]", "\\alpha", "\\x", "$", "$$", "a", " ", "\n", "[", "\\"]
+    chosen = random.Random(0)
+    for _ in range(3000):
+        text = "".join(chosen.choice(pieces) for _ in range(chosen.randint(0, 40)))
+        assert _math(text) == [one.span() for one in MATH.finditer(text)], text
 
 
 def test_the_last_file_of_a_text_is_its_last_line_that_begins_one_in_text_or_bytes():
