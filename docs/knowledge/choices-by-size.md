@@ -31,6 +31,12 @@ direction for most choices and a value for few.
 
 ### What a small model must do differently
 
+- **More runs to see a gap.** Under 10M parameters two seeds differ
+  several times more than the 0.01 nats published from 80M up: 0.015 bits
+  per byte at 2.9M on text never read
+  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
+  runs at one size; that it shrinks with size is a **hypothesis**
+
 - **A smaller vocabulary, or none.** A narrow model has a floor of width
   set by its vocabulary: with 65,536 entries a width of 256 copies from
   its context and a width of 128 does not
@@ -205,9 +211,9 @@ per parameter at each.
 
 ### Before any comparison
 
-- **The spread between two runs of one order.** The same order with
-  another seed, at the smallest size and at one larger. Every gap below is
-  read against it.
+- **The spread between two runs of one order.** Measured at 2.9M with
+  three seeds; still to measure at one larger size at least. Every gap
+  below is read against it.
 
 ### On the model as it is, one change at a time
 

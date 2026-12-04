@@ -8,7 +8,23 @@ and which gap between two models one run of each can show.
 
 - Two runs of one order never give the same model: training amplifies
   any difference, down to one bit of one weight, and no single source of
-  randomness is the cause. **published, agreed**, **unchecked**
+  randomness is the cause. **published, agreed**, **unchecked**. This
+  holds between seeds, and between runs whose operations run in no fixed
+  order: two runs of one order with one seed, one code and one GPU can
+  end with the same weights to the last bit, every tensor equal, in the
+  same time as any other run. **measured here**, two runs at 2.9M
+  parameters
+- Under 10M parameters the spread between seeds is several times the
+  published one: at 2.9M parameters on 107M tokens, three seeds differ by
+  0.015 bits per byte on text none of them read, 0.019 on the corpus's
+  held-out part (0.045 nats a token) and 0.055 nats on the validation loss
+  of training. **measured here**, three runs. That the spread shrinks as
+  the model grows is a **hypothesis**: one size here, and the published
+  sizes start at 80M.
+- That spread is in the models, not in the text that measures them: the
+  validation loss reads the same 2.6M tokens for every seed, and bits per
+  byte on 15M tokens, six times more, give nearly the same spread.
+  **measured here**, three runs
 - The validation loss of a language model of 80M to 300M parameters
   differs between seeds by about 0.01 nats (one standard deviation).
   **published, agreed**, two sources, **unchecked**
@@ -170,7 +186,47 @@ difference between two models on the same windows is known to 0.001: the
 windows' own spread cancels. These windows are shorter than the last
 stage's, which is why the loss is higher than the run's own last measure.
 
+### Repeatable runs and seeds under 10M parameters
+
+The order `pocket:64`: width 64, 11 layers, 32 routed experts with top 4,
+a vocabulary of 16,384 in one table, 2.9M parameters, 107M tokens in 816
+updates through nine stages of windows from 128 to 32,768 tokens (commit
+407d224f84 with uncommitted changes, RTX 5080 Laptop GPU, one process).
+Four runs: seeds 1337, 1 and 2, and seed 1337 again. Each model measured
+by `wpt eval` on the corpus's held-out part (`bits_per_byte`, 15.4M
+tokens) and on the hand-written and depot fixed texts, all in bits per
+byte; the validation loss is the run's own last measure, on the same
+windows for every seed.
+
+| | 1337 | 1337 again | 1 | 2 | spread of 3 seeds |
+| --- | --- | --- | --- | --- | --- |
+| Hand-written fixed texts | 2.40482 | 2.40482 | 2.4331 | 2.4120 | 0.015 |
+| Depot fixed texts | 2.04085 | 2.04085 | 2.0807 | 2.0591 | 0.020 |
+| Held-out part | 1.69701 | 1.69701 | 1.7332 | 1.7068 | 0.019 |
+| Validation loss, nats | 4.0583 | | 4.1663 | 4.0903 | 0.055 |
+
+The two runs of seed 1337 saved models whose 307 tensors are equal bit
+for bit; their files differ only in how they are laid out. The run took
+456 to 537 seconds whatever the seed.
+
+How the seed reaches a run in this code: the windows read come from the
+seed through a hash, apart from the model, and each part of the model
+draws its initial weights from the seed and its own name
+(`wpt_model.drawing`). So two models of one seed read the same windows
+and start equal in every part they share. The four runs above drew their
+weights one after another, the code before that: a run that changed one
+part then started every part drawn after it elsewhere.
+
 ## Open
+
+- **What one seed removes between two different models.** With initial
+  weights drawn per part, two models of one seed share their windows and
+  the start of every part they share. How much of the spread between
+  seeds that leaves in the gap of a small change is not measured: the
+  measure is one change at two seeds, each against the reference of its
+  seed.
+- **The spread at 96 and 128 width**, three seeds each, to see how it
+  moves with the size below 10M parameters.
 
 - **The spread at 40M to 200M parameters on 1B to 4B tokens.** One pair
   of runs at 45M gives 0.001; a spread needs three runs at least, and
