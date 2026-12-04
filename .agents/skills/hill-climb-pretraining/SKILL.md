@@ -26,6 +26,17 @@ the training framework or the data, it stops and reports it with what it
 saw, because a wrong measure misleads every trial after it. A trial that
 crashes because of its own change is repaired and run again.
 
+## Every trial is a question written before it runs
+
+Before a trial starts, write in the record of tracks what it changes, the
+hypothesis behind it, the result it predicts at each size (which way, and
+roughly how much), and the result that would refute it. A prediction
+written after the result fits any result, so it teaches nothing, while a
+prediction that fails shows where the understanding is wrong. To test an
+entry, read only what was written before the trial ran: if it does not
+name a result that would refute the hypothesis, it was written too late
+or too vaguely.
+
 ## Sizes that show the scaling
 
 Trials are research runs (skill `wpt-research-runs`): sizes of the
@@ -36,8 +47,10 @@ growing instead of by learning better.
 
 A trial starts at the smallest size and climbs to the next only once it
 wins there: sizes 32 and 48 only show that it runs and is not clearly
-worse, and sizes 64, 96 and 128 judge it. It is kept only when it wins
-at every size, so that it is not tuned to one size alone. Its record says
+worse, and sizes 64, 96 and 128 judge it. Many trials run at the small
+sizes and only the best climb, so that most of the compute goes to what
+already looks good. A trial is kept only when it wins at every judging
+size, so that it is not tuned to one size alone. Its record says
 whether the gain grows or shrinks from one size to the next.
 
 Running one change at several sizes is also the cheapest way to find
@@ -63,29 +76,59 @@ A track that changes the architecture is tried with two or three
 learning rates before it is judged, because a change can look worse only
 because the reference's learning rate no longer suits it.
 
-## A gain is judged against the noise
+## Each measure has its own decision
 
-A trial is compared with the reference trained with the same seed, as
-skill `wpt-research-runs` says. The spread between seeds is measured once
-at the start, at each judging size, by training the reference with two
-or three seeds, and again when the reference changes in a way that could
-change it. It tells whether a gain could be one seed's luck.
+The measures differ in their noise and in what they reward, so each
+takes one decision only.
 
-During training, a trial is compared with the reference on its
-validation loss at the same number of tokens. A trial clearly worse than
-the reference is stopped early, so that time goes to what works.
+- The validation loss during training stops early a trial clearly worse
+  than its reference at the same number of tokens. It never keeps a
+  trial: stopping on bad news costs only a missed trial, while stopping
+  on good news would keep the luckiest runs.
+- Bits per byte on the held-out part, against the reference trained at
+  the same seed, sorts the trials. Two runs at one seed read the same
+  windows in the same order, so on texts like the training texts their
+  difference carries far less noise than the spread between seeds: the
+  cheapest sharp signal. It does not keep a trial, because the held-out
+  texts come from the training sources and reward fitting those sources.
+- The cost-adjusted score of the pretraining battery, from the
+  hand-written fixed texts (the report's "Cost-adjusted score"), decides
+  whether a trial is kept, because those texts are what a model meets
+  outside its corpus. On them a gain at one seed does not shrink the
+  noise the same way, so it is read over several seeds.
+- The probes explain where a gain comes from and never decide.
 
-The full pretraining battery runs only on a trial already shown to be
-better by a wide margin. Measure the trial in bits per byte on its
-held-out part and on the hand-written fixed texts, which takes minutes,
-and compare each gain with the spread between seeds at that size: run
-the battery only when the gain on both is at least three times the
-spread.
+## A gain counts only beyond its own noise
 
-The battery's cost-adjusted score decides whether a trial is kept: bits
-per byte on the hand-written fixed texts, charged for the usage
-footprint and the training compute (the report's "Cost-adjusted score").
-The probes explain where a gain comes from and never decide.
+Every gain is given with the noise of the comparison it comes from: a
+gain at one seed against the spread of such gains, a gain over several
+seeds against the spread between seeds. Both spreads are measured at the
+start, at each judging size, and written in `docs/knowledge/
+run-to-run-spread.md`. Measure them again when the reference changes in
+a way that could change them, and when a result looks too good.
+
+- A trial goes to the battery only when its held-out gain at the same
+  seed is at least three times the spread of such gains, at every
+  judging size.
+- It is kept only when its mean gain in cost-adjusted score, over at
+  least three seeds, is at least twice the standard error of that mean.
+- Those seeds are seeds no earlier choice used. Among many trials, the
+  one that looks best is partly the luckiest, so its gain measured on
+  the runs that chose it is too large; new seeds measure it without that
+  luck.
+
+To test a claimed gain, name the spread it was compared with and the
+seeds it was measured on. If either is missing, or the seeds include
+those that chose it, the gain is not shown yet.
+
+## The setup repeats itself
+
+The reference trained again at its seed gives the same weights, bit for
+bit (skill `wpt-research-runs`). Check it at the smallest size at the
+start of every session, and after any change outside the trials, for
+example a new version of a library or a driver. When it no longer
+repeats, something outside the trials changed every comparison, so stop
+and report it as a bug outside the trial.
 
 ## The reference moves
 
