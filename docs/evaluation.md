@@ -20,10 +20,17 @@ uv run wpt eval runs/new --battery pretraining --reference runs/old  # with the 
 - A test never reads the depot or the texts a model learned from, in any
   form.
 - Its items are written by hand, made from a seed, or taken from the
-  held-out text.
+  held-out text or the fixed texts.
 - A test leans on what the model outputs. It reads the rest of the model
   folder, such as its vocabulary or its printed training lines, only when
   its question needs it.
+- In the pretraining battery, an item's right answer follows from what
+  its text already is: a convention it sets, a fact it states, a
+  structure it opens, its language or its genre. It never follows from an
+  order to the reader, since an order mostly rewards the share of
+  instructions in a corpus, not the pretraining. To test an item, remove
+  every sentence that asks the reader for something: the right answer
+  must still follow.
 
 ### The held-out text
 
@@ -49,6 +56,16 @@ The held-out text is cut into chunks of its bytes, so models of different
 vocabularies read the same chunks. A chunk is the item two models are
 paired on.
 
+### The fixed texts
+
+The fixed texts are sets of texts kept in the repository, under
+`data/eval-texts/`, that no corpus holds: texts written by hand for the
+evaluation, and texts the public depot refused for this use, which no
+snapshot of it taken after their refusal holds. Every model reads the
+same ones, whatever its corpus. A model that learned plain text from a
+corpus that may hold the depot's texts is not measured on them. Each
+text is an item two models are paired on.
+
 ## Fixed sets
 
 - Every test reads a fixed set of items, the same for every model.
@@ -67,6 +84,19 @@ human reference, the same figure on the true text. A score within two
 errors of its chance tells nothing of the model. A diagnostic explains
 other scores and never decides.
 
+A test whose items grow harder with a level, such as more hand-overs to
+follow or a fact further back, scores the level a model reaches: the
+levels it passes, its success at each corrected for guessing and summed.
+Its ceiling is the number of levels its set holds. A model at that
+ceiling needs a set with more levels, not a reading of the figure.
+
+When the right answer could win whatever the text says, because its
+words are common, because it takes fewer tokens, or because the text
+states a wrong answer a model may just copy, each item is read beside a
+twin that differs only by what the answer depends on. The test then
+scores what that change does, the item less its twin, and its chance is
+no change.
+
 The seed spread of a score, how much it moves between two runs of one
 order with other seeds, comes from the runs `--seeds` names, else from
 the published figures of
@@ -74,7 +104,9 @@ the published figures of
 one fits the score.
 
 A test that cannot measure a model says so, with the reason, and gives no
-figure. In a battery the run goes on. A test named alone stops the run.
+figure, and the run goes on with the next test. When that test was
+named, the run still ends in an error naming it, after the other tests
+and the report.
 
 ## Results
 
@@ -90,13 +122,37 @@ the old results.
 Two models are compared on the same fixed sets, item by item, so what an
 item's difficulty adds to both cancels in the gap. A gap is significant
 only after a correction for the number of scores compared. A score is compared only when both models read the held-out
-part of the same corpus delivery and the same test file; otherwise it is
-shown and not compared.
+part of the same corpus delivery and the same test file, and learned from
+the same corpus and vocabulary; otherwise it is shown and not compared.
+The scores of the fixed texts are the exception: they count bytes, not
+tokens, and compare models of different corpora and vocabularies.
 
 The report ends with what differs between the two models without the
 comparison controlling it, such as their corpus, code, hardware,
 architecture, budgets and seed. Another corpus or vocabulary makes the
-comparison invalid.
+comparison invalid, but for the fixed texts and the cost-adjusted score.
+
+### The cost-adjusted score
+
+The cost-adjusted score says which of two pretrainings is better once
+their size and cost are counted. A bigger model predicts better by being
+bigger, so the score adds its size to its bits per byte on the written
+fixed texts:
+
+    score = bits per byte + 0.10 × log2(usage footprint) + 0.02 × log2(training compute)
+
+Lower is better. Only the difference between two models means
+something: a model wins when its gain in bits per byte pays for 0.10 bit
+per byte per doubling of its usage footprint and 0.02 per doubling of its
+training compute. The usage footprint is the geometric mean of the
+parameters held in memory at use and of those one token computes with.
+The training compute is the FLOPs of every training step, the start
+models' included. The difference's error is that of the paired bits per
+byte, as the size and the compute are counted, not sampled.
+
+The weights are provisional, to be set again once several models are
+measured. They make the footprint weigh most, because the Pocket series
+must run on a small GPU or a CPU.
 
 ## Writing a test
 

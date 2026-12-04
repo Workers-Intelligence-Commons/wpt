@@ -5,6 +5,7 @@ and "Comparing two models").
 
     write(folder, reference=None, seeds=())   the report in the folder's evals/report/: report.md and report.json
     rows(folder, reference=None, seeds=())    the report's rows, as write puts them in the JSON
+    adjusted(folder, reference, rows)         the cost-adjusted scores and their difference, as the JSON holds them
     unmeasured(folder)                        the tests the folder's results say were not measured, by reason
 
 The report opens with the tests not measured and why (a corpus with no
@@ -22,8 +23,17 @@ the spread of a difference of two runs, the spread times the square root
 of 2) when the spread is known, and whether the gap stays significant
 after the Benjamini-Hochberg correction over every score that is no
 diagnostic. A
-score whose test file or held-out text differs between the two is
-shown and not compared; the end note says why (wpt.eval.differences).
+score whose test file or held-out text differs between the two, or whose
+models learned from other corpora, is shown and not compared, unless its
+test reads the same texts whatever the corpus (its results'
+across_corpora); so is one whose models have other vocabularies, unless
+its test counts bytes rather than tokens (across_vocabularies); the end
+note says why (wpt.eval.differences).
+
+After the scores comes the cost-adjusted score (wpt.eval.cost_adjusted) of
+the folder, and of the reference with their difference, its error the
+paired gap of fixed_written_texts' bits per byte; each with its three
+terms, or the reason it has none.
 """
 
 import json
@@ -33,7 +43,8 @@ from pathlib import Path
 
 from wpt_model.notice import EVALS_NAME
 
-from .differences import differences, held_key, records
+from . import cost_adjusted
+from .differences import corpus_of, differences, held_key, records, vocabulary_of
 from .scores import AT_FLOOR, benjamini_hochberg, paired
 from .sets import p_value
 
@@ -60,6 +71,8 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
     mine = _scores(folder)
     theirs = _scores(Path(reference)) if reference else {}
     runs = [theirs] + [_scores(Path(one)) for one in seeds]
+    one_corpus = not reference or corpus_of(folder) == corpus_of(reference)
+    one_vocabulary = not reference or vocabulary_of(folder) == vocabulary_of(reference)
     found = []
     for key, (one, record) in mine.items():
         spread, spread_from = (_spread(key, runs), "seeds") if seeds else (one.get("spread"), "published")
@@ -73,7 +86,8 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
             other = theirs.get(key)
             row["reference"] = None if other is None else other[0]["value"]
             row["reference_mark"] = None if other is None else other[0]["mark"]
-            row["compared"], row["why_not"] = _comparable(record, None if other is None else other[1])
+            row["compared"], row["why_not"] = _comparable(record, None if other is None else other[1], one_corpus,
+                                                          one_vocabulary)
             if row["compared"] and one.get("items") and other[0].get("items"):
                 gap = paired(one["items"], other[0]["items"])
                 if gap is not None:
@@ -89,6 +103,58 @@ def rows(folder, reference=None, seeds=()) -> list[dict]:
         for row, kept in zip(tested, benjamini_hochberg([row["p"] for row in tested])):
             row["significant"] = kept
     return found
+
+
+def adjusted(folder, reference, found: list) -> dict:
+    """The cost-adjusted scores: {"model"} (cost_adjusted.of_folder), and with a reference {"reference",
+    "difference"}: cost_adjusted.gap with its p-value, or {"gap": None, "why_not"}; found: rows' rows."""
+    mine = cost_adjusted.of_folder(folder)
+    if not reference:
+        return {"model": mine}
+    theirs = cost_adjusted.of_folder(reference)
+    row = next((one for one in found if (one["test"], one["name"]) == (cost_adjusted.TEST, cost_adjusted.SCORE)),
+               None)
+    if mine["score"] is None or theirs["score"] is None:
+        difference = {"gap": None, "why_not": "both models need a score"}
+    elif not row["compared"]:
+        difference = {"gap": None, "why_not": f"{cost_adjusted.TEST} is not compared: {row['why_not']}"}
+    elif row.get("gap") is None:
+        difference = {"gap": None, "why_not": f"{cost_adjusted.TEST} has no gap"}
+    else:
+        difference = cost_adjusted.gap(mine, theirs, row["gap"], row.get("gap_error"))
+        difference["p"] = p_value(difference["gap"], difference["error"])
+    return {"model": mine, "reference": theirs, "difference": difference}
+
+
+def _adjusted_lines(folder, reference, scores: dict) -> list:
+    lines = ["## Cost-adjusted score", "",
+             f"Bits per byte on the written fixed texts + {cost_adjusted.FOOTPRINT_WEIGHT} × log2(usage footprint, "
+             f"in parameters) + {cost_adjusted.COMPUTE_WEIGHT} × log2(training compute, in FLOPs); lower is better. "
+             "Only the difference between two models means something; its error is that of the paired bits per "
+             "byte. The weights are provisional (wpt.eval.cost_adjusted).", "",
+             "| model | score ± error | bits per byte | footprint term | compute term | footprint: held, active "
+             "| training FLOPs |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    named = [(Path(folder).name, scores["model"])] + ([(Path(reference).name, scores["reference"])]
+                                                       if reference else [])
+    missing = []
+    for name, one in named:
+        if one["score"] is None:
+            missing.append(f"- {name}: no cost-adjusted score: {one['reason']}.")
+            continue
+        error = "" if one["error"] is None else f" ± {one['error']:.4f}"
+        footprint = one["footprint"]
+        lines.append(f"| {name} | {one['score']:.4f}{error} | {one['bits_per_byte']:.4f} | "
+                     f"{one['footprint_term']:.4f} | {one['compute_term']:.4f} | {footprint['footprint']:,.0f}: "
+                     f"{footprint['held']:,}, {footprint['active']:,} | {one['compute']:.4g} |")
+    difference = scores.get("difference")
+    if difference and difference["gap"] is not None:
+        error = "" if difference["error"] is None else f" ± {difference['error']:.4f}"
+        p = "" if difference["p"] is None else f", p {difference['p']:.2g}"
+        lines.append(f"| difference{p} | {difference['gap']:+.4f}{error} | {difference['bits_per_byte']:+.4f} | "
+                     f"{difference['footprint_term']:+.4f} | {difference['compute_term']:+.4f} | | |")
+    elif difference:
+        missing.append(f"- The difference is not given: {difference['why_not']}.")
+    return lines + ([""] + missing if missing else [])
 
 
 def unmeasured(folder) -> dict:
@@ -108,11 +174,15 @@ def _unmeasured_lines(folder, label) -> list:
     return lines
 
 
-def _comparable(record, other) -> tuple[bool, str | None]:
+def _comparable(record, other, one_corpus, one_vocabulary) -> tuple[bool, str | None]:
     if other is None:
         return False, "the reference has no such score"
     if record.get("file_sha256") != other.get("file_sha256"):
         return False, "another test file"
+    if not one_corpus and not (record.get("across_corpora") and other.get("across_corpora")):
+        return False, "another corpus"
+    if not one_vocabulary and not (record.get("across_vocabularies") and other.get("across_vocabularies")):
+        return False, "another vocabulary"
     if held_key(record.get("held_out")) != held_key(other.get("held_out")):
         return False, "other held-out texts"
     seeds = [((one.get("data") or {}).get("reading") or {}).get("seed") for one in (record, other)]
@@ -134,7 +204,7 @@ def _value(row) -> str:
     return f"{_number(row['value'])}{error}"
 
 
-def markdown(folder, reference, found: list, note: list, seeds) -> str:
+def markdown(folder, reference, found: list, note: list, seeds, scores: dict) -> str:
     folder = Path(folder)
     lines = [f"# Report: {folder.name}", ""]
     missing = _unmeasured_lines(folder, folder.name) + (
@@ -171,6 +241,7 @@ def markdown(folder, reference, found: list, note: list, seeds) -> str:
     lines += ["", f"{len(criteria)} scores, {len(floor)} at floor, "
                   f"{sum(row['mark'] == 'at ceiling' for row in criteria)} at ceiling; {len(diagnostics)} "
                   "diagnostics."]
+    lines += [""] + _adjusted_lines(folder, reference, scores)
     if reference:
         lines += ["", "## What differs without being controlled", ""]
         lines += [f"- {'**' if entry['invalid'] else ''}{entry['text']}{'**' if entry['invalid'] else ''}"
@@ -202,10 +273,11 @@ def write(folder, reference=None, seeds=()) -> tuple[Path, Path]:
     file = folder / EVALS_NAME / FOLDER / "report.md"
     found = rows(folder, reference, seeds)
     note = differences(folder, Path(reference), seeds_known=bool(seeds)) if reference else []
+    scores = adjusted(folder, reference, found)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(markdown(folder, reference, found, note, seeds), encoding="utf-8", newline="\n")
+    file.write_text(markdown(folder, reference, found, note, seeds, scores), encoding="utf-8", newline="\n")
     data = {"model": folder.name, "reference": None if reference is None else Path(reference).name,
-            "seeds": [Path(one).name for one in seeds], "rows": found, "differences": note,
+            "seeds": [Path(one).name for one in seeds], "rows": found, "cost_adjusted": scores, "differences": note,
             "not_measured": unmeasured(folder),
             "invalid": any(entry["invalid"] for entry in note)}
     path = file.with_suffix(".json")

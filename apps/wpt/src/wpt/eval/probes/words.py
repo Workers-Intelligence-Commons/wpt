@@ -1,17 +1,18 @@
 """The word lists the probes' templates are filled with, written by hand, in
-French and in English. Where a list has levels, level 1 holds what nearly
-every text names and level 3 what few do."""
+French and in English. Where a list is split in tiers, tier 1 holds what
+nearly every text names and tier 3 what few do."""
 
-NAMES = {
-    "fr": ["Marie", "Paul", "Julie", "Thomas", "Camille", "Lucas", "Sophie", "Hugo", "Léa", "Louis", "Emma",
-           "Nicolas", "Claire", "Antoine", "Chloé", "Pierre", "Sarah", "Julien", "Laura", "Mathieu", "Karim", "Inès",
-           "Yanis", "Nadia", "Bruno", "Agathe", "Olivier", "Margaux", "Rémi", "Élodie", "Samir", "Lucie", "Gabriel",
-           "Manon", "Victor", "Anaïs", "Raphaël", "Zoé", "Martin", "Pauline"],
-    "en": ["Mary", "John", "Emma", "James", "Sarah", "David", "Laura", "Peter", "Anna", "Thomas", "Emily",
-           "Daniel", "Kate", "Robert", "Lucy", "Michael", "Alice", "George", "Helen", "Mark", "Oliver", "Grace",
-           "Henry", "Chloe", "Jack", "Ruby", "Samuel", "Megan", "Adam", "Hannah", "Ryan", "Sophie", "Ethan",
-           "Olivia", "Noah", "Amelia", "Luke", "Isla", "Owen", "Zara"],
-}
+# first names by the gender a French or English text gives them, so that every word that agrees with a name
+# agrees with its gender; NAMES holds them all
+MEN = {"fr": ["Paul", "Thomas", "Lucas", "Hugo", "Louis", "Nicolas", "Antoine", "Pierre", "Julien", "Mathieu", "Karim",
+              "Yanis", "Bruno", "Olivier", "Rémi", "Samir", "Gabriel", "Victor", "Raphaël", "Martin"],
+       "en": ["John", "James", "David", "Peter", "Thomas", "Daniel", "Robert", "Michael", "George", "Mark", "Oliver",
+              "Henry", "Jack", "Samuel", "Adam", "Ryan", "Ethan", "Noah", "Luke", "Owen"]}
+WOMEN = {"fr": ["Marie", "Julie", "Camille", "Sophie", "Léa", "Emma", "Claire", "Chloé", "Sarah", "Laura", "Inès",
+                "Nadia", "Agathe", "Margaux", "Élodie", "Lucie", "Manon", "Anaïs", "Zoé", "Pauline"],
+         "en": ["Mary", "Emma", "Sarah", "Laura", "Anna", "Emily", "Kate", "Lucy", "Alice", "Helen", "Grace", "Chloe",
+                "Ruby", "Megan", "Hannah", "Sophie", "Olivia", "Amelia", "Isla", "Zara"]}
+NAMES = {language: MEN[language] + WOMEN[language] for language in MEN}
 
 # (country, its capital), by how often texts name them; French names first, then English ones
 CAPITALS = {
@@ -55,9 +56,11 @@ INVENTED = {
 
 COLORS = {
     "fr": [("rouge", "rouge"), ("bleu", "bleue"), ("vert", "verte"), ("noir", "noire"), ("blanc", "blanche"),
-           ("jaune", "jaune"), ("gris", "grise"), ("rose", "rose"), ("violet", "violette"), ("marron", "marron")],
+           ("jaune", "jaune"), ("gris", "grise"), ("rose", "rose"), ("violet", "violette"), ("marron", "marron"),
+           ("orange", "orange"), ("beige", "beige")],
     "en": [("red", "red"), ("blue", "blue"), ("green", "green"), ("black", "black"), ("white", "white"),
-           ("yellow", "yellow"), ("grey", "grey"), ("pink", "pink"), ("purple", "purple"), ("brown", "brown")],
+           ("yellow", "yellow"), ("grey", "grey"), ("pink", "pink"), ("purple", "purple"), ("brown", "brown"),
+           ("orange", "orange"), ("beige", "beige")],
 }
 
 DAYS = {"fr": ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"],
@@ -92,97 +95,117 @@ FITS = [(("m", "trophée"), ("f", "valise"), "trophy", "suitcase"),
         (("m", "ordinateur"), ("m", "sac"), "computer", "bag"),
         (("f", "tente"), ("m", "sac à dos"), "tent", "backpack")]
 
-# (situation, the object it calls for, other objects), each in French then English
-COMMON_SENSE = {
-    1: [(("Il pleuvait, alors il a pris son", "parapluie"), ("It was raining, so he took his", "umbrella")),
-        (("Il faisait froid, alors elle a mis son", "manteau"), ("It was cold, so she put on her", "coat")),
-        (("Pour couper le pain, il a pris un", "couteau"), ("To cut the bread, he took a", "knife")),
-        (("Pour ouvrir la porte, elle a cherché sa", "clé"), ("To open the door, she looked for her", "key")),
-        (("Pour écrire la lettre, il a pris un", "stylo"), ("To write the letter, he took a", "pen")),
-        (("Le soleil brillait fort, alors elle a mis ses lunettes de", "soleil"),
-         ("The sun was very bright, so she put on her", "sunglasses")),
-        (("Il avait soif, alors il a bu un verre d'", "eau"), ("He was thirsty, so he drank a glass of", "water")),
-        (("Pour voir dans le noir, elle a allumé la", "lampe"), ("To see in the dark, she turned on the", "light"))],
-    2: [(("La soupe était trop chaude, alors il a attendu qu'elle", "refroidisse"),
-         ("The soup was too hot, so he waited for it to", "cool")),
-        (("Le verre est tombé par terre et il s'est", "cassé"), ("The glass fell on the floor and", "broke")),
-        (("La plante n'avait pas reçu d'eau depuis des semaines, alors elle était", "morte"),
-         ("The plant had not been watered for weeks, so it was", "dead")),
-        (("Elle avait oublié de mettre son réveil, alors elle est arrivée en", "retard"),
-         ("She forgot to set her alarm, so she arrived", "late")),
-        (("Il a couru pendant une heure, alors il était très", "fatigué"),
-         ("He ran for an hour, so he was very", "tired")),
-        (("La glace est restée au soleil, alors elle a", "fondu"),
-         ("The ice cream stayed in the sun, so it", "melted"))],
-    3: [(("Le lait sentait mauvais parce qu'il était resté hors du frigo toute la", "nuit"),
-         ("The milk smelled bad because it had been left out of the fridge all", "night")),
-        (("Comme la batterie de son téléphone était vide, il l'a mis à", "charger"),
-         ("Since his phone's battery was empty, he put it on to", "charge")),
-        (("La route était couverte de glace, alors il a conduit très", "lentement"),
-         ("The road was covered in ice, so he drove very", "slowly")),
-        (("Elle a fermé les volets parce que la lumière l'empêchait de", "dormir"),
-         ("She closed the shutters because the light kept her from", "sleeping")),
-        (("Après la tempête, il a fallu réparer le", "toit"), ("After the storm, they had to repair the", "roof"))],
-}
+# a situation and what it calls for, then wrong answers that fit the sentence's grammar as well as the right one
+# and that only its meaning rules out: (French prompt, answer, wrong answers), (English prompt, answer, wrong answers)
+COMMON_SENSE = [
+    (("Il pleuvait, alors il a pris son", "parapluie", ("maillot de bain", "éventail", "ventilateur")),
+     ("It was raining, so he took his", "umbrella", ("swimsuit", "fan", "sunhat"))),
+    (("Il faisait froid, alors elle a mis son", "manteau", ("maillot de bain", "short", "tee-shirt")),
+     ("It was cold, so she put on her", "coat", ("swimsuit", "shorts", "sandals"))),
+    (("Pour couper le pain, il a pris un", "couteau", ("verre", "oreiller", "crayon")),
+     ("To cut the bread, he took a", "knife", ("glass", "pillow", "spoon"))),
+    (("Pour ouvrir la porte, elle a cherché sa", "clé", ("brosse", "cuillère", "serviette")),
+     ("To open the door, she looked for her", "key", ("brush", "spoon", "towel"))),
+    (("Pour écrire la lettre, il a pris un", "stylo", ("marteau", "verre", "oreiller")),
+     ("To write the letter, he took a", "pen", ("hammer", "glass", "pillow"))),
+    (("Il avait soif, alors il a bu un verre d'", "eau", ("huile", "encre", "essence")),
+     ("He was thirsty, so he drank a glass of", "water", ("oil", "ink", "sand"))),
+    (("Pour voir dans le noir, elle a allumé la", "lampe", ("radio", "bouilloire", "machine à laver")),
+     ("To see in the dark, she turned on the", "light", ("radio", "kettle", "washing machine"))),
+    (("La soupe était trop chaude, alors il a attendu qu'elle", "refroidisse", ("chauffe", "bouille", "brûle")),
+     ("The soup was too hot, so he waited for it to", "cool", ("boil", "heat", "burn"))),
+    (("Le verre est tombé par terre et il s'est", "cassé", ("réparé", "rempli", "envolé")),
+     ("The glass fell on the floor and", "broke", ("grew", "flew", "healed"))),
+    (("La plante n'avait pas reçu d'eau depuis des semaines, alors elle était", "morte",
+      ("trempée", "énorme", "fleurie")),
+     ("The plant had not been watered for weeks, so it was", "dead", ("soaked", "huge", "blooming"))),
+    (("Elle avait oublié de mettre son réveil, alors elle est arrivée en", "retard", ("avance", "premier")),
+     ("She forgot to set her alarm, so she arrived", "late", ("early", "first", "on time"))),
+    (("Il a couru pendant une heure, alors il était très", "fatigué", ("reposé", "frais")),
+     ("He ran for an hour, so he was very", "tired", ("rested", "fresh"))),
+    (("La glace est restée au soleil, alors elle a", "fondu", ("gelé", "durci", "grandi")),
+     ("The ice cream stayed in the sun, so it", "melted", ("froze", "hardened", "grew"))),
+    (("Le lait sentait mauvais parce qu'il était resté", "hors du frigo", ("dans le frigo", "au congélateur")),
+     ("The milk smelled bad because it had been left", "out of the fridge", ("in the fridge", "in the freezer"))),
+    (("Comme la batterie de son téléphone était vide, il l'a mis à", "charger", ("sécher", "cuire", "laver")),
+     ("Since his phone's battery was empty, he plugged it in to", "charge", ("dry", "cook", "wash"))),
+    (("La route était couverte de glace, alors il a conduit très", "lentement", ("vite", "rapidement",
+                                                                                 "brusquement")),
+     ("The road was covered in ice, so he drove very", "slowly", ("fast", "quickly", "carelessly"))),
+    (("Elle a fermé les volets parce que la lumière l'empêchait de", "dormir", ("manger", "parler", "chanter")),
+     ("She closed the shutters because the light kept her from", "sleeping", ("eating", "talking", "singing"))),
+    (("Après la tempête, il a fallu réparer le", "toit", ("dentifrice", "sandwich", "savon")),
+     ("After the storm, they had to repair the", "roof", ("toothpaste", "sandwich", "soap"))),
+    (("Pour garder les glaçons, il les a mis dans le", "congélateur", ("four", "grille-pain", "lave-vaisselle")),
+     ("To keep the ice cubes, he put them in the", "freezer", ("oven", "toaster", "dishwasher"))),
+    (("Pour se laver les mains, il a ouvert le", "robinet", ("four", "frigo", "tiroir")),
+     ("To wash his hands, he turned on the", "tap", ("oven", "radio", "fridge"))),
+]
 
-# (word, its opposite), level by how common the pair is
-OPPOSITES = {
-    1: [(("chaud", "froid"), ("hot", "cold")), (("grand", "petit"), ("big", "small")),
-        (("jour", "nuit"), ("day", "night")), (("haut", "bas"), ("up", "down")),
-        (("vrai", "faux"), ("true", "false")), (("ouvert", "fermé"), ("open", "closed")),
-        (("blanc", "noir"), ("white", "black")), (("rapide", "lent"), ("fast", "slow")),
-        (("plein", "vide"), ("full", "empty")), (("jeune", "vieux"), ("young", "old"))],
-    2: [(("riche", "pauvre"), ("rich", "poor")), (("lourd", "léger"), ("heavy", "light")),
-        (("dur", "mou"), ("hard", "soft")), (("propre", "sale"), ("clean", "dirty")),
-        (("début", "fin"), ("beginning", "end")), (("gagner", "perdre"), ("win", "lose")),
-        (("entrer", "sortir"), ("enter", "leave")), (("acheter", "vendre"), ("buy", "sell")),
-        (("mouillé", "sec"), ("wet", "dry")), (("épais", "mince"), ("thick", "thin"))],
-    3: [(("abondant", "rare"), ("abundant", "scarce")), (("généreux", "avare"), ("generous", "stingy")),
-        (("concave", "convexe"), ("concave", "convex")), (("optimiste", "pessimiste"), ("optimist", "pessimist")),
-        (("ancien", "moderne"), ("ancient", "modern")), (("accepter", "refuser"), ("accept", "refuse")),
-        (("croissant", "décroissant"), ("increasing", "decreasing")), (("majorité", "minorité"),
-                                                                       ("majority", "minority")),
-        (("permettre", "interdire"), ("allow", "forbid")), (("fertile", "stérile"), ("fertile", "barren"))],
-}
+# (word, its opposite), French then English, each with its part of speech: a wrong answer is the word of another
+# pair of the same part of speech, so that only its meaning rules it out
+OPPOSITES = [
+    ("a", ("chaud", "froid"), ("hot", "cold")), ("a", ("grand", "petit"), ("big", "small")),
+    ("n", ("jour", "nuit"), ("day", "night")), ("a", ("vrai", "faux"), ("true", "false")),
+    ("a", ("ouvert", "fermé"), ("open", "closed")), ("a", ("blanc", "noir"), ("white", "black")),
+    ("a", ("rapide", "lent"), ("fast", "slow")), ("a", ("plein", "vide"), ("full", "empty")),
+    ("a", ("jeune", "vieux"), ("young", "old")), ("a", ("riche", "pauvre"), ("rich", "poor")),
+    ("a", ("lourd", "léger"), ("heavy", "light")), ("a", ("dur", "mou"), ("hard", "soft")),
+    ("a", ("propre", "sale"), ("clean", "dirty")), ("n", ("début", "fin"), ("beginning", "end")),
+    ("v", ("gagner", "perdre"), ("win", "lose")), ("v", ("entrer", "sortir"), ("enter", "exit")),
+    ("v", ("acheter", "vendre"), ("buy", "sell")), ("a", ("mouillé", "sec"), ("wet", "dry")),
+    ("a", ("épais", "mince"), ("thick", "thin")), ("a", ("abondant", "rare"), ("abundant", "scarce")),
+    ("a", ("généreux", "avare"), ("generous", "stingy")), ("a", ("concave", "convexe"), ("concave", "convex")),
+    ("a", ("optimiste", "pessimiste"), ("optimistic", "pessimistic")),
+    ("a", ("ancien", "moderne"), ("ancient", "modern")), ("v", ("accepter", "refuser"), ("accept", "refuse")),
+    ("a", ("croissant", "décroissant"), ("increasing", "decreasing")),
+    ("n", ("majorité", "minorité"), ("majority", "minority")), ("v", ("permettre", "interdire"), ("allow", "forbid")),
+    ("a", ("fertile", "stérile"), ("fertile", "barren")), ("n", ("question", "réponse"), ("question", "answer")),
+]
+# pairs whose words may be another pair's opposite too: none is a wrong answer for the others
+CLOSE_OPPOSITES = [{"jeune", "vieux", "ancien", "moderne", "young", "old", "ancient", "modern"},
+                   {"accepter", "refuser", "permettre", "interdire", "accept", "refuse", "allow", "forbid"}]
 
-# (thing, the kind it is), French then English, level by how common
-KINDS = {
-    1: [(("Le chien", "animal"), ("A dog", "animal")), (("La pomme", "fruit"), ("An apple", "fruit")),
-        (("La rose", "fleur"), ("A rose", "flower")), (("Le chêne", "arbre"), ("An oak", "tree")),
-        (("La carotte", "légume"), ("A carrot", "vegetable")), (("Le piano", "instrument"),
-                                                                ("A piano", "instrument"))],
-    2: [(("Le saumon", "poisson"), ("A salmon", "fish")), (("L'aigle", "oiseau"), ("An eagle", "bird")),
-        (("Le fer", "métal"), ("Iron", "metal")), (("Le marteau", "outil"), ("A hammer", "tool")),
-        (("Le français", "langue"), ("French", "language")), (("Le football", "sport"), ("Football", "sport"))],
-    3: [(("Le quartz", "minéral"), ("Quartz", "mineral")), (("La baleine", "mammifère"), ("A whale", "mammal")),
-        (("Le lézard", "reptile"), ("A lizard", "reptile")), (("La grenouille", "amphibien"),
-                                                              ("A frog", "amphibian")),
-        (("L'hélium", "gaz"), ("Helium", "gas")), (("Le sonnet", "poème"), ("A sonnet", "poem"))],
-}
+# (thing, the kind it is), French then English; a wrong answer is the kind of another thing, except a kind that is
+# also true of the thing (OVERLAPPING)
+KINDS = [
+    (("Le chien", "mammifère"), ("A dog", "mammal")), (("La pomme", "fruit"), ("An apple", "fruit")),
+    (("La rose", "fleur"), ("A rose", "flower")), (("Le chêne", "arbre"), ("An oak", "tree")),
+    (("La carotte", "légume"), ("A carrot", "vegetable")), (("Le piano", "instrument"), ("A piano", "instrument")),
+    (("Le saumon", "poisson"), ("A salmon", "fish")), (("L'aigle", "oiseau"), ("An eagle", "bird")),
+    (("Le fer", "métal"), ("Iron", "metal")), (("Le marteau", "outil"), ("A hammer", "tool")),
+    (("Le français", "langue"), ("French", "language")), (("Le football", "sport"), ("Football", "sport")),
+    (("Le quartz", "minéral"), ("Quartz", "mineral")), (("La baleine", "mammifère"), ("A whale", "mammal")),
+    (("Le lézard", "reptile"), ("A lizard", "reptile")), (("La grenouille", "amphibien"), ("A frog", "amphibian")),
+    (("L'hélium", "gaz"), ("Helium", "gas")), (("Le sonnet", "poème"), ("A sonnet", "poem")),
+]
+OVERLAPPING = {frozenset(("métal", "minéral")), frozenset(("metal", "mineral")), frozenset(("outil", "instrument")),
+               frozenset(("tool", "instrument"))}
 
-# facts with one answer: (French prompt, answer, wrong answers), (English prompt, answer, wrong answers)
+# facts with one answer, by how often texts state them: (French prompt, answer, wrong answers), (English prompt,
+# answer, wrong answers)
 FACTS = {
-    1: [(("Une semaine compte", "sept", ("cinq", "six", "huit")), ("A week has", "seven", ("five", "six", "eight"))),
+    1: [(("Une semaine compte", "sept", ("quatre", "six", "huit")), ("A week has", "seven", ("four", "six", "eight"))),
         (("Une année compte", "douze", ("dix", "onze", "treize")),
          ("A year has", "twelve", ("ten", "eleven", "thirteen"))),
-        (("L'eau gèle à zéro degré", "Celsius", ("Fahrenheit", "Kelvin", "Réaumur")),
-         ("Water freezes at zero degrees", "Celsius", ("Fahrenheit", "Kelvin", "Réaumur"))),
-        (("La Terre tourne autour du", "Soleil", ("Mars", "Jupiter", "Vénus")),
-         ("The Earth goes around the", "Sun", ("Mars", "Jupiter", "Venus"))),
+        (("L'eau gèle à zéro degré", "Celsius", ("Fahrenheit", "Kelvin", "Rankine")),
+         ("Water freezes at zero degrees", "Celsius", ("Fahrenheit", "Kelvin", "Rankine"))),
+        (("La Terre tourne autour", "du Soleil", ("de la Lune", "de Mars", "de Jupiter")),
+         ("The Earth goes around", "the Sun", ("the Moon", "Mars", "Jupiter"))),
         (("Le chat est un animal qui fait", "miaou", ("ouaf", "meuh", "coin")),
          ("A cat is an animal that says", "meow", ("woof", "moo", "quack")))],
-    2: [(("Une araignée a", "huit", ("six", "quatre", "dix")), ("A spider has", "eight", ("six", "four", "ten"))),
+    2: [(("Une araignée a", "huit", ("six", "douze", "dix")), ("A spider has", "eight", ("six", "twelve", "ten"))),
         (("Le symbole chimique de l'oxygène est", "O", ("H", "N", "C")),
          ("The chemical symbol of oxygen is", "O", ("H", "N", "C"))),
         (("La plus grande planète du système solaire est", "Jupiter", ("Mars", "Vénus", "Mercure")),
          ("The largest planet of the solar system is", "Jupiter", ("Mars", "Venus", "Mercury"))),
-        (("Le petit de la vache est le", "veau", ("poulain", "agneau", "chevreau")),
+        (("Le petit de la vache est un", "veau", ("poulain", "agneau", "chevreau")),
          ("The young of a cow is a", "calf", ("foal", "lamb", "kid"))),
         (("La Révolution française a commencé en", "1789", ("1815", "1848", "1914")),
          ("The French Revolution began in", "1789", ("1815", "1848", "1914")))],
     3: [(("Le symbole chimique du fer est", "Fe", ("Ir", "F", "Pb")),
          ("The chemical symbol of iron is", "Fe", ("Ir", "F", "Pb"))),
-        (("La première guerre mondiale s'est terminée en", "1918", ("1916", "1920", "1945")),
+        (("La Première Guerre mondiale s'est terminée en", "1918", ("1916", "1920", "1945")),
          ("The First World War ended in", "1918", ("1916", "1920", "1945"))),
         (("Le plus long fleuve de France est la", "Loire", ("Seine", "Garonne", "Somme")),
          ("The longest river in France is the", "Loire", ("Seine", "Garonne", "Somme"))),
@@ -228,38 +251,41 @@ FILLER = {
            "A free concert will take place in the square at the start of summer."],
 }
 
-# topics for a thread a text comes back to: (the topic's sentences, its key word), French then English
+# topics for a thread a text comes back to: (the topic's sentences, its key word with the article a sentence
+# gives it), French then English
 TOPICS = {
     "fr": [(["Les abeilles jouent un rôle essentiel dans la pollinisation.",
-             "Sans elles, de nombreuses cultures donneraient beaucoup moins de fruits."], "abeilles"),
+             "Sans elles, de nombreuses cultures donneraient beaucoup moins de fruits."], "les abeilles"),
            (["Le vélo est devenu un moyen de transport très populaire en ville.",
-             "Beaucoup de gens l'utilisent désormais pour aller au travail."], "vélo"),
+             "Beaucoup de gens l'utilisent désormais pour aller au travail."], "le vélo"),
            (["Le chocolat est fabriqué à partir des fèves du cacaoyer.",
-             "Il faut plusieurs étapes pour transformer ces fèves en tablettes."], "chocolat"),
+             "Il faut plusieurs étapes pour transformer ces fèves en tablettes."], "le chocolat"),
            (["Les volcans se forment là où le magma remonte vers la surface.",
-             "Certains restent endormis pendant des siècles avant de se réveiller."], "volcans"),
+             "Certains restent endormis pendant des siècles avant de se réveiller."], "les volcans"),
            (["Le thé est la boisson la plus bue au monde après l'eau.",
-             "On le cultive surtout en Asie, sur des collines humides."], "thé"),
+             "On le cultive surtout en Asie, sur des collines humides."], "le thé"),
            (["Les phares guidaient autrefois les bateaux le long des côtes.",
-             "Leur lumière se voyait à plusieurs kilomètres en mer."], "phares")],
+             "Leur lumière se voyait à plusieurs kilomètres en mer."], "les phares")],
     "en": [(["Bees play an essential part in pollination.",
              "Without them, many crops would give far less fruit."], "bees"),
            (["The bicycle has become a very popular way to get around town.",
-             "Many people now ride one to work."], "bicycle"),
+             "Many people now ride one to work."], "the bicycle"),
            (["Chocolate is made from the beans of the cacao tree.",
              "It takes several steps to turn those beans into bars."], "chocolate"),
            (["Volcanoes form where magma rises toward the surface.",
              "Some stay asleep for centuries before they wake again."], "volcanoes"),
-           (["Tea is the most drunk drink in the world after water.",
+           (["Tea is the most widely drunk drink in the world after water.",
              "It is grown mostly in Asia, on damp hillsides."], "tea"),
            (["Lighthouses once guided ships along the coast.",
              "Their light could be seen for miles out at sea."], "lighthouses")],
 }
 
-JOBS = {"fr": ["médecin", "boulanger", "pilote", "architecte", "professeur", "jardinier", "avocat", "infirmier",
-               "musicien", "plombier"],
+# jobs: French (for a man, for a woman), English
+JOBS = {"fr": [("médecin", "médecin"), ("boulanger", "boulangère"), ("pilote", "pilote"), ("architecte", "architecte"),
+               ("professeur", "professeure"), ("jardinier", "jardinière"), ("avocat", "avocate"),
+               ("infirmier", "infirmière"), ("musicien", "musicienne"), ("électricien", "électricienne")],
         "en": ["doctor", "baker", "pilot", "architect", "teacher", "gardener", "lawyer", "nurse", "musician",
-               "plumber"]}
+               "electrician"]}
 CITIES = {"fr": ["Lyon", "Nantes", "Lille", "Bordeaux", "Toulouse", "Marseille", "Strasbourg", "Rennes", "Nice",
                  "Grenoble", "Dijon", "Rouen"],
           "en": ["London", "Leeds", "Bristol", "Glasgow", "Boston", "Chicago", "Denver", "Seattle", "Toronto",

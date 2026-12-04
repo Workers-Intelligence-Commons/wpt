@@ -20,6 +20,7 @@ weights and its whole provenance, so a chain of starts nests.
     corpus_id(provenance)      what names the corpus: its id, or its build key when the folder names no id
     corpus_label(provenance)   one sentence of what the model learned from, in any shape
     on_snapshot(provenance)    whether the folder names a snapshot (the two newer shapes)
+    data_section(provenance)   the data section the model's order gave: its depot, snapshot, change, digest
     deliveries(provenance)     {vocabulary, corpus: {key, id, code (or parts, preparation, adopted)}}, {} for the older shapes
     order_name(named)          the order's name a provenance, or a drafter's trained_by, gives, under either key
     trained_by(provenance)     the family and size the model was trained by, or its order's name, for people
@@ -31,7 +32,7 @@ weights and its whole provenance, so a chain of starts nests.
 def on_snapshot(provenance: dict) -> bool:
     """Whether provenance names the snapshot it was trained on, rather
     than a dataset (a folder written before snapshots)."""
-    return "snapshot" in _data(provenance)
+    return "snapshot" in data_section(provenance)
 
 
 def corpus_id(provenance: dict) -> str:
@@ -50,7 +51,7 @@ def corpus_label(provenance: dict) -> str:
     if not on_snapshot(provenance):
         corpus = provenance["corpus"]
         return f"corpus {corpus['id']}, built from dataset {corpus['dataset']} of the depot {corpus['depot']}"
-    data = _data(provenance)
+    data = data_section(provenance)
     commit = provenance.get("repository_commit")
     code = (f"code at commit {commit}" + (" with uncommitted changes" if provenance.get("repository_dirty") else "")
             if commit else "code outside a git checkout")
@@ -68,7 +69,7 @@ def trained_by(provenance: dict) -> str:
     return f"order {order_name(provenance)}"
 
 
-def _data(provenance: dict) -> dict:
+def data_section(provenance: dict) -> dict:
     """The data section the model's order gave: provenance's own `data`,
     else the order's."""
     return provenance.get("data") or order(provenance).get("data") or {}

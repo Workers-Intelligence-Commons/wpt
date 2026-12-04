@@ -1,6 +1,7 @@
 """The held-out text every test of real text reads, read once per run
 (docs/evaluation.md, "The held-out text").
 
+    read_by_this_test(context)  the held-out text's source when the test running now read it
     texts(context)     the texts measured: the held-out part wpt.eval.corpus finds (the model's
                        corpus's, or the one --held-out-from names), each text with its share,
                        language, tokens in the model's vocabulary and bytes, cut into chunks
@@ -11,6 +12,8 @@
     reading(context, chunk_ids)          those chunks' tokens measured (every chunk when None)
     read_held_out(context, figures)      a test's scores on the fixed set of CHUNKS chunks every
                                          test of the held-out text shares (wpt.eval.sets)
+    counted_in_bits(reading, vocab_size) each token's loss in bits and bytes, and the fields of a
+                                         score in bits per byte: how every test counts bits per byte
     long_enough(text, tokens)            whether a text holds that many tokens in any vocabulary
 
 Both are kept in context.shared, so the tests of one run read the texts
@@ -53,12 +56,13 @@ from wpt_corpus.shards import read_verified, shard_file
 from wpt_tokenizer import Tokenizer
 
 from .corpus import held_out_part
-from .sets import read
+from .sets import published_spread, read
 from .text import language
 from .writing import Progress
 
 CHUNK_BYTES = 1 << 16  # bytes of the stream a chunk holds
 CALL_TOKENS = 1 << 16  # tokens sent to the model in one call, about
+READ_BY = "held_out_read_by"  # context.shared: the names of the tests of the run that read the held-out text
 CHUNKS = 128  # the chunks every test of the held-out text reads: the module's docstring
 MOST_BYTES_PER_TOKEN = 8  # long_enough's bound: a vocabulary's tokens hold fewer bytes than this on average
 
@@ -121,10 +125,17 @@ def _from_part(context) -> Texts:
 
 
 def texts(context) -> Texts:
-    """The texts the model is measured on (the module's docstring), read once a run."""
+    """The texts the model is measured on (the module's docstring), read once a run; the test running now
+    (context.name) is counted among those that read them."""
     if "texts" not in context.shared:
         context.shared["texts"] = _from_part(context)
+    context.shared.setdefault(READ_BY, set()).add(context.name)
     return context.shared["texts"]
+
+
+def read_by_this_test(context) -> dict | None:
+    """The source of the held-out text (Texts.source) when the test running now read it, else None."""
+    return context.shared["texts"].source if context.name in context.shared.get(READ_BY, ()) else None
 
 
 @dataclass
@@ -148,13 +159,37 @@ class Reading:
 
     def chunk_items(self, values: np.ndarray, weights: np.ndarray, mask=None) -> dict:
         """{chunk id: [sum of values, sum of weights]} over the tokens mask keeps (every token when None)."""
-        keep = np.ones(len(values), bool) if mask is None else mask
-        chunks = self.chunk[keep]
-        top = int(chunks.max()) + 1 if len(chunks) else 0
-        sums = np.bincount(chunks, weights=values[keep], minlength=top)
-        totals = np.bincount(chunks, weights=weights[keep], minlength=top)
-        present = np.bincount(chunks, minlength=top) > 0
-        return {f"chunk:{n}": [float(sums[n]), float(totals[n])] for n in np.nonzero(present)[0]}
+        return _items(self.chunk, [f"chunk:{n}" for n in range(int(self.chunk.max()) + 1 if len(self.chunk) else 0)],
+                      values, weights, mask)
+
+    def text_items(self, values: np.ndarray, weights: np.ndarray, mask=None) -> dict:
+        """{"text:" and the text's id: [sum of values, sum of weights]} over the tokens mask keeps (every token
+        when None)."""
+        return _items(self.text, [f"text:{one.id}" for one in self.texts.texts], values, weights, mask)
+
+
+def _items(groups: np.ndarray, names: list, values: np.ndarray, weights: np.ndarray, mask) -> dict:
+    """{names[group]: [sum of values, sum of weights]} over the tokens mask keeps, for each group holding one."""
+    keep = np.ones(len(values), bool) if mask is None else mask
+    kept = groups[keep]
+    sums = np.bincount(kept, weights=values[keep], minlength=len(names))
+    totals = np.bincount(kept, weights=weights[keep], minlength=len(names))
+    present = np.bincount(kept, minlength=len(names)) > 0
+    return {names[n]: [float(sums[n]), float(totals[n])] for n in np.nonzero(present)[0]}
+
+
+def counted_in_bits(reading: Reading, vocab_size: int) -> tuple[np.ndarray, np.ndarray, dict]:
+    """How every test counts bits per byte: (each token's loss in bits, the bytes it decodes to alone, none for
+    END, and the fields of a score in bits per byte over every token: unit, better, chance, log2 of the
+    vocabulary's size per token, what a model that learned nothing gives, and spread, the validation loss's seed
+    spread in bits per byte). A score in bits per byte is the sum of its tokens' bits over the sum of their
+    bytes; the END that closes a text counts its loss with no byte."""
+    bits = reading.loss / math.log(2)
+    sizes = reading.bytes.astype(np.float64)
+    total = sizes.sum()
+    chance = len(bits) * math.log2(vocab_size) / total if total else None
+    spread = published_spread("bits per byte", "loss", len(bits) / total if total else None)
+    return bits, sizes, {"unit": "bits per byte", "better": "lower", "chance": chance, "spread": spread}
 
 
 def windows_of(length: int, block_size: int) -> list[tuple[int, int]]:
@@ -167,12 +202,13 @@ COLUMNS = ("text", "window", "chunk", "position", "token", "bytes", "loss", "ran
 
 
 class Reader:
-    """The held-out text, measured chunk by chunk as the tests ask for chunks: the windows that hold
+    """The held-out text (or the texts found, what naming them in the run's lines), measured chunk by chunk as
+    the tests ask for chunks: the windows that hold
     a chunk's tokens (the module's docstring), each window measured once a run, whichever chunk asked for it
     first, and every token it holds kept for every test of the run."""
 
-    def __init__(self, context, found: Texts):
-        self.context, self.texts = context, found
+    def __init__(self, context, found: Texts, what: str = "the held-out text"):
+        self.context, self.texts, self.what = context, found, what
         self.block = context.model.config.block_size
         self.windows = []  # (text number, start, end) of every window holding a measured token
         self.chunk_windows = {}  # chunk number -> the windows holding its tokens
@@ -208,7 +244,7 @@ class Reader:
         """Measure the windows of these chunks not measured yet, sent about CALL_TOKENS tokens at a time."""
         needed = {w for one in chunk_ids for w in self.chunk_windows[int(one.split(":")[1])]} - set(self.measured)
         pending, pending_tokens = [], 0
-        progress = Progress(self.context, "reading the held-out text's windows", len(needed))
+        progress = Progress(self.context, f"reading the windows of {self.what}", len(needed))
 
         def send():
             figures = self.context.model.measures([window for window, _ in pending])
@@ -252,9 +288,9 @@ class Reader:
 
 def reader(context) -> Reader:
     """The Reader, made once a run."""
-    key = ("reader",)
+    key, found = ("reader",), texts(context)
     if key not in context.shared:
-        context.shared[key] = Reader(context, texts(context))
+        context.shared[key] = Reader(context, found)
     return context.shared[key]
 
 

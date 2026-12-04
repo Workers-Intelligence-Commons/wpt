@@ -1,7 +1,7 @@
 # Data descriptions
 
-This folder describes data and models; it never holds data itself. The
-data lives in a depot (`depot`).
+This folder describes data and models. The data a model learns from
+lives in a depot (`depot`), never here.
 
 - `orders/<name>.json`: model families. Each is the configuration of the
   sizes of one model: what they take from the depot, the values of their
@@ -11,3 +11,5 @@ data lives in a depot (`depot`).
   `Dockerfile`, and the `lock.json` and `licenses.json` that
   `wpt agent lock-image <name>` writes; `wpt agent build-image <name>`
   builds the image from them on each machine.
+- `eval-texts/<set>/`: fixed texts the evaluation reads, which no corpus
+  holds (`docs/evaluation.md`, "The fixed texts").

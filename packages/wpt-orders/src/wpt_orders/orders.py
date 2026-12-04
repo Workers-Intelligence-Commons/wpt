@@ -1,4 +1,4 @@
-"""The service layer of the orders and the task images.
+"""The service layer of the orders, the task images and the evaluation's texts.
 
 Every file of these kinds is opened here and nowhere else:
 
@@ -6,6 +6,7 @@ Every file of these kinds is opened here and nowhere else:
     data/images/<name>/Dockerfile         a container image of agentic tasks (and any file it copies)
                       + lock.json, licenses.json (written by `wpt agent lock-image`)
                       + tools.json, the shared pool of tools its programs answer (optional)
+    data/eval-texts/<set>/*.jsonl         a fixed set of texts the evaluation reads, one JSON object a line
 
 A Orders hands out documents and bytes, never a path under data/; docker
 gets an image's files as a tar archive made from image_files. People write
@@ -350,6 +351,18 @@ class Orders:
         temporary.unlink(missing_ok=True)  # a link left there would be written through
         temporary.write_bytes(data)
         os.replace(temporary, target)
+
+    # -- evaluation texts ----------------------------------------------------------
+    def eval_texts(self, name: str) -> dict[str, bytes]:
+        """{file name: bytes} of each .jsonl file of data/eval-texts/<name>/, a fixed set of texts the
+        evaluation reads; NotFound for a name that is not one or a set that holds no such file."""
+        if not NAME.fullmatch(name):
+            raise NotFound(f"no set of evaluation texts {name!r}: a name is lowercase a-z, 0-9, '.', '_' and '-'")
+        folder = self._data / "eval-texts" / name
+        found = sorted(folder.glob("*.jsonl")) if folder.is_dir() else []
+        if not found:
+            raise NotFound(f"no set of evaluation texts {name!r}: data/eval-texts/{name}/ holds no .jsonl file")
+        return {path.name: path.read_bytes() for path in found}
 
     # -- images ------------------------------------------------------------------
     def image_names(self) -> list[str]:

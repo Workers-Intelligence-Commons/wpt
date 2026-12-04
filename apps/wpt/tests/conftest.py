@@ -63,6 +63,48 @@ TINY_DRAFTER = {"epochs": 1, "prompts": 4, "prompt_tokens": 8, "answer_tokens": 
                 "held_out": 0.25}
 
 
+# the fixed texts every test repository holds (data/eval-texts/<set>/<file>): a few short texts of each set, in
+# their files' shapes (a line separator, U+2028, inside a text, which JSON leaves as it is); the depot's
+# licenses.jsonl is not a file of texts
+FIXED_TEXTS = {
+    "depot": {
+        "texts.jsonl": [
+            {"id": "wic-1", "domain": "books", "language": "en", "license": "CC0-1.0",
+             "text": "Chapter one. The fox ran over the hill and the dog slept by the fire.\r\n"},
+            {"id": "wic-2", "domain": "code", "language": "en", "license": "CC0-1.0",
+             "text": "def lazy(dog):\n    return dog.sleeps()\n"},
+            {"id": "wic-3", "domain": "books", "language": "fr", "license": "CC0-1.0",
+             "text": "Le renard brun saute par-dessus le chien paresseux, à l'aube."}],
+        "licenses.jsonl": [{"id": "CC0-1.0", "name": "Creative Commons Zero v1.0 Universal", "text": "No rights."}]},
+    "written": {
+        "en.jsonl": [
+            {"id": "en-0001", "language": "English", "kind": "story", "title": "The fox",
+             "text": "The quick brown fox came back at dusk, and the lazy dog did not wake."},
+            {"id": "en-0003", "language": "English", "kind": "letter", "title": "Dear dog",
+             "text": "Dear dog,\n\nI jumped over you again today.\u2028Sorry.\n\nThe fox"}],
+        "zh.jsonl": [
+            {"id": "zh-0001", "language": "Chinese", "kind": "story", "title": "狐狸",
+             "text": "敏捷的棕色狐狸跳过了懒狗。"}]},
+}
+
+
+def write_fixed_texts(root, sets=FIXED_TEXTS):
+    """Write the fixed texts sets ({set: {file: rows}}) into the repository at root, in place of any there."""
+    for name, files in sets.items():
+        folder = root / "data" / "eval-texts" / name
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        for file, rows in files.items():
+            (folder / file).write_text("".join(json.dumps(one, ensure_ascii=False) + "\n" for one in rows),
+                                       encoding="utf-8")
+
+
+@pytest.fixture
+def fixed_texts():
+    """write_fixed_texts, to give the test repository other fixed texts: write(root, sets)."""
+    return write_fixed_texts
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "drafter: the test's runs of wpt train end by training the drafter, as "
                                        "outside the tests; unmarked, built and trained set WPT_DRAFTER=0")
@@ -111,7 +153,7 @@ def built(request, tmp_path, monkeypatch):
     these small depots (the least total_tokens a held-out part needs has
     a test of its own). The test's runs of wpt train end without training
     the drafter (WPT_DRAFTER=0), a few seconds each, unless the test is
-    marked drafter."""
+    marked drafter. The repository holds the fixed texts FIXED_TEXTS."""
     return _built(tmp_path, monkeypatch, drafter=_drafter(request))
 
 
@@ -181,6 +223,7 @@ def _built(tmp_path, monkeypatch, kept=None, drafter=False):
     if kept is None:
         corpus_id = snapshot("d", [NewText(text=story, notice=NOTICE) for story in stories])
         order()
+        write_fixed_texts(tmp_path)
     else:
         corpus_id = kept.corpus_id
     monkeypatch.setenv("DOCK", dock)  # where each command run also writes its record

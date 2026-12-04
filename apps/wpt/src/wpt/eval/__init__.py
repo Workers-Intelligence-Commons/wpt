@@ -12,6 +12,13 @@ A test file defines
 
     def run(context: wpt.eval.Context) -> wpt.eval.Result
 
+and, for a test that reads only texts no corpus holds (the fixed texts,
+wpt.eval.fixed_texts), ACROSS_CORPORA = True: the report compares its
+scores between models of different corpora, and every other test's only
+between models of one corpus. Likewise ACROSS_VOCABULARIES = True, for a
+test whose scores count bytes rather than tokens, compares its scores
+between models of different vocabularies.
+
 The context gives the model, its tokenizer, the folder's provenance, the
 dock named by DOCK (environment or .env), and context.shared, what the tests
 of one run share (the held-out text, read once: wpt.eval.held_out). The
@@ -36,7 +43,8 @@ held-out part of the corpus delivery KEY instead.
 
 Each test runs once and reads its whole fixed set (wpt.eval.sets), the
 same items for every model; its result goes to
-MODEL_FOLDER/evals/<name>.json. The model's own files (its weights,
+MODEL_FOLDER/evals/<name>.json, naming the held-out text only when the
+test read it. The model's own files (its weights,
 LICENSE, NOTICE, model card) are never changed. Then the run writes
 the report (wpt.eval.report): the table of every score of the folder's
 results, Markdown in evals/report/report.md and JSON in
@@ -48,10 +56,11 @@ between the two folders without being controlled (wpt.eval.differences);
 whose spread is each score's seed spread.
 
 A test that fails stops the run; results already written stay. A test
-that cannot measure this model raises NotMeasured: named, it stops the run
-as a failure does; run as one of its battery (no test named), its
-result says it was not measured and why, with no figure, the report names
-it, and the run goes on.
+that cannot measure this model raises NotMeasured: its result says it was
+not measured and why, with no figure, the report names it, and the run
+goes on with the next test. When the test was named, the run still ends
+in an error that names it, once every other test has run and the report
+is written, since whoever named it asked for a figure it did not give.
 
 The run is recorded in its own folder of the dock's runs/ (wpt_telemetry): the weights it measured, each test
 with its file's sha256 and its result, and every file written. A test can
@@ -87,12 +96,13 @@ from wpt_worker.link import LinkError
 from .remote import Remote, WorkerError
 
 BUILT_IN = Path(__file__).parent / "evals"
-# the tests each battery runs: pretraining, what a model learned from plain text; assistant, what a fine-tuned
-# assistant does, assistant_replies how well it predicts an assistant's replies, and bits_per_byte what it forgot of
-# plain text
+# the tests each battery runs: pretraining, what a model learned from plain text, bits_per_byte between models of one
+# corpus and the fixed texts between corpora; assistant, what a fine-tuned assistant does, assistant_replies how well
+# it predicts an assistant's replies, and bits_per_byte what it forgot of plain text
 BATTERIES = {
-    "pretraining": ("bits_per_byte", "context_curve", "own_context", "recall", "calibration", "health", "probes",
-                    "general_knowledge", "copying", "answer_from_context", "continuations"),
+    "pretraining": ("bits_per_byte", "fixed_depot_texts", "fixed_written_texts", "context_curve", "own_context",
+                    "recall", "calibration", "health", "probes", "general_knowledge", "copying",
+                    "answer_from_context", "continuations"),
     "assistant": ("assistant_replies", "answer_from_context", "copying", "general_knowledge", "bits_per_byte"),
 }
 
@@ -147,20 +157,19 @@ def find(eval_) -> tuple[str, Path, str]:
     return path.stem, path, path.name
 
 
-def run_eval(context, eval_, named: bool = True) -> list[dict]:
+def run_eval(context, eval_) -> list[dict]:
     """Run one test, once, write its result into the folder and return it in a list. A test that raises
-    NotMeasured is refused as EvalError when it was named, and gets the result not_measured gives when it runs
-    as one of its battery (named false)."""
+    NotMeasured gets the result not_measured gives."""
     name, path, file_name = find(eval_)
     spec = importlib.util.spec_from_file_location(f"wpt_eval_test_{name}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     if not callable(getattr(module, "run", None)):
         raise EvalError(f"{path.name}: defines no run(context)")
-    return [_run_once(context, module, name, path, file_name, named)]
+    return [_run_once(context, module, name, path, file_name)]
 
 
-def _run_once(context, module, test, path, file_name, named) -> dict:
+def _run_once(context, module, test, path, file_name) -> dict:
     """The result of the test."""
     name = test
     context.name = name
@@ -170,15 +179,15 @@ def _run_once(context, module, test, path, file_name, named) -> dict:
         try:
             result = module.run(context)
         except NotMeasured as error:
-            if named:
-                raise EvalError(f"{context.folder}: {error}") from None
             result = not_measured(error)
         if not isinstance(result, Result):
             raise EvalError(f"{path.name}: run(context) returned {type(result).__name__}, not wpt.eval.Result")
-        texts = context.shared.get("texts")
+        from .held_out import read_by_this_test  # it imports this module
         record = {"name": name, "test": test, "file": file_name, "file_sha256": file_sha256,
                   "code": code(), "device": context.device, "kernels": context.shared.get("kernels"),
-                  "held_out": None if texts is None else texts.source,
+                  "held_out": read_by_this_test(context),
+                  "across_corpora": bool(getattr(module, "ACROSS_CORPORA", False)),
+                  "across_vocabularies": bool(getattr(module, "ACROSS_VOCABULARIES", False)),
                   "data": result.data, "text": result.text, "scores": [score.record() for score in result.scores]}
         telemetry.event("eval.result", name=name, data=result.data)
         folder = context.folder / EVALS_NAME
@@ -287,13 +296,18 @@ def main(argv=None):
                     telemetry.input(weights=weights, corpus=corpus_id(context.provenance))
                 with telemetry.span("gpu_worker.model"), Remote(args.model, environ, telemetry.log, args.kernels) as model:
                     context.model, context.device = model, model.device
+                    unmeasured = []
                     for eval_ in evals:
-                        for record in run_eval(context, eval_, named=bool(args.evals)):
+                        for record in run_eval(context, eval_):
                             telemetry.log(f"\n{record['name']}\n{record['text'].rstrip()}")
+                            if args.evals and record["data"].get("measured") is False:
+                                unmeasured.append(f"{record['name']}: {record['data']['reason']}")
             except (DockError, EvalError, LinkError, WorkerError) as error:
                 sys.exit(f"{type(error).__name__}: {error}")  # end.json records it
             telemetry.log(f"\nresults in {Path(args.model) / EVALS_NAME}")
             _report(args, telemetry.log)
+            if unmeasured:
+                sys.exit(f"EvalError: {args.model}: named but not measured: {'; '.join(unmeasured)}")
     except RecordError as error:
         say(f"RecordError: {error}\nstopped; nothing more was written", ERROR)
         sys.exit(RECORD_FAILED)

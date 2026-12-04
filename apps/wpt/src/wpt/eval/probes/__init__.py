@@ -4,21 +4,25 @@ of wpt.eval.probes.families filled with words of wpt.eval.probes.words.
 
     Item                      one probe: a prompt, the answers accepted, wrong answers of the same kind,
                               and what the model's writing must hold or not
+    Family                    a family's maker, how many levels the set holds, and the cursor its level sets
     items(per_cell)           every item: per_cell items for each family, language and level
+    guess(item)               the share of its candidates an item accepts
     windows(tokenizer, item)  the token windows that judge an item, each candidate read as text after it
     judged(item, figures)     an item's margin, choice, first token's rank and probability, from them
     check(item, text)         whether what the model wrote after an item passes its checks
 
-Every family has levels, from 1 (easy) to LEVELS, so a small model sits
-somewhere on each family's curve instead of at 0 everywhere. An item is
-made by its family's maker from a random.Random seeded with its family,
-language, level and the number of the draw, and belongs to the dev or the
-test split by a hash of its prompt and accepted answers (split_of): the
-two splits share no item, and the same split gives the same items on
-every run. Items of one family, language and level that come out with the
-same prompt and accepted answers are made once (another draw instead, up
-to TRIES draws per item asked). FIXED items of the families come first,
-in the split their hash gives.
+A family with a difficulty cursor has levels from 1 up, its cursor
+growing with the level without bound (the hand-overs to follow, the
+distance to a fact, the digits of a sum), so a small model passes the
+first levels and a stronger one goes further, on one scale. A family
+whose question has no dimension that can grow has one level, and FLAT
+times as many items in it. An item is made by its family's maker from a
+random.Random seeded with its family, language, level and the number of
+the draw, so the same items come out on every run. Items of one family,
+language and level that come out with the same prompt and accepted
+answers are made once (another draw instead, up to TRIES draws per item
+asked). FIXED items of a family, language and level come first, whatever
+the draw.
 
 The kinds of item:
 
@@ -34,20 +38,24 @@ The kinds of item:
   beside the same prompt on a real one: the entropy of the model's
   distribution where the answer starts, and the probability of its
   likeliest token there.
+
+A wrong answer fits the prompt's grammar as well as an accepted one, so
+that only the item's question rules it out.
 """
 
 import hashlib
 import math
 import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from wpt_tokenizer import Tokenizer
 
 from ..text import language, python_parses, unclosed
 
-LEVELS = 3
 TRIES = 50
+FLAT = 4  # a family of one level holds this many times per_cell items in it
 CHOICE, PAIR, CONFIDENCE = "choice", "pair", "confidence"
 
 
@@ -68,27 +76,45 @@ class Item:
     extra: dict = field(default_factory=dict, compare=False)
 
 
+@dataclass(frozen=True)
+class Family:
+    """make(language, level, draw) makes one item; levels: how many levels from 1 the fixed set holds; cursor: what
+    the level sets, in words, and at(level) its value at a level (a family of one level has neither); diagnostic:
+    every figure of the family is a diagnostic, beside another family that holds its score."""
+    make: Callable
+    levels: int = 1
+    cursor: str = ""
+    at: Callable | None = None
+    diagnostic: bool = False
+
+
+def guess(item: Item) -> float:
+    """The share of its candidates an item accepts: what picking one at random scores."""
+    return len(item.expected) / (len(item.expected) + len(item.distractors))
+
+
 def _seed(*parts) -> int:
     return int.from_bytes(hashlib.sha256(":".join(map(str, parts)).encode()).digest()[:8], "big")
 
 
 def items(per_cell: int, families=None) -> list[Item]:
-    """per_cell items of each family, language and level in a fixed order, each with its id
-    (family/language/level/number)."""
+    """per_cell items of each family, language and level in a fixed order (FLAT times as many for a family of one
+    level), each with its id (family/language/level/number)."""
     from .families import FAMILIES, FIXED
     found = []
-    for name, maker in (families or FAMILIES).items():
+    for name, family in (families or FAMILIES).items():
+        count = per_cell * (FLAT if family.levels == 1 else 1)
         for language_ in ("fr", "en"):
-            for level in range(1, LEVELS + 1):
+            for level in range(1, family.levels + 1):
                 seen, number, tries = set(), 0, 0
                 fixed = list(FIXED.get((name, language_, level), []))
-                while number < per_cell and tries < per_cell * TRIES:
+                while number < count and tries < count * TRIES:
                     if fixed:
                         item = fixed.pop(0)
                     else:
                         draw = random.Random(_seed(name, language_, level, tries))
                         tries += 1
-                        item = maker(language_, level, draw)
+                        item = family.make(language_, level, draw)
                     if item is None:
                         continue
                     key = (item.prompt, item.expected)

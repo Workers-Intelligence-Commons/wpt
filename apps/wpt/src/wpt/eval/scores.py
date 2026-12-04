@@ -11,6 +11,7 @@ same items, and the Benjamini-Hochberg correction over many gaps
     benjamini_hochberg(p_values, rate)      which of the p-values stay significant
     z_test(gap, error)                      the two-sided p-value of a gap
     uniform_choice(lengths, accepted, log_v)   a choice's margin and choice by a model that learned nothing
+    level_reached(name, results, levels)    the level a set of items of graded difficulty reaches
 
 A score's items are its parts for pairing: {item id: [numerator,
 denominator]}, the value being sum(numerators) / sum(denominators) over
@@ -20,6 +21,8 @@ models share: a chunk of bytes of the held-out text, a prompt, a probe.
 """
 
 import math
+import statistics
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 MARGIN = 2.0  # errors from chance or ceiling within which a score is marked at floor or at ceiling
@@ -185,3 +188,27 @@ def uniform_choice(lengths: list[int], accepted: int, log_v: float) -> dict:
     tied = sum(length == shortest for length in lengths)
     chosen = 0.0 if min(right) > shortest else (1.0 if min(wrong) > shortest else 1 / tied)
     return {"margin": log_v * (min(wrong) - min(right)), "chosen": chosen}
+
+
+def level_reached(name, results: dict, levels: int, **fields) -> Score:
+    """The level a set of items of graded difficulty reaches: results {item id: (level, success, chance)}, success
+    1 for a right answer and 0 for what guessing scores (a choice among candidates corrected for guessing), chance
+    the same for a model that learned nothing. The value is the sum over the levels of the mean success at each,
+    the Spearman-Kärber estimate of where success falls below half: a model that passes the first three levels
+    and none after reaches 3. Its error is the square root of the sum of each level's variance of the mean; its
+    chance is the same sum of the chances, its ceiling `levels`. Its items, {id: [success / items of its level,
+    1 / items]}, sum to its value, so that two models are paired on them."""
+    by_level = defaultdict(list)
+    for key, (level, success, chance) in results.items():
+        by_level[level].append((key, success, chance))
+    value = variance = chance_sum = 0.0
+    items = {}
+    for found in by_level.values():
+        successes = [success for _, success, _ in found]
+        value += statistics.fmean(successes)
+        chance_sum += statistics.fmean(chance for _, _, chance in found)
+        if len(found) > 1:
+            variance += statistics.variance(successes) / len(found)
+        items |= {key: [success / len(found), 1 / len(results)] for key, success, _ in found}
+    return Score(name, value, math.sqrt(variance), items, chance=chance_sum, ceiling=float(levels), better="higher",
+                 unit="levels", **fields)

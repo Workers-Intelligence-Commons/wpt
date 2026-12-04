@@ -42,7 +42,7 @@ import numpy as np
 
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
-from wpt.eval.held_out import read_held_out
+from wpt.eval.held_out import counted_in_bits, read_held_out
 from wpt.eval.scores import from_items
 from wpt.eval.sets import described, published_spread
 
@@ -60,16 +60,9 @@ def frequency_ranks(tokens: np.ndarray) -> np.ndarray:
 
 def figures(read, vocab_size: int) -> list:
     """The scores of the module's docstring from a held-out reading."""
-    bits = read.loss / math.log(2)
-    sizes = read.bytes.astype(np.float64)
-    chance = None
-    if sizes.sum():
-        chance = len(bits) * math.log2(vocab_size) / sizes.sum()
-    common = {"unit": "bits per byte", "better": "lower", "chance": chance}
-    spread = published_spread("bits per byte", "loss", len(bits) / sizes.sum() if sizes.sum() else None)
-    parts = {**common, "diagnostic": True}
-    scores = [from_items("bits_per_byte", read.chunk_items(bits, sizes), about="the whole held-out text",
-                         spread=spread, **common)]
+    bits, sizes, fields = counted_in_bits(read, vocab_size)
+    parts = {**fields, "spread": None, "diagnostic": True}
+    scores = [from_items("bits_per_byte", read.chunk_items(bits, sizes), about="the whole held-out text", **fields)]
     shares = [text.share for text in read.texts.texts]
     languages = [text.language for text in read.texts.texts]
     share_of = np.array([shares[number] for number in read.text]) if len(read.text) else np.array([])

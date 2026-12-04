@@ -6,8 +6,9 @@ class OrderError(Exception):
 
 
 class NotFound(OrderError):
-    """No such family, size of it, run of a size, image, or file of an
-    image, or a name of an order that names no size."""
+    """No such family, size of it, run of a size, image, file of an
+    image or set of evaluation texts, or a name of an order that names no
+    size."""
 
 
 class InvalidOrder(OrderError):

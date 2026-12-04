@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import hashlib
 import json
 import threading
@@ -213,15 +214,18 @@ def test_answer_from_context_scores_each_format_greedy_and_sampled(trained, tmp_
 
 
 def test_copying_measures_what_the_model_reuses_from_its_prompt(trained, tmp_path):
-    # the built-in test, with fewer prompts and a lower floor of words: the test vocabulary is small
+    # the built-in test, with fewer prompts and levels and a lower floor of words: the test vocabulary is small
     source = (BUILT_IN / "copying.py").read_text(encoding="utf-8")
     test = tmp_path / "copying.py"
-    test.write_text(source.replace("PROMPTS = 64", "PROMPTS = 6").replace("FEWEST_WORDS = 16", "FEWEST_WORDS = 8"),
-                    encoding="utf-8")
+    test.write_text(source.replace("PROMPTS = 8", "PROMPTS = 1").replace("KEPT_LEVELS = 15", "KEPT_LEVELS = 4")
+                    .replace("FEWEST_WORDS = 16", "FEWEST_WORDS = 8"), encoding="utf-8")
     main(["--battery", "pretraining", str(trained.folder), str(test)])
-    data = json.loads((trained.folder / "evals" / "copying.json").read_text())["data"]
-    assert data["words"] >= 8 and data["sequence"]["prompts"] == 6
+    record = json.loads((trained.folder / "evals" / "copying.json").read_text())
+    data, scores = record["data"], {one["name"]: one for one in record["scores"]}
+    # two sequences of each length the vocabulary's whole words can fill
+    assert data["words"] >= 8 and data["sequence"]["prompts"] == 2 * data["sequence"]["levels"] > 0
     assert 0 <= data["sequence"]["tokens"] <= 1 and data["sequence"]["first_nats"] > 0
+    assert scores["copying.stated.level"]["ceiling"] == 4 and scores["copying.sequence.level"]["value"] >= 0
     assert set(data["stated"]) == {"en", "fr"}
     assert all(0 <= figures[key] <= 1 for found in data["stated"].values() for figures in found.values()
                for key in ("choice", "written", "first_probability"))
@@ -405,7 +409,7 @@ def test_a_start_s_held_out_part_is_refused_after_a_model_that_learned_plain_tex
     with pytest.raises(SystemExit, match=f"EvalError: .*{whose} learned plain text of a corpus other than the one of "
                                          "its start model pocket"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
-    assert not list((trained.folder / "evals").glob("bits_per_byte*.json"))
+    assert json.loads((trained.folder / "evals" / "bits_per_byte.json").read_text())["data"]["measured"] is False
 
 
 def test_a_model_whose_corpora_hold_no_held_out_part_is_not_measured_by_the_tests_that_need_one(
@@ -413,7 +417,7 @@ def test_a_model_whose_corpora_hold_no_held_out_part_is_not_measured_by_the_test
     changed(trained, lambda provenance: without_held_out(provenance, trained.notes))
     with pytest.raises(SystemExit, match="EvalError: .*has no held-out part"):
         main(["--battery", "pretraining", str(trained.folder), "bits_per_byte"])
-    every, two = probes.items, {name: FAMILIES[name] for name in ("stated_rule", "secret_word")}
+    every, two = probes.items, {name: FAMILIES[name] for name in ("repeat_count", "knowledge")}
     monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, two))
     written = openings.openings
     monkeypatch.setattr(openings, "openings", lambda count: written(4))
@@ -429,14 +433,22 @@ def test_a_model_whose_corpora_hold_no_held_out_part_is_not_measured_by_the_test
 
 # a whole run of the battery is a minute on the CPU
 def test_the_pretraining_battery_runs_each_of_its_tests_once_on_its_fixed_set(trained, monkeypatch):
-    # one probe of each language and level of two families: the full set is long on the CPU
-    every, two = probes.items, {name: FAMILIES[name] for name in ("stated_rule", "secret_word")}
-    monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, two))
+    # one probe of each language and level of two families of short items, and of said_once's first two levels,
+    # read beside their twins: the full set is long on the CPU
+    every = probes.items
+    few = {name: FAMILIES[name] for name in ("repeat_count", "knowledge")} | {
+        "said_once": dataclasses.replace(FAMILIES["said_once"], levels=2)}
+    monkeypatch.setattr(probes, "items", lambda per_cell, families=None: every(1, few))
     written = openings.openings
     monkeypatch.setattr(openings, "openings", lambda count: written(4))
     main(["--battery", "pretraining", str(trained.folder)])
     records = {path.stem: json.loads(path.read_text()) for path in (trained.folder / "evals").glob("*.json")}
     assert set(records) == set(BATTERIES["pretraining"])
+    # a result names the held-out text only when its test read it, even after a test that read it
+    assert records["bits_per_byte"]["held_out"]["delivery"] == trained.notes["corpus"]["key"]
+    assert records["fixed_written_texts"]["held_out"] is None and records["probes"]["held_out"] is None
+    promise = {one["name"]: one for one in records["probes"]["scores"]}["probes.said_once.level"]
+    assert promise["chance"] == 0 and promise["value"] is not None  # its ceiling the full set's, from FAMILIES
     # every score but health's, a diagnostic of a fixed reading, says how many items its fixed set holds
     for record in records.values():
         for one in record["scores"] if record["test"] != "health" else []:

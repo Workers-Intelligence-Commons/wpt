@@ -18,14 +18,34 @@ Each test asks one question about what the model does: does it reuse what
 its context says, does it answer from a text it was just given, does it
 know what everyone knows.
 
+## A pretraining test reads a document, not an order
+
+The pretraining battery compares pretrainings, and the assistant battery
+compares how models answer someone. An order addressed to the reader
+mostly rewards the share of instruction text in a corpus, not the quality
+of its pretraining. So an item of the pretraining battery has a right
+answer that follows from what the text already is: a convention the
+document set, a fact it stated, a structure it opened, its language or its
+genre. A request to the model belongs to the assistant battery, in the
+conversation format.
+
+To test an item, remove every sentence written as a request to the
+reader, for example an imperative or a ban. If the right answer no longer
+follows from the text, the item is an order: write it as a fact of the
+document, or move it to the assistant battery.
+
 ## Its items come from nowhere the model could have read
 
-A test never reads the depot or the texts of pretraining, in any form.
-Its items are made from a seed, written by hand, or taken from the
-held-out part of the model's corpus, or of its nearest start's. A model
-without one is not measured by the tests that need it: no other text
-takes its place. The code never names a corpus: only the person running
-the evaluation may name another one.
+A test never reads the depot or the texts of pretraining, in any form,
+except the fixed texts of `data/eval-texts/`: texts written by hand for the
+evaluation, and texts the public depot refused for this use, so that no
+snapshot taken after their refusal holds them. Its other items are made
+from a seed, written by hand, or taken from the held-out part of the
+model's corpus, or of its nearest start's. A model without a held-out part
+is not measured by the tests that need one: no other text takes its place.
+A model trained on a snapshot of the public depot taken before the refusals is not measured on the depot's fixed texts; a model of another depot is measured on them without that check. The code
+never names a corpus: only the person running the evaluation may name
+another one.
 
 A test leans on what the model outputs. Reading the rest of the model
 folder, such as its vocabulary or its printed training lines, is a
@@ -64,6 +84,6 @@ An evaluation writes its results and its report in the model folder's
 ## Compared fairly
 
 Two models are compared on the same fixed sets and the held-out part of
-the same corpus, paired item by item. A comparison holds only at the end
-of their training, between models trained on the same corpus, as their
-provenance shows.
+the same corpus, paired item by item. A comparison holds only at the end of their training, between models trained
+on the same corpus, as their provenance shows; models of different corpora
+compare only on the fixed texts. Models of different vocabularies compare only on scores that count bytes, not tokens: the fixed texts and the cost-adjusted score.

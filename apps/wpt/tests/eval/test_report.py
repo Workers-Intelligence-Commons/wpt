@@ -22,8 +22,8 @@ PROVENANCE = {
     "steps": [{"step": {"name": "read-text", "file_sha256": "s"}, "method": {"file_sha256": "m"},
                "environment": {"file_sha256": "e"},
                "optimizer": {"name": "by-part", "file_sha256": "o", "settings": {"lr": 0.004}},
-               "settings": {"prefix_tokens": 128}, "learned": {"plain": 128},
-               "stages": [{"block_size": 16, "batch_size": 4, "steps": 2, "first_step": 1}]}]}
+               "settings": {"prefix_tokens": 128}, "learned": {"plain": 128}, "updates": 2,
+               "stages": [{"block_size": 16, "batch_size": 4, "steps": 2, "first_step": 1, "last_step": 2}]}]}
 HELD_OUT = {"kind": "held-out part", "delivery": "k" * 64, "start": None, "named": False}
 
 
@@ -157,3 +157,104 @@ def test_the_report_and_its_end_note_name_the_tests_a_model_was_not_measured_on(
     assert text.index("## Not measured") < text.index("## Scores")
     assert any(entry["kind"] == "not_measured" and "bits_per_byte, recall" in entry["text"]
                for entry in differences(a, b))
+
+
+def result(path, name, scores, held_out=None, across_corpora=False):
+    """Write the result name of a test into the model folder path."""
+    (path / "evals" / f"{name}.json").write_text(json.dumps({
+        "name": name, "test": name, "file": f"wpt/eval/evals/{name}.py", "file_sha256": "f" * 64,
+        "held_out": held_out, "across_corpora": across_corpora, "device": "cpu", "kernels": None, "data": {},
+        "scores": list(scores)}))
+
+
+def test_two_models_of_different_corpora_are_compared_on_the_fixed_texts_only(tmp_path):
+    # the fixed texts are the same for every model whatever its corpus; the held-out text and every other test's
+    # items are compared only between models of one corpus
+    items = {f"text:{n}": [float(n % 3) + 1, 1.0] for n in range(10)}
+    better = {key: [a - 0.25, b] for key, (a, b) in items.items()}
+
+    def other_corpus(provenance):
+        provenance["corpus"]["id"] = "x" * 64
+
+    a = folder(tmp_path, "a", other_corpus, [score("probes.margin", items)], held_out=None)
+    b = folder(tmp_path, "b", None, [score("probes.margin", items)], held_out=None)
+    for path, delivery, fixed in ((a, "x" * 64, better), (b, "k" * 64, items)):
+        result(path, "bits_per_byte", [score("bits_per_byte", items)], held_out={**HELD_OUT, "delivery": delivery})
+        result(path, "fixed_written_texts", [score("bits_per_byte", fixed)], across_corpora=True)
+    found = {(row["test"], row["name"]): row for row in rows(a, b)}
+    fixed = found[("fixed_written_texts", "bits_per_byte")]
+    assert fixed["compared"] is True and fixed["gap"] == pytest.approx(-0.25) and fixed["paired_items"] == 10
+    for key in (("bits_per_byte", "bits_per_byte"), ("probes", "probes.margin")):
+        assert (found[key]["compared"], found[key]["why_not"]) == (False, "another corpus")
+    corpus = [entry for entry in differences(a, b) if entry["kind"] == "corpus"]
+    assert len(corpus) == 1 and corpus[0]["invalid"] and "but those of fixed_written_texts" in corpus[0]["text"]
+    # between models of one corpus, every test compares as before
+    c = folder(tmp_path, "c", None, [score("probes.margin", items)], held_out=None)
+    result(c, "fixed_written_texts", [score("bits_per_byte", items)], across_corpora=True)
+    assert all(row["compared"] for row in rows(c, b) if row["test"] != "bits_per_byte")
+
+
+def counted(updates):
+    """A change of PROVENANCE: its one step ran `updates` updates of 4 windows of 16 tokens, each recorded."""
+    def change(provenance):
+        provenance["steps"][0] |= {"updates": updates, "stages": [
+            {"block_size": 16, "batch_size": 4, "steps": updates, "first_step": 1, "last_step": updates}]}
+    return change
+
+
+def test_models_of_other_vocabularies_compare_on_the_fixed_texts_and_the_cost_adjusted_score_only(tmp_path):
+    # the model is 0.25 bits per byte better on the written fixed texts, with the same numbers and twice the
+    # updates: its cost-adjusted score is 0.25 lower, less 0.02 for doubling its training compute
+    items = {f"text:{n}": [float(n % 3) + 1, 1.0] for n in range(10)}
+    better = {key: [a - 0.25, b] for key, (a, b) in items.items()}
+
+    def other_vocabulary(provenance):
+        counted(4)(provenance)
+        provenance["vocabulary"]["sha256"] = "x" * 64
+
+    a = folder(tmp_path, "a", other_vocabulary, [score("probes.margin", items)])
+    b = folder(tmp_path, "b", counted(2), [score("probes.margin", items)])
+    for path, fixed in ((a, better), (b, items)):
+        result(path, "fixed_written_texts", [score("bits_per_byte", fixed)], across_corpora=True)
+        (path / "evals" / "fixed_written_texts.json").write_text(
+            (path / "evals" / "fixed_written_texts.json").read_text().replace(
+                '"across_corpora": true', '"across_corpora": true, "across_vocabularies": true'))
+    found = {(row["test"], row["name"]): row for row in rows(a, b)}
+    assert found[("fixed_written_texts", "bits_per_byte")]["compared"] is True
+    assert (found[("probes", "probes.margin")]["compared"], found[("probes", "probes.margin")]["why_not"]) == (
+        False, "another vocabulary")
+    vocabulary = next(entry for entry in differences(a, b) if entry["kind"] == "vocabulary")
+    assert "but those of fixed_written_texts, the cost-adjusted score" in vocabulary["text"]
+    markdown, data = write(a, b)
+    difference = json.loads(data.read_text())["cost_adjusted"]["difference"]
+    assert difference["gap"] == pytest.approx(-0.25 + 0.02)
+    assert (difference["bits_per_byte"], difference["footprint_term"], difference["compute_term"]) == pytest.approx(
+        (-0.25, 0.0, 0.02))
+    assert difference["error"] == found[("fixed_written_texts", "bits_per_byte")]["gap_error"]
+    assert "## Cost-adjusted score" in markdown.read_text()
+
+
+def test_a_model_without_a_written_fixed_text_result_has_no_cost_adjusted_score_and_says_why(tmp_path):
+    items = {f"text:{n}": [float(n % 3) + 1, 1.0] for n in range(10)}
+    a = folder(tmp_path, "a", counted(2))
+    b = folder(tmp_path, "b", counted(2))
+    result(b, "fixed_written_texts", [score("bits_per_byte", items)], across_corpora=True)
+    markdown, data = write(a, b)
+    found = json.loads(data.read_text())["cost_adjusted"]
+    assert found["model"] == {"score": None, "reason": "no fixed_written_texts result with a bits_per_byte score"}
+    assert found["reference"]["score"] is not None and found["difference"]["gap"] is None
+    assert "- a: no cost-adjusted score: no fixed_written_texts result with a bits_per_byte score." in (
+        markdown.read_text())
+
+
+def test_the_note_s_training_flops_count_the_start_model_s_as_the_cost_adjusted_score_does(tmp_path):
+    from wpt_orders import counts
+
+    def started(provenance):
+        provenance["start"] = {"model": "pocket", "sha256": "p" * 64,
+                               "provenance": {"model": MODEL, "steps": [{"flops": 10 ** 9}]}}
+
+    a, b = folder(tmp_path, "a", started), folder(tmp_path, "b")
+    own = 2 * 4 * 16 * counts.compute_per_token(MODEL, 300, 16)  # 2 updates of 4 windows of 16 tokens
+    budget = [entry["text"] for entry in differences(a, b) if entry["kind"] == "budget"]
+    assert budget == [f"Training FLOPs in all: {own + 10 ** 9:,} against {own:,} ({10 ** 9 / own:+.1%})."]

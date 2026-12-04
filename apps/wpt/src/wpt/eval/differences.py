@@ -5,12 +5,18 @@ alone: provenance.json, config.json, the training's printed lines and the
 results under evals/.
 
     folder_facts(folder)            what the note compares, read from one folder
+    corpus_of(folder)               the id of the corpus the folder's model learned from, None when unnamed
+    vocabulary_of(folder)           the sha256 of the folder's vocabulary, None when unnamed
     differences(model, reference)   the note: one entry per thing that differs or is not known
     held_key(source)                what names a result's held-out texts, whatever folder holds them
 
 Each entry is {"kind", "text", "invalid"}: kind names what it is about,
 text says it with both values, invalid is true when the comparison itself
-means nothing (another corpus, held-out text or vocabulary). Nothing is
+means nothing (another corpus, held-out text or vocabulary). Another
+corpus leaves comparable only the tests that read the same texts whatever
+the corpus (their results' across_corpora), and another vocabulary only
+the tests whose scores count bytes, not tokens (across_vocabularies), and
+the cost-adjusted score (wpt.eval.cost_adjusted); the entry names them. Nothing is
 left out because it is expected: two runs of one order with another seed
 differ in their seed, and the note says so.
 """
@@ -20,6 +26,7 @@ from pathlib import Path
 
 from wpt_orders import counts
 
+from . import cost_adjusted
 from .evals.health import log_lines, stage_starts, training_figures
 
 ROSE = 0.1  # nats the last losses' median may lie above its lowest before the note names it
@@ -49,19 +56,32 @@ def _stages_tokens(step: dict) -> int:
     return sum(stage["steps"] * stage["batch_size"] * stage["block_size"] for stage in step.get("stages") or [])
 
 
+def corpus_of(folder) -> str | None:
+    """The id of the corpus the model of the folder learned from, None when its provenance names none."""
+    return ((_read(Path(folder) / "provenance.json") or {}).get("corpus") or {}).get("id")
+
+
+def vocabulary_of(folder) -> str | None:
+    """The sha256 of the vocabulary of the folder's model, None when its provenance names none."""
+    provenance = _read(Path(folder) / "provenance.json") or {}
+    return ((provenance.get("vocabulary") or {}).get("sha256")
+            or ((provenance.get("data") or {}).get("vocabulary") or {}).get("sha256"))
+
+
 def folder_facts(folder) -> dict:
     """What the note compares, read from the folder: its corpus, vocabulary, held-out text, code,
-    hardware, kernels, model, optimizers, seed, budgets, training losses and the scores at floor."""
+    hardware, kernels, model, optimizers, seed, budgets, training losses and the scores at floor. Its training
+    FLOPs in all are the cost-adjusted score's (wpt.eval.cost_adjusted.training_compute): the updates run, start
+    models included; its FLOPs per token, those of the model's own stages."""
     folder = Path(folder)
     provenance = _read(folder / "provenance.json") or {}
     model = provenance.get("model") or _read(folder / "config.json") or {}
     vocab_size = model.get("vocab_size")
     steps = provenance.get("steps") or []
     corpus = provenance.get("corpus") or {}
-    vocabulary = provenance.get("vocabulary") or {}
     order = provenance.get("order") or provenance.get("recipe") or {}
-    found = {"name": folder.name, "corpus": corpus.get("id"), "snapshot": (corpus.get("snapshot") or {}).get("digest"),
-             "vocabulary": vocabulary.get("sha256") or (provenance.get("data") or {}).get("vocabulary", {}).get("sha256"),
+    found = {"name": folder.name, "corpus": corpus_of(folder), "snapshot": (corpus.get("snapshot") or {}).get("digest"),
+             "vocabulary": vocabulary_of(folder),
              "commit": provenance.get("repository_commit"), "dirty": provenance.get("repository_dirty"),
              "device": provenance.get("device"), "tools": {key: value for key, value in
                                                            (provenance.get("tools") or {}).items() if key != "code"},
@@ -81,20 +101,23 @@ def folder_facts(folder) -> dict:
     if vocab_size and model:
         found["parameters"] = counts.parameters(model, vocab_size)[1]
         found["active_parameters"] = counts.active_parameters(model)
-        trained = compute = 0
+        trained = planned = 0
         for one in steps:
             for stage in one.get("stages") or []:
                 tokens = stage["steps"] * stage["batch_size"] * stage["block_size"]
                 trained += tokens
-                compute += tokens * counts.compute_per_token(model, vocab_size, stage["block_size"])
-        found["trained"], found["compute"] = trained, compute
-        found["compute_per_token"] = compute / trained if trained else None
+                planned += tokens * counts.compute_per_token(model, vocab_size, stage["block_size"])
+        found["trained"] = trained
+        found["compute_per_token"] = planned / trained if trained else None
+        found["compute"] = cost_adjusted.training_compute(provenance)[0]  # the score's count, None when unknown
     _, logged = training_figures(log_lines(folder), stage_starts(folder))
     found["training"] = {"updates_printed": logged["updates_printed"], "spikes": len(logged["spikes"]),
                          "rose": logged["rose"]}
     tests = records(folder)
     found["tests"] = {name: {"file_sha256": record.get("file_sha256"),
                              "held_out": record.get("held_out"),
+                             "across_corpora": bool(record.get("across_corpora")),
+                             "across_vocabularies": bool(record.get("across_vocabularies")),
                              "measured": (record.get("data") or {}).get("measured", True),
                              "reason": (record.get("data") or {}).get("reason"),
                              "device": record.get("device"), "kernels": record.get("kernels"),
@@ -137,10 +160,21 @@ def differences(model, reference, seeds_known: bool = False) -> list[dict]:
     the run-to-run spread of the scores was given."""
     a, b = folder_facts(model), folder_facts(reference)
     note = []
-    for key, what in (("corpus", "corpus"), ("vocabulary", "vocabulary")):
-        if a[key] != b[key]:
-            note.append(_entry(key, f"Another {what}: {_shown(a[key])} against {_shown(b[key])}. The scores are "
-                                    "not comparable.", invalid=True))
+    if a["corpus"] != b["corpus"]:
+        across = sorted(name for name, one in a["tests"].items()
+                        if one["across_corpora"] and (b["tests"].get(name) or {}).get("across_corpora"))
+        kept = (f" but those of {', '.join(across)}, which read the same texts whatever the corpus" if across
+                else "")
+        note.append(_entry("corpus", f"Another corpus: {_shown(a['corpus'])} against {_shown(b['corpus'])}. The "
+                                     f"scores are not comparable{kept}.", invalid=True))
+    if a["vocabulary"] != b["vocabulary"]:
+        across = sorted(name for name, one in a["tests"].items()
+                        if one["across_vocabularies"] and (b["tests"].get(name) or {}).get("across_vocabularies"))
+        named = across + (["the cost-adjusted score"] if cost_adjusted.TEST in across else [])
+        kept = f" but those of {', '.join(named)}, which count bytes, not tokens" if across else ""
+        note.append(_entry("vocabulary", f"Another vocabulary: {_shown(a['vocabulary'])} against "
+                                         f"{_shown(b['vocabulary'])}. The scores are not comparable{kept}.",
+                           invalid=True))
     held = {name: one["held_out"] for name, one in a["tests"].items()}
     for name, other in b["tests"].items():
         if name not in held:
