@@ -129,7 +129,11 @@ those that chose it, the gain is not shown yet.
 The reference trained again at its seed gives the same weights, bit for
 bit (skill `wpt-research-runs`). Check it at the smallest size at the
 start of every session, and after any change outside the trials, for
-example a new version of a library or a driver. When it no longer
+example a new version of a library or a driver. The dock keeps each
+step's result under the order, the seed and the commit, and gives it
+back instead of training (its log says "reused"), so the repeat runs at
+a commit with the same files and another hash, and its log shows it
+trained. When it no longer
 repeats, something outside the trials changed every comparison, so stop
 and report it as a bug outside the trial.
 
