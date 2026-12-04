@@ -181,15 +181,40 @@ One reading holds the statements above together. **hypothesis**
 
 ### The shapes these give
 
-Each line is a reading of the statements above, not a measured best.
+The statements above, read together, give a shape for each range of
+parameters. Each shape is a reading of them, not a measured best.
 **hypothesis**
 
-| Parameters | Text enters as | Tables | Body | Trained with |
-| --- | --- | --- | --- | --- |
-| under 30M | bytes cut at spaces, or a vocabulary of a few thousand | one, or none | 8 to 10 layers, few experts, loops | small updates, several passes if text is scarce |
-| 30M to 150M | a vocabulary sized to the width, one table | a lookup table only if it beats layers at an equal total | 10 to 12 layers, the first layer's values carried on, a loop with passes by token | 15 to 20 tokens per parameter, an optimizer on whole matrices |
-| 150M to 1B | a vocabulary of tens of thousands, one table | lookup tables of a falling share | depth rising with size, layers that keep a state mixed with attention | the same rule of tokens |
-| above 1B | a vocabulary, or learned cuts over bytes | lookup tables for compute, not for size | many experts, coarse weights where bytes are the limit | the same rule of tokens |
+- **How text enters.** Under 30M parameters text enters as bytes cut at
+  spaces, or through a vocabulary of a few thousand entries, since a
+  narrow model has a floor of width set by its vocabulary and the gain of
+  bytes should be largest at the smallest sizes. From 30M to 150M the
+  vocabulary is sized to the width. From 150M to 1B it has tens of
+  thousands of entries. Above 1B a vocabulary still serves, or learned
+  cuts over bytes, since a model learns where to cut only after more
+  bytes than a smaller one reads at 20 tokens per parameter.
+- **Its tables.** Under 30M parameters the model has one table, or none.
+  From 30M to 1B it has one table for the input and the output. A
+  lookup table joins from 30M to 150M only if it beats layers at an
+  equal total of parameters. From 150M to 1B lookup tables
+  take a falling share of the model, since their gain shrinks as the
+  model grows. Above 1B lookup tables are there for compute, not for
+  size, since a large model is short of compute.
+- **Its body.** Under 30M parameters the body has 8 to 10 layers, the
+  floor of depth, with few experts, since each expert needs tokens a
+  small model does not read, and with loops, since a small model is short
+  of parameters. From 30M to 150M it has 10 to 12 layers, carries the
+  first layer's values on, and loops with passes chosen by token. From
+  150M to 1B its depth rises with the size, and layers that keep a state
+  are mixed with attention. Above 1B it has many experts, and coarse
+  weights where bytes are the limit, since both become worth their cost
+  as the model grows.
+- **How it is trained.** Under 30M parameters the updates are small,
+  since their size follows the number of training tokens and a small
+  model reads few. It reads its text several times if text is scarce.
+  From 30M parameters up it reads 15 to 20 tokens per parameter. From 30M
+  to 150M it trains with an optimizer on whole matrices, whose saving of
+  tokens is larger at the smaller size.
 
 ## Evidence
 
@@ -215,9 +240,9 @@ per parameter at each.
 
 ### Before any comparison
 
-- **The spread between two runs of one order.** Measured at 2.9M with
-  three seeds; still to measure at one larger size at least. Every gap
-  below is read against it.
+- **The spread between two runs of one order.** Measured from 2.9M to
+  9.2M with three seeds; still to measure at one larger size at least.
+  Every gap below is read against it.
 
 ### On the model as it is, one change at a time
 

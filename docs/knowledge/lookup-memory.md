@@ -35,9 +35,11 @@ The question is open at small sizes.
   **measured here**, one run each; the direction of the gap is within what
   one run can tell
 - That gap of 0.05 comes from one run of each model with the same seed,
-  so on the same validation windows; the spread between two seeds at this
-  size is not measured ([run-to-run-spread.md](run-to-run-spread.md)): it
-  is a gap to confirm, not a settled gain.
+  so on the same validation windows. Two seeds of a close order without a
+  table differ by 0.001 on common windows
+  ([run-to-run-spread.md](run-to-run-spread.md)), far below the gap, but
+  one pair of seeds does not measure a spread: it is a gap to confirm,
+  not a settled gain.
 - Whether those 13.0M parameters do more in the table than in layers is not
   measured: the model without the table is smaller, not wider.
 - A table 16 times smaller, 0.9M parameters, keeps none of that gain: its
@@ -134,25 +136,14 @@ tables of about 3,126 rows, 16 times fewer (62.5M, 18.9 tokens per
 parameter, commit 8777a037b8, RTX 5090), and one has none (61.6M, 19.1
 tokens per parameter, commit b7dca7b2f7, RTX 5090).
 
-| | Table of 13.0M | Table of 0.9M | No table |
-| --- | --- | --- | --- |
-| Validation loss at update 8,000 | 2.92 | 2.97 | 2.97 |
-| Validation loss at update 8,990 | 2.79 | 2.84 | 2.85 |
-| Repeated sequence, tokens written | 43% | 70% | 48% |
-| Repeated sequence, written whole | 24% | 50% | 29% |
-| Stated word, likeliest of four, English and French | 68%, 68%, by tokens | 96%, 98% | 95%, 96% |
-| Stated word, written, English and French | 2%, 4%, by tokens | 18%, 38% | 4%, 15% |
-| Stated number, likeliest of four, English and French | 84%, 74%, by tokens | 100%, 100% | 100%, 100% |
-| Stated number, written, English and French | 0%, 1%, by tokens | 43%, 62% | 18%, 38% |
-
-The copying figures are those of the `copying` test of `wpt eval`, on 200
-prompts each; the stated values of the tables of 0.9M and of none were
-measured on the processor, at commit 321bb02efa. The model with the table
-of 13.0M has no drafter, which `wpt eval` needs, so its stated values are
-counted by tokens: each of the four scored alone, without the sentence's
-period that the tokenizer may join to its last letters or digits, and
-written only when the tokens equal those of the value alone, which
-refuses most values written right. With the weights that turn the table's rows into what it
+The table of 13.0M lowers the validation loss by 0.05 against no table:
+2.79 against 2.85 at the last update. The gap is the same at update
+8,000, 2.92 against 2.97. The table of 0.9M ends at 2.84, and at update
+8,000 it equals the model without a table, at 2.97. On the `copying` test
+of `wpt eval`, 200 prompts each, the models with the table of 13.0M, the
+table of 0.9M and none write 43%, 70% and 48% of the repeated sequence's
+tokens, and the share of sequences written whole ranks them in the same
+order. With the weights that turn the table's rows into what it
 adds (W_V) set to zero in the trained model, the same test gives 74% of
 the tokens and 54% of the sequences whole for the small table (69% and 50%
 with it, on the same machine), and 37% and 19% for the large one (44% and

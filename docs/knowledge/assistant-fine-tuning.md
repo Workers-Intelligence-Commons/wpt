@@ -36,7 +36,9 @@ more conversations is open.
   fine-tuning raises it as it trains, from 4.26 to 4.78, so its
   gap to plain fine-tuning grows from +0.13 to +1.12. Anchored Learning
   equals plain fine-tuning through its plain part, then lies 0.31 to 0.52
-  above it once its rounds start. NEFTune at alpha 5 equals plain
+  above it once its rounds start. That gap is largest, 0.52, early in its
+  rounds, and narrows to 0.43 by the end of the plain runs' budget; what
+  it does beyond is not measured. NEFTune at alpha 5 equals plain
   fine-tuning within 0.0002 at every budget. The gaps of dynamic
   fine-tuning and of Anchored Learning's rounds are far above the seeds'
   spread. **measured here**, 3 seeds each
@@ -69,8 +71,10 @@ more conversations is open.
   20% of the tokens the model already gave more than 0.5, which carried
   1% of the plain loss, and pushed down the 42% under 0.01, which carried
   76% of it: the plain loss of an assistant's tokens rose from 4.32 to
-  4.80 nats while its own loss fell from 0.107 to 0.072. **measured
-  here**, one run, read token by token on the 64 conversations below.
+  4.80 nats while its own loss fell from 0.107 to 0.072. The tokens the
+  start model gave 0.01 to 0.1 kept their probability on average: those
+  below fell and those above rose. **measured here**, one run, read token
+  by token on the 64 conversations below.
   Before choosing it, measure the start model's median probability of
   the target tokens. **hypothesis**: where that probability is high it
   may help, as the paper finds; where it is low, as in a model of tens of
@@ -175,28 +179,14 @@ above comes from the definition.
 Measured by wpt eval's test assistant_replies (64 conversations written
 for that test, about 25,000 tokens of the assistant's, in six languages,
 half with tools), on an AMD Radeon 860M, paired conversation by
-conversation:
-
-| model | nats per token | bits per byte |
-| --- | --- | --- |
-| start, pocket-256x11 | 4.3250 ± 0.0510 | 2.2985 ± 0.0419 |
-| answer-as-assistant | 3.6605 ± 0.0412 | 1.9454 ± 0.0312 |
-| -neftune | 3.6605 ± 0.0411 | 1.9454 ± 0.0312 |
-| -anchored | 3.8659 ± 0.0410 | 2.0545 ± 0.0334 |
-| -dft | 4.7952 ± 0.0537 | 2.5484 ± 0.0457 |
-
-Paired gaps to answer-as-assistant in nats per token: -neftune +0.0000
-± 0.0002, -anchored +0.2054 ± 0.0117, -dft +1.1347 ± 0.0346; the start
-model +0.6645 ± 0.0360. A conversation's paired gap varies by about 0.09
-nats from one conversation to the next between the two closest methods
-that differ (plain and anchored), and by 0.28 against dynamic
-fine-tuning.
-
-These end points cannot separate a method from its budget, because the
+conversation. These end points cannot compare the methods, because the
 four ran at different FLOPs (Anchored Learning about 2.9 times the
-others), so Anchored Learning's higher loss mixes the two. Each is also
-one run, which is why the curves below read the methods at equal FLOPs
-with 3 seeds. Every model also read all 259 conversations, so nothing
+others) and once each: the curves below read the methods at equal FLOPs
+with 3 seeds. They show what dynamic fine-tuning did to its start. Plain
+fine-tuning lowered the plain loss of the assistant's tokens from 4.32
+nats per token to 3.66, 0.66 ± 0.04 below its start. Dynamic fine-tuning
+ended at 4.80, 1.13 ± 0.03 above plain fine-tuning, and so 0.47 above
+its start. Every model also read all 259 conversations, so nothing
 here says how each method does with fewer.
 
 Why dynamic fine-tuning ended above its start, read token by token on
@@ -206,23 +196,24 @@ formula (the method's tests check both against the formula), and nothing
 in the run scales its steps by the loss: the optimizer is NorMuon for
 the matrices, whose update has a fixed size, and AdamW for the rest. The
 run did minimize its own loss, the mean of -p log p, from 0.107 at the
-start to 0.072, where plain fine-tuning raised it to 0.118. Grouped by
-the probability the start model gives each token:
+start to 0.072, where plain fine-tuning raised it to 0.118.
 
-| start p | tokens | share of the start's plain loss | share of DFT's weight | change of log p, plain | change of log p, DFT |
-| --- | --- | --- | --- | --- | --- |
-| under 0.001 | 21.9% | 49.2% | 0.0% | +1.93 | -1.76 |
-| 0.001 to 0.01 | 20.3% | 26.7% | 0.4% | +0.59 | -0.87 |
-| 0.01 to 0.1 | 22.4% | 18.0% | 4.0% | +0.44 | -0.00 |
-| 0.1 to 0.5 | 15.0% | 5.2% | 17.2% | +0.18 | +0.43 |
-| 0.5 and above | 20.4% | 0.9% | 78.4% | -0.02 | +0.12 |
+Grouped by the probability the start model gives each token, the plain
+loss and dynamic fine-tuning's weight lie at opposite ends. The 42% of
+the tokens it gives under 0.01 carried 76% of its plain loss and 0.4% of
+dynamic fine-tuning's weight. The 20% it gives 0.5 or more carried 0.9%
+of the plain loss and 78% of the weight. Dynamic fine-tuning then moved
+each group the way its weight points. It lowered the log probability of
+the tokens under 0.001 by 1.76 and of those from 0.001 to 0.01 by 0.87,
+where plain fine-tuning raised them by 1.93 and 0.59. The tokens from
+0.01 to 0.1 did not move under it on average, where plain fine-tuning
+raised them by 0.44. It raised those from 0.1 to 0.5 by 0.43 and those
+from 0.5 upward by 0.12.
 
 Plain fine-tuning raised the probability of 68% of the tokens; dynamic
 fine-tuning of 51%, and the others fell by 1.77 nats on average. The
 share of tokens above 0.5 went from 20% to 31% under it, the split in
-two the paper describes. A smaller check, a few updates of each method
-from the start model on half of these conversations, was stopped by the
-machine running short of memory and gave no figure.
+two the paper describes.
 
 ### Measured at equal FLOPs, 3 seeds
 
@@ -237,21 +228,17 @@ around a budget, up to the end of the plain runs. Every run was trained
 and measured on an RTX 5080 Laptop GPU at commit d489558af3, whose
 folder held an untracked file.
 
-| FLOPs | plain | seeds' spread | DFT gap | NEFTune gap | Anchored gap |
-| --- | --- | --- | --- | --- | --- |
-| 3.94e13 | 4.1245 | 0.0154 | +0.1346 ± 0.0082 | +0.0000 ± 0.0002 | +0.0001 ± 0.0001 |
-| 7.88e13 | 3.9958 | 0.0073 | +0.2812 ± 0.0112 | -0.0000 ± 0.0001 | -0.0001 ± 0.0001 |
-| 1.18e14 | 3.9096 | 0.0073 | +0.4428 ± 0.0173 | -0.0001 ± 0.0001 | +0.0001 ± 0.0001 |
-| 1.58e14 | 3.8433 | 0.0079 | +0.6033 ± 0.0228 | +0.0001 ± 0.0001 | +0.0001 ± 0.0001 |
-| 1.97e14 | 3.7877 | 0.0044 | +0.7466 ± 0.0269 | +0.0002 ± 0.0001 | +0.3111 ± 0.0208 |
-| 2.36e14 | 3.7429 | 0.0027 | +0.8629 ± 0.0294 | +0.0000 ± 0.0001 | +0.5237 ± 0.0290 |
-| 2.76e14 | 3.7031 | 0.0055 | +0.9773 ± 0.0315 | -0.0001 ± 0.0001 | +0.4685 ± 0.0262 |
-| 3.15e14 | 3.6624 | 0.0050 | +1.1198 ± 0.0343 | -0.0002 ± 0.0001 | +0.4319 ± 0.0242 |
-
-Plain is in nats per token of the assistant, the mean of the seeds, and
-its spread one standard deviation of the seeds. Each gap is paired with
-plain conversation by conversation, its error the larger of the
-conversations' and the seeds'.
+Plain fine-tuning's loss, the mean of the seeds, fell at every budget,
+from 4.12 nats per token of the assistant at 3.94e13 FLOPs to 3.66 at
+3.15e14. Its spread, one standard deviation of the seeds, was 0.003 to
+0.015 at the eight budgets read, largest at the first. Each gap below is
+paired with plain fine-tuning conversation by conversation, its error
+the larger of the conversations' and the seeds'. Dynamic fine-tuning's
+gap grew at every budget, from +0.13 ± 0.01 to +1.12 ± 0.03, so its
+plain loss rose from 4.26 to 4.78. NEFTune's gap stayed within 0.0002 of
+zero at every budget. Anchored Learning's gap stayed within 0.0001 of
+zero up to 1.58e14 FLOPs. It then reached +0.31 ± 0.02 at 1.97e14 and
++0.52 ± 0.03 at 2.36e14, and narrowed to +0.43 ± 0.02 at 3.15e14.
 
 Anchored Learning's plain part is plain fine-tuning, so its gap of
 0.0001 there is what two runs of nearly the same training differ by on
@@ -268,15 +255,13 @@ them, were each made twice by the plain method and once by NEFTune at
 the same seed, from the start model pocket-256x11, on the same RTX 5080
 Laptop GPU at commit d489558af3.
 
-| alpha | noise / embedding (root mean square) | gradient change, plain against plain | gradient change, NEFTune against plain |
-| --- | --- | --- | --- |
-| 0 | 0% | 0 to 4.5e-4 | 0 to 4.4e-4 |
-| 5 | 0.10% to 0.13% | 0 to 3.8e-4 | 5.7e-3 to 8.2e-3 |
-| 50 | 1.0% to 1.3% | 0 to 4.2e-4 | 7.6e-3 to 9.6e-3 |
-| 500 | 10% to 13% | 0 to 3.8e-4 | 3.4e-2 to 5.7e-2 |
-
 A gradient change is the norm of the difference of two gradients over
-the norm of the plain one.
+the norm of the plain one. Two plain passes differed by at most 4.5e-4,
+and NEFTune at alpha 0 by as little. NEFTune's change grew with its
+noise, far less than in proportion. At alpha 5, noise of 0.10% to 0.13%
+of the embeddings' root mean square, it was 5.7e-3 to 8.2e-3. At alpha
+50, 1.0% to 1.3% of the embeddings, it was 7.6e-3 to 9.6e-3. At alpha
+500, 10% to 13% of the embeddings, it was 3.4e-2 to 5.7e-2.
 
 The embeddings' root mean square is 4.8, because the model's shared
 embedding table has a spread of 0.17 and its embedding multiplies it by
@@ -284,10 +269,7 @@ sqrt(3 d), 27.7.
 
 At alpha 0 NEFTune's gradient differs from the plain one no more than
 two plain passes differ, and at alpha 5 it differs 15 times more, so the
-hook adds the noise. The trained weights cannot show it alone: after 99
-updates the plain and NEFTune runs of seed 1337 lie 0.24 apart, against
-12.2 between either and the start, but the distance between two plain
-runs of one seed is not measured.
+hook adds the noise.
 
 ## Open
 

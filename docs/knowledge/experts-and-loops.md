@@ -81,11 +81,15 @@ loops at small sizes, and half against it.
   lookup table of 13.0M parameters lowers the validation loss by 0.14,
   from 2.79 to 2.65, on the same 1.18B tokens, for 3 times the compute per
   token. The model copies from its context less well, 84% of the tokens of
-  a repeated sequence against 95%. The measure does not separate the loops
-  from the table. The two runs share their seed, so their validation
-  windows; the gap in copying, 11 points, is within the 13 points two
-  seeds of one order show
-  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, one run each
+  a repeated sequence against 95%. It also writes a number its context
+  states in fewer prompts, 32% and 36% against 84% and 90% in English and
+  French, though it still ranks that number likeliest of four in every
+  prompt. The measure does not separate the loops from the table. The two
+  runs share their seed, so their validation windows. The gap in copying,
+  11 points, is within the 13 points two seeds of one order show, and the
+  gap in writing a stated number, about 50 points, is only a little over
+  the 40 points they show ([run-to-run-spread.md](run-to-run-spread.md)).
+  **measured here**, one run each
 - A learned share between 0 and 1, by token, of what each extra pass
   changes does not lower the loss: 2.67 against 2.65 without it, on the
   same windows. It keeps 98% of the second pass and 42% of the third.
@@ -100,7 +104,9 @@ loops at small sizes, and half against it.
 - In a model of 4 passes trained with a loss on every pass, the tokens it
   writes can keep the last pass's keys and values alone, every pass
   reading them, at almost no loss: 78.85 against 78.92 on GSM8K, 80.40
-  against 82.40 on MATH-500. The prompt cannot: read that way it loses
+  against 82.40 on MATH-500. The average of the four passes' keys and
+  values does about as well, 78.73 and 78.52; the first pass's alone does
+  not, 18.73 and 8.43. The prompt cannot: read that way it loses
   more than 10 points on GSM8K, so every pass keeps its own keys and values
   of the prompt. **published, one source**
 - So a model that loops by passing each pass's output to the next keeps
@@ -123,22 +129,25 @@ loops at small sizes, and half against it.
   passes of WPT's layers, counted from the model's code.
 - The routed experts are the largest part of a small model's body, so the
   number of experts is the strongest lever on its size after the
-  vocabulary. **proved**, by counting, for the shapes of the table below
+  vocabulary. **proved**, by counting, for the shapes counted below
+- Each routed expert adds the same number of parameters to the body, and
+  about four times as many at twice the width: about 2.2M at a width of
+  512 and 0.55M at 256, over 11 layers. Going from 32 experts to 8 then
+  takes 42% off the body at a width of 512 and 32% at 256.
+  **proved**, by counting, for the shapes counted below
 
 ## Evidence
 
 ### Counted from the model
 
 Parameters of the body, without the vocabulary's two tables, for 11 layers
-and 4 experts per token, counted from the model's code:
-
-| Width | 32 experts | 16 experts | 8 experts |
-| --- | --- | --- | --- |
-| 512 | 124.0M | 89.4M | 72.0M |
-| 256 | 41.0M | 32.3M | 27.9M |
-
-The 32 routed experts are 56% of the body at a width of 512 and 43% at 256.
-**proved**, by counting
+and 4 experts per token, counted from the model's code. At a width of 512
+the body has 124.0M parameters with 32 experts, 89.4M with 16 and 72.0M
+with 8; at 256, 41.0M, 32.3M and 27.9M. Each step of 8 experts removed
+takes the same amount off at a given width, 17.3M to 17.4M at 512 and
+about 4.4M at 256, so the body grows in a straight line with the number of
+experts. The 32 routed experts are 56% of the body at a width of 512 and
+43% at 256. **proved**, by counting
 
 ### Published
 
@@ -374,84 +383,64 @@ optimizer, at commit b7dca7b2f7. One has no loop and no Engram memory
 for each token (2 loops) and has an Engram memory of 13.0M parameters at
 layer 2 (57.7M parameters, RTX 5090).
 
-| | No loop, no table | 2 loops and the table |
-| --- | --- | --- |
-| Validation loss at update 2,400 | 3.51 | 3.41 |
-| Validation loss at update 6,000 | 3.25 | 3.12 |
-| Validation loss at update 8,000 | 2.92 | 2.78 |
-| Validation loss at update 8,990 | 2.79 | 2.65 |
-| Repeated sequence, tokens written | 95% | 84% |
-| Repeated sequence, written whole | 89% | 72% |
-| Stated word, likeliest of four, English and French | 100%, 100% | 98%, 97% |
-| Stated word, written, English and French | 14%, 30% | 12%, 24% |
-| Stated number, likeliest of four, English and French | 100%, 100% | 100%, 100% |
-| Stated number, written, English and French | 84%, 90% | 32%, 36% |
+At the last update the model with the loops and the table has a validation
+loss of 2.65 against 2.79, on the same windows. It copies less well: it
+writes 84% of the tokens of a repeated sequence against 95%, and the whole
+sequence in 72% of the prompts against 89%. It writes a number its context
+states in 32% and 36% of the prompts in English and French, against 84%
+and 90%, while both rank that number likeliest of four in every prompt. A
+word its context states does not separate them: both write it in 12% to
+30% of the prompts. The two models differ by the loops and by the table at
+once, and by 12.9M parameters. With two vocabulary tables and no loop, the
+same lookup table lowered the loss by 0.05
+([lookup-memory.md](lookup-memory.md)); if it does the same here, the
+loops give about 0.09. The copying figures are those of the `copying` test
+of `wpt eval`, on 200 prompts each; the stated values were measured on the
+processor, at commit 321bb02efa.
 
-The two models differ by the loops and by the table at once, and by 12.9M
-parameters. With two vocabulary tables and no loop, the same lookup table
-lowered the loss by 0.05 ([lookup-memory.md](lookup-memory.md)); if it
-does the same here, the loops give about 0.09. The copying figures are
-those of the `copying` test of `wpt eval`, on 200 prompts each; the stated
-values were measured on the processor, at commit 321bb02efa.
+A third model is the model with the loops and the table, with a gate on
+each extra pass: for each token, a share between 0 and 1 computed from the
+token's state before the pass (one weight vector of the model's width and
+one bias for each pass, 514 parameters), by which what the pass changes is
+multiplied. The share starts at 0.98. Trained once the same way (commit
+a067f3ba0d, RTX 5090).
 
-A third model is the second with a gate on each extra pass: for each
-token, a share between 0 and 1 computed from the token's state before the
-pass (one weight vector of the model's width and one bias for each pass,
-514 parameters), by which what the pass changes is multiplied. The share
-starts at 0.98. Trained once the same way (commit a067f3ba0d, RTX 5090).
-
-| | 2 loops and the table | The same with the gate |
-| --- | --- | --- |
-| Validation loss at update 8,000 | 2.78 | 2.79 |
-| Validation loss at update 8,990 | 2.654 | 2.671 |
-| Mean share kept of the second pass, at the end | | 0.98 |
-| Mean share kept of the third pass, at the end | | 0.42 |
-| Repeated sequence, tokens written | 84% | 95% |
-| Repeated sequence, written whole | 72% | 90% |
-| Stated word, likeliest of four, English and French | 98%, 97% | 78%, 72%, by tokens |
-| Stated word, written, English and French | 12%, 24% | 12%, 6%, by tokens |
-| Stated number, likeliest of four, English and French | 100%, 100% | 91%, 85%, by tokens |
-| Stated number, written, English and French | 32%, 36% | 0%, 1%, by tokens |
-
-The share kept of the third pass fell to 0.02 in the first 200 updates,
-rose again, and moved between 0.3 and 0.5 from update 5,000 to the end.
-Both runs measure their loss on the same windows. The copying figures of
-the repeated sequence differ by less than two runs of one recipe do
-([run-to-run-spread.md](run-to-run-spread.md)). The model with the gate
-cannot be loaded by `wpt eval`, whose models have no gate, so its stated
-values are counted by tokens: each of the four scored alone, without the
-sentence's period that the tokenizer may join to its last letters or
-digits, and written only when the tokens equal those of the value alone,
-which refuses most values written right. The stated values of the model
-without the gate were measured on the processor, at commit 321bb02efa.
+On the same windows, the model with the gate ends at a validation loss of
+2.671 against 2.654 without it, so the gate does not lower the loss. At the
+end it keeps on average 0.98 of what the second pass changes and 0.42 of
+what the third does; the share of the third pass stayed between 0.3 and
+0.5 from update 5,000 to the end. It writes 95% of the tokens of a repeated
+sequence, as the model without loop does, against 84% for the same model
+without the gate: a gap within the spread between two runs of one recipe
+([run-to-run-spread.md](run-to-run-spread.md)), which agrees with reading
+the 11 points above as within that spread. Its stated values are not
+comparable: `wpt eval` cannot load a model with a gate, and the count used
+instead refuses most values written right.
 
 A model that loops writes token by token through what it keeps of the
-earlier tokens. Two trained models, the second of the first table (width
-256, 2 loops) and one of width 512 with 1 loop (196.0M parameters, 3.72B
-tokens), read one English text of 39 tokens three ways (processor, commit
-bce0c7ab64 and the one before it). The loss is the mean over the text's
-tokens.
-
-| | Width 256, 2 loops | Width 512, 1 loop |
-| --- | --- | --- |
-| The whole text at once | 2.71 | 2.50 |
-| Token by token, each pass reading its own values of the earlier tokens | 2.71 | 2.50 |
-| Token by token, every pass reading the last pass's values | 5.34 | 8.32 |
-| In two halves, the second reading the last pass's values of the first | 3.12 | 3.23 |
+earlier tokens. Two trained models, the model above with the loops and the
+table (width 256, 2 loops) and one of width 512 with 1 loop (196.0M
+parameters, 3.72B tokens), read one English text of 39 tokens (processor,
+commit bce0c7ab64 and the one before it). The loss is the mean over the
+text's tokens. Read token by token with each pass reading its own values
+of the earlier tokens, the loss equals that of the whole text read at
+once, 2.71 at a width of 256 and 2.50 at 512, so writing token by token is
+not what costs. Read token by token with every pass reading the last
+pass's values, it rises to 5.34 and 8.32. Read in two halves, the second
+reading the last pass's values of the first, it rises less, to 3.12 and
+3.23.
 
 Written through the last pass's values, both models give a few words then
 single letters and digits.
 
 *Ouro* (2025, arXiv 2510.25741), section 5.4.2 and its Table 14, read in
 the paper's own text, tests what the passes of its model of 4 passes keep
-of the earlier tokens:
-
-| What each pass reads of the earlier tokens, while writing | GSM8K | MATH-500 | Kept |
-| --- | --- | --- | --- |
-| Its own pass's keys and values | 78.92 | 82.40 | 4 times one pass |
-| The last pass's | 78.85 | 80.40 | one pass |
-| The average of the four passes' | 78.73 | 78.52 | one pass |
-| The first pass's | 18.73 | 8.43 | one pass |
+of the earlier tokens while writing. With each pass reading its own keys
+and values, the model keeps 4 times one pass's and scores 78.92 on GSM8K
+and 82.40 on MATH-500. With every pass reading the last pass's, it keeps
+one pass's and scores 78.85 and 80.40; with the average of the four
+passes', 78.73 and 78.52. With the first pass's, it falls to 18.73 and
+8.43, so the keys and values shared cannot be the first pass's.
 
 - The sharing is tested only on the tokens the model writes. For the
   prompt, the paper says every pass needs its own keys and values, and

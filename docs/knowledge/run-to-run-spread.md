@@ -64,7 +64,9 @@ and which gap between two models one run of each can show.
   between seeds, so it ranks two models only when they differ by much
   more. The same two runs write a number their context states in 84% and
   45% of the prompts in English, 90% and 50% in French: a test of writing
-  a stated value moves by about 40 points. **measured here**, two runs
+  a stated number moves by about 40 points. Writing a stated word moves
+  less, by 16 points in English and 2 in French. **measured here**, two
+  runs
 - A loss measured on a few million tokens moves by about 0.05 nats with
   the windows drawn, as much as most gaps between models. Two models are
   compared on the same windows, or the gap says nothing: two runs of one
@@ -167,40 +169,30 @@ experts, a vocabulary of 65,536 in one shared table, 44.8M parameters,
 1.18B tokens in 8,990 updates (commit b7dca7b2f7, RTX 5080 Laptop GPU).
 Each run measures its validation loss on 20 batches of windows drawn anew
 at each measure from its own seed, so the two runs never read the same
-windows, and within one run the loss moves by 0.05 to 0.08 from one
-measure to the next while the training loss falls smoothly.
+windows. Within one run that loss moves by 0.05 to 0.08 from one measure
+to the next, while the training loss falls smoothly. Between the two runs
+the gap is as large, and it changes sign: the second seed is 0.05 lower at
+update 6,000, then 0.06 higher at update 8,000 and at the last update,
+2.85 against 2.79.
 
-| | First seed | Second seed |
-| --- | --- | --- |
-| Validation loss at update 6,000, own windows | 3.25 | 3.20 |
-| Validation loss at update 8,000, own windows | 2.92 | 2.98 |
-| Validation loss at update 8,990, own windows | 2.79 | 2.85 |
-| Repeated sequence, tokens written | 95% | 82% |
-| Repeated sequence, written whole | 89% | 74% |
-| Stated word, likeliest of four, English and French | 100%, 100% | 98%, 100% |
-| Stated word, written, English and French | 14%, 30% | 30%, 28% |
-| Stated number, likeliest of four, English and French | 100%, 100% | 100%, 100% |
-| Stated number, written, English and French | 84%, 90% | 45%, 50% |
-
-The copying figures are those of the `copying` test of `wpt eval`, the
-same 200 prompts for both runs; the stated values were measured on the
-processor, at commit 321bb02efa.
+On the `copying` test of `wpt eval`, the same 200 prompts for both runs,
+the first seed writes 95% of the repeated tokens and the second 82%; whole
+sequences, 89% and 74%. Asked to write a number its context states, the
+first seed does it in 84% of the English prompts and 90% of the French,
+the second in 45% and 50%. Asked to write a stated word, they reach 14%
+and 30% against 30% and 28%, a move of 16 points in English and 2 in
+French. The stated values were measured on the processor, at commit
+321bb02efa.
 
 The two saved models were then measured on one set of 2,048 windows of
-2,048 tokens drawn once from the training tokens, 4.2M tokens:
-
-| | First seed | Second seed |
-| --- | --- | --- |
-| Loss on the common windows | 3.1022 | 3.1032 |
-| Error of each loss, from the spread between windows | 0.017 | 0.017 |
-| Difference, window by window | 0.0010 | |
-| Error of the difference | 0.0012 | |
-
-The loss of one window differs from another's by 0.75 (one standard
-deviation), so a loss on these windows is known to 0.017, while the
-difference between two models on the same windows is known to 0.001: the
-windows' own spread cancels. These windows are shorter than the last
-stage's, which is why the loss is higher than the run's own last measure.
+2,048 tokens drawn once from the training tokens, 4.2M tokens. Their
+losses are 3.1022 and 3.1032. The loss of one window differs from
+another's by 0.75 (one standard deviation), so each model's loss on these
+windows is known only to 0.017. Their difference, taken window by window,
+is 0.0010 with an error of 0.0012: the windows' own spread cancels when
+two models read the same windows. These windows are shorter than the last
+stage's, which is why the loss is higher than the run's own last measure
+of 2.79.
 
 ### Repeatable runs and seeds under 10M parameters
 
