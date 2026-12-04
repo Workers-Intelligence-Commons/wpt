@@ -1,0 +1,188 @@
+"""The duplicates jobs (wpt_corpus.duplicates_job) run over the exchange,
+against a stand-in of the freight's side (freight_stand_in): the
+paragraphs of each slice, and the groups their deliveries make. Every
+text is made up here. The expected similarities are measured by this
+file's own reading of the rule (words, shingles, Jaccard), never by the
+job's code."""
+
+import json
+import random
+import re
+
+import pytest
+from freight_stand_in import Failed, Snapshot, run
+
+from wpt_corpus import duplicates_job, jobs
+from wpt_corpus.duplicates import groups as grouping
+from wpt_corpus.duplicates.paragraphs import MIN_WORDS, SHINGLE, THRESHOLD
+from wpt_corpus.duplicates_job import LOCATIONS, MEMBERS, PAIRS, SIGNATURES, SUMMARY, TABLE
+
+WORDS = [f"{a}{b}" for a in ("ka", "lo", "mi", "nu", "po", "ra", "si", "tu") for b in
+         ("bel", "cor", "dan", "fin", "gal", "hem", "jor", "kel", "lum", "mor")]
+
+
+def _paragraph(seed: int, words: int = 60) -> str:
+    chosen = random.Random(seed)
+    return " ".join(chosen.choice(WORDS) for _ in range(words)) + "."
+
+
+def _changed(text: str, seed: int, count: int) -> str:
+    """text with count of its words replaced."""
+    words, chosen = text.split(" "), random.Random(seed)
+    for at in chosen.sample(range(len(words) - 1), count):
+        words[at] = "zz" + chosen.choice(WORDS)
+    return " ".join(words)
+
+
+def _shingles(text: str) -> set:
+    words = [one.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"))
+             for one in re.findall(r"[0-9A-Za-z\u0080-\U0010ffff]+", text)]
+    return {tuple(words[at:at + SHINGLE]) for at in range(len(words) - SHINGLE + 1)}
+
+
+def _jaccard(first: str, second: str) -> float:
+    one, two = _shingles(first), _shingles(second)
+    return len(one & two) / len(one | two)
+
+
+def lines(data: bytes) -> list[dict]:
+    return [json.loads(one) for one in data.decode("utf-8").splitlines()]
+
+
+BASE = _paragraph(1)
+NEAR = _changed(BASE, 2, 1)  # one word of sixty changed: about 0.85
+FAR = _changed(BASE, 3, 6)  # six changed: well below the threshold
+OTHER = _paragraph(4)
+SHORT = "A Title Of Few Words"
+
+
+def _texts() -> list[dict]:
+    """Paragraphs with their copies: across texts (BASE, NEAR, and an exact copy in other case and spacing), within
+    a text (OTHER twice), one too far (FAR), and short lines."""
+    loud = "  ".join(word.upper() for word in BASE.split(" "))
+    return [
+        {"id": "d-0", "kind": "plain", "content": f"{SHORT}\n\n{BASE}\n\n{OTHER}\n \n{OTHER}\n"},
+        {"id": "d-1", "kind": "plain", "content": f"{SHORT}\n\n{NEAR}\n"},
+        {"id": "d-2", "kind": "plain", "content": f"{loud}\n\n{FAR}\n"},
+        {"id": "d-3", "kind": "plain", "content": _paragraph(5) + "\n\n" + _paragraph(6) + "\n"},
+        {"id": "d-4", "kind": "conversation", "content": json.dumps({"messages": []})}]
+
+
+def _groups(snapshots: list, settings: dict | None = None) -> dict:
+    """The groups job's delivery over the paragraphs jobs' deliveries of each snapshot."""
+    made = {f"slice-{at}": run(jobs.paragraphs_job, one, settings or {})["files"] for at, one in enumerate(snapshots)}
+    return run(jobs.groups_job, Snapshot([one for held in snapshots for one in held.texts.values()]), {}, made)
+
+
+def _by_group(files: dict, contents: dict) -> dict:
+    """{group: [the members' texts, in order of index]}, each member's text cut from its content by its span."""
+    found = {}
+    for one in lines(files[MEMBERS]):
+        found.setdefault(one["group"], []).append(contents[one["id"]][one["start"]:one["end"]])
+    return found
+
+
+def test_a_slice_writes_where_each_kept_paragraph_lies_and_its_signature():
+    held = Snapshot(_texts())
+    done = run(jobs.paragraphs_job, held, {})
+    files = done["files"]
+    assert sorted(files) == sorted([LOCATIONS, SIGNATURES, SUMMARY])
+    located = lines(files[LOCATIONS])
+    texts = {one["id"]: one["content"] for one in _texts()}
+    spans = [texts[one["id"]][start:end] for one in located for start, end in one["spans"]]
+    loud = "  ".join(word.upper() for word in BASE.split(" "))
+    assert spans == [BASE, OTHER, OTHER, NEAR, loud, FAR, _paragraph(5), _paragraph(6)]  # no short line
+    assert len(files[SIGNATURES]) == len(spans) * 18 * 8
+    counts = json.loads(files[SUMMARY])["counts"]
+    assert (counts["entries"], counts["paragraphs"], counts["kept"]) == (4, 10, 8)
+    assert done["result"]["items"] == 1
+
+
+def test_the_groups_hold_exact_and_near_copies_across_slices_and_within_a_text_each_pair_checked():
+    texts = _texts()
+    files = _groups([Snapshot(texts[:2]), Snapshot(texts[2:])])["files"]
+    contents = {one["id"]: one["content"] for one in texts}
+    groups = sorted(_by_group(files, contents).values())
+    loud = "  ".join(word.upper() for word in BASE.split(" "))
+    assert groups == sorted([[BASE, NEAR, loud], [OTHER, OTHER]])  # FAR and the others alone
+    members = {one["index"]: contents[one["id"]][one["start"]:one["end"]] for one in lines(files[MEMBERS])}
+    pairs = lines(files[PAIRS])
+    for one in pairs:  # every pair kept is one whose real similarity reaches the threshold
+        expected = _jaccard(members[one["first"]], members[one["second"]])
+        assert one["similarity"] == pytest.approx(expected, abs=1e-4) and expected >= THRESHOLD
+        assert one["exact"] == (expected == 1.0)
+    assert sorted((one["exact"], one["similarity"] == 1.0) for one in pairs).count((True, True)) == 2
+    counts = json.loads(files[SUMMARY])["counts"]
+    assert (counts["groups"], counts["exact_copies"], counts["pairs_within_a_text"]) == (2, 2, 1)
+    assert "| groups | 2 |" in files[TABLE].decode()
+
+
+def test_a_paragraph_of_a_long_text_is_placed_in_its_piece():
+    first, second = f"{_paragraph(7)}\n\n", f"{BASE}\n\n{_paragraph(8)}\n"
+    long_text = {"id": "d-9", "kind": "plain", "content": first + second, "pieces": [len(first), len(second)]}
+    texts = [long_text, {"id": "d-1", "kind": "plain", "content": NEAR + "\n"}]
+    files = _groups([Snapshot(texts)])["files"]
+    (group,) = {one["group"] for one in lines(files[MEMBERS])}
+    found = {(one["id"], one["piece"]): second[one["start"]:one["end"]] if one["piece"] == 1 else NEAR
+             for one in lines(files[MEMBERS]) if one["group"] == group}
+    assert found == {("d-9", 1): BASE, ("d-1", None): NEAR}
+
+
+def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
+    """Paragraphs and copies with a few words changed, made from a seed: every kept pair has the similarity this
+    file measures, at the threshold or above, and every pair at 0.95 or above ends in one group (the bands miss
+    one with a chance below one in a million)."""
+    chosen = random.Random(11)
+    paragraphs = []
+    for at in range(40):
+        base = _paragraph(100 + at, words=chosen.randint(MIN_WORDS, 400))
+        paragraphs.append(base)
+        for copy in range(chosen.randint(0, 3)):
+            paragraphs.append(_changed(base, 1000 * at + copy, chosen.randint(0, 4)))
+    chosen.shuffle(paragraphs)
+    texts = [{"id": f"d-{at}", "kind": "plain", "content": "\n\n".join(paragraphs[at:at + 3]) + "\n"}
+             for at in range(0, len(paragraphs), 3)]
+    files = _groups([Snapshot(texts[:len(texts) // 2]), Snapshot(texts[len(texts) // 2:])])["files"]
+    contents = {one["id"]: one["content"] for one in texts}
+    members = {one["index"]: one for one in lines(files[MEMBERS])}
+    for one in lines(files[PAIRS]):
+        first, second = (contents[members[at]["id"]][members[at]["start"]:members[at]["end"]]
+                         for at in (one["first"], one["second"]))
+        expected = _jaccard(first, second)
+        assert one["similarity"] == pytest.approx(expected, abs=1e-4) and expected >= THRESHOLD
+    group_of = {contents[one["id"]][one["start"]:one["end"]]: one["group"] for one in members.values()}
+    close = [(one, two) for at, one in enumerate(paragraphs) for two in paragraphs[at + 1:]
+             if one != two and _jaccard(one, two) >= 0.95]
+    assert close
+    assert all(group_of.get(one) is not None and group_of.get(one) == group_of.get(two) for one, two in close)
+
+
+def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pairs_at_a_time(monkeypatch):
+    """The partitions and the check's chunks bound the memory only: cut finer, they find the same groups."""
+    texts = _texts() + [{"id": f"e-{at}", "kind": "plain", "content": _changed(BASE, 50 + at, 1) + "\n"}
+                        for at in range(grouping.ALL_PAIRS + 4)]  # a bucket past ALL_PAIRS
+    whole = _groups([Snapshot(texts)])["files"]
+    monkeypatch.setattr(duplicates_job, "PARTITION_BYTES", 64)
+    monkeypatch.setattr(duplicates_job, "CHECK_PAIRS", 3)
+    monkeypatch.setattr(grouping, "SPILL_BYTES", 100)
+    cut = _groups([Snapshot(texts)])["files"]
+    assert {path: cut[path] for path in (MEMBERS, PAIRS)} == {path: whole[path] for path in (MEMBERS, PAIRS)}
+    assert len({one["group"] for one in lines(whole[MEMBERS])}) == 2
+
+
+def test_the_groups_job_refuses_no_input_and_an_input_of_other_parameters():
+    with pytest.raises(Failed, match="names none"):
+        run(jobs.groups_job, Snapshot([]), {})
+    other = {"x": {SUMMARY: json.dumps({"parameters": {"shingle": 3}, "counts": {}}).encode()}}
+    with pytest.raises(Failed, match="other parameters"):
+        run(jobs.groups_job, Snapshot([]), {}, other)
+
+
+def test_buckets_make_every_pair_of_a_small_one_and_a_star_of_a_big_one():
+    members = grouping.np.arange(30, dtype=grouping.np.uint64)
+    small_first, small_second = grouping.bucket_pairs(members, grouping.np.array([0]), grouping.np.array([4]))
+    assert sorted(zip(small_first.tolist(), small_second.tolist())) == [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3),
+                                                                       (2, 3)]
+    size = grouping.ALL_PAIRS + 3
+    big_first, big_second = grouping.bucket_pairs(members, grouping.np.array([5]), grouping.np.array([5 + size]))
+    assert big_first.tolist() == [5] * (size - 1) and big_second.tolist() == list(range(6, 5 + size))

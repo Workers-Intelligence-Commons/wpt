@@ -7,6 +7,7 @@ SUBCOMMAND --help`).
     wpt agent ...                the images of agentic tasks, locked and built
     wpt build-resources ORDER    ask the freight for an order's vocabulary and corpus
     wpt noise [SNAPSHOT]         ask the freight for the noise of the plain texts of a snapshot (the latest)
+    wpt duplicates [SNAPSHOT]    ask the freight for the near-duplicate paragraphs of a snapshot (the latest)
     wpt train ...                train a model order on its corpus
     wpt eval ...                 run tests on a trained model, into its model card
     wpt chat ...                 continue text with a trained model, or chat with one
@@ -29,7 +30,8 @@ DOCKED = "wpt.docked"  # its main takes the subcommand's name first
 COMMANDS = {"list": "wpt.docked", "copy-out": "wpt.docked", "runs": "wpt.docked", "run": "wpt.docked",
             "agent": "wpt.agent", "train": "wpt.train",
             "eval": "wpt.eval", "chat": "wpt.chat", "manager": "wpt.manager",
-            "doctor": "wpt.doctor", "build-resources": "wpt.resources", "noise": "wpt.noise"}
+            "doctor": "wpt.doctor", "build-resources": "wpt.resources", "noise": "wpt.noise",
+            "duplicates": "wpt.duplicates"}
 
 
 def main(argv=None):
