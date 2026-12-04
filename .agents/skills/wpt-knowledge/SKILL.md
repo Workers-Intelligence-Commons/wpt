@@ -11,21 +11,70 @@ of a trial made again by hand.
 
 ## What counts as knowledge
 
-A statement belongs here when:
+The reader is anyone who builds or trains a model, with another codebase
+and other machines, so a statement here must be of use to them. A
+statement belongs here when:
 
 - it survives our code: it stays true if the code changes or drops what it
   is about. It speaks of a principle (an idea of architecture, a training
   method, a tool), not of our implementation of it;
 - it spares a trial: someone choosing a model's settings or architecture
-  can rely on it instead of running the trial again. It says under which
-  conditions it holds: the size, the amount of data, the kind of model;
+  can rely on it instead of running the trial again. It states its
+  **regime of validity**, the range of conditions in which it was seen to
+  hold, such as the sizes, the amount of data and the kind of model,
+  because outside that range it promises nothing;
 - it is a relation, a threshold or a law, not a reading of one machine: one
   thing needs more tokens than another for the same loss, one tool is
   often faster than another where both run, below some size a part is of
   no use. A duration, a memory use or a figure from one run on our machine
   stays out.
 
+To test a statement, read it as someone who has never seen this
+repository or our machine. If they cannot use it in their own work, write
+the principle it rests on, or leave it out.
+
 Where there is no knowledge there is no file.
+
+## Many relations, each with its mechanism
+
+Draw from every result as many relations as it supports: how one quantity
+moves with another, such as the size, the width, the tokens, the learning
+rate or the length of a window, and where the relation stops holding. A
+result that gives one figure often gives several relations, and each one
+spares its own trial.
+
+Write a relation in the form that carries furthest. A **power law**,
+y = a·x^b, says through its exponent b how fast y follows x, so it
+predicts the sizes nobody trained. An **order of growth**, such as "grows
+with the square of the width", keeps only that speed and drops the
+constants, and it is often all a mechanism needs.
+
+Say why a relation holds, as a mechanism written in quantities: what grows
+with what and how fast, what a part can represent, what a step adds or
+removes. For example, the embedding tables grow with the width and the
+body with its square, so the tables' share of the model falls as the model
+widens. A mechanism written this way holds on any machine, while one told
+through a GPU, a library or a kernel stops at them.
+
+Why an architecture learns some things easily and others hardly is its
+**inductive bias**: what it assumes about the data. For example, attention
+that sees only nearby tokens assumes that what matters is close, and a
+part may need its input prepared in a given way to work at all. State a
+part's inductive bias, because it says what the part is good for on any
+data and in any code.
+
+When hardware is the cause, name the property it rests on. The usual one
+is **arithmetic intensity**, the operations done per byte read from
+memory: below the ratio a device can sustain, the work waits on memory,
+and above it, on computing. That holds on every device, so a statement
+about speed carries to other hardware.
+
+A derived mechanism is **proved**. One only suggested by the figures is a
+**hypothesis** until a trial tests a prediction it makes.
+
+To test a statement, look in it for two quantities and how one moves with
+the other, or for the mechanism behind such a relation. If it names
+neither, it is a reading: write the relation it supports, or leave it out.
 
 ## Every trial teaches something
 
@@ -82,8 +131,13 @@ with the source's own text.
   number of runs. Remove from Open what it measured, and add what it calls
   for.
 - When a measure refutes a hypothesis, replace the hypothesis.
-- A gap between two models counts only beyond the spread between two runs
-  of one order, and the file says what else differs between them.
+- A gap between two models counts only beyond the spread between two
+  runs of one order. The file names every **confound**, anything else
+  that changed along with what is studied, such as a change that also
+  changes the number of parameters, and gives the gap only to what the
+  confounds leave. An **ablation**, removing one piece from a model that
+  has several and measuring what changes, is how a gain is given to that
+  piece.
 - A relation with size also goes, in one line, in `choices-by-size.md`.
 - A document that takes a decision from a question names the file instead
   of repeating its reasons.
