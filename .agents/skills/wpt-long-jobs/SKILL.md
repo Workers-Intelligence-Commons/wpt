@@ -1,14 +1,9 @@
 ---
-name: wpt-training-run
-description: Use before starting a training run or any `wpt` command that takes more than a few minutes, on any system, locally or over SSH, and when a run must be followed, stopped or resumed.
+name: wpt-long-jobs
+description: Use before starting a training run or any `wpt` command that takes more than a few minutes, on any system, locally or over SSH, and when such a run or command must be followed, stopped or resumed.
 ---
 
-# Starting a training run
-
-## Before the run
-
-- The order's vocabulary and corpus are on the dock (`wpt build-resources`).
-- The model folder is new, or holds the checkpoint to resume.
+# Long jobs
 
 ## Always start it detached
 
@@ -37,3 +32,9 @@ After a stop or a crash, the same command with `--resume` continues from
 the checkpoint, started detached the same way. When the run may move to
 another machine, give it `--run NAME`, so its checkpoint is kept on the
 dock and any machine can resume it.
+
+## Everything it taught is written down
+
+After a job, write down what it taught (skill `wpt-knowledge`), even when
+nobody asked: what it cost, what surprised, what failed and why. A job
+whose lessons are not written is paid for again by the next one.
