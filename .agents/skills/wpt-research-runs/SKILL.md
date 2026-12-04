@@ -19,21 +19,21 @@ from the family's reference by the change alone. A research run trains no
 drafter (`--no-drafter`) unless it studies the drafter, since a drafter
 only serves a model in use.
 
-## Compared at the same seed
+## Compared at the same seed, read against the spread
 
 The family carries its seed, and every run keeps it. Two runs of the same
 code with the same seed give the same model, and two runs of one size
-with the same seed read the same windows of text, so a gap between a
-trial and its reference never comes from the text it read. A change that
-adds or reshapes a part of the model still changes the starting weights
-drawn after that part, so its gap can also hold part of the spread
-between seeds (`docs/knowledge/run-to-run-spread.md`). To test a
-comparison, check in both models' provenance that the seed is the
-family's: if it is not, the gap mixes the change with the seed.
+with the same seed read the same windows of text and start equal in every
+part they share, so a gap between a trial and its reference never comes
+from the text it read or from how a shared part started. The gap is still
+as noisy as one between two seeds, because a change parts the training
+from its first step and that difference grows as two seeds' does
+(`docs/knowledge/run-to-run-spread.md`). To test a comparison, check in
+both models' provenance that the seed is the same.
 
-An effect seen at one seed may still belong to that seed. A result that
-will be kept is checked once at another seed, against the reference
-trained at that seed too.
+A gap is read against the spread between seeds at its size. A gap smaller
+than about three times that spread is checked at more seeds, each against
+the reference trained at that seed, before anything is concluded from it.
 
 ## The size says what a run can show
 

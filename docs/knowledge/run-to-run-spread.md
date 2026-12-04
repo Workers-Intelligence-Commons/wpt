@@ -31,16 +31,16 @@ and which gap between two models one run of each can show.
   the next. Three seeds give a standard deviation only to within a factor
   of about two either way, so a threshold read from three seeds needs a
   margin. **measured here**, three runs at each of three sizes
-- Two different models trained at one seed differ on the held-out part by
-  a gap that repeats from one seed to the next far better than the spread
-  between seeds: one change at 2.9M parameters gave a gap of -0.0003 and
-  -0.0015 bits per byte at two seeds, where the seeds themselves differ
-  by 0.017. On text the models never read, the same gap moved by 0.022
-  to 0.027 and changed sign. So a comparison at one seed is sharp on texts
-  like the training texts and not on others. **measured here**, one
-  change at two seeds; why the never-read texts do not follow is a
-  **hypothesis**: what a model does on them depends on details of its
-  weights that one seed does not hold fixed
+- Training two different models at one seed does not shrink the noise
+  of their gap at 2.9M parameters: three changes, each at two seeds, gave
+  gaps on the held-out part that moved by 0.001, 0.022 and 0.047 bits per
+  byte from one seed to the other, as much as gaps between runs that share
+  nothing, whose spread is 0.034 there. Text never read moved as much or
+  more. **measured here**, three changes at two seeds each. The models
+  share their windows and the start of every part the change leaves
+  alone, so what parts them is the training itself: a different width
+  changes every step after the first, and that difference grows as two
+  seeds' does. **hypothesis**
 - The validation loss of a language model of 80M to 300M parameters
   differs between seeds by about 0.01 nats (one standard deviation).
   **published, agreed**, two sources, **unchecked**
@@ -204,75 +204,40 @@ stage's, which is why the loss is higher than the run's own last measure.
 
 ### Repeatable runs and seeds under 10M parameters
 
-The order `pocket:64`: width 64, 11 layers, 32 routed experts with top 4,
-a vocabulary of 16,384 in one table, 2.9M parameters, 107M tokens in 816
-updates through nine stages of windows from 128 to 32,768 tokens (commit
-407d224f84 with uncommitted changes, RTX 5080 Laptop GPU, one process).
-Four runs: seeds 1337, 1 and 2, and seed 1337 again. Each model measured
-by `wpt eval` on the corpus's held-out part (`bits_per_byte`, 15.4M
-tokens) and on the hand-written and depot fixed texts, all in bits per
-byte; the validation loss is the run's own last measure, on the same
-windows for every seed.
+Pocket's architecture at widths 64, 96 and 128 (2.9M, 5.9M and 9.2M
+parameters, on 106M to 338M tokens; orders `pocket:64` and `cobaye`),
+measured in bits per byte on the corpus's held-out part and on the
+hand-written and depot fixed texts (commits 407d224f84 to 38fbc972cb, RTX
+5080 Laptop GPU, one process).
 
-| | 1337 | 1337 again | 1 | 2 | spread of 3 seeds |
-| --- | --- | --- | --- | --- | --- |
-| Hand-written fixed texts | 2.40482 | 2.40482 | 2.4331 | 2.4120 | 0.015 |
-| Depot fixed texts | 2.04085 | 2.04085 | 2.0807 | 2.0591 | 0.020 |
-| Held-out part | 1.69701 | 1.69701 | 1.7332 | 1.7068 | 0.019 |
-| Validation loss, nats | 4.0583 | | 4.1663 | 4.0903 | 0.055 |
-
-The two runs of seed 1337 saved models whose 307 tensors are equal bit
-for bit; their files differ only in how they are laid out. The run took
-456 to 537 seconds whatever the seed.
+- One seed run twice saved models whose tensors are all equal bit for
+  bit. Two runs at width 64.
+- Three seeds of one order differ by 0.002 to 0.025 bits per byte,
+  depending on the size and the measure. At width 64 the hand-written
+  texts gave 0.015 with one way of drawing the initial weights and 0.003
+  with the other, and the held-out part 0.019 and 0.017; width 96 gave
+  0.001 to 0.005 and width 128 0.007 to 0.010. Three runs at each of four
+  orders.
+- Three changes at width 64, each trained at two seeds against the
+  reference of each seed: shared experts 48 wide instead of 64, routed
+  experts 24 wide instead of 32, a latent width of 24 instead of 32. Their
+  gaps on the held-out part were -0.0003 and -0.0015, +0.048 and +0.070,
+  -0.015 and +0.032; on the hand-written texts, +0.019 and -0.003, +0.028
+  and +0.058, -0.006 and +0.022.
 
 How the seed reaches a run in this code: the windows read come from the
 seed through a hash, apart from the model, and each part of the model
 draws its initial weights from the seed and its own name
 (`wpt_model.drawing`). So two models of one seed read the same windows
-and start equal in every part they share. The four runs above drew their
-weights one after another, the code before that: a run that changed one
-part then started every part drawn after it elsewhere.
-
-### Seeds and one change in the cobaye family
-
-The family `cobaye` (`data/orders/cobaye.json`): pocket's architecture at
-widths 64, 96 and 128 (2.9M, 5.9M and 9.2M parameters) on 106M, 214M and
-338M tokens, each part's initial weights drawn from the seed and its name
-(commits c19c27fe83 to 38fbc972cb, RTX 5080 Laptop GPU, one process).
-Three seeds at each size: the family's, 195936478, then 1 and 2. All
-figures in bits per byte.
-
-| Width | Measure | Family seed | 1 | 2 | Spread |
-| --- | --- | --- | --- | --- | --- |
-| 64 | Hand-written fixed texts | 2.3791 | 2.3739 | 2.3768 | 0.0026 |
-| 64 | Held-out part | 1.6888 | 1.6558 | 1.6666 | 0.017 |
-| 64 | Depot fixed texts | 2.0105 | 1.9605 | 1.9922 | 0.025 |
-| 96 | Hand-written fixed texts | 2.0943 | 2.0912 | 2.0955 | 0.0022 |
-| 96 | Held-out part | 1.3696 | 1.3723 | 1.3718 | 0.0014 |
-| 96 | Depot fixed texts | 1.6744 | 1.6657 | 1.6673 | 0.0046 |
-| 128 | Hand-written fixed texts | 2.0000 | 1.9898 | 1.9799 | 0.010 |
-| 128 | Held-out part | 1.2630 | 1.2505 | 1.2516 | 0.0069 |
-| 128 | Depot fixed texts | 1.5809 | 1.5689 | 1.5642 | 0.0086 |
-
-One change, at width 64: the shared experts 48 wide instead of 64, at
-the family seed and at seed 1, each against the reference of its seed.
-
-| Measure | Gap, family seed | Gap, seed 1 | Gap moved by |
-| --- | --- | --- | --- |
-| Held-out part | -0.0003 | -0.0015 | 0.0012 |
-| Hand-written fixed texts | +0.019 | -0.0028 | 0.022 |
-| Depot fixed texts | -0.0036 | -0.0313 | 0.027 |
+and start equal in every part they share. The first runs at width 64
+drew their weights one after another, the code before that: a run that
+changed one part then started every part drawn after it elsewhere.
 
 ## Open
 
-- **The spread of a gap at one seed, from more than one change.** One
-  change at two seeds is all that measures it: two or three more changes,
-  each at two seeds, would say whether 0.001 on the held-out part holds.
-- **Why text the models never read does not follow the seed.** If the
-  gap on it settles with more seeds, reading three seeds gives its
-  error; whether some measure of such text pairs better, for example one
-  over more text, is not known.
-
+- **Whether one seed shrinks the noise at larger sizes**, or for a
+  change that leaves every shape alone, such as a learning rate: two
+  seeds of each, against the reference of each seed, would say.
 - **The spread at 40M to 200M parameters on 1B to 4B tokens.** One pair
   of runs at 45M gives 0.001; a spread needs three runs at least, and
   another size.

@@ -85,31 +85,34 @@ takes one decision only.
   than its reference at the same number of tokens. It never keeps a
   trial: stopping on bad news costs only a missed trial, while stopping
   on good news would keep the luckiest runs.
-- Bits per byte on the held-out part, against the reference trained at
-  the same seed, sorts the trials. Two runs at one seed read the same
-  windows in the same order, so on texts like the training texts their
-  difference carries far less noise than the spread between seeds: the
-  cheapest sharp signal. It does not keep a trial, because the held-out
-  texts come from the training sources and reward fitting those sources.
+- Bits per byte on the held-out part and on the hand-written fixed
+  texts, which take minutes, sort the trials: they say whether a trial
+  is worth the battery. The held-out texts come from the training
+  sources and reward fitting those sources, so they never decide alone.
 - The cost-adjusted score of the pretraining battery, from the
   hand-written fixed texts (the report's "Cost-adjusted score"), decides
   whether a trial is kept, because those texts are what a model meets
-  outside its corpus. On them a gain at one seed does not shrink the
-  noise the same way, so it is read over several seeds.
+  outside its corpus.
 - The probes explain where a gain comes from and never decide.
 
 ## A gain counts only beyond its own noise
 
-Every gain is given with the noise of the comparison it comes from: a
-gain at one seed against the spread of such gains, a gain over several
-seeds against the spread between seeds. Both spreads are measured at the
-start, at each judging size, and written in `docs/knowledge/
-run-to-run-spread.md`. Measure them again when the reference changes in
-a way that could change them, and when a result looks too good.
+Every gain is given with its standard error, from the spread between
+seeds at its size (`docs/knowledge/run-to-run-spread.md`). A trial is
+trained at the seeds of the reference it is compared with, but a gain at
+one seed is as noisy as a gap between two seeds, so one seed never
+counts as removing noise. The spread is measured at the start, at each
+judging size, and again when the reference changes in a way that could
+change it, and when a result looks too good.
 
-- A trial goes to the battery only when its held-out gain at the same
-  seed is at least three times the spread of such gains, at every
-  judging size.
+- A trial runs at more seeds until its mean gain on the held-out part
+  and on the hand-written texts stands at least three standard errors
+  from zero, either way, or until the seeds its record of tracks allows
+  at that size are spent. A large gain or loss shows at one or two
+  seeds, a small one needs many, and a gain still hidden when the seeds
+  are spent is written as not shown, never as no effect.
+- A trial goes to the battery only when both gains stand three standard
+  errors above zero at every judging size.
 - It is kept only when its mean gain in cost-adjusted score, over at
   least three seeds, is at least twice the standard error of that mean.
 - Those seeds are seeds no earlier choice used. Among many trials, the

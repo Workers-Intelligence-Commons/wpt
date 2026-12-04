@@ -36,11 +36,10 @@ direction for most choices and a value for few.
   ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
   seeds at each of four orders; that it shrinks at larger sizes is a
   **hypothesis**
-- **One seed sharpens a gap on held-out text only.** Two models of one
-  seed differ on the held-out part by a gap that repeats within 0.001 from
-  seed to seed, and not on text never read
-  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, one
-  change at two seeds, at 2.9M
+- **One seed does not sharpen a gap.** Two models of one seed differ by a
+  gap as noisy as two runs that share nothing, at 2.9M
+  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
+  changes at two seeds each
 
 - **A smaller vocabulary, or none.** A narrow model has a floor of width
   set by its vocabulary: with 65,536 entries a width of 256 copies from

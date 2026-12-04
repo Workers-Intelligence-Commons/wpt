@@ -87,3 +87,8 @@ with the source's own text.
 - A relation with size also goes, in one line, in `choices-by-size.md`.
 - A document that takes a decision from a question names the file instead
   of repeating its reasons.
+- Evidence gives in sentences the figures its statements rest on, never a
+  table of every run: the runs' own records keep those, and a table of
+  readings buries the relation the reader came for. To test the Evidence
+  of a file, take each figure in it and name the statement of the Answer
+  it supports; a figure that supports none goes.
