@@ -2,9 +2,9 @@
   "note": "Sizes of one shape, to be compared on bits per byte of one held-out part: 11 layers (two window layers on each side of an exact layer, then one exact layer and five sparse layers), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, one vocabulary table, a vocabulary of 16,384 tokens, the one learned on the family's own mix, named by its sha256. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
-    "snapshot": "2026-11-26T15-34-39Z",
-    "change": 32195,
-    "digest": "f288b762414120511b0aba6b1ab3c78278d5341e9700c31b4d685e3e52c54219",
+    "snapshot": "2026-12-03T20-51-44Z",
+    "change": 32476,
+    "digest": "dd3e075315ffad00b33d819b23762888b515ac38db643daae6818740635893b2",
     "shares": [
       {"tag": "research-paper", "share": 0.35},
       {"tag": "books", "share": 0.15},
@@ -12,7 +12,7 @@
       {"tag": "code", "share": 0.05},
       {"tag": "encyclopedia", "share": 0.4}
     ],
-    "vocabulary": {"sha256": "ae9e5fced58aa48dcb9021f51482eccc3ef3b411921a9c27dca4ac362380d843", "size": 16384}
+    "vocabulary": {"sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f", "size": 16384}
   },
   "model": {
     "window_layers": 2,

@@ -1,0 +1,177 @@
+{
+  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens.",
+  "data": {
+    "depot": "https://depot.workers-intelligence-commons.org",
+    "snapshot": "2026-12-03T20-51-44Z",
+    "change": 32476,
+    "digest": "dd3e075315ffad00b33d819b23762888b515ac38db643daae6818740635893b2",
+    "shares": [
+      {
+        "tag": "research-paper",
+        "share": 0.35
+      },
+      {
+        "tag": "books",
+        "share": 0.15
+      },
+      {
+        "tag": "government",
+        "share": 0.05
+      },
+      {
+        "tag": "code",
+        "share": 0.05
+      },
+      {
+        "tag": "encyclopedia",
+        "share": 0.4
+      }
+    ],
+    "vocabulary": {
+      "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+      "size": 16384
+    }
+  },
+  "model": {
+    "window_layers": 2,
+    "sparse_groups": 1,
+    "sparse_layers": 5,
+    "attention_head_dim": 128,
+    "n_experts": 32,
+    "top_k": 4,
+    "engram_layers": [],
+    "engram_order": 3,
+    "engram_heads": 8,
+    "engram_dim": 16,
+    "engram_table_size": 50021,
+    "residual_groups": 22,
+    "loops": 0,
+    "tied_tables": true
+  },
+  "seed": 195936478,
+  "steps": [
+    {
+      "step": "read-text",
+      "optimizer": {
+        "name": "by-part",
+        "settings": {
+          "lr": 0.004,
+          "warmup": 0.04
+        }
+      },
+      "settings": {
+        "stages": [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        "tokens_per_update": 131072,
+        "readings": 1,
+        "mtp_switch": 0.8
+      },
+      "locked": []
+    }
+  ],
+  "drafter": {
+    "prompts": 256,
+    "prompt_tokens": 64,
+    "answer_tokens": 256,
+    "epochs": 10,
+    "learning_rate": 0.0006,
+    "held_out": 0.1,
+    "anchors": 512,
+    "batch": 8,
+    "seed": 0
+  },
+  "sizes": {
+    "columns": [
+      "size",
+      "model.d_model",
+      "model.attention_heads",
+      "model.expert_width",
+      "model.latent_width",
+      "model.shared_width",
+      "data.total_tokens"
+    ],
+    "rows": [
+      [
+        "32",
+        32,
+        1,
+        16,
+        16,
+        32,
+        40031396
+      ],
+      [
+        "48",
+        48,
+        1,
+        24,
+        24,
+        48,
+        69868595
+      ],
+      [
+        "64",
+        64,
+        1,
+        32,
+        32,
+        64,
+        106334292
+      ],
+      [
+        "96",
+        96,
+        2,
+        48,
+        48,
+        96,
+        214110876
+      ],
+      [
+        "128",
+        128,
+        2,
+        64,
+        64,
+        128,
+        338014608
+      ]
+    ]
+  }
+}
