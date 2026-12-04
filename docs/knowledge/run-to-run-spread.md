@@ -25,6 +25,22 @@ and which gap between two models one run of each can show.
   validation loss reads the same 2.6M tokens for every seed, and bits per
   byte on 15M tokens, six times more, give nearly the same spread.
   **measured here**, three runs
+- Between 2.9M and 9.2M parameters, three seeds of one order differ by
+  0.002 to 0.025 bits per byte, depending on the size and the measure,
+  with no measure always the noisiest and no steady fall from one size to
+  the next. Three seeds give a standard deviation only to within a factor
+  of about two either way, so a threshold read from three seeds needs a
+  margin. **measured here**, three runs at each of three sizes
+- Two different models trained at one seed differ on the held-out part by
+  a gap that repeats from one seed to the next far better than the spread
+  between seeds: one change at 2.9M parameters gave a gap of -0.0003 and
+  -0.0015 bits per byte at two seeds, where the seeds themselves differ
+  by 0.017. On text the models never read, the same gap moved by 0.022
+  to 0.027 and changed sign. So a comparison at one seed is sharp on texts
+  like the training texts and not on others. **measured here**, one
+  change at two seeds; why the never-read texts do not follow is a
+  **hypothesis**: what a model does on them depends on details of its
+  weights that one seed does not hold fixed
 - The validation loss of a language model of 80M to 300M parameters
   differs between seeds by about 0.01 nats (one standard deviation).
   **published, agreed**, two sources, **unchecked**
@@ -217,16 +233,45 @@ and start equal in every part they share. The four runs above drew their
 weights one after another, the code before that: a run that changed one
 part then started every part drawn after it elsewhere.
 
+### Seeds and one change in the cobaye family
+
+The family `cobaye` (`data/orders/cobaye.json`): pocket's architecture at
+widths 64, 96 and 128 (2.9M, 5.9M and 9.2M parameters) on 106M, 214M and
+338M tokens, each part's initial weights drawn from the seed and its name
+(commits c19c27fe83 to 38fbc972cb, RTX 5080 Laptop GPU, one process).
+Three seeds at each size: the family's, 195936478, then 1 and 2. All
+figures in bits per byte.
+
+| Width | Measure | Family seed | 1 | 2 | Spread |
+| --- | --- | --- | --- | --- | --- |
+| 64 | Hand-written fixed texts | 2.3791 | 2.3739 | 2.3768 | 0.0026 |
+| 64 | Held-out part | 1.6888 | 1.6558 | 1.6666 | 0.017 |
+| 64 | Depot fixed texts | 2.0105 | 1.9605 | 1.9922 | 0.025 |
+| 96 | Hand-written fixed texts | 2.0943 | 2.0912 | 2.0955 | 0.0022 |
+| 96 | Held-out part | 1.3696 | 1.3723 | 1.3718 | 0.0014 |
+| 96 | Depot fixed texts | 1.6744 | 1.6657 | 1.6673 | 0.0046 |
+| 128 | Hand-written fixed texts | 2.0000 | 1.9898 | 1.9799 | 0.010 |
+| 128 | Held-out part | 1.2630 | 1.2505 | 1.2516 | 0.0069 |
+| 128 | Depot fixed texts | 1.5809 | 1.5689 | 1.5642 | 0.0086 |
+
+One change, at width 64: the shared experts 48 wide instead of 64, at
+the family seed and at seed 1, each against the reference of its seed.
+
+| Measure | Gap, family seed | Gap, seed 1 | Gap moved by |
+| --- | --- | --- | --- |
+| Held-out part | -0.0003 | -0.0015 | 0.0012 |
+| Hand-written fixed texts | +0.019 | -0.0028 | 0.022 |
+| Depot fixed texts | -0.0036 | -0.0313 | 0.027 |
+
 ## Open
 
-- **What one seed removes between two different models.** With initial
-  weights drawn per part, two models of one seed share their windows and
-  the start of every part they share. How much of the spread between
-  seeds that leaves in the gap of a small change is not measured: the
-  measure is one change at two seeds, each against the reference of its
-  seed.
-- **The spread at 96 and 128 width**, three seeds each, to see how it
-  moves with the size below 10M parameters.
+- **The spread of a gap at one seed, from more than one change.** One
+  change at two seeds is all that measures it: two or three more changes,
+  each at two seeds, would say whether 0.001 on the held-out part holds.
+- **Why text the models never read does not follow the seed.** If the
+  gap on it settles with more seeds, reading three seeds gives its
+  error; whether some measure of such text pairs better, for example one
+  over more text, is not known.
 
 - **The spread at 40M to 200M parameters on 1B to 4B tokens.** One pair
   of runs at 45M gives 0.001; a spread needs three runs at least, and
