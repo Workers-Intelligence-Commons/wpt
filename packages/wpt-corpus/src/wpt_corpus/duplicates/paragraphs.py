@@ -8,16 +8,26 @@ lines (a line of spaces, tabs or carriage returns alone counts as blank),
 a line that begins a repository's file (`=== path`, as the depot writes
 it) ending a block too and belonging to none. A block of more words than
 1.5 times the run length (run_words, RUN_WORDS by default) is then cut
-into round(words / run_words) runs of about equal words: each cut goes to
-the line end nearest the run's planned end, or, when no line end of the
-block lies within half a run of it (a line far longer than a run), to the
-start of the planned word itself, inside its line. A paragraph runs from
-the start of its first line (or word) to the end of its last line (or the
-start of the next run's first word), its line end excluded, and its places
-are counted in characters (Python's str) from the start of the entry, a
-piece's from the piece's own start, as the noise job counts them. A cut
-falls where a block's words reach a share of it, so a copy of a block
-with lines added near its start may be cut elsewhere than the block.
+into runs at line ends its lines' own words choose, so that a copy of the
+block with a line added or changed is cut at the same line ends except
+near that line. A line of w words qualifies when the hash of its words
+falls below w / (run_words - run_words // 4) of the hash's range. From
+the block's start, each qualifying line end is a cut when it leaves at
+least run_words // 4 words since the last cut and before the block's end;
+so runs hold about run_words words on average, whatever the lines'
+lengths. Where no qualifying line end comes within 3 run_words words of
+the last cut, the cut goes to the farthest line end within that reach
+(at least run_words // 4 words from the last cut), or, with none (a line
+far longer than a run), inside the line, before its first qualifying word
+at least run_words // 4 words past the last cut: a word qualifies with
+the chance 1 / (run_words - run_words // 4), drawn from its hash and
+those of the two words before it, so a long line too is cut by its
+content. With no qualifying word within reach either, the cut goes before
+the word 3 run_words past the last cut. A paragraph runs from the start of its
+first line (or word) to the end of its last line (or the start of the
+next run's first word), its line end excluded, and its places are counted
+in characters (Python's str) from the start of the entry, a piece's from
+the piece's own start, as the noise job counts them.
 
 Its words are the runs of letters and digits, any byte of a character
 outside ASCII counting as a letter, with ASCII capitals made small: so
@@ -107,8 +117,8 @@ def _mixed(value: np.ndarray) -> np.ndarray:
 def parameters(run_words: int = RUN_WORDS) -> dict:
     """What decides the signatures: two deliveries made with other parameters are not compared."""
     return {"shingle": SHINGLE, "hashes": HASHES, "bands": BANDS, "rows": ROWS, "min_words": MIN_WORDS,
-            "paragraph": "blank-line-file-line-runs", "run_words": run_words,
-            "words": "ascii-alnum-or-non-ascii-lowered", "version": 3}
+            "paragraph": "blank-line-file-line-content-runs", "run_words": run_words,
+            "words": "ascii-alnum-or-non-ascii-lowered", "version": 5}
 
 
 class _Cut:
@@ -139,43 +149,80 @@ class _Cut:
         word = _WORD[data]
         edge = np.diff(np.concatenate([[False], word, [False]]).astype(np.int8))
         word_starts, word_ends = np.flatnonzero(edge == 1), np.flatnonzero(edge == -1)
-        starts, ends = _runs(starts, ends, line_starts, line_ends, word_starts, run_words)
+        self.hashes = _word_hashes(_LOWER[data], word_starts, word_ends)
+        starts, ends = _runs(starts, ends, line_starts, line_ends, word_starts, self.hashes, run_words)
         self.first_word = np.searchsorted(word_starts, starts)  # each paragraph's first word, among all
         self.words = np.searchsorted(word_starts, ends) - self.first_word
         self.starts, self.ends = characters[starts], characters[ends]
         self.length = int(characters[-1])
-        self.hashes = _word_hashes(_LOWER[data], word_starts, word_ends)
 
 
-def _runs(starts, ends, line_starts, line_ends, word_starts, run_words: int) -> tuple[np.ndarray, np.ndarray]:
+def _runs(starts, ends, line_starts, line_ends, word_starts, hashes, run_words: int) -> tuple[np.ndarray, np.ndarray]:
     """(starts, ends) in bytes of the paragraphs of the blocks starts[n] to ends[n], each block of more than 1.5
-    run_words words cut into runs as the module says."""
+    run_words words cut into runs at line ends chosen by their lines' words, as the module says."""
     first = np.searchsorted(word_starts, starts)
     words = np.searchsorted(word_starts, ends) - first
-    runs = np.maximum(1, (2 * words + run_words) // (2 * run_words))  # words / run_words, rounded half up
-    cut = np.flatnonzero(runs >= 2)
-    if not len(cut):
+    long = np.flatnonzero(2 * words > 3 * run_words)
+    if not len(long):
         return starts, ends
-    count = runs[cut] - 1
-    block = np.repeat(cut, count)
-    nth = np.arange(int(count.sum())) - np.repeat(np.cumsum(count) - count, count) + 1
-    planned = first[block] + nth * words[block] // runs[block]  # the first word of each run after the first
-    place = word_starts[planned]
-    line = np.searchsorted(line_starts, place, side="right") - 1  # the line it lies in
-    words_before = np.searchsorted(word_starts, line_starts[line])  # the words before that line
-    words_through = np.searchsorted(word_starts, line_ends[line])  # the words up to its end
-    far = np.iinfo(np.int64).max
-    before = np.where(line_starts[line] > starts[block], planned - words_before, far)  # cut at the line's start
-    after = np.where(line_ends[line] < ends[block], words_through - planned, far)  # cut at its end
-    nearest = np.minimum(before, after)
-    inside = nearest > run_words // 2
-    use_before = (before <= after) & ~inside
-    end = np.where(inside, place, np.where(use_before, line_ends[np.maximum(line - 1, 0)], line_ends[line]))
-    begin = np.where(inside, place,
-                     np.where(use_before, line_starts[line], line_starts[np.minimum(line + 1, len(line_starts) - 1)]))
-    end, keep = np.unique(end, return_index=True)  # two runs' planned ends at one line end make one cut
-    begin = begin[keep]
-    return np.sort(np.concatenate([starts, begin])), np.sort(np.concatenate([end, ends]))
+    least, most = run_words // 4, 3 * run_words
+    through = np.searchsorted(word_starts, line_ends)  # the words up to each line's end
+    before = np.searchsorted(word_starts, line_starts)  # the words before each line
+    summed = np.zeros(len(hashes) + 1, dtype=_U)
+    with np.errstate(over="ignore"):
+        np.cumsum(hashes, out=summed[1:], dtype=_U)
+    drawn = _mixed(summed[through] - summed[before]) >> _U(32)  # each line's words drawn to 32 bits
+    # a line of w words qualifies with the chance w / (run_words - least): a word's chance of ending a run, past
+    # the least words, so that runs hold about run_words words whatever the lines' lengths
+    qualifies = (drawn * _U(run_words - least)) < ((through - before).astype(_U) << _U(32))
+    # inside a line far longer than a run, a word qualifies with the chance 1 / (run_words - least), drawn from it
+    # and the two words before it
+    with np.errstate(over="ignore"):
+        windowed = hashes.copy()
+        windowed[1:] += hashes[:-1] * _BANDED[0]
+        windowed[2:] += hashes[:-2] * _BANDED[1]
+    qualifying_words = np.flatnonzero((_mixed(windowed) >> _U(32)) * _U(run_words - least) < _U(1 << 32))
+    cut_ends, cut_begins = [], []
+    for block in long.tolist():
+        low = int(np.searchsorted(line_starts, starts[block], side="right")) - 1
+        high = int(np.searchsorted(line_starts, ends[block], side="right")) - 1  # the block's last line
+        last, stop = int(first[block]), int(first[block] + words[block])
+        reach = through[low:high]  # the words up to each line end inside the block (not its last)
+
+        def cut(line: int, word: int):
+            if line >= 0:
+                cut_ends.append(line_ends[low + line])
+                cut_begins.append(line_starts[low + line + 1])
+            else:
+                cut_ends.append(word_starts[word])
+                cut_begins.append(word_starts[word])
+
+        def forced(last: int) -> int:
+            """Cut at the farthest line end within most words of last; with none, inside the line, at its first
+            qualifying word at least least words past last, or else at most words."""
+            line = int(np.searchsorted(reach, last + most, side="right")) - 1
+            if line >= 0 and reach[line] >= last + least:
+                cut(line, 0)
+                return int(reach[line])
+            at = int(np.searchsorted(qualifying_words, last + least))
+            word = int(qualifying_words[at]) if at < len(qualifying_words) else stop
+            word = word if word <= last + most and stop - word >= least else last + most
+            cut(-1, word)
+            return word
+
+        for line in np.flatnonzero(qualifies[low:high]).tolist():
+            at = int(reach[line])
+            while at - last > most and stop - last > most:
+                last = forced(last)
+            if at - last >= least and stop - at >= least:
+                cut(line, 0)
+                last = at
+        while stop - last > most:
+            last = forced(last)
+    if not cut_ends:
+        return starts, ends
+    return (np.sort(np.concatenate([starts, np.array(cut_begins, dtype=starts.dtype)])),
+            np.sort(np.concatenate([np.array(cut_ends, dtype=ends.dtype), ends])))
 
 
 def _word_hashes(data: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:

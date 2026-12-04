@@ -143,22 +143,56 @@ def test_a_repository_is_cut_at_its_files_and_a_long_block_into_runs_at_line_end
     spans = [content[start:end] for start, end in lines_of(files)]
     assert spans[0] == "\n".join(lines[:5]) and spans[1] == "\n".join(lines[5:10])  # no file line in either
     assert spans[2].startswith("=== ann is now known as")  # an IRC line is no file's
-    block, long_line = spans[3:8], spans[8:]
-    assert "\n".join(block) == "\n".join(lines)  # five runs, each cut at a line end
-    assert [_words(one) for one in block] == [RUN_WORDS] * 5
-    assert len(long_line) == 5 and "".join(long_line) == one_line and all(
-        abs(_words(one) - RUN_WORDS) <= 1 for one in long_line)
+    block = [one for one in spans[3:] if "\n" in one or one in lines]
+    long_line = spans[3 + len(block):]
+    assert len(block) >= 2 and "\n".join(block) == "\n".join(lines)  # runs, each cut at a line end
+    assert all(RUN_WORDS // 4 <= _words(one) <= 3 * RUN_WORDS for one in block)
+    assert "".join(long_line) == one_line and all(RUN_WORDS // 4 <= _words(one) <= 3 * RUN_WORDS for one in long_line)
 
 
 def lines_of(files: dict) -> list:
     return [span for one in lines(files[LOCATIONS]) for span in one["spans"]]
 
 
+def _cut(content: str, settings: dict | None = None) -> list[str]:
+    files = run(jobs.paragraphs_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]),
+                settings or {})["files"]
+    return [content[start:end] for start, end in lines_of(files)]
+
+
+def test_a_line_added_to_a_long_block_moves_only_the_runs_around_it():
+    """The cut is chosen by the lines' words, not by counting: a copy with one line added cuts the same runs,
+    but the one or two around the added line."""
+    lines = [_paragraph(5000 + at, words=random.Random(at).randint(3, 14)) for at in range(1200)]
+    added = lines[:600] + [_paragraph(9999, words=8)] + lines[600:]
+    runs, copy_runs = _cut("\n".join(lines) + "\n"), _cut("\n".join(added) + "\n")
+    assert len(runs) > 20 and 120 <= sum(map(_words, runs)) / len(runs) <= 280  # about RUN_WORDS on average
+    changed = set(copy_runs) - set(runs)
+    assert 1 <= len(changed) <= 2 and len(set(runs) - set(copy_runs)) <= 2
+    assert _paragraph(9999, words=8) in "\n".join(changed)  # what changed holds the added line
+
+
+def test_a_word_added_to_a_line_far_longer_than_a_run_moves_only_the_runs_around_it():
+    line = _paragraph(8000, words=5000).split(" ")
+    added = line[:2500] + ["inserted"] + line[2500:]
+    runs, copy_runs = _cut(" ".join(line) + "\n"), _cut(" ".join(added) + "\n")
+    assert len(runs) > 10 and all(RUN_WORDS // 4 <= _words(one) <= 3 * RUN_WORDS for one in runs)
+    assert 1 <= len(set(copy_runs) - set(runs)) <= 2
+
+
+def test_a_block_of_one_line_again_and_again_still_gets_runs_of_sane_size():
+    for seed in range(6):  # a line that qualifies everywhere, or nowhere
+        line = _paragraph(7000 + seed, words=6)
+        runs = _cut("\n".join([line] * 500) + "\n")
+        assert sum(map(_words, runs)) == 3000 and all(RUN_WORDS // 4 <= _words(one) <= 3 * RUN_WORDS for one in runs)
+
+
 def test_runs_take_the_words_the_settings_say_and_the_groups_job_compares_only_alike_runs():
     content = "\n".join(_paragraph(400 + at, words=10) for at in range(40)) + "\n"  # 400 words
     held = Snapshot([{"id": "r", "kind": "plain", "content": content}])
     files = run(jobs.paragraphs_job, held, {"run_words": 100})["files"]
-    assert [_words(content[start:end]) for start, end in lines_of(files)] == [100] * 4
+    sizes = [_words(content[start:end]) for start, end in lines_of(files)]
+    assert len(sizes) >= 2 and sum(sizes) == 400 and all(25 <= one <= 300 for one in sizes)
     with pytest.raises(Failed, match="run_words"):
         run(jobs.paragraphs_job, held, {"run_words": 5})
     other = run(jobs.paragraphs_job, held, {})["files"]
