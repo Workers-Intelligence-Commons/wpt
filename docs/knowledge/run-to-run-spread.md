@@ -43,10 +43,24 @@ and which gap between two models one run of each can show.
   seeds' does. **hypothesis**
 - The validation loss of a language model of 80M to 300M parameters
   differs between seeds by about 0.01 nats (one standard deviation).
-  **published, agreed**, two sources, **unchecked**
+  **published, agreed**, two sources, **unchecked**. Doubt: a third
+  source finds the seed moves the loss by up to 4%, about 0.1 nats on a
+  loss near 2.5, ten times more; its size and setting were not read, and
+  reading them would say whether it measures the same thing.
+- The spread between seeds grows with the number of readings of the
+  text: at 80M parameters, 0.01 nats on average with each token read
+  once, 0.02 to 0.10 with the text read 32 times. **published, one
+  source**, **unchecked**
 - Two runs of one recipe of 45M parameters on 1.18B tokens, measured on
   the same windows, differ by 0.001 nats, with an error of 0.001: less
-  than a tenth of the published spread. **measured here**, two runs
+  than a tenth of the published spread. **measured here**, two runs.
+  Doubt: one pair does not measure a spread. If the spread at 45M were
+  the published 0.01 nats, the difference of two runs would have a
+  standard deviation of 0.014, and it would fall within 0.001 about one
+  time in eighteen (**proved**, for a spread that follows a normal law).
+  So the pair makes a spread of 0.01 at 45M unlikely without ruling it
+  out, and its 0.001 lies below both the 2.9M spread above and the
+  published one from 80M. A third run would say which.
 - A looped model's loss moves between seeds no more than a standard
   model's: at 191M, two seeds move a plain loop by 0.0013 and a loop with
   decayed passes by 0.0032, against 0.0090 for the standard model, on the
@@ -54,7 +68,16 @@ and which gap between two models one run of each can show.
   one seed to another: -0.0047, +0.0011, -0.0064. **published, one
   source**
 - Changing only the initial weights, or only the order of the text, gives
-  nearly the whole spread each. **published, one source**, **unchecked**
+  nearly the whole spread each. **published, one source**, **unchecked**.
+  The two sources do not add as independent ones would: their spreads
+  alone, 0.0076 and 0.0072, would give √(0.0076² + 0.0072²) = 0.0105
+  together, and both changed give 0.0082. Any one difference is amplified
+  until it gives about the whole spread, whatever its source, as the
+  first statement says. **hypothesis**, from five runs per setting
+- The movement of a measure from one saved state to the next within one
+  run follows its spread between seeds, so one run gives an estimate of
+  how noisy a measure is before any second seed. **published, one
+  source**, **unchecked**
 - Tests that count right answers differ far more between seeds than the
   loss does, by 2 points and more, and a continuous measure such as the
   loss or bits per byte separates two models better. **published,
@@ -66,12 +89,44 @@ and which gap between two models one run of each can show.
   45% of the prompts in English, 90% and 50% in French: a test of writing
   a stated number moves by about 40 points. Writing a stated word moves
   less, by 16 points in English and 2 in French. **measured here**, two
-  runs
+  runs. These moves are in the models, not in the prompts: a share
+  measured on n prompts is known to about √(p(1 - p) / n), 2 to 3 points
+  for the copying test's 200 prompts at 82% to 95% (**proved**).
+- A test that scores a choice among given answers moves little between
+  seeds, and a test that scores what the model writes moves a lot: asked
+  which of four candidates is likeliest, the same two runs pick the stated
+  word or number in 98% to 100% of the prompts, a move of 0 to 2 points,
+  where writing it moves by 16 to 40 in three cases of four and by 2 in
+  the fourth. Both runs also have the same loss on
+  common windows, within 0.001. **measured here**, two runs. Writing
+  keeps a token only when it ranks first among every token of the
+  vocabulary, so a small shift of probability near that rank flips a
+  prompt from right to wrong, while the loss and a choice among four
+  barely move. **hypothesis**
 - A loss measured on a few million tokens moves by about 0.05 nats with
   the windows drawn, as much as most gaps between models. Two models are
   compared on the same windows, or the gap says nothing: two runs of one
   order measured on different windows end 0.06 apart, which the windows
-  alone can give. **measured here**, two runs
+  alone can give. **measured here**, two runs. Doubt: the file does not
+  give how many tokens the 20 batches of that measure hold, so "a few
+  million" has no source here; the order's batch and window at that
+  commit would give it.
+- The error of a loss falls as one over the square root of the number of
+  windows, σ_w / √n, where σ_w is the spread of the loss from one window
+  to another (**proved**: it is the standard error of a mean). Measured on
+  the same windows, two models' difference has the spread of their
+  difference window by window instead, which is far smaller because a
+  hard window is hard for both. At 45M parameters, windows of 2,048
+  tokens, that spread is 0.054 against σ_w = 0.75: pairing divides the
+  error by 14, as about 190 times more windows would. **measured here**,
+  two runs
+- The windows count more than the tokens: if the tokens of a window were
+  independent, a spread of 0.75 between windows of 2,048 tokens would ask
+  each token's loss to spread by 0.75 × √2,048 = 34 nats, about eleven
+  times the mean loss of 3.1. The tokens of one window share a document
+  and its difficulty, so a measure gains more from more windows than from
+  longer ones. **hypothesis**: the spread of one token's loss was not
+  measured
 - Two models of different vocabularies have no windows of tokens in
   common, and a loss per token divides by counts of tokens that differ
   with the vocabulary: they are compared in bits per byte on the same
@@ -82,24 +137,47 @@ and which gap between two models one run of each can show.
   length: a loss on longer windows is lower for the same model. One measure
   here agrees: the model of 44.8M parameters reaches 2.79 on its last
   stage's windows of 32,768 tokens and 3.10 on windows of 2,048 tokens of
-  the same corpus. **hypothesis**, with that one measure, which also
-  differs by the windows drawn
+  the same corpus. A second measure differs only by the length, the
+  windows drawn and one update of training: the model of 61.6M parameters of
+  [lookup-memory.md](lookup-memory.md) reads 3.400 at update 5,400 on
+  windows of 2,048 tokens and 3.330 one update later, the first on
+  windows of 8,192. **hypothesis**, with those two measures, one run each
 - When the kept weights, or the update an early stop ends at, were chosen
   by their loss on a held-out text, a later measure on that same text
   (bits per byte included) is a little optimistic. Weights kept as an
   average, or the last weights, chose nothing on it, and its measure is
   fair. **proved**: a choice made on a measure biases that measure
 - So one run of each model shows a gap in validation loss when it is
-  several times the spread between seeds, on the same windows: about 0.01
-  nats from the one pair of runs measured here, 0.02 if the published
-  spread holds. **hypothesis**
+  several times the spread between seeds of that size, on the same
+  windows. The threshold follows the size compared: under 10M parameters
+  the spread measured above, 0.002 to 0.025 bits per byte; from 80M, 0.02
+  nats if the published spread holds; at 45M, one pair of runs gives no
+  spread to scale. **hypothesis**. One source agrees at two sizes: at
+  191M a gap of 0.005, about half the two seeds' difference of the
+  standard model, changes sign from seed to seed, and at 374M a gap of
+  0.023 to 0.026, about four times that difference, keeps its sign on
+  both seeds. **published, one source**
 - The rank of two models cannot be read early in training: predicting the
-  final result needs most of the run. **published, one source**,
-  **unchecked**; and **measured here**, one run each
-  ([choices-by-size.md](choices-by-size.md))
+  final result needs most of the run, about 120,000 of 143,000 updates in
+  one series. **published, one source**, **unchecked**. One pair measured
+  here does not speak against it or for it: at update 5,400 of 8,990, on
+  common windows, the model with a lookup table already led the one
+  without by 0.065 and ended 0.053 ahead
+  ([lookup-memory.md](lookup-memory.md)), and one pair says nothing of
+  how often an early rank holds. **measured here**, one run each
+- The rank of two training recipes at 150M parameters gives the better
+  one at 1B in about 80% of the comparisons, so a ranking at a size about
+  7 times smaller is right four times in five. **published, one source**,
+  **unchecked**
 - Giving two different models the same seed removes little of the spread,
   and training made exactly repeatable costs 3 to 8 times the time.
-  **published, one source** each, **unchecked**
+  **published, one source** each, **unchecked**. Doubt: the cost does
+  not fit the runs above, where a run repeated bit for bit took the same
+  time as any other. The source measured image models in 2021; the cost
+  likely depends on how much of the work sums values in an order the
+  device picks, and the source's models and ours differ there. Reading
+  which operations the source made repeatable would settle whether its
+  cost carries to a transformer.
 - Nothing published measures initial weights without randomness, or an
   average of the last weights, as a way to shrink the spread between seeds
   of a language model.
@@ -117,10 +195,13 @@ address given.
   parameters, 200M tokens, 5 runs for each setting. Standard deviation of
   the loss: 0.0082 nats with the initial weights and the order of the text
   both changed, 0.0076 with the weights alone, 0.0072 with the order
-  alone.
+  alone. Independent sources add their variances, so the two alone would
+  give 0.0105 together.
 - arXiv 2609.11917 (2026). 80M, 5 seeds, each token read once: 0.00 to
   0.02 nats, 0.01 on average. With the text read 32 times: 0.02 to 0.10.
-- arXiv 2410.11840 (2024). The seed can move the loss by up to 4%.
+- arXiv 2410.11840 (2024). The seed can move the loss by up to 4%. The
+  size, the loss and whether 4% is a spread or the widest gap were not
+  read.
 - *PolyPythias* (2025, arXiv 2503.09543). 14M to 410M, about 10 seeds
   each. At 410M, 2 seeds of 10 stand apart with jumps of the loss.
   Predicting the final result from part of a run needed about 120,000 of
@@ -181,7 +262,10 @@ sequences, 89% and 74%. Asked to write a number its context states, the
 first seed does it in 84% of the English prompts and 90% of the French,
 the second in 45% and 50%. Asked to write a stated word, they reach 14%
 and 30% against 30% and 28%, a move of 16 points in English and 2 in
-French. The stated values were measured on the processor, at commit
+French. Asked instead which of four candidates is likeliest, the first
+seed picks the stated word and number in 100% of the prompts in both
+languages, the second the word in 98% of the English prompts and 100%
+otherwise. The stated values were measured on the processor, at commit
 321bb02efa.
 
 The two saved models were then measured on one set of 2,048 windows of
@@ -190,9 +274,11 @@ losses are 3.1022 and 3.1032. The loss of one window differs from
 another's by 0.75 (one standard deviation), so each model's loss on these
 windows is known only to 0.017. Their difference, taken window by window,
 is 0.0010 with an error of 0.0012: the windows' own spread cancels when
-two models read the same windows. These windows are shorter than the last
-stage's, which is why the loss is higher than the run's own last measure
-of 2.79.
+two models read the same windows. That error times √2,048 gives the spread
+of the difference from one window to the next, 0.054, against 0.75 for the
+loss itself; (0.75 / 0.054)² = 190. These windows are shorter than the
+last stage's, which is why the loss is higher than the run's own last
+measure of 2.79.
 
 ### Repeatable runs and seeds under 10M parameters
 
@@ -233,6 +319,14 @@ changed one part then started every part drawn after it elsewhere.
 - **The spread at 40M to 200M parameters on 1B to 4B tokens.** One pair
   of runs at 45M gives 0.001; a spread needs three runs at least, and
   another size.
+- **Why the spread grows with readings.** At 80M, 32 readings widen it
+  from 0.01 to up to 0.10 nats. The same order read 1 and 4 times, three
+  seeds each, would say whether it holds under 10M parameters.
+- **Whether writing flips at the first rank.** If the moves of a writing
+  test come from a token near the first rank, the prompts that differ
+  between two seeds are those where the stated value's probability is
+  close to the best other token's. Measuring that margin per prompt on
+  the two runs above would test it.
 - **Whether the spread on text the model never read is the same.** The
   common windows above come from the training tokens, read once.
 - **The spread of a test of copying from the context.** The same repeats

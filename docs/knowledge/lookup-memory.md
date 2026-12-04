@@ -1,9 +1,10 @@
 # Does a parameter do more in a lookup table than in a layer?
 
 This file asks one question: for a small model, whether parameters placed
-in tables read by the last tokens, as WPT's Engram memory does (hashed
-tables of the last tokens' N-grams, added to a layer's input through a
-learned gate), are worth more than the same parameters in layers.
+in tables read by the last tokens are worth more than the same parameters
+in layers. The design studied is the one of *Engram*: hashed tables of the
+last tokens' N-grams, whose rows are added to a layer's input through a
+learned gate.
 
 ## Answer
 
@@ -11,57 +12,104 @@ The question is open at small sizes.
 
 - A table lowers the loss for almost no compute, gains most on facts, and
   works best early in the model. **published, agreed**
+- A table's compute per token does not grow with its number of rows, and
+  its parameters grow in proportion to them. Each token reads one row per
+  order of N-gram and per hash head, so it reads orders × heads × row
+  width numbers whatever the number of rows R, while the table holds
+  orders × heads × R × row width. **proved**, by counting. This is why a
+  table pays per unit of compute and not per parameter.
 - A table read by the last tokens' ids depends on nothing the layers
   compute, so which rows a text needs is known before the model runs: the
-  tables can stay in the processor's memory and their rows be fetched
-  ahead to the GPU. **proved**, by the definition of the lookup; *Engram*
-  makes the same point.
-- The gain grows with the logarithm of the table's size: each 4 times more
-  rows adds about the same small step. **published, agreed**
-- Per parameter a table is a poor trade: it pays per unit of compute and
-  not per byte. **published, agreed**
-- The gain of a table shrinks as the model grows, in the one source that
-  measures two small sizes. **published, one source**
+  tables can stay in a larger, slower memory and the rows a batch needs
+  be fetched while the earlier layers compute. **proved**, by the
+  definition of the lookup; *Engram* makes the same point.
+- The gain grows with the logarithm of the number of rows: each 4 times
+  more rows adds about the same small step, 0.015 nats at 400M parameters.
+  **published, agreed**. Since the parameters grow in proportion to the
+  rows, the gain per parameter falls as log(R)/R: each step of gain costs
+  4 times the parameters of the step before. **proved**, from that law
+- Per parameter a table loses to dense layers. **published, agreed**.
+  Against routed experts, parameters that are also read by few tokens, a
+  table at an equal total ties or wins a little (*Engram*, at 26.7B).
+  **published, one source**. A doubt: two sources may speak against the
+  first statement. *SCONE* beats a plain model of the same total during
+  training, and *Byte Latent Transformer* finds its tables better than 4
+  more layers "in their place". Whether either compares at an equal total
+  of parameters stored at inference is not read here; their texts would
+  settle it.
+- The gain of a table shrinks as the model grows. In the one source that
+  measures two sizes, a body about 8 times larger gains 0.016 bits per byte
+  instead of 0.042 from a table 2.3 times larger. **published, one
+  source**, one seed. A related design, the counts of a large text mixed
+  into the model's output, gains 40% of perplexity at 117M parameters and
+  11% at 70B. **published, one source**
+- At a fixed table, its share of the model falls as the square of the
+  width, since the layers grow with the square of the width and the table
+  not at all: 13.0M is 32% of the body at a width of 256 and 11% at 512,
+  in 11 layers. **proved**, by counting
 - A lower loss from a lookup does not always give better generated text.
   **published, one source**
 - At a width of 256 with a vocabulary of 65,536, a table of 13.0M
   parameters, 17% of the model, lowers the validation loss by 0.05, from
   2.85 to 2.79, with the same training tokens. **measured here**, one run
-  with the table and one without
-- The table does not help the model copy from its context: without it the
-  model copies a repeated sequence as well or better (48% of the tokens
-  against 43%). A table reads the last tokens, not the context, so it can
-  bring what the training text repeats and not what the prompt states.
-  **measured here**, one run each; the direction of the gap is within what
-  one run can tell
-- That gap of 0.05 comes from one run of each model with the same seed,
-  so on the same validation windows. Two seeds of a close order without a
+  with the table and one without. The gap is the same at update 8,000 of
+  8,990, and 0.065 at update 5,400. That gap comes from one run of each model with the same seed, so
+  on the same validation windows. Two seeds of a close order without a
   table differ by 0.001 on common windows
   ([run-to-run-spread.md](run-to-run-spread.md)), far below the gap, but
   one pair of seeds does not measure a spread: it is a gap to confirm,
-  not a settled gain.
-- Whether those 13.0M parameters do more in the table than in layers is not
-  measured: the model without the table is smaller, not wider.
-- A table 16 times smaller, 0.9M parameters, keeps none of that gain: its
-  loss is that of the model without a table (2.84 against 2.85). The
-  published law, one equal step for each 4 times more rows, would leave
-  part of the gain; it does not describe tables this small. **measured
-  here**, one run
-- The three models copy a repeated sequence at 43%, 48% and 70% of its
-  tokens, the best being the one with the small table. Nothing here says
-  how far two runs of one order differ on that test, so these three
-  figures do not rank the models. **measured here**, one run each
-- A trained model does not copy through its table. With the table's
-  output set to zero after training, the model with the small table copies
-  as well (74% of the tokens against 69%), and the one with the large
-  table a little less (37% against 44%). What differs between the models
+  not a settled gain. The model with one shared vocabulary table and no
+  lookup table in [vocabulary-tables.md](vocabulary-tables.md), 44.8M
+  parameters, rounds to the same two losses: the two runs' logs give
+  2.9172 and 2.7920 for this model with the table, 2.9188 and 2.7932 for
+  that one, two runs within 0.002 of each other, not one figure copied.
+  The two reach that loss by opposite changes to the model without a
+  table: one adds 13.0M parameters of lookup table, the other removes
+  16.8M by sharing its vocabulary table. **measured here**, one run each
+- Whether those 13.0M parameters do more in the table than in layers is
+  not measured: the model without the table is smaller, not wider. The
+  comparison changes the table and, with it, the number of parameters and
+  the tokens read per parameter, which are confounds.
+- A table of 0.96M parameters, its rows 16 times fewer (0.8M of
+  parameters in the tables themselves), keeps none of that gain: its loss
+  is that of the model without a table (2.84 against 2.85, and equal at
+  update 8,000). **measured here**, one run. Two steps of 4 times fewer
+  rows would leave, by the published law, about 0.03 of the gain; the
+  measure finds at most 0.01. So the logarithmic law does not reach down
+  to tables this small, at least in this model.
+- A table does not bring what only the prompt states, by its definition:
+  its input is the last tokens' ids, so it returns what training stored
+  under that N-gram, and a sequence that appears only in the prompt was
+  never stored. **proved**. The measure agrees: the model with the large
+  table copies a repeated sequence at 43% of its tokens, the one without
+  at 48%, a gap well inside the 13 points that two seeds of one order
+  differ by on that test. **measured here**, one run each
+- A trained model does not copy through its table: setting the table's
+  output to zero after training moves copying by 5 to 7 points, up for
+  the small table (69% to 74%) and down for the large one (44% to 37%).
+  **measured here**, one run each. The models with the small table, the
+  large one and none copy at 70%, 43% and 48%; what differs between them
   is what their layers learned during training, by the table's presence
-  or by chance. **measured here**, one run each
+  or by chance, and these figures do not rank the models.
+- A small table gains nothing because each of its rows is shared by too
+  many N-grams. A row holds what training wrote for every N-gram hashed
+  to it, so with D distinct N-grams over R rows each row serves about D/R
+  of them (**proved**), and as D/R grows a row tends to their average and
+  tells the layer little. That this sets the threshold seen here is a
+  **hypothesis**: it predicts that the gain depends on R/D, so that a
+  corpus or a vocabulary with fewer distinct N-grams needs fewer rows.
+- A table helps most early in the model because an early layer's state
+  holds little more than the current token, and an N-gram's identity is
+  what it lacks; a later layer has already gathered it through attention.
+  **hypothesis**. It predicts that the gain falls as the table moves
+  deeper, as *Engram* reports, and falls less in a model whose early
+  layers are only local attention.
 - The working assumption: a small model that must stay small in bytes
   keeps small tables, and one that must stay small in compute takes large
-  ones. Loops bring depth and no knowledge, tables bring knowledge and no
-  depth ([experts-and-loops.md](experts-and-loops.md)), so the two are the
-  natural pair to try together. **hypothesis**
+  ones, since a table's parameters grow with its rows and its compute
+  does not. Loops bring depth and no knowledge, tables bring knowledge and
+  no depth ([experts-and-loops.md](experts-and-loops.md)), so the two are
+  the natural pair to try together. **hypothesis**
 
 ## Evidence
 
@@ -70,20 +118,23 @@ were read through an automatic reader of the papers' pages. Each source
 exists under the id or address given.
 
 - *Engram* (2026, arXiv 2601.07372). At an equal total of 26.7B parameters
-  and equal compute: loss 1.622 against 1.634. The best share is 20% to 25%
-  of the parameters not active per token; the best place is layer 2. With
-  the table switched off, tests of facts keep 29% to 44% and reading tests
-  81% to 93%.
+  and equal compute, against a mixture of experts: loss 1.622 against
+  1.634. The best share is 20% to 25% of the parameters not active per
+  token; the best place is layer 2. With the table switched off, tests of
+  facts keep 29% to 44% and reading tests 81% to 93%.
   Its lookups depend only on the input tokens, so its large tables can
-  stay in the processor's memory and be fetched ahead.
-- arXiv 2606.08347 (2026). 9 layers of width 512 and 18 of width 1,024, one
-  seed. Bits per byte 1.251 to 1.209 with 26M of table at the small size,
-  1.086 to 1.070 with 60M at the large one.
+  stay in a slower memory and be fetched ahead.
+- arXiv 2606.08347 (2026). 9 layers of width 512 and 18 of width 1,024,
+  one seed, so a body about 8 times larger, counting layers × width². Bits per byte 1.251 to 1.209 with
+  26M of table at the small size, 1.086 to 1.070 with 60M at the large
+  one: a gain of 3.4% against 1.5%.
 - *Over-Tokenized Transformer* (2025, arXiv 2501.16975). A model of 400M
   with a hashed table of 12.8M rows of 2 and 3 tokens reaches the training
   loss of one of 1B. Each 4 times more rows: 0.015 less loss. 4.6% slower.
 - *SCONE* (2025, arXiv 2502.01637). 419M: perplexity 26.1 to 23.4 with a
-  side model of 170M for its table, better than a plain 589M at 24.7.
+  side model of 170M for its table, better than a plain 589M at 24.7. The
+  side model is a network whose outputs are stored as the table, so the
+  parameters stored at inference may exceed 589M.
 - *Byte Latent Transformer* (2024, arXiv 2412.09871). 1B: bits per byte
   0.850 to 0.822 with hashed tables; 4 more layers in their place give
   0.843.
@@ -97,7 +148,7 @@ exists under the id or address given.
   token. 160M active, 100B tokens: a mean score of 38.8 for the dense
   model, 40.8 with 4 such experts and 41.9 with 16, where a mixture of 34
   ordinary experts gives 41.8. The table of the 4 experts holds 1.8B
-  numbers.
+  numbers, 11 times the active model, for 2 points.
 - arXiv 2602.00398 (2026). Feed-forward layers that read the token's
   vector alone, 50B tokens. 245M active: perplexity 22.08 against 23.19
   for a dense 265M. At an equal total of parameters the dense model wins.
@@ -106,8 +157,9 @@ exists under the id or address given.
   part. At 151M dense and 500B tokens and more: loss 2.96 dense, 2.67 with
   the memory, 2.63 with a mixture of experts.
 - *Infini-gram* (2024, arXiv 2401.17377). The counts of a text of 5,000B
-  tokens mixed with a model of 117M: perplexity 22.82 to 13.71. The gain
-  falls to 11% with a model of 70B, and the model had not read that text.
+  tokens mixed with a model of 117M: perplexity 22.82 to 13.71, 40% lower.
+  The gain falls to 11% with a model of 70B, and the model had not read
+  that text.
 - arXiv 2601.21204 (2026). From 280M active. A table should stay under
   about half the parameters, read 3 to 5 tokens, and have its vectors
   scaled up before the layers read them.
@@ -117,39 +169,52 @@ exists under the id or address given.
 
 ### Counted from the model
 
-Tables whose number of rows and row size are set apart from the width hold
-the same parameters at every width, so they are a larger share of a
-narrower model. An Engram memory of 16 tables (2 orders, 8 hash heads) of
-about 50,021 rows of 16 numbers is 13.0M parameters at a width of 256 and
-13.1M at 512, 12.8M of them the tables: 32% of the body at 256 and 11% at
-512, for 11 layers and 32 experts. **proved**, by counting
+A memory of 2 orders of N-gram (2 and 3 tokens) and 8 hash heads per
+order has 16 tables. With rows of 16 numbers, a token reads 16 rows of 16,
+256 numbers, at any number of rows. With about 50,021 rows per table the
+tables hold 16 × 50,021 × 16 = 12.8M parameters; with about 3,126 rows,
+0.8M. The gate and the projection to the width add about 0.2M at a width
+of 256. The whole memory is 13.0M parameters at a width of 256 and 13.1M
+at 512. The 11 layers without it hold 27.0M at 256 and 107.1M at 512, 4
+times more for twice the width, so the memory is 32% of the body at 256
+and 11% at 512. **proved**, by counting
+
+The gain per parameter under a logarithmic law: if each 4 times more rows
+gives a step s, a table of R rows gains s · log₄(R / R₀) above some R₀,
+for a number of parameters proportional to R, so the gain per parameter
+falls as log(R)/R. **proved**
 
 ### Measured with WPT
 
 Three models of width 256, 11 layers, 32 routed experts and a vocabulary of
 65,536, trained once each on the same 1.18B tokens with the same stages
 (windows of 2,048, 8,192 then 32,768 tokens, 8,990 updates of 131,072
-tokens), the same seed and the same optimizer. One has the Engram memory
-counted above at layer 2 (74.5M parameters, 15.8 tokens per parameter,
-commit d0d454b22b, RTX 5080 Laptop GPU), one has the same memory with
-tables of about 3,126 rows, 16 times fewer (62.5M, 18.9 tokens per
-parameter, commit 8777a037b8, RTX 5090), and one has none (61.6M, 19.1
-tokens per parameter, commit b7dca7b2f7, RTX 5090).
+tokens), the same seed and the same optimizer. One has the memory counted
+above at layer 2 (74.5M parameters, 15.8 tokens per parameter, commit
+d0d454b22b, RTX 5080 Laptop GPU), one has the same memory with tables of
+about 3,126 rows, 16 times fewer (62.5M, 18.9 tokens per parameter, commit
+8777a037b8, RTX 5090), and one has none (61.6M, 19.1 tokens per
+parameter, commit b7dca7b2f7, RTX 5090).
 
-The table of 13.0M lowers the validation loss by 0.05 against no table:
-2.79 against 2.85 at the last update. The gap is the same at update
-8,000, 2.92 against 2.97. The table of 0.9M ends at 2.84, and at update
-8,000 it equals the model without a table, at 2.97. On the `copying` test
-of `wpt eval`, 200 prompts each, the models with the table of 13.0M, the
-table of 0.9M and none write 43%, 70% and 48% of the repeated sequence's
-tokens, and the share of sequences written whole ranks them in the same
-order. With the weights that turn the table's rows into what it
-adds (W_V) set to zero in the trained model, the same test gives 74% of
-the tokens and 54% of the sequences whole for the small table (69% and 50%
-with it, on the same machine), and 37% and 19% for the large one (44% and
-24% with it). The models differ by their table and, with it, by their
-number of parameters and of tokens per parameter: the comparison says what
-the table adds to this model, not what its parameters would do elsewhere.
+The large table lowers the validation loss by 0.05 against no table:
+2.79 against 2.85 at the last update, 2.92 against 2.97 at update 8,000,
+and 3.34 against 3.40 at update 5,400, the last update on windows of
+2,048 tokens, so the gain is there from 60% of the run on. The small
+table ends at 2.84 and equals no table at updates 5,400 and 8,000, at
+3.40 and 2.97. One update later, the first on windows of 8,192 tokens,
+the model without a table reads 3.330, a figure that does not compare
+with losses on windows of 2,048
+([run-to-run-spread.md](run-to-run-spread.md)). On the `copying` test of `wpt eval`, 200
+prompts each, the models with the large table, the small table and none
+write 43%, 70% and 48% of the repeated sequence's tokens, and the share
+of sequences written whole ranks them in the same order. With the
+weights that turn the table's rows into what it adds (W_V) set to zero in
+the trained model, the same test gives 74% of the tokens and 54% of the
+sequences whole for the small table (69% and 50% with it, on the same
+machine), and 37% and 19% for the large one (44% and 24% with it). The
+models differ by their table and, with it, by their number of parameters
+and of tokens per parameter: the comparison says what the table adds to
+this model, not what its parameters would do elsewhere.
 
 ## Open
 
@@ -159,17 +224,24 @@ the table adds to this model, not what its parameters would do elsewhere.
   changing the width, and compares the loss, `general_knowledge` and
   `copying` of `wpt eval`.
 - **Whether a table pays depends on the total of parameters.** The gain of
-  a table shrinks as the model grows, and so does its share of the model.
-  Which of the two shrinks faster decides at which sizes a table is worth
-  its parameters. A measure repeats the comparison above at two totals at
-  least, with and without the table at an equal total.
+  a table shrinks as the model grows, and its share of the model falls as
+  the square of the width. Which of the two shrinks faster decides at
+  which sizes a table is worth its parameters. A measure repeats the
+  comparison above at two totals at least, with and without the table at
+  an equal total.
 - **The spread between two runs of one order.** The same order trained
   again with another seed says how far the loss and the copying test move
   by chance. Without it, a gap of 0.05 in loss rests on its being the same
   at two updates, and the copying figures cannot be compared at all.
-- **Between 0.9M and 13.0M.** Where the gain of the table appears: a table
-  4 times smaller than the larger one would say whether the gain grows
-  step by step or needs a size.
+- **Between 0.8M and 12.8M of tables.** A table of 3.2M, 4 times smaller
+  than the large one, gains about 0.035 if the published step of 0.015
+  holds down to it, and nothing if the gain needs a number of rows per N-gram.
+- **The rows a corpus needs.** Counting the distinct 2-grams and 3-grams
+  of the training text gives D; the hypothesis above predicts that the
+  gain appears near a fixed R/D, which a second vocabulary or corpus would
+  test.
+- **The layer the table feeds.** Layers 2, 4 and 8 at one size test that
+  the gain falls with depth.
 - Whether the tables' size should follow the model's width.
 - Tables with loops: whether a looped model reads the table at every pass
   to advantage.

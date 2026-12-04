@@ -1,48 +1,82 @@
 # Can the vocabulary's two tables shrink without losing precision on the vocabulary?
 
 This file asks one question: how a small model can spend fewer parameters
-on its input embedding and its output head, which are two separate tables
-in WPT, without lowering what its output can express.
+on its input embedding and its output head, which may be two separate
+tables or one shared table, without lowering what its output can express.
 
 ## Answer
 
 Under 100M parameters one measure made here favours one shared table; it
-is one run of each model.
+is one run of the model with two tables and two of the model with one.
 
-- Two tables hold twice the vocabulary times the width, and are the largest
-  part of a small model: 33.5M of 74.5M parameters at a width of 256 with a
-  vocabulary of 65,536, 67.1M of 191.1M at 512. Their share falls as the
-  model widens, 45% at a width of 256 and 35% at 512, because the tables
-  grow with the width and the body faster. **proved**, by counting
+- Two tables hold 2·V·d parameters, V the vocabulary and d the width,
+  while L layers hold about k·L·d², k a constant of the layer's design.
+  So the tables' share of the model, 2V / (2V + k·L·d), falls as the model
+  widens, and the tables outweigh the layers below a width of 2V / (k·L).
+  **proved**, by counting
+- A plain dense layer has k = 12 (4d² in attention, 8d² in a
+  feed-forward part of width 4d), so with a vocabulary of 65,536 and 11
+  layers two tables outweigh the layers below a width of about 990, and
+  one shared table below about 500. A layer with many routed experts has
+  a larger k, about 37 in the model measured here, which brings those
+  widths down to about 310 and 155. **proved**, by counting
+- In that model, 11 layers with a vocabulary of 65,536, the two tables
+  are 55% of the model at a width of 256 and 38% at 512. Doubling the
+  width doubles the tables and multiplies the layers by 4. **proved**, by
+  counting
 - Sharing one table between the input and the output costs nothing or gains
   a little from 120M to 600M parameters, with 13% to 50% fewer parameters.
   **published, agreed**
+- What sharing saves, V·d, is a share of the model that falls as it
+  widens, by the same count: 27% of the model at a width of 256 here, 19%
+  at 512. So sharing matters most to the narrowest models. **proved**, by
+  counting
 - Under 100M parameters no source compares the two at an equal number of
-  parameters, and one source finds sharing harmful at a width of 64.
-  **published, one source**
+  parameters, and one source finds sharing harmful at a width of 64, with
+  fewer parameters in the shared model. **published, one source**
 - At a width of 256 with a vocabulary of 65,536, the model with one shared
-  table, 44.8M parameters, beats the same model with two, 61.6M, trained
-  on the same 1.18B tokens: validation loss 2.79 against 2.85, and 95% of
-  the tokens of a repeated sequence copied against 48%. The gap in loss is
-  there at every update compared. **measured here**, one run each
-- A second run of the model with one table, with another seed, copies 82%
-  of the tokens and ends at a validation loss of 2.85 on windows of its
-  own ([run-to-run-spread.md](run-to-run-spread.md)). What the three runs
-  show: the model with one table copies better than the one with two at
-  both seeds, 95% and 82% against 48%, with 27% fewer parameters. Its gain
-  in loss is not shown. **measured here**, three runs
+  table, 44.8M parameters, copies a repeated sequence far better than the
+  same model with two, 61.6M, trained on the same 1.18B tokens: 95% and
+  82% of the tokens at two seeds, against 48%. The gap, 34 points at
+  least, is well beyond the 13 points two seeds differ by on that test.
+  **measured here**, three runs
+- Its gain in loss is not shown. Its first seed ends at a validation loss
+  of 2.79 against 2.85 for two tables, on the same windows, and stays
+  ahead at every update compared. Its second seed ends at 2.85 on windows
+  of its own, and the windows alone can move a loss by that much
+  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**,
+  three runs. The first seed's losses round to those of the model of
+  74.5M with two tables and a lookup table in
+  [lookup-memory.md](lookup-memory.md), 2.92 at update 8,000 and 2.79 at
+  the end; the two runs' logs give 2.9188 and 2.7932 for this model and
+  2.9172 and 2.7920 for that one, so two runs within 0.002, not one
+  figure copied.
 - The model with one table also writes a number its context states more
   often at its first seed, 84% of the prompts in English against 18%. Its
   second run writes 45%, and that test moves by about 40 points between
   seeds, so this gain is not shown either. **measured here**, three runs
 - Sharing changes two things at once, the number of parameters and the
-  tie between reading a token and predicting it; the measure does not
-  say which of the two gives the gain.
+  tie between reading a token and predicting it, which are confounds of
+  each other; the measure does not say which of the two gives the gain.
+- A shared table gives copying a direct path. With one table, the vector
+  that reads a token is the vector that scores it at the output, so an
+  attention head that moves an earlier token's vector to the current
+  position raises that token's score without any learned map. With two
+  tables the model must learn a map from the input's vectors to the
+  output's. **hypothesis**. It predicts that a model with two tables
+  started equal copies earlier in training than one with two tables
+  started apart, at the same number of parameters.
 - A narrower table written as a product of two smaller ones loses quality
-  for every parameter it saves. **published, agreed**
+  for every parameter it saves: cutting the rank from 512 to 128 and 48
+  raises perplexity by 10% and 17%. **published, agreed**
 - A head of higher rank than the width, such as a mixture of softmaxes,
   gains at most about 2% of perplexity and sometimes loses. **published,
   agreed**
+- The best vocabulary for a model depends on the measure that compares
+  vocabularies: a measure per character favours the largest vocabulary,
+  one per byte has a minimum near 24,000 even before training.
+  **published, one source**. A larger output vocabulary hurts a model of
+  2.4M parameters and helps one of 85M. **published, one source**
 - The working assumption: share the table and give the freed parameters to
   the width. Sharing leaves the output's table whole, so the output keeps
   its rank, and a wider model raises that rank
@@ -99,7 +133,8 @@ exists under the id or address given.
 - *Softmax Bottleneck Makes Language Models Unable to Represent Multi-mode
   Word Distributions* (2022, aclanthology.org/2022.acl-long.554). GPT-2
   small: 18.72 for the plain head, 18.63 for sigsoftmax and for a mixture
-  of 3, 18.29 for a head with several facets that takes 138 ms against 84.
+  of 3, 18.29 for a head with several facets that takes 1.6 times the
+  time.
 
 ### A smaller vocabulary
 
@@ -116,34 +151,46 @@ exists under the id or address given.
 
 ### Counted from the model
 
-A model of 11 layers with a vocabulary of 65,536 and two tables. At a
-width of 256 the body holds 41.0M parameters and the two tables 33.5M,
-45% of the model. At a width of 512 the body holds 124.0M and the tables
-67.1M, 35%. Doubling the width doubles the tables and triples the body,
-so their share falls. **proved**, by counting
+A model of 11 layers, each with attention and 32 routed experts of half
+the width, and a vocabulary of 65,536. At a width of 256 the layers hold
+27.0M parameters, a block that predicts a further token 1.0M, and each
+table 16.8M. At a width of 512 the layers hold 107.1M, the further block
+3.8M, and each table 33.6M. So k = 27.0M / (11 × 256²) ≈ 37. With two
+tables the model is 61.6M at 256 and 178.0M at 512, the tables 55% and
+38% of it; one table saves 27% and 19%. With a lookup memory of 13.0M
+added, which does not grow with the width, the same tables are 45% of
+74.5M and 35% of 191.1M. **proved**, by counting
+
+The width where the tables equal the layers: 2·V·d = k·L·d² gives
+d = 2V / (k·L), and V / (k·L) for one table. With V = 65,536 and L = 11,
+k = 12 gives 993 and 496; k = 37, with the further block counted, about
+310 and 155. **proved**
 
 ### Measured with WPT
 
 Two models of width 256, 11 layers, 32 routed experts, a vocabulary of
-65,536 and no Engram memory, trained once each on the same 1.18B tokens
-with the same stages (windows of 2,048, 8,192 then 32,768 tokens, 8,990
-updates of 131,072 tokens), the same seed and the same optimizer, at
-commit b7dca7b2f7. One has two tables (61.6M parameters, 19.1 tokens per
+65,536 and no lookup memory, trained on the same 1.18B tokens with the
+same stages (windows of 2,048, 8,192 then 32,768 tokens, 8,990 updates of
+131,072 tokens), the same seed and the same optimizer, at commit
+b7dca7b2f7. One has two tables (61.6M parameters, 19.1 tokens per
 parameter, RTX 5090), the other one shared table (44.8M, 26.3 tokens per
-parameter, RTX 5080 Laptop GPU).
+parameter, RTX 5080 Laptop GPU). The model with one table was trained
+again with another seed ([run-to-run-spread.md](run-to-run-spread.md)).
 
-The model with one table has the lower validation loss at every update
-compared: 3.32 against 3.40 at update 5,400, 2.92 against 2.97 at 8,000,
-and 2.79 against 2.85 at the end. It copies a repeated sequence better,
-95% of the tokens against 48%, on the 200 prompts of the `copying` test
-of `wpt eval`. It writes a number its context states in 84% of the
-prompts in English and 90% in French, against 18% and 38%; those values
-were measured on the processor, at commit 321bb02efa.
+At the first seed, the model with one table has the lower validation loss
+at every update compared: 3.32 against 3.40 at update 5,400, the last on
+windows of 2,048 tokens, 2.92 against 2.97 at 8,000, and 2.79 against
+2.85 at the end. It copies a repeated
+sequence better, 95% of the tokens against 48%, on the 200 prompts of
+the `copying` test of `wpt eval`. It writes a number its context states
+in 84% of the prompts in English and 90% in French, against 18% and 38%;
+those values were measured on the processor, at commit 321bb02efa. Its
+second seed copies 82% of the tokens, writes the stated number in 45% and
+50% of the prompts, and ends at 2.85 on windows of its own.
 
-The gap in copying, 47 points, is larger than the 13 points two runs of
-the model with one table differ by on that test. One run of each model
-cannot settle the gap in loss, 0.06
-([run-to-run-spread.md](run-to-run-spread.md)).
+The gap in copying, 34 points at the weaker seed, is larger than the 13
+points the two seeds differ by. One run of the model with two tables
+cannot settle the gap in loss, 0.06.
 
 ## Open
 
@@ -153,8 +200,7 @@ cannot settle the gap in loss, 0.06
 - **What gives the gain.** A model with one table made as wide as the
   model with two is large says whether the freed parameters do more in
   the body; a model with two tables started equal says whether the tie
-  itself helps.
-
+  itself helps, and tests the path for copying above.
 - A sweep of vocabularies from 4,096 to 65,536 at an equal total of
   parameters and equal training bytes, with a measure per byte.
 - A head of higher rank at a width of 128 to 384 on real text.

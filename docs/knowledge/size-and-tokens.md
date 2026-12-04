@@ -6,52 +6,136 @@ shows a behaviour.
 
 ## Answer
 
+In this file, N is the number of parameters, D the number of training
+tokens and C the compute of a training.
+
+### Parameters for a token budget
+
 - When every token is read once and compute is the limit, the best size is
   one parameter for 15 to 20 training tokens, all parameters counted, the
-  vocabulary tables included. **published, agreed**
-- Under 1B tokens that rule is an extrapolation, with one measure in its
-  favour at 100M tokens. **published, one source**
+  vocabulary tables included. **published, agreed**, from 55M to 16B
+  parameters and 5B to 400B tokens.
+- A fixed ratio is what the published exponents mean. The compute of a
+  dense model is about 6·N·D, so if the best N grows as C^a, the best D
+  grows as C^(1-a), and D/N as C^(1-2a). The fits give a from 0.46 to
+  0.513: the ratio stays the same within the error of the fits, and at
+  a = 0.46 it would grow 1.45 times for 100 times the compute. **proved**
+  from the published exponents.
+- The count 6·N·D leaves out attention over the context. Per layer and per
+  token, causal attention over T tokens costs about 2·T·d operations
+  forward against 24·d² for the layer's matrices of width d, so it adds a
+  share T/(12·d) to the count. It stays small while the window is short
+  against twelve times the width, and dominates beyond: 0.22 at a width of
+  768 and windows of 2,048, 10.7 at a width of 256 and windows of 32,768.
+  The input table, a lookup, adds parameters and no compute. **proved**,
+  for layers whose inner part is 4 times the width.
+- Counting the tables matters most at small sizes. The tables grow with
+  the width and the body with its square, so the tables' share falls as
+  the model grows ([vocabulary-tables.md](vocabulary-tables.md)), and a
+  fit that leaves them out undercounts the small models most and finds a
+  steeper law. **published, one source** for the law; the share is
+  **proved**.
+- Near the best ratio the loss is flat. At a smooth minimum the extra loss
+  grows as the square of the distance in the logarithm of the size, so a
+  ratio off by a factor 2 costs about a tenth of what a factor 10 costs.
+  **proved**, near enough to the minimum for its curve to be quadratic;
+  how far that reaches is not measured here. One refit finds ratios from
+  4 to 40 inside its error bars, which agrees. **published, one source**
+- Small models need their own settings: once warm-up, batch, learning rate
+  and the optimizer's second moment are chosen for each size, the best
+  ratio is 11 to 22. **published, one source**, from 55M to 901M.
+- Under 1B tokens the rule is an extrapolation. One measure is in its
+  favour: with 100M tokens read once, the best size is about 7M
+  parameters, 14 tokens per parameter. **published, one source**
 - When the data is the limit and compute is not, a larger model that reads
   the data several times wins: up to 4 readings are worth about as much as
   new data, and the gain fades near 16. **published, one source**. The
   readings, and what changes with them, are in
   [reading-scarce-text.md](reading-scarce-text.md).
-- A training method can reach a given loss with far fewer tokens than the
-  rule suggests: a model of 124M parameters reaches the loss of GPT-2 small
-  with about 330M tokens. This is a property of the method, not another best
-  ratio. **published, one source**
-- Copying from the context appears after a number of updates more than after
-  a number of tokens, hardly depends on the model's size, and needs at least
-  2 layers. Small batches bring it sooner in tokens. **published, agreed**
+- A training method can reach a given loss with far fewer tokens: a model
+  of 124M parameters reaches the loss of GPT-2 small with about 330M
+  tokens, 2.7 per parameter, where the first recipe for that loss read
+  10B, 30 times more. **published, one source**. That such a method moves
+  the loss at every ratio and leaves the best ratio where it was is a
+  **hypothesis**: nobody has fitted the best ratio for it.
 - With a vocabulary of 65,536, a model that reads 15.8 tokens per parameter
-  (width 256, 11 layers, 1.18B tokens) beats, on the validation loss and on
-  copying, a model 2.4 times smaller that reads 39 (width 128, 21 layers,
-  the same tokens) and one 2.6 times larger that reads 1.9 (width 512, 11
-  layers, 354M tokens). This agrees with the rule, tables counted, and does
-  not test it: the three models differ in depth or in tokens read as well
-  as in size. **measured here**, one run of each model
-- A model of width 512 that reads 19 tokens per parameter copies: 89% of
+  (width 256, 11 layers, 74.5M parameters, 1.18B tokens) beats, on the
+  validation loss and on copying, a model 2.4 times smaller that reads 39
+  (width 128, 21 layers, the same tokens) and one 2.6 times larger that
+  reads 1.9 (width 512, 11 layers, 354M tokens). The larger model used
+  0.77 times the compute of the middle one, so that comparison is close to
+  one at equal compute, and the middle one wins by 0.22. This agrees with
+  the rule, tables counted, and does not test it. The confounds: the
+  three differ in depth or in tokens read as well as in size, and the
+  smallest read its tokens in updates 3 times larger. **measured here**,
+  one run of each model
+
+### When a behaviour appears
+
+- Copying from the context needs at least 2 layers of attention. A head
+  that finds the token after an earlier copy of the current one matches
+  on a key that holds the previous token, and only an earlier layer of
+  attention can write the previous token into a position. **published,
+  one source**, the mechanism with the measure.
+- Copying appears at about the same number of tokens from 70M to 2.8B
+  parameters, at a fixed size of update. **published, agreed**
+- It depends on the update's size, between a fixed number of tokens and a
+  fixed number of updates: at a fixed window, the tokens until it appears
+  grow as the windows per update to the power 0.63. Small updates bring
+  it sooner in tokens and later in updates
+  ([batch-and-updates.md](batch-and-updates.md)). **published, one
+  source**
+- A model of width 512 that reads 19 tokens per parameter copies 89% of
   the tokens of a repeated sequence, where a model of the same width and
-  depth that read 1.9 wrote none. The two also differ by one loop and by
-  one vocabulary table instead of two. **measured here**, one run of each
-  model
+  depth that read 1.9 wrote none. The confounds: the two also differ by
+  one loop, by one vocabulary table instead of two, and by their number
+  of updates, which sets when copying appears and is not given for the
+  second. **measured here**, one run of each model
+- Measured on the training weights of one run, the share of a repeated
+  sequence written fell from 38% to 14% in 600 updates after the training
+  windows grew from 2,048 to 8,192 tokens, and an average of the last 10
+  states wrote 43%. **measured here**, one run. Whether the windows'
+  length or the averaging moves it is open.
+
+### Choosing an answer against writing it
+
 - A model can rank a value its context states first among four and still
-  not write it: at 19 tokens per parameter the stated word is the likeliest
-  of four in 99% of the English prompts and is written in 33%, a stated
-  number in 100% and 47%. Where the answer starts, the first token of the
-  stated word has a median rank of 2 among every token of the vocabulary.
-  A test by choice among a few answers says more than the model does when
-  it writes. **measured here**, one run
+  not write it. Writing greedily needs the value's first token above all
+  the tokens of the vocabulary, and choosing needs the whole value above
+  three others. So the share written cannot pass the share of prompts
+  where that first token is the likeliest of the whole vocabulary, a
+  different split of the same text aside. **proved**, for greedy writing.
+  At 19 tokens per parameter and 65,536 entries, the stated word is the
+  likeliest of four in 99% of the English prompts, its first token has a
+  median rank of 2, which puts the bound under one half, and it is
+  written in 33%. A stated number is chosen in 100% and written in 47%.
+  The same gap holds in French. **measured here**, one run
+- So a test by choice among a few answers says more than the model does
+  when it writes. Where the answer starts, most of the probability goes
+  elsewhere than the stated value: its first token gets 0.13 on average
+  for a word and 0.37 for a number.
+  **measured here**, one run
 - The same kind of gap is published between ranking answers by their
   likelihood and making a model give one: small models do better ranked
   than asked, and size and instruction data close the gap, then reverse
   it. No published source measures it on a value its context states, under
   0.1B parameters, or by training tokens. **published, one source**, with
   a second agreeing on two ways of choosing
-- Recalling a fact depends on how many times the corpus states it, about
-  100 to 1,000 times, and on the model's capacity, about 2 bits of knowledge
-  per parameter. A test of facts measures the corpus as much as the model.
-  **published, agreed**
+
+### What a model can hold
+
+- The facts a model can recall grow in proportion to its parameters:
+  about 2 bits of knowledge per parameter for a fact the corpus states
+  1,000 times, about 1 bit at 100 times, at any depth of 2 or more.
+  **published, agreed**. So a test of facts measures the corpus as much
+  as the model.
+- A fact that sits among unrelated text is learned up to 20 times worse.
+  **published, one source**
+- *Doubt*: another source finds a raw capacity of about 3.6 bits per
+  parameter. The two measure capacity on different data, synthetic
+  biographies against random strings, and nothing in this file says
+  whether the gap comes from the data or from the definition. Reading the
+  two papers' definitions side by side would settle it.
 
 ## Evidence
 
@@ -80,16 +164,33 @@ compared with the sources' own text.
   than 400 runs, 7M to 9B parameters, 100M, 400M and 1.5B distinct tokens,
   up to 1,500 readings. With 100M tokens read once, the best size is about
   7M parameters; the best loss comes from a model 20 to 60 times larger that
-  reads the data many times. About 44 readings diverged.
+  reads the data many times. About 44 readings diverged. *Doubt*: this
+  file does not say what diverged at 44 readings, the training or the
+  loss against the rule, nor how it fits a gain that fades near 16. The
+  paper's text would settle it.
 - modded-nanogpt (github.com/KellerJordan/modded-nanogpt). 124M parameters,
   11 layers of width 768, reach a validation loss of 3.28 on FineWeb with
   under 330M tokens; the first recipe for that loss read 10B.
+- The compute count. Forward, each parameter of a matrix does one multiply
+  and one add per token, 2 operations, and the backward pass does twice
+  that, so a training costs about 6·N·D. Then D/N = C/(6·N²), which is
+  constant when N grows as C^0.5, and grows as C^0.08 when N grows as
+  C^0.46; 100^0.08 = 1.45. Attention: over a causal window of T tokens, a
+  token sees T/2 earlier tokens on average, and its scores against them
+  and the mean of their values each cost d multiply-adds per token seen.
+  That is 2·T·d operations per token and per layer forward, against the
+  24·d² of the layer's 12·d² parameters; the ratio is T/(12·d).
+- The flat minimum. Near a minimum, the first derivative is zero and the
+  extra loss is the second derivative times the square of the distance,
+  over two. With the distance taken in the logarithm of the size, a
+  factor 2 against a factor 10 gives (ln 2 / ln 10)² = 0.09.
 
 ### When copying appears
 
 - *In-context Learning and Induction Heads* (2022, arXiv 2209.11895).
   Induction heads form abruptly at about 2.5B to 5B tokens across 34 models,
-  and never in models of one layer.
+  and never in models of one layer. They pair a head that writes the
+  previous token into each position with a head that matches on it.
 - *LLM Circuit Analyses Are Consistent Across Training and Scale* (2024,
   arXiv 2407.10827). Models of 70M to 2.8B parameters, 2.1M tokens per
   update: induction heads just after 2B tokens, about the same at every
@@ -99,8 +200,21 @@ compared with the sources' own text.
   large batches, and near 64M tokens for a model of 2 layers with small
   batches.
 - *Predicting the Emergence of Induction Heads* (2025, arXiv 2511.16893).
-  The updates until the heads form grow as the square root of the batch
-  times the context.
+  50M to 350M, 1B tokens. The tokens until the copying heads form grow as
+  the update's windows to the power 0.63 times the window's length to the
+  power 0.38, over 500 to 2M tokens per update.
+  *Doubt*: this folder has read the source in two ways. One reading,
+  used in [batch-and-updates.md](batch-and-updates.md) and
+  [size-and-tokens.md](size-and-tokens.md), gives the tokens until the
+  heads form, as the windows per update to the power 0.63 times the
+  window's length to the power 0.38; the other, which this folder once
+  gave, gives the updates, as the square root of the batch times the
+  context. Both cannot hold: with the
+  first, smaller updates bring the heads sooner in tokens and after more
+  updates; with the second, sooner in both. Neither file quotes the
+  paper's own words, so its statement of the law would settle which
+  quantity it gives, and with it every figure of copying by the size of
+  an update in this folder.
 
 ### When a fact is recalled
 
@@ -153,10 +267,10 @@ answer is not in the context.
   Always Right* (2021, arXiv 2104.08315), read in its abstract only. On
   GPT-2 and GPT-3, other strings that would be valid answers, but are not
   among the options, take part of the probability; ranking among the
-  options sets them aside. This is one reading of the gap: a model can put
-  the stated word above three others and below a word that is not among
-  them. That this explains the gap of the `copying` test is a
-  **hypothesis**.
+  options sets them aside. This is the mechanism of the bound above: a
+  model can put the stated word above three others and below a token
+  that is not among them. That it explains all of the gap of the
+  `copying` test is a **hypothesis**.
 - *Leveraging Large Language Models for Multiple Choice Question
   Answering* (2022, arXiv 2210.12353), read in its abstract only. Picking
   the letter of an answer needs an ability the authors call symbol
@@ -164,64 +278,55 @@ answer is not in the context.
 
 ### Measured with WPT
 
-- 3,000 updates and 1.18B tokens do not bring copying to a model of width
-  128 with a vocabulary of 65,536
-  ([width-and-vocabulary.md](width-and-vocabulary.md)): the number of
-  updates is not enough when the model is under the floor of width.
-  **measured here**, one run
-- On the same corpus, a model of 191.1M parameters (width 512, 11 layers)
-  reaches a validation loss of 3.01 after 354M tokens, 1.9 tokens per
-  parameter; the model of 30.5M parameters (width 128, 21 layers) reaches
-  3.49 after 1.18B tokens, 39 tokens per parameter. Both losses are on
-  windows of 32,768 tokens. The larger model with a tenth of the rule's
-  tokens wins on loss, and neither copies a stated fact. **measured here**,
-  one run of each model
+The `copying` test of `wpt eval` (docs/evaluation.md) writes a sequence
+of 8 words twice then its first half, and states a value in a sentence
+then asks for it, against three others (chance 25%). A value is written
+when the model's likeliest tokens after the prompt spell it.
+
 - Three models on the same corpus, a vocabulary of 65,536, the last stage
-  on windows of 32,768 tokens (RTX 5080 Laptop GPU, commit d0d454b22b). The
-  copying columns are the test `copying` of `wpt eval`
-  (docs/evaluation.md): a sequence of 8 words written twice then its first
-  half, and a value stated in a sentence then asked for, against three
-  others (chance 25%), in English. None of the three models is kept with
-  the drafter `wpt eval` needs, so their stated values are counted by tokens:
-  each of the four scored alone, without the sentence's period that the
-  tokenizer may join to its last letters or digits, and written only when
-  the tokens equal those of the value alone, which refuses most values
-  written right.
-
-  | Width, layers | Parameters | Tokens | Tokens per parameter | Validation loss | Sequence tokens written | Stated word chosen | Stated number chosen |
-  | --- | --- | --- | --- | --- | --- | --- | --- |
-  | 128, 21 | 30.5M | 1.18B | 39 | 3.49 | 0% | 30% | 44% |
-  | 256, 11 | 74.5M | 1.18B | 15.8 | 2.79 | 43% | 68% | 84% |
-  | 512, 11 | 191.1M | 354M | 1.9 | 3.01 | 0% | 56% | 74% |
-
-  The model of width 256 writes the whole second half for 24% of the
-  sequences. By tokens, none of the three writes a stated word or number:
-  4% at most. **measured here**, one run of each model
+  on windows of 32,768 tokens, validation loss on such windows (RTX 5080
+  Laptop GPU, commit d0d454b22b). Width 128 and 21 layers, 30.5M
+  parameters, 1.18B tokens in 3,000 updates of 393,216 tokens: loss 3.49,
+  no token of the sequence written, the stated word chosen in 30% of the
+  prompts and the stated number in 44%. Width 256 and 11 layers, 74.5M
+  parameters, 1.18B tokens in 8,990 updates of 131,072 tokens: loss 2.79,
+  43% of the sequence's tokens written and the whole second half in 24%
+  of the sequences, the word chosen in 68% and the number in 84%. Width
+  512 and 11 layers, 191.1M parameters, 354M tokens in 2,700 updates:
+  loss 3.01, no token of the sequence, the word chosen in 56% and the
+  number in 74%. The compute, at 6·N·D, is 2.2, 5.3 and 4.1 times 10^17
+  operations. None of the three models is kept with the drafter `wpt
+  eval` needs, so their stated values are counted by tokens, which
+  refuses most values written right: by tokens none of the three writes
+  a stated word or number, 4% at most. **measured here**, one run of each
+  model
+- *Doubt*, the same in [width-and-vocabulary.md](width-and-vocabulary.md):
+  that file places a floor of width for copying between 128 and 256 at
+  this vocabulary, but the model of width 128 also had 21 layers instead
+  of 11, 3,000 updates instead of 8,990, and 3 times the tokens per
+  update, so its failure has two readings, a floor of width or its
+  training. Under the reading of arXiv 2511.16893 used in this folder,
+  updates 3 times larger put copying 3^0.63 = 2.0 times later in tokens,
+  and that reading is itself in doubt (above). The extra depth should
+  help copying, not hinder it. A run of width 128 and 11 layers with
+  8,990 updates of 131,072 tokens would separate the floor from the
+  training.
 - A model of 196.0M parameters (width 512, 11 layers, 32 routed experts, 1
   loop, a lookup table at layer 2, one shared vocabulary table, a
   vocabulary of 65,536) trained once on 3.72B tokens, 19 tokens per
   parameter, with windows of 2,048, 8,192 then 32,768 tokens (RTX 5090,
   commit 7db97a409d). Its validation loss, on windows of 32,768 tokens of
-  another corpus than the table's above, ends at 2.40. The `copying` test,
-  on 200 prompts each, its stated values measured on the processor at
-  commit 321bb02efa:
-
-  | | English | French |
-  | --- | --- | --- |
-  | Sequence tokens written | 89% | |
-  | Sequence written whole | 78% | |
-  | Stated word, likeliest of four | 99% | 98% |
-  | Stated word, written | 33% | 28% |
-  | Stated word, median rank of its first token | 2 | 4.5 |
-  | Stated word, mean probability of its first token | 0.13 | 0.07 |
-  | Stated number, likeliest of four | 100% | 100% |
-  | Stated number, written | 47% | 44% |
-  | Stated number, median rank of its first token | 1 | 1 |
-  | Stated number, mean probability of its first token | 0.37 | 0.14 |
-
-  Given the start of a paragraph, it goes on in the paragraph's language,
-  subject and form for a few sentences, then repeats itself. **measured
-  here**, one run
+  another corpus than the three models above, so not comparable with
+  theirs, ends at 2.40. The `copying` test, on 200 prompts each, its
+  stated values measured on the processor at commit 321bb02efa: 89% of
+  the sequence's tokens written and 78% of the sequences whole. In
+  English the stated word is the likeliest of four in 99% of the prompts
+  and written in 33%, its first token of median rank 2 and mean
+  probability 0.13; the stated number is the likeliest in 100% and
+  written in 47%, its first token of median rank 1 and mean probability
+  0.37. In French: the word 98% and 28%, rank 4.5, probability 0.07; the
+  number 100% and 44%, rank 1, probability 0.14. **measured here**, one
+  run
 - In the model of width 256, measured on its training weights, the share of
   sequence tokens written falls from 38% at update 5,000 to 14% at update
   6,000, the windows going from 2,048 to 8,192 tokens at update 5,400, and
@@ -232,6 +337,9 @@ answer is not in the context.
 
 - Why copying of a sequence falls when the windows grow, and whether the
   average of states or the last updates bring it back: one run shows it.
+  A measure tests the copying of states before and after a change of
+  window in a second run, and of the last state alone against the
+  average.
 - Why a model that ranks a stated value first among four does not write
   it, and what brings the writing: more tokens, conversations in the
   training text, or a later training step. No published source measures
@@ -245,10 +353,13 @@ answer is not in the context.
   with two vocabulary tables, to separate what the tokens gave from what
   the loop and the table gave.
 - The best size under 1B tokens with a current training method: the one
-  study there uses an older architecture and one dataset.
+  study there uses an older architecture and one dataset. It would also
+  test whether a better method leaves the best ratio where it was.
 - Whether the limit of about 16 readings holds for models under 100M
   parameters and for a corpus that is not web text.
 - The tokens, or updates, until a model recalls a common fact, by model size,
   under 1B parameters.
 - Whether the best width or depth changes with the token budget: every study
   of shape fixes one budget.
+- How the best ratio moves when attention over long windows dominates the
+  compute, which the count 6·N·D leaves out.

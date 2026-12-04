@@ -13,11 +13,29 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   and runs of about 44 readings got worse midway. **published, one
   source**. A second source extrapolates the same 4 readings for models
   that predict the next token. **unchecked**
+- In that fit, the n-th reading is worth about e^(-(n - 1)/15.4) of a
+  reading of new text, and the text read without end is worth at most
+  16.4 times itself. The 4th reading is worth 0.82 of new text, the 16th
+  0.38, the 44th 0.06; 4 readings together are worth 3.7 readings of new
+  text, 16 are worth 10.6, 44 are worth 15.5. **proved** from the fit,
+  which is **published, one source**, and holds where the fit was made:
+  7M to 9B parameters, weight decay and dropout fixed at 0.1
 - How many readings pay depends on the model's size against the text: a
   larger model on less distinct text is hurt by repetition sooner, and
   the harm grows faster than the number of readings. With tuned settings
   the best number of passes over 200M tokens is 16 at 150M and 300M
   parameters and 8 at 600M and 1.4B. **published, agreed**
+- The best passes and the best weight decay follow the ratio of
+  parameters to distinct tokens more than either alone: held at one
+  ratio, they stay near 16 passes and a decay of 0.8. On 200M tokens the
+  best decay is about 1.07 times that ratio from 0.75 to 3 parameters per
+  token (0.8, 1.6, 3.2), and stays at 3.2 at 7. **published, one
+  source**. Doubt: whether 3.2 is the largest value of the source's grid
+  was not read; if it is, the relation may go on past 3 parameters per
+  token and the grid hide it. A model with more parameters per distinct
+  token can fit that text in fewer readings, after which a reading adds
+  less than it costs, and a stronger decay holds the fit back.
+  **hypothesis**
 - Stronger weight decay lets a model gain from more readings, and costs
   loss when the text is plentiful. The best weight decay rises with the
   model's size and falls with the amount of text. **published, agreed**.
@@ -27,6 +45,9 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   values on one grid. No rule that sets weight decay from the number of
   readings follows from them. **hypothesis**, a reading of the sources
   below
+- A weight decay of 1.0 against 0.1 cuts the penalty of repetition by
+  about 70%, and overtakes 0.1 on 250M distinct tokens from about
+  3.2·10¹⁸ FLOPs of training on. **published, one source**
 - A source fitted on large models finds the product of the learning rate
   and the weight decay at its best falls as 1 over the number of updates,
   and holds the repetition of each source of text fixed while fitting. At
@@ -34,6 +55,25 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   more updates, where the two sources above ask for more when the extra
   updates are readings. **hypothesis**: the two do not measure the same
   thing, and nothing here separates them.
+- That source's two fits together give each value alone: the best
+  learning rate falls as the updates to the power -0.57 and rises as the
+  tokens per active parameter to the power 0.17, and the best weight
+  decay falls as the updates to the power -0.43 and as the tokens per
+  active parameter to the power -0.17. The time scale of the decay, 1 /
+  (LR × WD), is then the updates divided by 17, about 6% of the run
+  whatever its length. **proved** from the fits, which are **published,
+  one source** and hold where they were fitted: 30 to 677 tokens per
+  active parameter and the repetition of each source held fixed. The
+  exponents do not depend on the base of the logarithms, which the
+  source does not give, since both sides of each fit use the same base.
+- The tuned values of the source on 200M tokens do not follow that product
+  law: the product of the learning rate, the weight decay and the passes
+  is 0.038, 0.077, 0.026 and 0.026 from 150M to 1.4B, where the law
+  would hold it fixed if the batch were the same, so that the updates
+  follow the passes. Both grids step by a factor of 2, so a factor of 3
+  is one or two steps. **hypothesis**. Doubt: the batch of each run was
+  not read, and the law was fitted on Muon or AdamW over a ladder whose
+  optimizer of the sweeps is not given.
 - Each reading in another order is what the sources that gained from
   readings did; one that kept the same order every pass says a new order
   might have done better, and giving a model 16 orders of the same tokens
@@ -43,11 +83,26 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   measured on synthetic biographies: about 1,000 exposures of a fact for
   2 bits of knowledge per parameter, 100 for at least 1, and a fact read
   many times in the same wording is stored without being retrievable.
-  **published, one source** each, **unchecked**
+  **published, one source** each, **unchecked**. Five wordings of each
+  fact raise the answers from 9.7% to 96.6%: a fact read in one wording
+  is learned as the continuation of that text, and only several wordings
+  make it something the model can reach from a question. **hypothesis**,
+  the source's own reading
 - Against repetition: a model writes out more of its training text the
   more times the text was repeated, and the more parameters it has;
   repeating a small part of the text many times hurts a model far more
   than its share of the tokens. **published, agreed**, **unchecked**
+- The share of training sequences a model writes out grows with the
+  logarithm of the times each was copied in the text, and grows with the
+  model's size, from 125M to 6B. **published, one source**,
+  **unchecked**
+- The harm of a small part repeated many times does not grow without
+  end: it is greatest at the number of repetitions where the training
+  loss on that part nears zero, and copying from the context suffers far
+  more than the loss. **published, one source**, **unchecked**. The model
+  spends its parameters on learning that part by heart while it can
+  still lower its loss there, and those parameters are taken from what
+  serves the rest of the text. **hypothesis**
 - At small sizes the evidence is thin: one source trains from 15M
   parameters on 50M to 6B distinct tokens up to 16 readings, with windows
   of 512 tokens and AdamW. Nothing measures readings of about 1B tokens
@@ -81,24 +136,19 @@ it says **unchecked**.
   a Llama shape, windows of 4,096 tokens, 200M tokens of DCLM (209M
   exactly) and 400M, 800M and 1.7B, models of 150M, 300M, 600M and 1.4B.
   The learning rate, the weight decay and the number of passes are tuned
-  together at each size and amount of text. At 200M tokens:
-
-  | | 150M | 300M | 600M | 1.4B |
-  | --- | --- | --- | --- | --- |
-  | Learning rate | 3e-3 | 3e-3 | 1e-3 | 1e-3 |
-  | Passes | 16 | 16 | 8 | 8 |
-  | Weight decay | 0.8 | 1.6 | 3.2 | 3.2 |
-
-  "The optimal weight decay increases for larger models. Similarly, the
-  optimal weight decay decreases for larger token counts. When fixing the
-  parameter-to-token ratio, the weight decay stays around 0.8." The
-  passes follow the opposite way and stay around 16 at a fixed ratio. The
-  tuned recipe, extrapolated to an infinite model, is worth 2.29 times
-  the text of the usual recipe at 200M tokens: that figure is the limit of
-  every size tuned, not the gain of the 150M model. It reused the same
-  order of windows at every pass and writes that a new order each pass
-  might have done better. It measures validation loss and three
-  benchmarks, no recall of facts.
+  together at each size and amount of text. At 200M tokens, from 150M to
+  300M, 600M and 1.4B parameters, the best learning rate is 3e-3, 3e-3,
+  1e-3 and 1e-3, the best passes 16, 16, 8 and 8, and the best weight
+  decay 0.8, 1.6, 3.2 and 3.2. "The optimal weight decay increases for
+  larger models. Similarly, the optimal weight decay decreases for
+  larger token counts. When fixing the parameter-to-token ratio, the
+  weight decay stays around 0.8." The passes follow the opposite way and
+  stay around 16 at a fixed ratio. The tuned recipe, extrapolated to an
+  infinite model, is worth 2.29 times the text of the usual recipe at
+  200M tokens: that figure is the limit of every size tuned, not the
+  gain of the 150M model. It reused the same order of windows at every
+  pass and writes that a new order each pass might have done better. It
+  measures validation loss and three benchmarks, no recall of facts.
 - *Prescriptive Scaling Laws for Data Constrained Training* (2026, arXiv
   2605.01640). Llama 2's shape and vocabulary, FineWeb, windows of 512
   tokens, AdamW at a learning rate of 2e-4, nine sizes from 15M to 1B
@@ -126,7 +176,9 @@ it says **unchecked**.
   `log LR* = -1.505 - 0.572 log steps + 0.174 log TPP` (Figure 4; the
   text rounds them to -1.51, -0.573 and 0.175), TPP the tokens per active
   parameter. It reads the first as a decoupled weight decay time scale
-  `1 / (LR x WD)` that stays a fixed share of training. "Source scaling":
+  `1 / (LR x WD)` that stays a fixed share of training. Dividing the first
+  fit by the best learning rate of the second gives a best weight decay
+  proportional to `steps^-0.428 x TPP^-0.174`. "Source scaling":
   a small run restricts its distinct text so each source repeats as many
   times as in the full run; without it, it writes, small runs "can favor
   under-regularized" choices. Its large run trains with Muon and AdamW;
@@ -197,6 +249,10 @@ it says **unchecked**.
   settles the direction for this architecture: a quarter or below, the
   product held; the decay of one reading or above, the decay rising with
   the readings.
+- **Whether the ratio of parameters to distinct tokens sets the best
+  readings at small sizes.** If it does, two sizes under 60M given texts in
+  the same ratio share their best number of readings, and doubling the
+  text at one size moves it as halving the model does.
 - **Facts against loss.** No test of `wpt eval` asks a model for a fact
   its corpus states. A test of facts stated once and stated in several
   wordings, read 1 and 4 times, would say whether readings that lower the

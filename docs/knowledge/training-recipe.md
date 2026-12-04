@@ -9,21 +9,47 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
 ## Answer
 
 - A learning rate that falls in a straight line to zero gives a lower loss
-  than one that stops at a tenth of its peak, by 1.6% at 111M parameters
-  and 200 tokens per parameter, and a higher one at 2 tokens per
-  parameter. **published, one source**, **unchecked**
+  than one that stops at a tenth of its peak, and its gain grows with the
+  tokens per parameter: 1.6% at 111M parameters and 200 tokens per
+  parameter, 0.77% at 610M and 20, and a loss higher than the tenth's at
+  2. **published, one source**, **unchecked**. The size changes along
+  with the tokens per parameter between the first two figures, a
+  confound. Near the end of a run, the weights wander around where they
+  are heading by an amount that grows with the learning rate, and a decay
+  to zero removes that wandering; the lower average rate also travels
+  less far from the start. A long run has the distance behind it and
+  gains from the first effect, and a short one needs the distance and
+  loses from the second. **hypothesis**
+- An average of a model's last checkpoints raises the mean benchmark score
+  of a 430M model from 0.560 to 0.574. **published, one source**,
+  **unchecked**. An average of weights that wander around one point
+  removes part of the wandering, as a decay of the learning rate does, so
+  the two may share their gain. **hypothesis**
+- A learning rate held at its peak, then dropped in steps (to 31.6% after
+  80% of the tokens and to 10% after 90%), ends as well as a cosine decay.
+  A run can be extended by going on from a checkpoint taken before the
+  first drop. **published, one source**, **unchecked**
 - Optimizers that work on whole matrices reach a loss with fewer tokens
-  than a well tuned AdamW: 1.4 times fewer at 130M, 1.1 times at 1.2B.
-  Against a badly tuned AdamW the gap looks twice as large.
-  **published, agreed**, **unchecked**
+  than a well tuned AdamW, and their saving falls as the model grows: 1.4
+  times fewer tokens at 130M, about 1.3 up to 520M, 1.1 at 1.2B.
+  **published, agreed**, **unchecked**. Whether it keeps growing below
+  130M is not measured.
+- How well the baseline is tuned is a confound of every such comparison:
+  against an AdamW whose learning rate alone was tuned, the saving looks
+  up to 2 times. **published, one source**, **unchecked**
 - One source finds a much larger saving: Muon reaching AdamW's quality
-  with about 52% of the compute. The figures above and this one do not
-  agree, and neither is preferred here. **published, one source**,
-  **unchecked**
+  with about 52% of the compute, about 1.9 times. The figures above and
+  this one do not agree, and neither is preferred here. **published, one
+  source**, **unchecked**. Doubt: 1.9 times is close to the saving
+  against a weakly tuned AdamW, and that source's size, tokens and tuning
+  of AdamW were not read. Reading them would say whether the two measure
+  the same thing.
 - NorMuon with cautious weight decay, where an entry decays only where its
   update and its weight have the same sign, lowers the loss of a 70M model
-  from 3.250 to 3.125 for about 3% more time. **published, one source**,
-  **unchecked**
+  from 3.250 to 3.125, 3.8% less, for about 3% more time. **published,
+  one source**, **unchecked**. Doubt: what it is compared with was not
+  read, so the gain cannot yet be given to NorMuon or to the cautious
+  decay.
 - When text is scarce, a weight decay tuned with the number of passes
   gains: 0.8 and 16 passes at 150M parameters on 200M tokens. How many
   passes, and the weight decay with them, are in
@@ -32,21 +58,35 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
 - A model trained to fill masked tokens keeps learning from the same text
   for about 100 passes, where a model trained on the next token stops
   after about 4; with one pass the next-token model wins.
-  **published, one source**, **unchecked**
+  **published, one source**, **unchecked**. Giving the next-token model
+  16 orders of the same tokens nearly closes the gap, which points to the
+  cause: each pass of masking asks new questions of the same text, while
+  each pass of the next token asks the same ones again. The next token's
+  inductive bias, that each token follows from the ones before it in one
+  order, makes a single pass go further, and the same bias leaves less to
+  learn from a second pass. **hypothesis**
 - A loss that mixes the next token with masked tokens won a contest of
   small models on 10M and 100M words, on tests of grammar; its gain on
   the loss of the next token is not given. **published, one source**,
-  **unchecked**
+  **unchecked**. The winner and the baselines differ by more than the
+  loss, a confound, so the gain is not the loss's alone.
+- Predicting the model's own next state beside the next token leaves the
+  loss of a 57M model unchanged for 12% to 50% more time. **published,
+  one source**, **unchecked**
 - Dropout, an order of the text from easy to hard, and losses built on
   linguistic rules do not help in the sources read. **published, agreed**,
-  **unchecked**
-- An average of a model's last checkpoints raises the mean benchmark score
-  of a 430M model from 0.560 to 0.574. **published, one source**,
-  **unchecked**
-- A learning rate held at its peak, then dropped in steps (to 31.6% after
-  80% of the tokens and to 10% after 90%), ends as well as a cosine decay.
-  A run can be extended by going on from a checkpoint taken before the
-  first drop. **published, one source**, **unchecked**
+  **unchecked**. In the contest that measured the last two, the score
+  follows the compute spent, so a method's result there is confounded
+  with its compute.
+- Dropout's value may depend on how many times the text is read: it
+  raises the loss at 160M and 1.4B in one source, and recovers part of
+  the loss of T5 models reading their text 256 times in another
+  ([reading-scarce-text.md](reading-scarce-text.md)). Dropout fights
+  fitting the text itself, which few readings leave no time for, and it
+  costs each update part of its signal. **hypothesis**: the two sources
+  differ in their model, their loss and their size as well as in the
+  readings. Doubt: how many times the first source reads its text was not
+  read, and the hypothesis rests on it being few.
 
 ## Evidence
 
@@ -83,8 +123,7 @@ exists under the id or address given.
 
 - arXiv 2509.14786 (2025). 200M tokens, 150M to 1.4B parameters. The best
   weight decay is 0.8 at 150M; the best number of passes 16
-  ([reading-scarce-text.md](reading-scarce-text.md)). A model taught by
-  a trained copy of itself beats the best plain run.
+  ([reading-scarce-text.md](reading-scarce-text.md)).
 - arXiv 2507.15857 (2025). 7M to 2.5B parameters, 25M to 100M tokens. On
   100M tokens trained long: loss 3.55 for the masked model against 3.71.
   With one pass: 10.65 against 7.07. Giving the next-token model 16
@@ -105,7 +144,17 @@ exists under the id or address given.
 ## Open
 
 - **The decay to zero at 20 tokens per parameter under 100M.** The source
-  measures it at 200 and at 2, with opposite signs.
+  measures it at 200 and at 2, with opposite signs. If its gain comes
+  from removing the wandering of the last updates, it changes sign
+  somewhere between 2 and 20 tokens per parameter at every size, and a
+  run of one size at 2, 5, 10 and 20 would place that point.
+- **Whether an average of the last weights gains after a decay to zero.**
+  If both remove the same wandering, the average gains less after a decay
+  to zero than after a decay to a tenth. One order run both ways, each
+  measured with and without the average, would say.
+- **The saving of optimizers on whole matrices below 130M.** It falls from
+  1.4 to 1.1 between 130M and 1.2B; one order under 30M trained with each,
+  each tuned, would say whether it keeps growing as the model shrinks.
 - **Masked tokens in the loss, at 1B tokens and more.** The sources train
   on 100M words at most. A measure trains one order with and without a
   share of masked tokens and compares the loss of the next token and the

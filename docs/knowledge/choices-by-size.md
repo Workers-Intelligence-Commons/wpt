@@ -15,63 +15,160 @@ direction for most choices and a value for few.
 
 - **The training tokens.** 15 to 20 tokens per parameter, every parameter
   counted, when each token is read once
-  ([size-and-tokens.md](size-and-tokens.md)). **published, agreed**
-- **The size of an update.** It follows the number of training tokens and
-  hardly the model's size ([batch-and-updates.md](batch-and-updates.md)).
-  **published, agreed**
+  ([size-and-tokens.md](size-and-tokens.md)). **published, agreed**. The
+  ratio is fixed because the best size grows about as the square root of
+  the compute; at an exponent of 0.46 it would grow 1.45 times for 100
+  times the compute. **proved** from the published exponents
+- **Attention's share of the compute.** Over windows of T tokens it adds
+  T/(12·d) to the count 6·N·D at a width d, so it weighs most in narrow
+  models with long windows ([size-and-tokens.md](size-and-tokens.md)).
+  **proved**
+- **The size of an update.** It grows about as the square root of the
+  training tokens and as the size to the power 0.087 at fixed tokens, so
+  at a fixed number of tokens per parameter about as N^0.5: 10 times the
+  size wants about 3.2 to 3.6 times the tokens per update
+  ([batch-and-updates.md](batch-and-updates.md)). **published, agreed**
+  for the tokens, **proved** for the consequence
 - **What the model can hold.** About 2 bits of knowledge per parameter for
   facts seen often: about 15 MB at 60M parameters, 250 MB at 1B. A small
   model cannot be asked for the facts of its corpus, at any training
   ([size-and-tokens.md](size-and-tokens.md)). **published, agreed**
-- **The share of the vocabulary's tables.** Twice the vocabulary times the
-  width, while the body grows with the square of the width: the share
-  falls as the model widens, 45% at a width of 256 and 35% at 512 with
-  65,536 entries and 11 layers ([vocabulary-tables.md](vocabulary-tables.md)).
-  **proved**
+- **The share of the vocabulary's tables.** Two tables hold twice the
+  vocabulary times the width, while the layers grow with the square of
+  the width, so the tables' share falls as the model widens. With 65,536
+  entries and 11 layers with routed experts, the two tables are 55% of
+  the model at a width of 256 and 38% at 512, and 45% and 35% once a
+  lookup memory of 13.0M is added. They outweigh the layers below a width
+  of 2V/(k·L), V the vocabulary, L the layers and k a layer's parameters
+  over d². For 11 plain dense layers, k = 12, that is about 990 with two
+  tables and 500 with one; with many routed experts, k about 37, about
+  310 and 155 ([vocabulary-tables.md](vocabulary-tables.md)). **proved**,
+  by counting
+- **The best vocabulary.** The best number of vocabulary parameters grows
+  as the other parameters to the power 0.83, from a width of 512 up. At a
+  fixed depth that makes the best vocabulary grow as about the width to
+  the power 0.66: twice the width, about 1.6 times the vocabulary
+  ([width-and-vocabulary.md](width-and-vocabulary.md)). **published, one
+  source** for the law, **proved** for the consequence
+- **The experts' share of the body.** A routed expert grows with the
+  square of the width when its widths follow the model's. In the shapes
+  counted, where the rest of the body grows 2.3 times for twice the
+  width, 32 experts are 43% of the body at a width of 256 and 56% at 512,
+  so the number of experts weighs more on the stored size as the model
+  widens ([experts-and-loops.md](experts-and-loops.md)). **proved**, by
+  counting, for those shapes
+- **The active share of a mixture.** About 20% of the parameters active
+  per token is best, and the share does not move from 2B to 7B
+  ([experts-and-loops.md](experts-and-loops.md)). **published, one
+  source**. Nothing measures it under 2B.
+- **A gain in nats shrinks with the size even when its worth does not.**
+  A change worth a fixed factor k in parameters lowers a loss
+  E + A·N^(−α) by A·N^(−α)·(1 − k^(−α)), which falls as the model grows.
+  Gains are compared across sizes as parameters or tokens saved
+  ([layer-changes.md](layer-changes.md)). **proved**. The gains in nats
+  below that fall with the size are read with this in mind.
+- **A learning rate that falls to zero.** Its gain over one that stops at
+  a tenth grows with the tokens per parameter, 1.6% at 200 and 0.77% at
+  20, and turns into a loss at 2. The size changes along with the ratio
+  between the first two figures, a confound
+  ([training-recipe.md](training-recipe.md)). **published, one source**,
+  **unchecked**
+- **A drafter's gain, by the batch.** Checking several drafted tokens in
+  one pass reads each weight once, as writing one token does, so it costs
+  nearly nothing while the pass waits on memory. A large batch already
+  raises the operations per byte read, so a drafter gains less as more
+  sequences are written at once
+  ([speculative-decoding.md](speculative-decoding.md)). **proved**, under
+  the roofline model
 
 ### What a small model must do differently
 
-- **More runs to see a gap.** Under 10M parameters two seeds differ by
-  0.002 to 0.025 bits per byte, with no steady fall from 2.9M to 9.2M
-  ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
-  seeds at each of four orders; that it shrinks at larger sizes is a
-  **hypothesis**
+- **Small updates to bring copying.** At a fixed window, the tokens until
+  a model copies from its context grow as the tokens per update to the
+  power 0.63, about the same from 70M to 2.8B, so a model that reads few
+  tokens reaches copying through small updates
+  ([batch-and-updates.md](batch-and-updates.md)). **published, one
+  source**. A doubt: the source may give the updates rather than the
+  tokens, and its text would settle it.
+- **A gap counts only above the spread between seeds of its own size.**
+  Under 10M parameters two seeds differ by 0.002 to 0.025 bits per byte,
+  with no steady fall from 2.9M to 9.2M. Published sources give about
+  0.01 nats from 80M. At 45M one pair of runs, 0.001 apart, gives no
+  spread to scale ([run-to-run-spread.md](run-to-run-spread.md)).
+  **measured here**, three seeds at each of three sizes under 10M and two
+  runs at 45M; **published, agreed**, **unchecked**, from 80M. That the
+  spread shrinks at larger sizes is a **hypothesis**
 - **One seed does not sharpen a gap.** Two models of one seed differ by a
   gap as noisy as two runs that share nothing, at 2.9M
   ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
   changes at two seeds each
-
+- **A ranking at a smaller size is right four times in five.** The
+  ranking of two training recipes at 150M gives the better one at 1B in
+  about 80% of the comparisons
+  ([run-to-run-spread.md](run-to-run-spread.md)). **published, one
+  source**, **unchecked**
 - **A smaller vocabulary, or none.** A narrow model has a floor of width
   set by its vocabulary: with 65,536 entries a width of 256 copies from
   its context and a width of 128 does not
   ([width-and-vocabulary.md](width-and-vocabulary.md)). **measured here**,
-  one run at each width. Under that width the vocabulary shrinks, or the
-  model reads bytes ([learned-chunking.md](learned-chunking.md)).
-  **hypothesis**
-- **One table for the input and the output.** Sharing costs nothing from
-  120M to 600M. At 62M it lowers the loss by 0.05 with 27% fewer
-  parameters and the model copies from its context far better
+  one run at a width of 128. A doubt: that model also had 21 layers
+  instead of 11, a third of the updates and 3 times the tokens per update,
+  so its failure may come from its training. Under that width the
+  vocabulary shrinks, or the model reads bytes
+  ([learned-chunking.md](learned-chunking.md)). **hypothesis**
+- **One table for the input and the output.** Sharing costs nothing or
+  gains a little from 120M to 600M. At a width of 256 with 65,536
+  entries, one table, 44.8M parameters, copies a repeated sequence far
+  better than two, 61.6M: 95% and 82% of the tokens at two seeds against
+  48%. Its loss is 0.06 lower at the first seed, a gain not shown with
+  one run of the model with two tables
   ([vocabulary-tables.md](vocabulary-tables.md)). **published, agreed**
-  above 120M; **measured here** at 62M, one run each
+  above 120M; **measured here**, three runs. What sharing saves is 27% of
+  the model at a width of 256 and 19% at 512, so it matters most to the
+  narrowest models. **proved**, by counting
 - **Full precision.** Three-valued weights lose more the smaller the
-  model, and win per byte only above a few hundred million parameters
-  ([bits-and-parameters.md](bits-and-parameters.md)). **published, agreed**
+  model (**published, agreed**), and win per byte only above a few
+  hundred million parameters (**published, one source**)
+  ([bits-and-parameters.md](bits-and-parameters.md)). If a coarse weight
+  were worth a fixed share of a precise one, the gap at an equal number
+  of parameters would fall as A·N^(−α) (**proved**); measured, it falls
+  11 times from 48M to 700M, which asks an α near 0.9, from two sources.
+  Parts kept precise cap the saving: with a share s precise and the rest
+  at b bits, a model takes s + (1 − s)·b/16 of its bytes, so three values
+  divide the bytes by only 2 to 2.4 when the tables are 35% to 45% of the
+  model, as at widths of 512 to 256. **proved**. The saving grows as the
+  tables' share falls with the width; that this sets the crossing is a
+  **hypothesis**
 - **Fewer experts.** A mixture of experts needs tokens before each expert
   pays, and a small model reads few
   ([experts-and-loops.md](experts-and-loops.md)). **hypothesis**
+- **Shared layers with many small experts, if the limit is the number of
+  parameters.** At an equal number of parameters they beat a dense model
+  by 0.036 nats at 44M and 0.012 at 244M, for about 1.7 times the
+  training time ([experts-and-loops.md](experts-and-loops.md)).
+  **published, one source**. At equal compute a second source finds them
+  0.038 behind at its smallest size, in a range from 114M. **published,
+  one source**
 - **Loops, if the limit is the number of parameters.** At an equal number
-  of parameters a loop gains more the smaller the model; at equal compute
-  it loses with ordinary addition between passes, and loses more at small
-  budgets ([experts-and-loops.md](experts-and-loops.md)). **published,
-  agreed**. With the passes' changes decayed toward the loop's input, it
-  ties a standard model of equal compute at 191M and gains 0.02 at 374M,
-  with unshared layers around the loop; nothing under 191M.
-  **published, one source**. At 45M parameters, 2 loops with a lookup
-  table lower the loss by 0.14 for 3 times the compute. **measured here**,
-  one run each
+  of parameters a loop beats the same model run once
+  (**published, agreed**). In the one source that measures it at four
+  sizes with 8 loops, the gain falls from 0.12 nats at 140M to 0.046 at
+  770M, then holds at 1.3B; other sources do not show it growing as the
+  model shrinks (**published, one source**, under a doubt). At equal
+  compute a loop with ordinary addition between passes loses to a deeper
+  model (**published, agreed**), by about 0.01 nats more per loop, and by
+  less as the model grows, from 0.039 at 170M to 0.025 at 1.3B
+  (**published, one source**). With the passes' changes decayed toward
+  the loop's input, it ties a standard model of equal compute at 191M and
+  gains 0.02 at 374M, with unshared layers around the loop; the decay's
+  gain over a plain loop falls from 0.058 at 191M to 0.042 at 374M, and
+  nothing is measured under 191M
+  ([experts-and-loops.md](experts-and-loops.md)). **published, one
+  source**. At 45M parameters, 2 loops with a lookup table lower the loss
+  by 0.14 for 3 times the compute. **measured here**, one run each
 - **Lookup tables that grow slower than the model.** The gain of a table
   shrinks as the model grows; a table of 13.0M parameters lowers the loss
-  of a model of 62M by 0.05, and one 16 times smaller does nothing
+  of a model of 61.6M by 0.05, and one 16 times smaller does nothing
   ([lookup-memory.md](lookup-memory.md)). **measured here**, one run each.
   Whether those parameters do more in layers at an equal total is open.
 - **NEFTune's alpha by width, length and embedding size.** Its noise
@@ -83,27 +180,36 @@ direction for most choices and a value for few.
   plain fine-tuning did at every budget
   ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **measured
   here**, 3 seeds
-- **No dynamic fine-tuning on a weak start.** It learns only the tokens
-  the model already finds likely: on a model of 32M parameters whose
-  median probability of an assistant's token was 0.02, it raised the
-  plain loss above the start, where the paper's 1.5B to 8B models gained
+- **No dynamic fine-tuning on a weak start.** It raises only the tokens
+  the model already gives 0.1 or more, and pushes down those it gives
+  under 0.01: on a model of 32M parameters whose median probability of an
+  assistant's token was about 0.02, it raised the plain loss above the
+  start, where the paper's 1.5B to 8B models gained
   ([assistant-fine-tuning.md](assistant-fine-tuning.md)). **measured
   here**, 3 seeds; the threshold is a **hypothesis**, and so is its use
   as an extra step after enough plain fine-tuning
 
 ### What changes as the model grows
 
-- **Depth.** The best depth rises with the size, about 5 layers at 40M, 12
-  at 130M and 24 at 370M, above a floor of 8 to 10; a learning rate found
-  at one depth does not carry to another
-  ([depth-and-width.md](depth-and-width.md)). **published, one source**.
-  The two pull apart: a series that shares its settings keeps one depth,
-  and the best series changes it.
+- **Depth.** The best depth rises with the size. With subwords it is
+  about 5 layers at 40M, 12 at 130M and 24 at 370M, as N^0.71; with
+  bytes it follows 5.3 × (N / 1M)^0.46 from 0.3M to 50M, about 29 layers
+  at 40M, six times the first ([depth-and-width.md](depth-and-width.md)).
+  **published, one source** each; the two disagree, a doubt. The depth
+  below which the loss falls off rises with the size as well, from under
+  2 layers in one source to under 10 at about 1B in another.
+  **hypothesis**, read across sources. A learning rate found at one depth
+  does not carry to another. **published, one source**. The two pull
+  apart: a series that shares its settings keeps one depth, and the best
+  series changes it. At a fixed number of parameters, the keys and values
+  a model keeps per token grow as the square root of its depth: 4 times
+  deeper, twice the cache. **proved**, by counting
 - **Copying needs the tokens, not only the width.** A model of width 512
   that read 1.9 tokens per parameter copies nothing; one that read 19
   writes 89% of a repeated sequence
   ([size-and-tokens.md](size-and-tokens.md)). **measured here**, one run
-  of each model
+  of each model, confounded by a loop, one table fewer and a different
+  number of updates
 - **A loop costs at generation too.** Each pass keeps its own keys and
   values of the prompt: a model of `loops + 1` passes keeps that many
   times what one pass keeps of it. The tokens written may keep the last
@@ -124,21 +230,33 @@ direction for most choices and a value for few.
   **unchecked**. So the gain of bytes should be largest at the smallest
   sizes, where nothing measures it. **hypothesis**
 - **Learned cuts become possible.** A model that learns where to cut its
-  text passes a model of tokens after 30B to 100B bytes of training, which
-  a model under a few hundred million parameters does not read at 20
-  tokens per parameter ([learned-chunking.md](learned-chunking.md)).
-  **published, one source**, **unchecked**
+  text passes a model of tokens only after 30B to 100B bytes of training
+  (**published, one source**, **unchecked**). At 20 tokens per parameter
+  of about 4.6 bytes, 92 bytes per parameter, only a model above 0.33B to
+  1.1B parameters reads that much
+  ([learned-chunking.md](learned-chunking.md)). **proved**, by counting;
+  that the delay in bytes does not shrink with the size is a
+  **hypothesis**
 - **Some changes to the layers pay only on large models.** The first
   layer's values carried to every layer gain from 82M to 468M; removing
   from the attention the part along the token's own value gains more the
   larger the model, and most other changes are measured from 400M
-  ([layer-changes.md](layer-changes.md)). **published**, **unchecked**
+  ([layer-changes.md](layer-changes.md)). **published**, **unchecked**.
+  Predicting several tokens from one position turns from a loss at 0.3B
+  to a gain at 1.3B. **published, one source**, **unchecked**
+- **Layers that keep a state.** Under 200M none beats attention at an
+  equal number of parameters, and mixed with attention they gain from
+  300M; from 400M they alone beat attention alone
+  (**published, agreed**, **unchecked**). The best mix is 3 to 6 of them
+  for one layer of attention, at 340M and 1.3B
+  ([layer-changes.md](layer-changes.md)). **published, one source**,
+  **unchecked**
 - **Fewer readings of a scarce text.** On 200M tokens the best number of
-  passes is 16 at 150M and 300M parameters and 8 at 600M and 1.4B, and
-  the best weight decay rises with the size
+  passes is 16 at 150M and 300M parameters and 8 at 600M and 1.4B
   ([reading-scarce-text.md](reading-scarce-text.md)). **published,
-  agreed**. Nothing measures it under 15M parameters, nor a rule for
-  the weight decay by readings.
+  agreed**. The best weight decay follows the parameters per distinct
+  token, at about 1.07 times that ratio from 0.75 to 3. **published, one
+  source**. Nothing measures either under 15M parameters.
 - **The optimizer matters less.** Optimizers on whole matrices save 1.4
   times the tokens at 130M and 1.1 times at 1.2B
   ([training-recipe.md](training-recipe.md)). **published, agreed**,
@@ -150,7 +268,15 @@ direction for most choices and a value for few.
   each small one; imitation pays only when the teacher exists and the
   student reads few tokens
   ([teachers-and-specialists.md](teachers-and-specialists.md)).
-  **published, one source**
+  **published, one source**. In one source a student under a tenth of its
+  teacher's size loses and one of a fifth or more gains; the student's
+  size changes with the ratio, a confound. **published, one source**,
+  **unchecked**
+- **Domain specialists averaged.** Against one model of equal compute,
+  their average gains on the domains seen 10% of perplexity at 125M and
+  6% at 1.3B, and on unseen domains turns a 13% loss at 125M into an 8%
+  gain at 1.3B ([teachers-and-specialists.md](teachers-and-specialists.md)).
+  **published, one source**, **unchecked**, two sizes
 
 ### How often a parameter works
 
@@ -162,8 +288,9 @@ One reading holds the statements above together. **hypothesis**
   tokens, or that repeats another, is the costly one: a second vocabulary
   table, an expert that runs for one token in eight, a lookup row. Compute
   is what it can add: the same layers run again raise the loss less per
-  parameter than anything else measured here, and the published gain of a
-  loop at an equal number of parameters is largest at the smallest sizes.
+  parameter than anything else measured here, and in one source the gain
+  of a loop at an equal number of parameters is largest at the smallest
+  sizes.
 - A large model is short of compute. It adds parameters that cost no
   compute, many experts of which few run, lookup tables, and avoids
   running a layer twice: at equal compute a deeper model beats a loop with
@@ -200,11 +327,15 @@ parameters. Each shape is a reading of them, not a measured best.
   take a falling share of the model, since their gain shrinks as the
   model grows. Above 1B lookup tables are there for compute, not for
   size, since a large model is short of compute.
-- **Its body.** Under 30M parameters the body has 8 to 10 layers, the
-  floor of depth, with few experts, since each expert needs tokens a
-  small model does not read, and with loops, since a small model is short
-  of parameters. From 30M to 150M it has 10 to 12 layers, carries the
-  first layer's values on, and loops with passes chosen by token. From
+- **Its body.** Under 30M parameters its depth is open, since the two
+  laws of depth disagree there: the one for subwords, carried under its
+  range, gives about 2 to 4 layers from 10M to 30M, and the one for bytes
+  15 to 25. The body
+  has few experts, since each expert needs tokens a small model does not
+  read, and loops, since a small model is short of parameters. From 30M
+  to 150M its depth rises from about 5 to 12 layers with subwords, it
+  carries the first layer's values on, and loops with passes chosen by
+  token. From
   150M to 1B its depth rises with the size, and layers that keep a state
   are mixed with attention. Above 1B it has many experts, and coarse
   weights where bytes are the limit, since both become worth their cost
@@ -222,11 +353,15 @@ The evidence for each statement is in the file its line names. Two things
 hold for any comparison of sizes or of choices, and come from measures
 made with WPT.
 
-- **A comparison stopped early does not rank two models.** Two models of
-  62M and 74.5M parameters trained on the same 1.18B tokens had the same
-  validation loss at update 5,400 of 8,990, 3.330 and 3.335, and ended
-  0.05 apart ([lookup-memory.md](lookup-memory.md)). **measured here**,
-  one run each
+- **Two validation losses compare only on windows of one length.** The
+  model of 61.6M parameters without a lookup table reads 3.400 at update
+  5,400, the last on windows of 2,048 tokens, and 3.330 one update later,
+  the first on windows of 8,192
+  ([run-to-run-spread.md](run-to-run-spread.md)). Set beside the 3.335
+  of the model of 74.5M with a lookup table at update 5,400, the second
+  figure hid a gap of 0.065 that was there on common windows, and that
+  ended at 0.053 ([lookup-memory.md](lookup-memory.md)). **measured
+  here**, one run each
 - **A test of copying moves between runs by more than the choices
   compared.** Three models that differ by one table copy 43%, 48% and 70%
   of a repeated sequence, in an order no choice explains
@@ -292,4 +427,4 @@ per parameter at each.
   the published gains of a table, of a loop and of an optimizer all
   shrink with size.
 - **Width 512 at 20 tokens per parameter**, the first size where the
-  tables are a third of the model and not a half.
+  two vocabulary tables are 38% of the model and not 55%.

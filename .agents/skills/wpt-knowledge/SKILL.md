@@ -131,6 +131,12 @@ with the source's own text.
   number of runs. Remove from Open what it measured, and add what it calls
   for.
 - When a measure refutes a hypothesis, replace the hypothesis.
+- A doubt is written where it bears, beside the statement or figure it
+  questions: what does not fit, and the check that would settle it. A
+  statement keeps its mark under a doubt, since the doubt says only that
+  something may be wrong. When a check settles it, correct the statement
+  or remove the doubt. A doubt left unwritten misleads the next reader,
+  who takes the statement as settled.
 - A gap between two models counts only beyond the spread between two
   runs of one order. The file names every **confound**, anything else
   that changed along with what is studied, such as a change that also

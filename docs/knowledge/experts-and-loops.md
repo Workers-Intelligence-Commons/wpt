@@ -12,11 +12,36 @@ model size. What they say goes half with the idea of fewer experts and more
 loops at small sizes, and half against it.
 
 - At an equal number of parameters, a model that loops beats one that does
-  not, and the gain is larger the smaller the model. **published, agreed**
+  not, and pays for it in compute: a model run in P passes does P times the
+  work per token of the model run once. **published, agreed**; the cost in
+  compute is **proved**, by counting.
+- In the one source that measures it at four sizes with 8 loops, the gain
+  at equal parameters falls as the model grows, then stops falling: 0.12
+  nats at 140M, 0.086 at 370M, 0.046 at 770M and 0.045 at 1.3B, a fall of
+  about 2.6 times over a factor of 5.5 in size, then none over the next
+  factor of 1.7. **published, one source**. Doubt: other sources do not
+  show the gain growing as the model shrinks. *MobileLLM* gains 0.7 point
+  at 125M and 0.8 at 350M; a model of 97M looped 4 times gains 0.01 of
+  held-out loss, which its source does not find significant; and a looped
+  mixture gains about 0.31 nats at 100M with 12 loops and 0.30 at 350M
+  with 9. They differ from the first source by the number of loops, the
+  measure, the tokens (100M words at 97M) and, for the last, by experts,
+  so they do not refute it either. One source training a grid of sizes by
+  numbers of loops on one measure would settle it.
 - At equal training compute, a model that loops with ordinary residual
   addition, each pass adding its change to what the passes before it
   left, loses to a deeper one, and loses more at small budgets. A loop is
   worth about half a layer of its own. **published, agreed**
+- With ordinary addition, the loss given up at equal compute grows with the
+  number of loops, by about 0.01 nats per loop: 0.045 at 2 loops, 0.065 at
+  4 and 0.105 at 8, at the middles of the source's ranges, from 35M to
+  1.14B. **published, one source**. A pass that gives about half of what
+  its compute would give as a layer of its own leaves a shortfall that
+  grows with every pass added, which agrees with that growth; no
+  derivation turns the half layer into nats. **hypothesis**
+- With ordinary addition, the loss given up at equal compute falls as the
+  model grows, from 0.039 to 0.025 over sizes from 170M to 1.3B in *Ouro*.
+  **published, one source**
 - With another residual rule, one source finds the opposite. When the
   changes of all passes so far are multiplied by 1/4 at the end of each
   pass, toward the loop's input, a looped model has a validation loss at or
@@ -30,6 +55,23 @@ loops at small sizes, and half against it.
   with standard models deeper than their best depth. Every looped model has
   unshared layers before and after the loop, and its own learning rate, up
   to 3 times the standard model's. **published, one source**
+- The decay's gain over the plain loop falls as the model grows: 0.058 at
+  191M and 0.042 at 374M, one run each. **published, one source**. Two
+  sizes give a direction, not a law.
+- The decay bounds how far a pass's input drifts from the loop's input. If
+  each pass changes its input by at most D, ordinary addition lets the
+  drift reach n·D after n passes, growing with every pass. A factor γ
+  applied to the drift at the end of every pass keeps it under
+  γ·D/(1 − γ) whatever the number of passes, D/3 at γ = 1/4. **proved**,
+  derivation in the Evidence. Doubt: the source's wording can also be read
+  as a single factor on the sum of the changes, not applied again at each
+  pass; the drift then still grows with n, as n·D/4, four times slower
+  than with ordinary addition. The paper's equation settles which.
+- So a decayed loop's extra passes see inputs in the range its shared
+  layers were trained on, and a plain loop's do not: that would be why
+  extra passes past training raise the loss by 0.03 to 0.07 with the
+  decay and by 0.25 to 0.45 without. **hypothesis**; the test is under
+  Open.
 - A loop can keep, while writing, the keys and values of one pass instead
   of one per pass. Each pass starts again from the embedding and reads the
   earlier tokens only through keys and values made from the previous
@@ -42,7 +84,12 @@ loops at small sizes, and half against it.
 - At 113M with 2 passes, loop KV ties a plain loop, 3.291 to 3.308 against
   3.299, when each layer also reads its own key and value of the current
   token; without them it does no better than the model without loop,
-  3.310 and 3.322 against 3.318. **published, one source**, one run each
+  3.310 and 3.322 against 3.318. **published, one source**, one run each.
+  Doubt: every run of that source shares one seed, and two runs of one
+  model of 80M to 300M differ by about 0.01 nats
+  ([run-to-run-spread.md](run-to-run-spread.md)); the plain loop's own
+  gain over no loop, 0.019, and every gap in this bullet and the next are
+  within two such spreads. Two seeds of each would say which gaps hold.
 - When only the first layers loop, the layers after the loop do better
   when each projects the earlier tokens' keys and values from the looped
   half's normalized output than when each reads its own: by 0.014 to
@@ -69,14 +116,54 @@ loops at small sizes, and half against it.
   *Mixture-of-Loops Transformer*, which the paper names MoL-Hybrid
   decoding.
 - Run with more passes than it was trained with, a looped model does not
-  lower its loss. With ordinary addition the loss rises by 0.25 to 0.45
-  from 191M to 1.4B; with the decay above by 0.03 to 0.07.
-  **published, agreed**
-- Loops add reasoning and not knowledge: what a model can hold stays tied to
-  its parameters. **published, agreed**
+  lower its loss. **published, agreed**. With ordinary addition the loss
+  rises by 0.25 to 0.45 from 191M to 1.4B; with the decay above by 0.03
+  to 0.07. **published, one source**. With ordinary addition the rise is
+  largest at the smallest size, 0.45 at 191M against 0.27 at 374M and 0.25
+  at 1.4B, but the 191M model goes from 4 passes to 8 and the others from
+  2 to 4: size and the passes added change together, a confound.
+- What a model can hold grows with its stored parameters, about 2 bits of
+  knowledge per parameter, and does not grow with its passes; what loops
+  add shows on reasoning, such as arithmetic. **published, agreed**. That a
+  loop cannot raise the bound follows from counting: running the same
+  weights again adds no stored bit. **proved**
 - A small mixture of experts beats a dense model of equal compute and at
   best ties one of equal parameters, and it needs more training before it
-  pays. **published, agreed**
+  pays. **published, agreed**. Against a dense model of equal total
+  parameters the sources range from a win of 0.016 nats at 295M to a loss
+  of 0.145 at 76M; the win is one run, within two published spreads
+  between seeds of about 0.01 nats each, so it does not contradict the
+  tie.
+- The loss of a mixture falls about in a straight line with the logarithm
+  of its number of experts: at a base of 124M with 2 experts per token,
+  about 0.08 nats per doubling from 2 to 6 experts. **published, one
+  source**. Each added expert then gives about 1.44/E of what a doubling
+  gives, since the slope of log₂ E is 1/(E·ln 2), less than the one before, which agrees with a source from 15M to
+  1.3B and 2 to 512 experts. **proved** from the straight line. The total
+  parameters grow with the experts, a confound: the gain is that of
+  experts and parameters together, at a fixed compute per token.
+- With balanced routing, k experts per token out of E, each routed expert
+  is trained on k/E of the tokens, so it takes E/k times the tokens to give
+  each expert as many as a dense layer of the same shape reads. **proved**,
+  by counting. That this is why a mixture pays only after more training,
+  and needs about 4.6 times more distinct data at equal compute from 2B to
+  7B, is a **hypothesis**: it predicts that the tokens a mixture needs
+  before it passes the dense model of equal compute grow in proportion to
+  E/k.
+- The best share of parameters active per token is about 20% and does not
+  move with size from 2B to 7B. **published, one source**. Nothing measures
+  it under 2B.
+- Shared layers with many small experts beat a dense model of equal
+  parameters by a gain that falls as the model grows, 0.036 nats at 44M
+  and 0.012 at 244M, for about 1.7 times the training time. **published,
+  one source**. At equal compute, a second source finds the same model
+  loses to the dense one by 0.038 nats at its smallest size, in a range
+  from 114M.
+- At 700M, a model whose first half loops twice reaches the final loss of
+  a standard model of the same layers with 1.7 times fewer tokens, for
+  2.01 times the compute per token, so 1.17 times the standard model's
+  total compute. A loop there spends compute to spare data. **published,
+  one source**, one run each
 - At a width of 256 with one shared vocabulary table, adding 2 loops and a
   lookup table of 13.0M parameters lowers the validation loss by 0.14,
   from 2.79 to 2.65, on the same 1.18B tokens, for 3 times the compute per
@@ -89,18 +176,31 @@ loops at small sizes, and half against it.
   11 points, is within the 13 points two seeds of one order show, and the
   gap in writing a stated number, about 50 points, is only a little over
   the 40 points they show ([run-to-run-spread.md](run-to-run-spread.md)).
-  **measured here**, one run each
+  The gap in loss, 0.14, is over a hundred times the 0.001 that two runs
+  of the model without loop differ by on these tokens, so it holds; it
+  belongs to the loops and the table together, with 12.9M more parameters
+  and 3 times the compute per token, so it is a gain at neither equal
+  parameters nor equal compute. **measured here**, one run each
 - A learned share between 0 and 1, by token, of what each extra pass
   changes does not lower the loss: 2.67 against 2.65 without it, on the
-  same windows. It keeps 98% of the second pass and 42% of the third.
-  **measured here**, one run each
+  same windows, a gap of 0.017 that is over ten times the spread of 0.001
+  measured for the model without loop on these tokens. The share kept
+  falls with the pass's rank: 98% of the second pass and 42% of the third.
+  **measured here**, one run each. Doubt: the spread of a looped model on
+  these tokens is not measured, so the gate's loss is worse only if it is
+  as small.
 - A model that loops, trained with every pass reading its own keys and
   values of the earlier tokens and with the loss on the last pass alone,
   cannot read a text through the last pass's keys and values alone: read
   token by token that way from its first token, a text costs 8.32 nats per
   token against 2.50 at a width of 512 with 1 loop, and 5.34 against 2.71
   at a width of 256 with 2 loops, and what the model writes is no longer
-  words. **measured here**, one text of 39 tokens on each of two models
+  words. The cost grows with the share of the text read that way: reading
+  only the first half through the last pass's keys and values raises the
+  loss by 0.73 and 0.41 instead of 5.82 and 2.63. **measured here**, one
+  text of 39 tokens on each of two models. The wider model loses more, but
+  it differs from the other by its width, its loops and its tokens, so the
+  measure gives no relation with size.
 - In a model of 4 passes trained with a loss on every pass, the tokens it
   writes can keep the last pass's keys and values alone, every pass
   reading them, at almost no loss: 78.85 against 78.92 on GSM8K, 80.40
@@ -115,26 +215,45 @@ loops at small sizes, and half against it.
   For the tokens it writes, the last pass's may be enough; the measure
   above read the prompt through them too, so it does not test this.
   **published, one source**, and the measure above agrees on the prompt
-- More experts and more loops add up more than they replace each other.
-  **published, one source**
+- More experts and more loops add up more than they replace each other:
+  going from 8 to 16 experts, with 2 per token, gains 0.019 with 4 loops
+  and 0.003 with 2, so the gain of experts grows with the loops.
+  **published, one source**. Doubt: the source's number of runs is not in
+  this file, and 0.003 is under the published spread between seeds.
+- A token sent through P passes chooses k experts per layer at each pass,
+  so it can use up to P·k distinct experts of a layer, against k without
+  loop. **proved**, by counting. That loops let a token use more of the
+  experts, and so make more experts worth more, is a **hypothesis**: it
+  predicts that the distinct experts a token uses grow with the passes,
+  and that the gain of more experts stops growing with the loops once P·k
+  reaches E.
+- A model that loops trains with the normalization before each layer and
+  one more at the end; with the normalization after each layer, its loss
+  stays near 7.4 at 1.4B. A depth of 8 passes gains nothing over 4 there.
+  **published, one source**, one seed
 - So the idea holds where the limit is the size of the model, its memory or
   its file. Where the limit is training time it fails with ordinary
   addition between passes, and holds only if the decay between passes
   gains under 191M, which nothing measures. **hypothesis**
-- The two numbers do not trade the same thing. The number of experts
-  changes the parameters and not the work per token, since 4 run whatever
-  their number. Loops change the work per token, `loops + 1` times one
-  pass, and not the parameters. Fewer experts and more loops is a smaller
-  model that computes more. **proved**, by counting the parameters and the
-  passes of WPT's layers, counted from the model's code.
-- The routed experts are the largest part of a small model's body, so the
-  number of experts is the strongest lever on its size after the
-  vocabulary. **proved**, by counting, for the shapes counted below
-- Each routed expert adds the same number of parameters to the body, and
-  about four times as many at twice the width: about 2.2M at a width of
-  512 and 0.55M at 256, over 11 layers. Going from 32 experts to 8 then
-  takes 42% off the body at a width of 512 and 32% at 256.
-  **proved**, by counting, for the shapes counted below
+- The two numbers do not trade the same thing. With k experts run per
+  token, the number of experts E changes the stored parameters, in a
+  straight line, and not the work per token, which k sets. The number of
+  passes P changes the work per token, P times one pass, and not the
+  stored parameters. Fewer experts and more loops is a smaller model that
+  computes more. **proved**, by counting.
+- A routed expert that is a gated feed-forward layer holds 3·w·h
+  parameters per layer, for an input width w and a hidden width h. When
+  both follow the model's width, an expert grows with the square of the
+  width: four times as many parameters at twice the width. **proved**, by
+  counting. In the shapes counted below, an expert is about 2.2M over 11
+  layers at a width of 512 and 0.55M at 256.
+- Where the routed experts are most of the body, the number of experts is
+  the strongest lever on the stored size after the vocabulary, and its
+  weight grows with the width when the rest of the body grows slower than
+  the experts. In the shapes counted below, 32 experts are 43% of the body
+  at a width of 256 and 56% at 512, since the rest grows 2.3 times for
+  twice the width; going from 32 experts to 8 takes 32% off the body at
+  256 and 42% at 512. **proved**, by counting, for those shapes
 
 ## Evidence
 
@@ -146,8 +265,12 @@ the body has 124.0M parameters with 32 experts, 89.4M with 16 and 72.0M
 with 8; at 256, 41.0M, 32.3M and 27.9M. Each step of 8 experts removed
 takes the same amount off at a given width, 17.3M to 17.4M at 512 and
 about 4.4M at 256, so the body grows in a straight line with the number of
-experts. The 32 routed experts are 56% of the body at a width of 512 and
-43% at 256. **proved**, by counting
+experts. Each routed expert holds 3·w·h parameters per layer, with w·h =
+65,536 at a width of 512 and 16,384 at 256 (128 by 128 there): 2.16M and
+0.54M over 11 layers. The 32 routed experts are 56% of the body at a width
+of 512 and 43% at 256. The rest of the body is 54.8M at 512 and 23.7M at
+256, 2.3 times for twice the width, against 4 times for the experts.
+**proved**, by counting
 
 ### Published
 
@@ -164,7 +287,11 @@ Transformer* and *Loopback Transformer*, except the gap between the
 - arXiv 2402.13089 (2024). A base of 124M parameters, about 6B tokens. 4
   experts with 2 per token, 295M in all: perplexity 9.91 against 10.07 for
   a dense model of 295M. With 2, 4 and 6 experts: 10.76, 9.91, 9.47.
-  Leaving out the balancing loss costs nothing.
+  Leaving out the balancing loss costs nothing. Perplexity is the
+  exponential of the loss per token, so these are losses of 2.376, 2.294
+  and 2.248 nats: 0.082 from 2 experts to 4, one doubling, and 0.046 from
+  4 to 6, 0.58 of a doubling, so about 0.08 per doubling both times. The
+  win over the dense model of 295M is ln(10.07/9.91) = 0.016 nats.
 - *CoSMoEs* (2025, arXiv 2503.00245). 8 experts, 2 per token. 377M in all,
   188M active: 43.22 against 39.90 for a dense model of 189M and 42.91 for
   one of 380M. At the size of a phone it loses to the dense model of equal
@@ -194,7 +321,9 @@ Transformer* and *Loopback Transformer*, except the gap between the
   0.12 with 8, and more at lower budgets.
 - *Parcae* (2026, arXiv 2604.12946). 8 loops against a model of equal
   parameters, perplexity 19.06 against 21.48 at 140M, 14.49 against 15.79
-  at 370M, 12.49 against 13.08 at 770M, 11.42 against 11.95 at 1.3B.
+  at 370M, 12.49 against 13.08 at 770M, 11.42 against 11.95 at 1.3B. As
+  gaps in loss, the logarithms of these ratios: 0.120, 0.086, 0.046 and
+  0.045 nats.
 - arXiv 2502.17416 (2025). About 1B, 250B tokens. 12 layers: 8.16; the same
   looped twice: 7.90; 24 layers of their own: 7.40. The looped model wins
   on arithmetic.
@@ -325,6 +454,16 @@ Transformer* and *Loopback Transformer*, except the gap between the
     instead of 4 the loss rises by 0.060 with the decay and 0.454 for the
     plain loop; with 4 instead of 2, by 0.074 and 0.270 at 374M, 0.028 and
     0.248 at 1.4B. The paper says extra passes never lowered the loss.
+  - The decay's gain over the plain loop, from Table 4a: 2.6802 − 2.6220 =
+    0.058 at 191M, 2.4415 − 2.3999 = 0.042 at 374M.
+  - The bound on the drift, derived here, not in the paper. Write r_n for
+    the loop's input at pass n minus its input at the first pass, and Δ_n
+    for the change pass n makes, with |Δ_n| ≤ D. Ordinary addition gives
+    r_{n+1} = r_n + Δ_n, so |r_n| can reach n·D. A factor γ applied at
+    the end of every pass gives r_{n+1} = γ·(r_n + Δ_n), so |r_{n+1}| ≤
+    γ·(|r_n| + D); from r_1 = 0 the bound rises toward γ·D/(1 − γ) and
+    never passes it, D/3 for γ = 1/4. A single factor on the sum gives
+    r_{n+1} = γ·(Δ_1 + … + Δ_n), bounded by γ·n·D.
   - Learning rates: the looped models use 3e-3 at 191M against 1e-3 for
     the standard model, the best of four rates for it; the same 2e-3 at
     374M; 1.5e-3 against 1e-3 at 778M and 1.4B; the same 1e-3 at 3B.
@@ -345,18 +484,19 @@ Transformer* and *Loopback Transformer*, except the gap between the
 
 - *MoEUT* (2024, arXiv 2405.16039). Shared layers and 155 to 565 small
   experts, 44M to 1,040M. Against a dense model of equal parameters: 18.30
-  against 18.97 at 44M, 13.24 against 13.40 at 244M. Training is about 1.7
-  times slower.
+  against 18.97 at 44M, 13.24 against 13.40 at 244M, gaps of 0.036 and
+  0.012 nats. Training is about 1.7 times slower.
 - arXiv 2609.18176 (2026). 114M to 1.15B, 6.55B tokens. Here the model of
   the source above loses to a dense one of equal compute at the small size,
-  16.94 against 16.30, and a plain mixture wins, 15.98.
+  16.94 against 16.30, 0.038 nats, and a plain mixture wins, 15.98.
 - arXiv 2605.09165 (2026). 16M to 305M active, 10B tokens, 8 experts with 2
   per token. A looped dense model scales worse than a plain one; a looped
   mixture scales like it. Going from 8 to 16 experts helps more with 4
   loops, 3.5723 to 3.5537, than with 2, 3.5698 to 3.5664.
 - arXiv 2610.01153 (2026). A looped mixture with no dense model beside it:
   at 100M and 5B tokens, perplexity 26.26 without loop and 19.26 with 12;
-  at 350M and 10B tokens, 20.07 and 14.80 with 9.
+  at 350M and 10B tokens, 20.07 and 14.80 with 9: gaps of 0.31 and 0.30
+  nats.
 - arXiv 2606.16825 (2026). Sharing the experts over 4 layers costs 0.05 to
   0.07 of loss at about 0.5B and nothing at 7B.
 
@@ -586,6 +726,21 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   compute. A measure trains, at an equal number of parameters and equal
   compute, a plain model, a plain loop and a loop where a token that
   leaves does not run the later passes.
+- **The drift of a pass's input.** No training: on a plain loop and a
+  decayed loop, the distance between each pass's input and the loop's
+  first input, measured pass by pass up to twice the trained passes. The
+  hypothesis predicts it grows with every pass in the plain loop, stays
+  under a third of the largest change in the decayed one, and that the
+  rise in loss at extra passes follows it.
+- **Tokens an expert needs.** The hypothesis that a mixture needs E/k
+  times the tokens predicts that the tokens at which it passes the dense
+  model of equal compute grow in proportion to E/k. Two mixtures of one
+  width with E/k of 4 and 8, each beside its dense model of equal
+  compute, with the loss read along training, would test it.
+- **Experts used across passes.** In a looped mixture, the number of
+  distinct experts a token uses in a layer, counted by pass. The
+  hypothesis predicts it grows with the passes up to E, and that the gain
+  of doubling the experts stops growing with the loops once P·k reaches E.
 - The figures of the published sources above, to be compared with their
   texts, except those of *Ouro* on what the passes keep while writing and
   those of *Mixture-of-Loops Transformer* and *Loopback Transformer*; the
