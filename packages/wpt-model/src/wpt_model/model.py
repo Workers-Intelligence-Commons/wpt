@@ -105,6 +105,7 @@ from .attention import WINDOW, ExactAttention, SparseAttention, WindowAttention
 from .cache import Cache, Recorder, reading_precision
 from .carry import Fold
 from .config import EXACT, SPARSE, ModelConfig
+from .drawing import drawn_as
 from .engram import Engram
 from .experts import SHARED_EXPERTS, Experts, Routes
 from .graphs import WindowGraphs
@@ -156,12 +157,15 @@ class Layer(nn.Module):
         super().__init__()
         D = config.d_model
         self.kind = config.kinds[number - 1]
-        if self.kind == EXACT:  # its choice of tokens is made only for the sparse layers that follow it
-            self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,))
-        else:
-            self.attention = (SparseAttention if self.kind == SPARSE else WindowAttention)(config)
-        self.experts = Experts(config, hashed=number <= HASH_LAYERS, ttt=changes(number))
-        self.engram = Engram(config) if number in config.engram_layers else None
+        with drawn_as("attention"):
+            if self.kind == EXACT:  # its choice of tokens is made only for the sparse layers that follow it
+                self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,))
+            else:
+                self.attention = (SparseAttention if self.kind == SPARSE else WindowAttention)(config)
+        with drawn_as("experts"):
+            self.experts = Experts(config, hashed=number <= HASH_LAYERS, ttt=changes(number))
+        with drawn_as("engram"):
+            self.engram = Engram(config) if number in config.engram_layers else None
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
 
     def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None):
@@ -333,19 +337,28 @@ class WPT(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
-        self.layers = nn.ModuleList(Layer(config, number) for number in range(1, config.n_layer + 1))
+        layers = []
+        for number in range(1, config.n_layer + 1):
+            with drawn_as("layer", number):
+                layers.append(Layer(config, number))
+        self.layers = nn.ModuleList(layers)
         L, K = config.n_layer, config.looped_layers
-        if K == L:
-            self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups)
-        else:  # the loop's sums end with its output's, the coda's with the head's; the groups cut where the loop ends
-            ends = group_ends(2 * L, config.residual_groups)
-            self.residuals = Residuals(config.d_model, 2 * K, ends=ends[:2 * K - 1] + (True,))
-            self.coda_residuals = Residuals(config.d_model, 2 * (L - K), ends=ends[2 * K:])
+        with drawn_as("residuals"):
+            if K == L:
+                self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups)
+            else:  # the loop's sums end with its output's, the coda's with the head's; the groups cut where the loop ends
+                ends = group_ends(2 * L, config.residual_groups)
+                self.residuals = Residuals(config.d_model, 2 * K, ends=ends[:2 * K - 1] + (True,))
+                with drawn_as("coda"):
+                    self.coda_residuals = Residuals(config.d_model, 2 * (L - K), ends=ends[2 * K:])
         self.final_norm = nn.RMSNorm(config.d_model, eps=EPS)
-        self.head = nn.Linear(config.d_model, config.vocab_size, bias=False)
-        self.embedding = (TiedEmbedding(self.head) if config.tied_tables
-                          else nn.Embedding(config.vocab_size, config.d_model))
-        self.mtp = MultiTokenPrediction(config)
+        with drawn_as("head"):
+            self.head = nn.Linear(config.d_model, config.vocab_size, bias=False)
+        with drawn_as("embedding"):
+            self.embedding = (TiedEmbedding(self.head) if config.tied_tables
+                              else nn.Embedding(config.vocab_size, config.d_model))
+        with drawn_as("mtp"):
+            self.mtp = MultiTokenPrediction(config)
         # Engram's canonical id of each token id, from the vocabulary (engram.canonical_ids); saved with the weights
         self.register_buffer("canonical", torch.arange(config.vocab_size))
         self.recompute = False  # how training uses memory, not part of the model: see the module's docstring

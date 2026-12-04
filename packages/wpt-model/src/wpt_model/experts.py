@@ -36,6 +36,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .drawing import drawn_as
 from .layers import EPS, FeedForward, expert_forward, grouped_experts, situ_glu
 from .sequence import WHOLE
 from .ttt import InPlaceTTT
@@ -95,17 +96,22 @@ class Experts(nn.Module):
         super().__init__()
         D, L, E, n = config.d_model, config.latent_width, config.expert_width, config.n_experts
         self.n, self.k, self.hashed = n, config.top_k, hashed
-        self.shared = nn.ModuleList(FeedForward(D, config.shared_width) for _ in range(SHARED_EXPERTS))
-        self.ttt = InPlaceTTT(D) if ttt else None
-        self.down = nn.Linear(D, L, bias=False)
-        self.up = nn.Linear(L, D, bias=False)
+        with drawn_as("shared"):
+            self.shared = nn.ModuleList(FeedForward(D, config.shared_width) for _ in range(SHARED_EXPERTS))
+        with drawn_as("ttt"):
+            self.ttt = InPlaceTTT(D) if ttt else None
+        with drawn_as("latent"):
+            self.down = nn.Linear(D, L, bias=False)
+            self.up = nn.Linear(L, D, bias=False)
         self.latent_norm = nn.RMSNorm(L, eps=EPS)
         # routed experts, stacked: expert j is w_gate[j], w_up[j], w_down[j]
-        self.w_gate = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
-        self.w_up = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
-        self.w_down = nn.Parameter(torch.empty(n, L, E).uniform_(-E ** -0.5, E ** -0.5))
+        with drawn_as("routed"):
+            self.w_gate = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
+            self.w_up = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
+            self.w_down = nn.Parameter(torch.empty(n, L, E).uniform_(-E ** -0.5, E ** -0.5))
         if not hashed:
-            self.router = nn.Linear(D, n, bias=False)
+            with drawn_as("router"):
+                self.router = nn.Linear(D, n, bias=False)
             self.register_buffer("bias", torch.zeros(n))  # Quantile Balancing's b; saved, frozen for inference
             self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
 

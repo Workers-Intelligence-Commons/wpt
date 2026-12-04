@@ -525,3 +525,19 @@ def test_a_replayed_pass_hands_no_gradient_to_a_parameter_it_did_not_reach():
     grad = torch.ones(2)
     copied = _kept(model, parameter, grad)
     assert torch.equal(copied, grad) and copied is not grad
+
+
+@pytest.mark.parametrize("changed", [{"engram_layers": []}, {"expert_width": 12}])
+def test_a_part_starts_the_same_whatever_other_part_is_added_removed_or_reshaped(changed):
+    # two models of one seed, one with a part removed or reshaped: every weight they both have starts equal, so a
+    # trial is compared with its reference from the same start where they are the same
+    torch.manual_seed(7)
+    reference = dict(WPT(ModelConfig(**TINY)).named_parameters())
+    torch.manual_seed(7)
+    trial = dict(WPT(ModelConfig(**{**TINY, **changed})).named_parameters())
+    kept = [name for name in reference if name in trial and reference[name].shape == trial[name].shape]
+    assert 0 < len(kept) < len(reference)
+    assert all(torch.equal(reference[name], trial[name]) for name in kept)
+    torch.manual_seed(8)
+    other = dict(WPT(ModelConfig(**TINY)).named_parameters())
+    assert not all(torch.equal(reference[name], other[name]) for name in kept)  # the seed still decides
