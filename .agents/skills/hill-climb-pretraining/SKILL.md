@@ -165,4 +165,7 @@ Because the branch keeps the work apart, the user is never asked
 anything while it runs: every commit on it, its message included, is
 approved in advance, and each choice is made by the rules above and
 written in the record of tracks. Go as fast as the compute allows: the
-GPU is never left idle while a trial could run.
+GPU is never left idle while a trial could run, and the agent never
+waits on the GPU either. While a trial trains, it reads papers, writes
+down what the finished trials taught, and builds and tests the code of
+the next tracks, so that the queue never runs dry.
