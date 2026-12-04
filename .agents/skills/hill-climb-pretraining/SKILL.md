@@ -168,4 +168,7 @@ written in the record of tracks. Go as fast as the compute allows: the
 GPU is never left idle while a trial could run, and the agent never
 waits on the GPU either. While a trial trains, it reads papers, writes
 down what the finished trials taught, and builds and tests the code of
-the next tracks, so that the queue never runs dry.
+the next tracks, so that the queue never runs dry. Nor does it end its turn
+to wait for a run: a turn ends only when the user stops the work, so a
+wait is spent on that work, and a finished run is read as soon as the
+next step of the work comes back to the queue.
