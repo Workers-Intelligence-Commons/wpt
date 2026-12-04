@@ -9,7 +9,9 @@ file `<code>.jsonl`, one JSON object per line with the fields `id`,
 Texts follow the skills `inaya-writing-style` and `organic`. Every text is
 original: no copy, paraphrase or translation of an existing text.
 Encyclopedic and explanatory texts state only facts the writer is sure of.
-No license field: the license is not decided yet.
+The texts are under the GNU Affero General Public License, version 3,
+like the rest of the repository (`LICENSE` at its root), so no text
+carries a license field of its own.
 
 ## Targets
 
