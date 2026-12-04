@@ -281,6 +281,28 @@ def test_a_recorded_training_pass_trains_as_the_same_pass_run_as_it_is():
     assert recorded.graphs.key is not None  # the passes did replay recorded graphs
 
 
+@pytest.mark.skipif(select_device().type != "cuda" or not torch.version.cuda,
+                    reason="needs an NVIDIA GPU, where torch.compile writes Triton code")
+def test_dropped_graphs_give_their_memory_back_and_the_next_pass_records_them_again():
+    # training drops them before it measures the memory of a new stage, so the measure does not count them
+    device = select_device()
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 1280})).to(device).train()
+    model.compile_training()
+    x, y = torch.randint(50, (2, 2, 1280), generator=torch.Generator().manual_seed(1)).to(device)
+    first, after = model(x, next_tokens=y, targets=(y, y[:, 1:]))
+    first.backward()
+    first = first.detach()  # a pass's losses lead back to the graphs that made them, as training's are let go
+    del after
+    model.zero_grad(set_to_none=True)
+    torch.cuda.synchronize()
+    held = torch.cuda.memory_allocated(device)
+    model.graphs.drop()
+    assert torch.cuda.memory_allocated(device) < held and model.graphs.key is None
+    again, _ = model(x, next_tokens=y, targets=(y, y[:, 1:]))
+    assert model.graphs.key is not None and torch.allclose(again, first)
+
+
 @pytest.mark.skipif(select_device().type != "cuda" or not _fused_loss(),
                     reason="needs a GPU where the fused head and loss imports")
 def test_the_fused_head_and_loss_give_the_checkpointed_form_s_loss_and_gradients(monkeypatch):

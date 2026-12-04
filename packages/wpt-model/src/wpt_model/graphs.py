@@ -23,12 +23,16 @@ writes over:
 Recording runs the pass several times on the window it is given; the
 counts they add are taken back, so balancing counts that window once.
 Recording again, for another shape or another set of parameters that
-train, drops the graphs of the shape before and their memory.
+train, drops the graphs of the shape before and their memory, and so does
+drop, which training calls before it measures the memory a new stage's
+passes may take.
 
 Open to review: the graphs' memory is held between windows, as large as
 one pass's peak; a pass whose shape changes every window (none in
 training's whole windows) would record every time.
 """
+
+import gc
 
 import torch
 import torch.nn as nn
@@ -70,9 +74,15 @@ class WindowGraphs:
         self._hand_over_counts()
         return tuple(found.clone() for found in self.graphed(*inputs))
 
-    def _record(self, inputs, by_pass):
+    def drop(self):
+        """Lets the recorded graphs go, with the memory they hold, as
+        recording another shape does: the next pass records again."""
         self.key, self.graphed, self.counts = None, None, {}
+        gc.collect()  # the recorded callables hold themselves in cycles: only the collector frees them
         torch.cuda.empty_cache()  # the graphs before and the memory the passes before kept go back to the GPU
+
+    def _record(self, inputs, by_pass):
+        self.drop()
         held = {}
         for layer in self.model.layers:
             experts = layer.experts

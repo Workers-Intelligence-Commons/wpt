@@ -559,6 +559,10 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                 model.recompute = not kept
             chosen, windows, segment = None, 0, options.segment
             if options.automatic:
+                # the measure counts what the device holds now: the graphs recorded for the stage before, which
+                # its first pass would drop, go first
+                if getattr(model, "graphs", None) is not None:
+                    model.graphs.drop()
                 asked = bool(getattr(model, "recompute", False)) if options.recompute_asked else None
                 model.recompute, windows, segment, chosen = _automatic(model, method, environment, optimizer, stage,
                                                                        index, options, strategy, record, asked)
