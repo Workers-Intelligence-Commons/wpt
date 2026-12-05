@@ -97,9 +97,8 @@ Trials are research runs (skill `wpt-research-runs`): sizes of the
 `cobaye` family, each with the tokens it reads. A result at a small size
 often does not hold one size up: at 2.9M parameters a learning rate
 gained a third of a size step, at 5.9M under a twentieth. So sizes 32 to
-64 only show that a change runs, and a trial is sorted at one seed at
-the largest size whose run takes about a quarter of an hour, against a
-reference trained on the same tokens: today size 96 on half its tokens.
+64 only show that a change runs, and a trial is sorted at the largest
+size that trains in about an hour, 96 or 128, at one seed.
 A large idea shows at one seed: a trial whose first seed gains less than
 a tenth of a size step is written down and left, and only a trial past
 it gets more seeds and a second size, which draw its trend.
@@ -204,9 +203,9 @@ whether a trial is worth more seeds, never that it wins.
   spent. A gain still hidden then is written as not shown, never as no
   effect.
 - A trial goes to the battery only when both gains stand three standard
-  errors above zero at two sizes.
-- It is kept only when its mean gain under the curve, over at least
-  three seeds, is at least twice the standard error of that mean.
+  errors above zero at every judging size.
+- It is kept only when its mean gain in cost-adjusted score, over at
+  least three seeds, is at least twice the standard error of that mean.
 - Those seeds are seeds no earlier choice used. Among many trials, the
   one that looks best is partly the luckiest, so its gain measured on
   the runs that chose it is too large; new seeds measure it without that
