@@ -94,15 +94,17 @@ have, the trial tunes a small model: drop it or ask another question.
 ## How trials climb the sizes
 
 Trials are research runs (skill `wpt-research-runs`): sizes of the
-`cobaye` family, each with the tokens it reads. Each size also has a cap
-on its usage footprint, its reference's footprint. A trial whose
-footprint passes its size's cap is not run, because it would win by
-growing instead of by learning better.
+`cobaye` family, each with the tokens it reads. A result at a small size
+often does not hold one size up: at 2.9M parameters a learning rate
+gained a third of a size step, at 5.9M under a twentieth. So sizes 32 to
+64 only show that a change runs, and a trial is sorted at one seed at
+the largest size whose run takes about a quarter of an hour, against a
+reference trained on the same tokens: today size 96 on half its tokens.
+A large idea shows at one seed: a trial whose first seed gains less than
+a tenth of a size step is written down and left, and only a trial past
+it gets more seeds and a second size, which draw its trend.
 
-Sizes 32 and 48 only show that a change runs and is not clearly worse,
-and sizes 64, 96 and 128 draw its curve. The GPU time of a larger size
-goes only to checking a trend the smaller sizes already show. A change
-that loses at the small sizes is studied there instead, to find what its
+A change that loses is studied where it is cheapest to find what its
 effect depends on, for example the share of the parameters a vocabulary
 table of fixed size takes, which falls as the model grows: that
 dependence tells what a larger size would give without training it.
@@ -177,32 +179,34 @@ takes one decision only.
   texts, which take minutes, sort the trials: they say whether a trial
   is worth the battery. The held-out texts come from the training
   sources and reward fitting those sources, so they never decide alone.
-- The cost-adjusted score of the pretraining battery, from the
-  hand-written fixed texts (the report's "Cost-adjusted score"), decides
-  whether a trial is kept, because those texts are what a model meets
-  outside its corpus.
+- A trial is judged against the reference's curve: the loss the
+  family's references reach for a given usage footprint and training
+  compute, fitted on references at two or more sizes and at two lengths
+  of training. Its gain is how far its loss falls under the curve at its
+  own footprint and compute, so a trial that only grows the model or
+  trains it longer gains nothing, and one that costs ten times the
+  compute for a small gain falls above the curve. No cap on the
+  footprint is needed. `scripts/verdict.py` takes the figures by hand
+  and prints the gain, its error and its trend across sizes: run it on
+  every gain claimed, since a gain read by eye is the one that fools.
 - The probes explain where a gain comes from and never decide.
 
 ## A gain counts only beyond its own noise
 
 Every gain is given with its standard error, from the spread between
-seeds at its size (`docs/knowledge/run-to-run-spread.md`). A trial is
-trained at the seeds of the reference it is compared with, but a gain at
-one seed is as noisy as a gap between two seeds, so one seed never
-counts as removing noise. The spread is measured at the start, at each
-judging size, and again when the reference changes in a way that could
-change it, and when a result looks too good.
+seeds at its size (`docs/knowledge/run-to-run-spread.md`). A gain at one
+seed is as noisy as a gap between two seeds, so it only sorts: it says
+whether a trial is worth more seeds, never that it wins.
 
-- A trial runs at more seeds until its mean gain on the held-out part
-  and on the hand-written texts stands at least three standard errors
-  from zero, either way, or until the seeds its record of tracks allows
-  at that size are spent. A large gain or loss shows at one or two
-  seeds, a small one needs many, and a gain still hidden when the seeds
-  are spent is written as not shown, never as no effect.
+- A trial past its first seed runs at more seeds until its mean gain
+  under the curve stands at least three standard errors from zero,
+  either way, at two sizes, or until the seeds its record allows are
+  spent. A gain still hidden then is written as not shown, never as no
+  effect.
 - A trial goes to the battery only when both gains stand three standard
-  errors above zero at every judging size.
-- It is kept only when its mean gain in cost-adjusted score, over at
-  least three seeds, is at least twice the standard error of that mean.
+  errors above zero at two sizes.
+- It is kept only when its mean gain under the curve, over at least
+  three seeds, is at least twice the standard error of that mean.
 - Those seeds are seeds no earlier choice used. Among many trials, the
   one that looks best is partly the luckiest, so its gain measured on
   the runs that chose it is too large; new seeds measure it without that
