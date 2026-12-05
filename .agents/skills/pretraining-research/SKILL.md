@@ -165,6 +165,28 @@ Drop a relation that would fix none, drop an idea that answers no
 measured bottleneck, and if no idea would give more than a tenth of a
 step, find a bolder one.
 
+## Neither the GPU nor the reading waits
+
+Trials are few, a handful an hour on one machine, so the rate of
+progress is set by how soon each result is read and how good the next
+trial is, never by how long the session waits.
+
+- Every finished run wakes the session: before a turn ends, a
+  background wait runs on the next run to finish, and on waking its
+  result is read and written to the record of tracks before anything
+  else. A wait on a batch of runs lets results lie unread.
+- While runs train, the session prepares the next trials, so the queue
+  always holds about two hours of them, ordered by how directly each
+  answers the bottleneck measured last. A trial that answers no
+  measured bottleneck goes to the end of the queue, and one the last
+  results made pointless is removed.
+- A trial whose validation loss is clearly worse than its reference's
+  at the same tokens is stopped then, and the next one starts.
+
+To test a turn before ending it, name the run the session will wake on
+and the first three trials in the queue with the bottleneck each
+answers. If either is missing, the turn is not over.
+
 ## Each measure has its own decision
 
 The measures differ in their noise and in what they reward, so each
