@@ -121,12 +121,19 @@ the GPU.
 for example the attention, the objective or the way layers share their
 weights. A large gain comes far more often from one of them than from a
 setting moved by a few percent, so the agent's time, to think, build and
-test, goes to them first. An idea starts from a limit of today's models,
-for example every token costing the same compute however easy it is to
-predict, and asks which model would not have that limit. Published work
-is one source of such ideas among others, so an idea nobody has
-published, or one taken from another field, ranks like any other by what
-it would give if it worked.
+test, goes to them first. An idea starts from the model's real
+bottleneck: the part where it loses the most, found by measuring the
+model rather than by reading papers. For example, split what a size step
+gains by kind of token, by position, by layer or by part: what the
+larger model learns and the smaller one cannot shows where capacity is
+short. Only then look for what answers that bottleneck. Published work,
+newest first, is one source; before an older idea, check that the model
+does not already hold newer work on the same part, since the older idea
+would then test a step back. When nothing published answers the
+bottleneck, or when a better answer comes to mind, the idea is the
+agent's own, and it ranks like any other by what it would give if it
+worked. The user reads and judges papers well; what the agent adds is
+the measure of where the model is short and an answer to it.
 
 When the last trials gave only tweaks, the work stops refining and turns
 to large ideas, because more of the same would give more tweaks. A tweak
@@ -150,10 +157,12 @@ works and what does not. Keep it where it outlives the session, never in
 a temporary folder, since the next session starts from it.
 
 To test the work in progress, name for each large idea being built the
-share of a size step it would give the large model if it worked, and for
-each relation being measured the setting of a large model it would fix.
-Drop a relation that would fix none, and if no idea would give more than
-a tenth of a step, find a bolder one.
+bottleneck it answers, the measure that found it, and the share of a
+size step it would give the large model if it worked; and for each
+relation being measured, the setting of a large model it would fix.
+Drop a relation that would fix none, drop an idea that answers no
+measured bottleneck, and if no idea would give more than a tenth of a
+step, find a bolder one.
 
 ## Each measure has its own decision
 
