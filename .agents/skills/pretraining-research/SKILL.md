@@ -165,27 +165,50 @@ Drop a relation that would fix none, drop an idea that answers no
 measured bottleneck, and if no idea would give more than a tenth of a
 step, find a bolder one.
 
-## Neither the GPU nor the reading waits
+## The research has no end, and neither does the work
 
-Trials are few, a handful an hour on one machine, so the rate of
-progress is set by how soon each result is read and how good the next
-trial is, never by how long the session waits.
+The work is research, and research has no last step: every result opens
+a question, and every limit found has a cause still to find. So from the
+moment the user leaves until the user writes again, the agent is always
+working. The user is away for hours and nobody is there to start the
+work again, so a turn that ends hands back an hour in which nothing was
+learned.
 
-- Every finished run wakes the session: before a turn ends, a
-  background wait runs on the next run to finish, and on waking its
-  result is read and written to the record of tracks before anything
-  else. A wait on a batch of runs lets results lie unread.
-- While runs train, the session prepares the next trials, so the queue
-  always holds about two hours of them, ordered by how directly each
-  answers the bottleneck measured last. A trial that answers no
-  measured bottleneck goes to the end of the queue, and one the last
-  results made pointless is removed.
-- A trial whose validation loss is clearly worse than its reference's
-  at the same tokens is stopped then, and the next one starts.
+Reasoning comes first: why the model is short where it is, what would
+remove the cause, and what a change predicts. Measuring, testing and
+writing come after it, to check what the reasoning proposed. So nothing
+the agent waits on, a training run, a command or any other tool, is a
+reason to stop: whatever takes time runs in the background, and the
+time it takes goes to reasoning. The GPU is one tool among others for
+testing what the research proposes.
 
-To test a turn before ending it, name the run the session will wake on
-and the first three trials in the queue with the bottleneck each
-answers. If either is missing, the turn is not over.
+Training and research run side by side at all times, and neither ever
+waits on the other: the GPU always holds the best trials the research
+has proposed so far, and the research goes on without waiting for their
+results. When one starts waiting on the other, the agent has stopped
+working, and it goes back to work.
+
+An idea worth pursuing goes after a measured limit of the model:
+something it is shown to do badly, or a quantity that stops improving
+however much it is given. Once a limit is confirmed, the research goes
+after why it happens and what removes the cause, because the cause says
+what else the limit costs and how it moves as the model grows. For
+example, the limit a single softmax over a narrow output puts on what a
+model can express is an idea of this kind, and one expert more or fewer
+is not.
+
+A question for the user is written in the record of tracks, with what
+depends on its answer, and the work goes on with everything that does
+not depend on it. Written there, the question loses nothing by waiting,
+while asked at the end of a turn it stops the work until someone reads
+it.
+
+Before ending a turn, ask: has the user written since the work last
+moved? If not, the turn does not end. Before waiting on anything, run it
+in the background and name what you reason about meanwhile. When no next
+step comes to mind, read the open hypotheses in the record of tracks and
+the measures where the model is weakest: a limit whose cause is not
+known is the next step.
 
 ## Each measure has its own decision
 
