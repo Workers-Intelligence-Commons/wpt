@@ -98,23 +98,13 @@ on its usage footprint, its reference's footprint. A trial whose
 footprint passes its size's cap is not run, because it would win by
 growing instead of by learning better.
 
-A trial starts at the smallest size and climbs to the next only once it
-wins there: sizes 32 and 48 only show that it runs and is not clearly
-worse, and sizes 64, 96 and 128 draw its curve. Many trials run at the
-small sizes and only the best climb, so that most of the compute goes to
-what already looks good.
-
-A change that does not win at the smallest judging size does not earn
-the GPU time of a larger one. Each size costs several times the one
-below it, and a gain that grows or holds as the model grows, the only
-kind the work keeps, is already there, smaller, at the smallest size
-that judges: a change that shows nothing there has given no sign that
-its curve rises, and the compute goes to the next trial instead. The
-one exception is a change whose gain a trait of small models hides, for
-example a vocabulary table that holds most of the parameters: its
-record names that trait before it runs, with published work that shows
-the gain at a large size, and it climbs one size to see whether its
-curve rises there, no further unless it does.
+Sizes 32 and 48 only show that a change runs and is not clearly worse,
+and sizes 64, 96 and 128 draw its curve. The GPU time of a larger size
+goes only to checking a trend the smaller sizes already show. A change
+that loses at the small sizes is studied there instead, to find what its
+effect depends on, for example the share of the parameters a vocabulary
+table of fixed size takes, which falls as the model grows: that
+dependence tells what a larger size would give without training it.
 
 ## Broad trials first, then where the gain comes from
 
