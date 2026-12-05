@@ -1,16 +1,20 @@
 ---
 name: hill-climb-pretraining
-description: Use when improving WPT's pretraining through trials of the model's architecture or its hyperparameters, whether in a loop left running in the background or one trial at a time; when choosing the next trial, judging one, or deciding whether a gain is real; and when setting up the sizes, the reference or the record of tracks such work relies on.
+description: Use when improving WPT's pretraining for large models through trials on small ones, of the model's architecture or its hyperparameters, whether in a loop left running in the background or one trial at a time; when choosing the next trial, judging one, or deciding whether a gain is real; and when setting up the sizes, the reference or the record of tracks such work relies on.
 ---
 
 # Hill-climbing pretraining
 
-The goal is the best pretraining WPT can have at each size, and as much
-knowledge as can be gathered on the way. Every hour of training ends in
-at least one of three things: a better training, a rule confirmed, or an
-open hypothesis that says which way to go next. No gain is too small to
-want, but a gain counts only once it is shown to be real, because a
-false gain becomes the reference every later trial is built on.
+The goal is the best pretraining for the large models WPT will train,
+many times wider than any size a trial runs at, and as much knowledge as
+can be gathered on the way. The trials run on small models only because
+they are fast to train: a small model's own score is worth nothing, and
+a trial is worth what it says about a large model. Every hour of
+training ends in at least one of three things: a change that will make
+a large model better, a rule confirmed, or an open hypothesis that says
+which way to go next. A gain counts only once it is shown to be real,
+because a false gain becomes the reference every later trial is built
+on.
 
 ## A trial changes the model, never the measure
 
@@ -37,7 +41,56 @@ entry, read only what was written before the trial ran: if it does not
 name a result that would refute the hypothesis, it was written too late
 or too vaguely.
 
-## Sizes that show the scaling
+## Several sizes, to see how a change scales
+
+No trial trains the large model, so no trial measures it. What a trial
+can measure is how an effect moves as the model grows: the gain of a
+change at 64, at 96 and at 128, or the best learning rate at each.
+Those points make a curve, and the curve, carried on, says what the
+large model will get. One size gives one point, and a point says
+nothing about where the curve goes: a change that gains 0.05 at one
+size may gain 0.10 at a large one, or nothing. So the result of a trial
+is how its effect scales, never its figure at one size, and this is why
+every judging trial runs at several sizes.
+
+- **Gains.** The record of a trial gives its gain at each judging size,
+  with its error, and the trend they draw against the size. A gain that
+  holds or grows as the model grows is what the work looks for. A gain
+  that shrinks is presumed to reach zero at the large size, however
+  large it is at the smallest, and the trial is not kept. The record of
+  a kept change says the gain its trend predicts at the large size.
+- **Settings.** A hyperparameter is studied the same way: the best
+  value at each size gives how the best value moves with the size, the
+  width, the tokens or the updates, and that relation is the result,
+  never the best value at one size, which says nothing about a size 100
+  times wider. Settings that published work already ties to the size by
+  a rule, for example a parametrization whose best rate does not move
+  with the width, follow that rule instead of being searched for.
+- **Why a curve can bend.** A small model differs from a large one in
+  ways a change can lean on: its vocabulary table holds most of its
+  parameters, it reads few tokens per parameter and makes few updates,
+  and its width is under its vocabulary's by a factor large models never
+  reach. A gain that comes from one of these traits shrinks as they
+  fade, so the curve bends. Before a trial runs, its record says why its
+  effect should keep its trend at a large size, from a mechanism or from
+  published work at such a size; a change published at a large size
+  weighs more than one only ever measured on small models.
+- **How far a curve carries.** The judging sizes span only a few times
+  in parameters, and a trend carries a short way past the sizes that
+  drew it. A kept change is checked from time to time at a size well
+  above the judging ones, which says whether its curve held.
+
+Write each relation found, a gain's trend or a best setting's, as a rule
+with its evidence, or as a hypothesis until enough sizes support it: a
+relation is what tells a size not yet trained what it will need.
+
+To test a trial's record, look in it for its effect at each judging
+size and the trend they draw, then for the reason that trend should
+hold at a large size. If it gives one size only, it has not said how
+the change scales; if it gives no reason, or a trait only small models
+have, the trial tunes a small model: drop it or ask another question.
+
+## How trials climb the sizes
 
 Trials are research runs (skill `wpt-research-runs`): sizes of the
 `cobaye` family, each with the tokens it reads. Each size also has a cap
@@ -47,17 +100,21 @@ growing instead of by learning better.
 
 A trial starts at the smallest size and climbs to the next only once it
 wins there: sizes 32 and 48 only show that it runs and is not clearly
-worse, and sizes 64, 96 and 128 judge it. Many trials run at the small
-sizes and only the best climb, so that most of the compute goes to what
-already looks good. A trial is kept only when it wins at every judging
-size, so that it is not tuned to one size alone. Its record says
-whether the gain grows or shrinks from one size to the next.
+worse, and sizes 64, 96 and 128 draw its curve. Many trials run at the
+small sizes and only the best climb, so that most of the compute goes to
+what already looks good.
 
-Running one change at several sizes is also the cheapest way to find
-relations: how a gain, a best learning rate or a best width moves with
-the size. Write each relation found as a rule with its evidence, or as a
-hypothesis until enough sizes support it, because a relation tells the
-next trial what a size not yet trained will need.
+A change that does not win at the smallest judging size does not earn
+the GPU time of a larger one. Each size costs several times the one
+below it, and a gain that grows or holds as the model grows, the only
+kind the work keeps, is already there, smaller, at the smallest size
+that judges: a change that shows nothing there has given no sign that
+its curve rises, and the compute goes to the next trial instead. The
+one exception is a change whose gain a trait of small models hides, for
+example a vocabulary table that holds most of the parameters: its
+record names that trait before it runs, with published work that shows
+the gain at a large size, and it climbs one size to see whether its
+curve rises there, no further unless it does.
 
 ## Broad trials first, then where the gain comes from
 
@@ -74,7 +131,9 @@ and how the changes act on each other.
 
 A track that changes the architecture is tried with two or three
 learning rates before it is judged, because a change can look worse only
-because the reference's learning rate no longer suits it.
+because the reference's learning rate no longer suits it. That is the
+only search of a value a trial makes: hyperparameters otherwise follow
+the section on scaling.
 
 ## Each measure has its own decision
 
