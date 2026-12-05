@@ -67,48 +67,114 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
     Greedy, the same on every run: a head's weight is its exact copies and its partners not yet in a group; the
     head of most weight, the least index among equal ones, becomes a centre, and takes every partner not yet in a
     group, with its copies; then again among those left. So every member is at its pair's similarity or more with
-    its centre, and a head whose partners all went to other groups, with no copy, is left alone."""
+    its centre, and a head whose partners all went to other groups, with no copy, is left alone.
+
+    The heads are taken in the order of their first weight, one sorted array; a head whose weight fell since waits
+    in a heap at its weight now, a number (weight and place in one) and not a Python tuple, so the memory follows
+    the arrays: a few 32-bit values per head and per pair."""
     owners, copies = np.unique(head, return_counts=True)
     nodes = np.unique(np.concatenate([first, second, owners]))
-    weights = np.zeros(len(nodes), dtype=np.int64)
+    count = len(nodes)
+    small = np.int32 if count < 2 ** 31 - 1 else np.int64  # a head's place among nodes
+    weights = np.zeros(count, dtype=np.int64)
     weights[np.searchsorted(nodes, owners)] = copies
-    left, right = np.searchsorted(nodes, first), np.searchsorted(nodes, second)
-    source, target = np.concatenate([left, right]), np.concatenate([right, left])
-    order = np.lexsort((target, source))
-    target, measured = target[order], np.concatenate([similarity, similarity])[order]
-    offsets = np.concatenate([[0], np.cumsum(np.bincount(source, minlength=len(nodes)))])
-    free = np.diff(offsets)  # each head's partners not yet in a group
-    centre = np.full(len(nodes), -1, dtype=np.int64)
-    to_centre = np.zeros(len(nodes))
-    queue = [(-int(weight), at) for at, weight in enumerate((weights + free).tolist())]
-    heapq.heapify(queue)
-    while queue:
-        weight, at = heapq.heappop(queue)
-        if centre[at] >= 0:
-            continue
-        now = int(weights[at] + free[at])
-        if now != -weight:  # partners went to other groups since: back in line at its weight now
-            heapq.heappush(queue, (-now, at))
-            continue
-        if now == 0:
+    del owners, copies
+    left = np.searchsorted(nodes, first).astype(small)
+    right = np.searchsorted(nodes, second).astype(small)
+    source = np.concatenate([left, right])
+    del left
+    order = np.argsort(source, kind="stable")  # by source; a centre takes its partners all at once, in any order
+    target = np.concatenate([right, source[:len(right)]])[order]
+    del right
+    pair = (order % max(len(first), 1)).astype(small if len(first) < 2 ** 31 - 1 else np.int64)
+    offsets = np.zeros(count + 1, dtype=np.int64)
+    np.cumsum(np.bincount(source, minlength=count), out=offsets[1:])
+    del source, order
+    free = np.diff(offsets).astype(np.int64)  # each head's partners not yet in a group
+    centre = np.full(count, -1, dtype=small)
+    taken_by = np.zeros(count, dtype=small if len(first) < 2 ** 31 - 1 else np.int64)  # the pair joining a member
+    weight = weights + free
+    first_order = np.lexsort((np.arange(count), -weight)).astype(small)  # most weight first, then least place
+    first_weight = weight[first_order]
+    del weight
+    shift = int(count).bit_length()
+    waiting = []  # (most weight - weight) << shift | place: the heap of heads whose weight fell
+    most = int(first_weight[0]) if count else 0
+    at_order = 0
+
+    def now(place: int) -> int:
+        return int(weights[place] + free[place])
+
+    while True:
+        while at_order < count:  # the next head in first order, still free and at its first weight
+            place = int(first_order[at_order])
+            if centre[place] >= 0:
+                at_order += 1
+                continue
+            weight_now = now(place)
+            if weight_now != first_weight[at_order]:
+                heapq.heappush(waiting, ((most - weight_now) << shift) | place)
+                at_order += 1
+                continue
+            break
+        while waiting:  # the heap's best, still free and at the weight it waits with
+            key = waiting[0]
+            place = key & ((1 << shift) - 1)
+            if centre[place] >= 0:
+                heapq.heappop(waiting)
+                continue
+            weight_now = now(place)
+            if most - (key >> shift) != weight_now:
+                heapq.heapreplace(waiting, ((most - weight_now) << shift) | place)
+                continue
+            break
+        from_order = at_order < count
+        if not from_order and not waiting:
+            break
+        if from_order and waiting:
+            ordered = (most - int(first_weight[at_order])) << shift | int(first_order[at_order])
+            from_order = ordered < waiting[0]
+        if from_order:
+            place, weight_now = int(first_order[at_order]), int(first_weight[at_order])
+            at_order += 1
+        else:
+            key = heapq.heappop(waiting)
+            place, weight_now = key & ((1 << shift) - 1), most - (key >> shift)
+        if weight_now == 0:
             continue  # left alone
-        partners = target[offsets[at]:offsets[at + 1]]
+        low, high = offsets[place], offsets[place + 1]
+        partners = target[low:high]
         open_ = centre[partners] < 0
         taken = partners[open_]
-        centre[at], to_centre[at] = at, 1.0
-        centre[taken], to_centre[taken] = at, measured[offsets[at]:offsets[at + 1]][open_]
-        for one in [at, *taken.tolist()]:
+        centre[place] = place
+        taken_by[place] = -1
+        centre[taken] = place
+        taken_by[taken] = pair[low:high][open_]
+        for one in [place, *taken.tolist()]:
             np.subtract.at(free, target[offsets[one]:offsets[one + 1]], 1)
+    del target, pair, offsets, free, first_order, first_weight
     grouped = centre >= 0
     alone = nodes[~grouped]
+    to_centre = np.where(taken_by >= 0, similarity[np.maximum(taken_by, 0)], 1.0)  # each head's, if grouped
+    del taken_by
     heads, centres, similarities = nodes[grouped], nodes[centre[grouped]], to_centre[grouped]
-    if len(copy):
-        place = np.searchsorted(nodes, head)
-        heads = np.concatenate([heads, copy])
-        centres = np.concatenate([centres, nodes[centre[place]]])
-        similarities = np.concatenate([similarities, to_centre[place]])
-    order = np.argsort(heads, kind="stable")
-    return heads[order], centres[order], similarities[order], alone
+    if not len(copy):
+        return heads, centres, similarities, alone
+    # the copies, sorted, merged into the heads (sorted, and never equal to a copy) straight into their places
+    order = np.argsort(copy, kind="stable")
+    copies = copy[order]
+    place = np.searchsorted(nodes, head[order])  # each copy's head among nodes: grouped, as it has a copy
+    del order
+    at_heads = np.arange(len(heads)) + np.searchsorted(copies, heads)
+    at_copies = np.arange(len(copies)) + np.searchsorted(heads, copies)
+    size = len(heads) + len(copies)
+    members, centres_of, near = np.empty(size, dtype=nodes.dtype), np.empty(size, dtype=nodes.dtype), np.empty(size)
+    members[at_heads], members[at_copies] = heads, copies
+    del heads, copies
+    centres_of[at_heads], centres_of[at_copies] = centres, nodes[centre[place]]
+    del centres
+    near[at_heads], near[at_copies] = similarities, to_centre[place]
+    return members, centres_of, near, alone
 
 
 class Spill:

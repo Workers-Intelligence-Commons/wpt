@@ -278,15 +278,18 @@ def test_generated_copies_are_found_and_no_pair_below_the_threshold_is_kept():
 
 
 def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pairs_at_a_time(monkeypatch):
-    """The partitions and the check's chunks bound the memory only: cut finer, they find the same groups."""
+    """The partitions, the check's chunks and the writing's bound the memory only: cut finer, they find the same
+    groups, and write the same files and counts."""
     texts = _texts() + [{"id": f"e-{at}", "kind": "plain", "content": _changed(BASE, 50 + at, 1) + "\n"}
                         for at in range(grouping.ALL_PAIRS + 4)]  # a bucket past ALL_PAIRS
     whole = _groups([Snapshot(texts)])["files"]
     monkeypatch.setattr(duplicate_groups_job, "PARTITION_BYTES", 64)
     monkeypatch.setattr(duplicate_groups_job, "CHECK_PAIRS", 3)
+    monkeypatch.setattr(duplicate_groups_job, "WRITE_PAIRS", 2)
     monkeypatch.setattr(grouping, "SPILL_BYTES", 100)
     cut = _groups([Snapshot(texts)])["files"]
     assert {path: cut[path] for path in (MEMBERS, PAIRS)} == {path: whole[path] for path in (MEMBERS, PAIRS)}
+    assert json.loads(cut[SUMMARY])["counts"] == json.loads(whole[SUMMARY])["counts"]
     assert len({one["group"] for one in lines(whole[MEMBERS])}) == 2
 
 

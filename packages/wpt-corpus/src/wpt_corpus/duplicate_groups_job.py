@@ -77,6 +77,7 @@ CHECK_PAIRS = 1 << 20  # the pairs checked at once, whose paragraphs are read ag
 READ_AHEAD = 64  # the reads of the check asked before the first is read
 SIMILARITIES = (0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0)  # the least similarity of each row of the checked pairs
 GROUP_SIZES = (2, 3, 10, 100, 1000)  # the least paragraphs of each row of the groups' sizes
+WRITE_PAIRS = 1 << 23  # the pairs, or members, counted at once when the groups are written
 
 
 def groups():
@@ -179,34 +180,36 @@ class _Steps:
 
 
 def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(first, second) of the pairs of paragraphs whose words are the same, second each set's first, and whether
-    each paragraph is one that does not go on (not its set's first)."""
+    """(head, copy) of each exact copy, the head its set's first paragraph (the least index), and whether each
+    paragraph is one that does not go on (a copy)."""
     bits = _bits(inputs.total, 3)
     spill = grouping.Spill(freight.put, freight.get, "exact", 1 << bits, 3)
     for offset, rows in inputs.signatures():
         index = np.arange(offset, offset + len(rows), dtype=np.uint64)
         spill.add(_partition(rows[:, 0], bits), np.column_stack([rows[:, 0], rows[:, 1], index]))
     spill.flush()
-    first, second = [], []
+    copies, heads = [], []
     dropped = np.zeros(inputs.total, dtype=bool)
+    sets = 0
     for at in range(spill.partitions):
         rows = spill.read(at)
         rows = rows[np.lexsort((rows[:, 2], rows[:, 1], rows[:, 0]))]
         begins, ends = grouping.runs(rows[:, :2])
         if not len(begins):
             continue
+        sets += len(begins)  # a set's rows share a key, so they lie in one partition
         sizes = ends - begins
-        heads = np.repeat(rows[begins, 2], sizes - 1)
         places = np.repeat(begins + 1, sizes - 1) + np.arange(int((sizes - 1).sum())) - np.repeat(
             np.cumsum(sizes - 1) - (sizes - 1), sizes - 1)
-        first.append(rows[places, 2])
-        second.append(heads)
+        copies.append(rows[places, 2])
+        heads.append(np.repeat(rows[begins, 2], sizes - 1))  # each set's first: the least index, so below its copies
         dropped[rows[places, 2].astype(np.int64)] = True
-    first = np.concatenate(first) if first else np.zeros(0, dtype=np.uint64)
-    second = np.concatenate(second) if second else np.zeros(0, dtype=np.uint64)
-    counts["exact_sets"] = len(np.unique(second))
-    counts["exact_copies"] = len(first)
-    return np.minimum(first, second), np.maximum(first, second), dropped
+        del rows
+    copies = np.concatenate(copies) if copies else np.zeros(0, dtype=np.uint64)
+    heads = np.concatenate(heads) if heads else np.zeros(0, dtype=np.uint64)
+    counts["exact_sets"] = sets
+    counts["exact_copies"] = len(copies)
+    return heads, copies, dropped
 
 
 def _candidates(freight, inputs: _Inputs, dropped: np.ndarray, counts: dict) -> grouping.Spill:
@@ -328,15 +331,27 @@ def _lines(rows: list[dict]) -> bytes:
     return "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in rows).encode("utf-8")
 
 
+def _owners(paragraphs: np.ndarray, nodes, owner, alone, alone_owner) -> np.ndarray:
+    """The text (a number) of each paragraph of a kept pair: a member's, or a paragraph left alone's."""
+    place = np.minimum(np.searchsorted(nodes, paragraphs), max(len(nodes) - 1, 0))
+    found = nodes[place] == paragraphs if len(nodes) else np.zeros(len(paragraphs), dtype=bool)
+    texts = np.empty(len(paragraphs), dtype=np.int64)
+    texts[found] = owner[place[found]]
+    if (~found).any():
+        texts[~found] = alone_owner[np.searchsorted(alone, paragraphs[~found])]
+    return texts
+
+
 def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     """Write the members and the pairs of every group, and count them: exact (head, copy) the exact copies, near
-    (first, second, similarity) the near pairs kept."""
+    (first, second, similarity) the near pairs kept. Every array is a few values per paragraph or per pair; the
+    pairs are sorted by group a partition at a time, in the job's store, and counted WRITE_PAIRS at a time."""
     head, copy = exact
     near_first, near_second, near_similarity = near
     nodes, named, to_centre, alone = grouping.centred(near_first, near_second, near_similarity, copy, head)
     lengths = np.zeros(len(nodes), dtype=np.int64)
     texts = {}  # each text, as a number
-    owner = np.zeros(len(nodes), dtype=np.int64)  # each member's text
+    owner = np.zeros(len(nodes), dtype=np.int32)  # each member's text
     freight.begin(MEMBERS)
     held = []
     for place, (index, entry, start, end) in enumerate(inputs.located(nodes)):
@@ -349,55 +364,75 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
             held = []
     freight.append(MEMBERS, _lines(held))
     freight.end(MEMBERS)
+    del to_centre
     grouped_texts = len(texts)
-    alone_owner = np.zeros(len(alone), dtype=np.int64)
+    alone_owner = np.zeros(len(alone), dtype=np.int32)
     alone_characters = 0
     for place, (_, entry, start, end) in enumerate(inputs.located(alone)):
         alone_owner[place] = texts.setdefault(entry[0], len(texts))
         alone_characters += end - start
-    first = np.concatenate([head, near_first])
-    second = np.concatenate([copy, near_second])
-    similarities = np.concatenate([np.ones(len(head)), near_similarity])
-    is_exact = np.concatenate([np.ones(len(head), dtype=bool), np.zeros(len(near_first), dtype=bool)])
-    group_of = np.full(len(first), -1, dtype=np.int64)
-    if len(first):
-        place_first = np.minimum(np.searchsorted(nodes, first), max(len(nodes) - 1, 0))
-        place_second = np.minimum(np.searchsorted(nodes, second), max(len(nodes) - 1, 0))
-        found = (len(nodes) > 0) & (nodes[place_first] == first) & (nodes[place_second] == second)
-        same = found & (named[place_first] == named[place_second])
-        group_of[same] = named[place_first][same].astype(np.int64)
-    inside = np.flatnonzero(group_of >= 0)
-    order = inside[np.lexsort((second[inside], first[inside], group_of[inside]))]
+    kept = len(head) + len(near_first)
+    bits = _bits(kept, 5)
+    inside = grouping.Spill(freight.put, freight.get, "grouped", 1 << bits, 5)
+    within, across_groups = 0, 0
+    for firsts, seconds, similarities, is_exact in ((head, copy, None, 1), (near_first, near_second, near_similarity,
+                                                                            0)):
+        for low in range(0, len(firsts), WRITE_PAIRS):
+            first, second = firsts[low:low + WRITE_PAIRS], seconds[low:low + WRITE_PAIRS]
+            within += int((_owners(first, nodes, owner, alone, alone_owner)
+                           == _owners(second, nodes, owner, alone, alone_owner)).sum())
+            place_first = np.minimum(np.searchsorted(nodes, first), max(len(nodes) - 1, 0))
+            place_second = np.minimum(np.searchsorted(nodes, second), max(len(nodes) - 1, 0))
+            if len(nodes):
+                same = (nodes[place_first] == first) & (nodes[place_second] == second) & (
+                    named[place_first] == named[place_second])
+            else:
+                same = np.zeros(len(first), dtype=bool)
+            across_groups += len(first) - int(same.sum())
+            group = named[place_first[same]]
+            measured = (np.ones(int(same.sum())) if similarities is None
+                        else similarities[low:low + WRITE_PAIRS][same].astype(np.float64))
+            inside.add(_partition_of(group, inputs.total, bits),
+                       np.column_stack([group, first[same], second[same], measured.view(np.uint64),
+                                        np.full(len(group), is_exact, dtype=np.uint64)]))
+    inside.flush()
     freight.begin(PAIRS)
-    held = []
-    for at in order.tolist():
-        held.append({"group": int(group_of[at]), "first": int(first[at]), "second": int(second[at]),
-                     "similarity": round(float(similarities[at]), 4), "exact": bool(is_exact[at])})
-        if len(held) >= 65_536:
-            freight.append(PAIRS, _lines(held))
-            held = []
-    freight.append(PAIRS, _lines(held))
+    for at in range(inside.partitions):
+        rows = inside.read(at)
+        rows = rows[np.lexsort((rows[:, 2], rows[:, 1], rows[:, 0]))]
+        measured = rows[:, 3].copy().view(np.float64)
+        for low in range(0, len(rows), 65_536):
+            freight.append(PAIRS, _lines([
+                {"group": int(row[0]), "first": int(row[1]), "second": int(row[2]),
+                 "similarity": round(float(value), 4), "exact": bool(row[4])}
+                for row, value in zip(rows[low:low + 65_536].tolist(), measured[low:low + 65_536].tolist())]))
     freight.end(PAIRS)
-    names, sizes = np.unique(named, return_counts=True)
+    inside.reset()
+    names = nodes[named == nodes]  # the centres, sorted: each names its group
+    sizes = np.zeros(len(names), dtype=np.int64)
     total = np.zeros(len(names), dtype=np.int64)
     largest = np.zeros(len(names), dtype=np.int64)
-    slot = np.searchsorted(names, named)
-    np.add.at(total, slot, lengths)
-    np.maximum.at(largest, slot, lengths)
-    every = np.concatenate([nodes, alone])  # every paragraph of a kept pair: in a group, or left alone
-    order = np.argsort(every)
-    every, every_owner = every[order], np.concatenate([owner, alone_owner])[order]
-    within = every_owner[np.searchsorted(every, first)] == every_owner[np.searchsorted(every, second)]
+    for low in range(0, len(nodes), WRITE_PAIRS):
+        slot = np.searchsorted(names, named[low:low + WRITE_PAIRS])
+        np.add.at(sizes, slot, 1)
+        np.add.at(total, slot, lengths[low:low + WRITE_PAIRS])
+        np.maximum.at(largest, slot, lengths[low:low + WRITE_PAIRS])
     counts.update({
-        "kept_pairs": len(first), "exact_pairs": int(is_exact.sum()), "near_pairs": int((~is_exact).sum()),
-        "pairs_within_a_text": int(within.sum()), "pairs_across_texts": int((~within).sum()),
-        "pairs_across_groups": int(len(first) - len(inside)),
+        "kept_pairs": kept, "exact_pairs": len(head), "near_pairs": len(near_first),
+        "pairs_within_a_text": within, "pairs_across_texts": kept - within, "pairs_across_groups": across_groups,
         "groups": len(names), "grouped_paragraphs": len(nodes), "grouped_characters": int(lengths.sum()),
         "removable_characters": int((total - largest).sum()), "largest_group": int(sizes.max()) if len(sizes) else 0,
         "left_alone": len(alone), "left_alone_characters": int(alone_characters),
         "group_sizes": [int(((sizes >= low) & (sizes < high)).sum())
                         for low, high in zip(GROUP_SIZES, [*GROUP_SIZES[1:], 1 << 62])],
         "texts_with_a_grouped_paragraph": grouped_texts})
+
+
+def _partition_of(group: np.ndarray, total: int, bits: int) -> np.ndarray:
+    """The partition of each group, by its centre's place among every index: the partitions in order of group."""
+    if not bits:
+        return np.zeros(len(group), dtype=np.int64)
+    return ((group.astype(np.uint64) * np.uint64(1 << bits)) // np.uint64(max(total, 1))).astype(np.int64)
 
 
 def groups_job(freight) -> dict:
@@ -413,6 +448,7 @@ def groups_job(freight) -> dict:
     first, second, dropped = _exact(freight, inputs, counts)
     steps.said("exact", f"{counts['exact_copies']:,} copies of {counts['exact_sets']:,} paragraphs")
     pairs = _candidates(freight, inputs, dropped, counts)
+    del dropped  # a value per paragraph of the snapshot
     steps.said("buckets", f"{counts['buckets']:,} buckets")
     near_first, near_second, near_similarity = _checked(freight, inputs, pairs, counts)
     steps.said("check", f"{counts['checked']:,} pairs checked, {len(near_first):,} kept")
