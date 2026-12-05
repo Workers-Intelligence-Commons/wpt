@@ -1,26 +1,27 @@
 ---
-name: hill-climb-pretraining
-description: Use when improving WPT's pretraining for large models through trials on small ones, of the model's architecture or its hyperparameters, whether in a loop left running in the background or one trial at a time; when choosing the next trial, judging one, or deciding whether a gain is real; and when setting up the sizes, the reference or the record of tracks such work relies on.
+name: pretraining-research
+description: Use when improving WPT's pretraining for models of a few hundred million to a few trillion parameters through trials on small ones, of the model's architecture, its training or its hyperparameters, whether in a loop left running in the background or one trial at a time; when looking for a new idea, choosing the next trial, judging one, or deciding whether a gain is real; and when setting up the sizes, the reference or the record of tracks such work relies on.
 ---
 
-# Hill-climbing pretraining
+# Pretraining research
 
-The goal is the best pretraining for the large models WPT will train,
-many times wider than any size a trial runs at, and as much knowledge as
-can be gathered on the way. The trials run on small models only because
-they are fast to train: a small model's own score is worth nothing, and
-a trial is worth what it says about a large model. Every hour of
-training ends in at least one of three things: a change that will make
-a large model better, a rule confirmed, or an open hypothesis that says
-which way to go next. A gain counts only once it is shown to be real,
-because a false gain becomes the reference every later trial is built
-on.
+The goal is the best pretraining for the models WPT will train, of a few
+hundred million to a few trillion parameters, all far larger than any
+size a trial runs at, and the knowledge that lets anyone set such a
+model by reasoning instead of training it. The trials run on small
+models only because they are fast to train: a small model's own score is
+worth nothing, and a trial is worth what it says about a large model.
+Every hour of training ends in at least one of three things: a change
+that will make a large model better, a rule confirmed, or an open
+hypothesis that says which way to go next. A gain counts only once it is
+shown to be real, because a false gain becomes the reference every later
+trial is built on.
 
 ## A trial changes the model, never the measure
 
-A trial changes only the model's architecture and its hyperparameters,
-for example its widths, its depth, its experts, its attention, its
-optimizer or its learning-rate schedule. The corpus, the number of
+A trial changes only the model's architecture, its training and their
+hyperparameters, for example its widths, its depth, its experts, its
+attention, its objective, its optimizer or its learning-rate schedule. The corpus, the number of
 tokens each size reads, the evaluation code, its tests and
 `data/eval-texts/` stay as they are, because changing them improves the
 measure without improving the model.
@@ -106,24 +107,53 @@ effect depends on, for example the share of the parameters a vocabulary
 table of fixed size takes, which falls as the model grows: that
 dependence tells what a larger size would give without training it.
 
-## Broad trials first, then where the gain comes from
+## Two modes: relations and large ideas
 
-A trial carries several promising tracks at once, because finding a
-better pretraining fast matters more than knowing at once which piece
-helped. A record of tracks lists every track tried, in which trial, and
-what came of it, so that the batches together tell what works and what
-does not. Keep it where it outlives the session, never in a temporary
-folder, since the next session starts from it.
+The work runs in two modes at once, relations and large ideas, because
+each spends what the other leaves free.
 
-Once a batch has clearly improved on the reference, it is split into
-smaller groups and run again, to find where the largest gains come from
-and how the changes act on each other.
+**Relations** are the trends of the section on scaling, for example the
+best learning rate against the width. Each costs GPU time and little
+code, since it repeats one change at several sizes, so relations fill
+the GPU.
 
-A track that changes the architecture is tried with two or three
-learning rates before it is judged, because a change can look worse only
-because the reference's learning rate no longer suits it. That is the
-only search of a value a trial makes: hyperparameters otherwise follow
-the section on scaling.
+**Large ideas** rethink a whole part of the model or of its training,
+for example the attention, the objective or the way layers share their
+weights. A large gain comes far more often from one of them than from a
+setting moved by a few percent, so the agent's time, to think, build and
+test, goes to them first. An idea starts from a limit of today's models,
+for example every token costing the same compute however easy it is to
+predict, and asks which model would not have that limit. Published work
+is one source of such ideas among others, so an idea nobody has
+published, or one taken from another field, ranks like any other by what
+it would give if it worked.
+
+When the last trials gave only tweaks, the work stops refining and turns
+to large ideas, because more of the same would give more tweaks. A tweak
+is a change worth less than a tenth of a size step, however well it is
+shown. A size step is the gap in loss between two neighbouring sizes of
+the family, about what doubling the parameters buys.
+
+A large idea rarely wins at its first trial, because its first version
+carries bugs and settings chosen for the model it replaces. So a loss
+does not end it. Each new version fixes what the last trial showed,
+until the idea wins or until a trial shows why it cannot, and that
+reason is written down as knowledge. An architecture change is tried
+with two or three learning rates before it is judged, since the
+reference's learning rate may not suit it. That is the only search of a
+value a trial makes: hyperparameters otherwise follow the section on
+scaling.
+
+Each idea tried is a track. A record of tracks lists every track, in
+which trial, and what came of it, so that the trials together tell what
+works and what does not. Keep it where it outlives the session, never in
+a temporary folder, since the next session starts from it.
+
+To test the work in progress, name for each large idea being built the
+share of a size step it would give the large model if it worked, and for
+each relation being measured the setting of a large model it would fix.
+Drop a relation that would fix none, and if no idea would give more than
+a tenth of a step, find a bolder one.
 
 ## Each measure has its own decision
 
@@ -217,11 +247,16 @@ Nothing is merged without the user.
 Because the branch keeps the work apart, the user is never asked
 anything while it runs: every commit on it, its message included, is
 approved in advance, and each choice is made by the rules above and
-written in the record of tracks. Go as fast as the compute allows: the
-GPU is never left idle while a trial could run, and the agent never
-waits on the GPU either. While a trial trains, it reads papers, writes
-down what the finished trials taught, and builds and tests the code of
-the next tracks, so that the queue never runs dry. Nor does it end its turn
-to wait for a run: a turn ends only when the user stops the work, so a
-wait is spent on that work, and a finished run is read as soon as the
-next step of the work comes back to the queue.
+written in the record of tracks.
+
+The work is a loop that never loses a minute, because every minute the
+GPU or the agent spends waiting delays a trial or an idea. The GPU
+always has a trial queued behind the one it trains, and the agent never
+waits for a run. While trials train, the agent reads papers, thinks an
+idea through, writes down what the finished trials taught, and builds
+and tests the next ideas: thinking counts as work, waiting does not. It
+reads a finished run when the work in hand reaches a pause. It never
+ends its turn to wait for a run, since a turn ends only when the user
+stops the work. To test the loop at any moment, look at the GPU's queue
+and at the agent's last command. If no trial waits behind the one
+training, or the command only waits, the loop is losing time.

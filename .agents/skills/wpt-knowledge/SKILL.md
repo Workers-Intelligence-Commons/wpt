@@ -6,8 +6,8 @@ description: Use after every trial, training run, evaluation or measured change 
 # The knowledge folder
 
 `docs/knowledge` holds what is known about machine learning, transformers
-above all, so that a choice about a model rests on what is known instead
-of a trial made again by hand.
+above all, in the form that lets a reader judge an idea or set a model by
+reasoning alone, with no training run.
 
 ## What counts as knowledge
 
@@ -30,8 +30,9 @@ statement belongs here when:
   stays out.
 
 To test a statement, read it as someone who has never seen this
-repository or our machine. If they cannot use it in their own work, write
-the principle it rests on, or leave it out.
+repository or our machine. If it does not help them decide whether an
+idea will work or which value to set without training a model, write the
+principle it rests on, or leave it out.
 
 Where there is no knowledge there is no file.
 
