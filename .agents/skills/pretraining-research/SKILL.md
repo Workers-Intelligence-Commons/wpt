@@ -80,6 +80,17 @@ every judging trial runs at several sizes.
   in parameters, and a trend carries a short way past the sizes that
   drew it. A kept change is checked from time to time at a size well
   above the judging ones, which says whether its curve held.
+- **What a gain lowers.** In L = E + A/N^α + B/D^β, a change either
+  lowers the ceiling of a size, E + A/N^α, the loss it reaches with
+  endless data, or only makes it learn faster, by lowering B or raising
+  β. A large model reads its data term nearly away, so only the first
+  carries to it, and the first is what the work aims at. One length of
+  training cannot tell them apart, and a small model far from its
+  ceiling rewards speed: a change that adds capacity leads early and
+  ends level. So trials sort at a length past the model's fastest
+  gains, and a change that sorts well runs at two longer lengths: it is
+  kept only when its gain under the curve holds as the tokens grow, and
+  one that fades is written as a gain of speed.
 
 Write each relation found, a gain's trend or a best setting's, as a rule
 with its evidence, or as a hypothesis until enough sizes support it: a
