@@ -122,19 +122,45 @@ the GPU.
 for example the attention, the objective or the way layers share their
 weights. A large gain comes far more often from one of them than from a
 setting moved by a few percent, so the agent's time, to think, build and
-test, goes to them first. An idea starts from the model's real
+test, goes to them first.
+
+An idea comes from reasoning about the model, and published work only
+feeds that reasoning. The reasoning starts from the model's real
 bottleneck: the part where it loses the most, found by measuring the
-model rather than by reading papers. For example, split what a size step
-gains by kind of token, by position, by layer or by part: what the
+model rather than by reading papers. For example, split what a size
+step gains by kind of token, by position, by layer or by part: what the
 larger model learns and the smaller one cannot shows where capacity is
-short. Only then look for what answers that bottleneck. Published work,
-newest first, is one source; before an older idea, check that the model
-does not already hold newer work on the same part, since the older idea
-would then test a step back. When nothing published answers the
-bottleneck, or when a better answer comes to mind, the idea is the
-agent's own, and it ranks like any other by what it would give if it
-worked. The user reads and judges papers well; what the agent adds is
-the measure of where the model is short and an answer to it.
+short. It then finds the cause, written as a mechanism of the model, for
+example that a token's row learns only from the places that token
+appears, so a rare token learns from few examples. The idea is what
+removes that cause, and it is often the agent's own. Published work,
+newest first, then checks the reasoning, says whether someone measured
+it and lends a way to build it; before an older idea, check that the
+model does not already hold newer work on the same part, since the older
+idea would then test a step back. An idea taken from a paper without
+that reasoning tests the paper's question instead of the model's. The
+user reads and judges papers well; what the agent adds is the measure of
+where the model is short, the cause behind it and an answer to it. To
+test an idea, write the chain from the measure to the cause to the
+change: if a link of it is only "a paper did this", reason it out or
+drop the idea.
+
+An idea acts on the cause the measures found. Once a measure says what
+the model does not lack, for example that it is limited by the tokens
+it reads rather than by what it can hold, an idea that brings more of
+what it does not lack is left, however new its code. To test an idea,
+name what it adds to the model: if that is more of what the measures
+say is not short, drop it.
+
+The search is broad and shallow: many parts of the model tried once
+each, rather than one part tried again and again, because a part that
+gave only tweaks rarely gives more at its next version, while an untried
+part may hold the large gain. Ideas that answer the same hypothesis, for
+example several kinds of memory added beside the layers, are one track,
+however different their code. To test the next trial, name the
+hypothesis it answers and find in the record of tracks the trials that
+answered it: if those gave only tweaks, the next trial goes to another
+part of the model.
 
 When the last trials gave only tweaks, the work stops refining and turns
 to large ideas, because more of the same would give more tweaks. A tweak
@@ -144,9 +170,14 @@ the family, about what doubling the parameters buys.
 
 A large idea rarely wins at its first trial, because its first version
 carries bugs and settings chosen for the model it replaces. So a loss
-does not end it. Each new version fixes what the last trial showed,
-until the idea wins or until a trial shows why it cannot, and that
-reason is written down as knowledge. An architecture change is tried
+does not end it when the trial shows what went wrong: a bug, or a
+measure of where the idea fails. The next version fixes that, until the
+idea wins or until a trial shows why it cannot, and that reason is
+written down as knowledge. A version that fixes nothing the trial
+showed, such as the idea combined with another, a setting moved or a
+seed added, is not a new version: when there is nothing to fix, the
+track is closed with its reason, and the work goes to another part. An
+architecture change that lands clearly below its prediction is tried
 with two or three learning rates before it is judged, since the
 reference's learning rate may not suit it. That is the only search of a
 value a trial makes: hyperparameters otherwise follow the section on
@@ -158,9 +189,10 @@ works and what does not. Keep it where it outlives the session, never in
 a temporary folder, since the next session starts from it.
 
 To test the work in progress, name for each large idea being built the
-bottleneck it answers, the measure that found it, and the share of a
-size step it would give the large model if it worked; and for each
-relation being measured, the setting of a large model it would fix.
+bottleneck it answers, the measure that found it, the cause it removes,
+and the share of a size step it would give the large model if it
+worked; and for each relation being measured, the setting of a large
+model it would fix.
 Drop a relation that would fix none, drop an idea that answers no
 measured bottleneck, and if no idea would give more than a tenth of a
 step, find a bolder one.
