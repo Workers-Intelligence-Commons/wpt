@@ -104,6 +104,14 @@ def test_an_erasure_deletes_the_files_of_the_deliveries_that_read_its_text_s_con
     assert api.check(**freight.where)["reached"] == []
 
 
+def test_a_check_without_a_new_erasure_reads_no_delivery_note(freight):
+    made = Job(freight.request(read=1), freight.depot.address, freight.dock, freight.tmp_path / "a").run()
+    (note,) = (freight.tmp_path / "dock" / "deliveries" / made["key"]).glob("delivery.json*")
+    note.write_bytes(b"not a note")  # any read of the dock's notes now fails
+    # so the notes of a large dock, each one a request to it, are read only when an erasure may reach them
+    assert api.check(**freight.where)["erasures"] == []
+
+
 def test_an_erasure_that_reaches_nothing_read_leaves_a_delivery_as_it_is(freight):
     code = "import json, sys\n\n\ndef main():\n    sys.stdin.readline()\n" \
            "    print(json.dumps({'type': 'done'}), flush=True)\n"

@@ -46,8 +46,9 @@ def reach(dock: str, notes: list[dict], erasures: list[dict]) -> list[str]:
 def check(queue, depot: str, dock: str) -> dict:
     """Ask the depot at the address depot which erasures it carried out since the queue's mark for it, apply them to
     the deliveries of dock (reach), and keep the depot's mark now: {mark, erasures (their ids), reached (the keys of
-    the deliveries they reached)}."""
+    the deliveries they reached)}. The dock's notes are read only when there are erasures to apply: each is a
+    request to the dock, and a check runs before every job."""
     answer = since(depot, queue.mark(depot))
-    reached = reach(dock, deliveries.notes(dock), answer["erasures"])
+    reached = reach(dock, deliveries.notes(dock), answer["erasures"]) if answer["erasures"] else []
     queue.keep_mark(depot, answer["mark"])
     return {"mark": answer["mark"], "erasures": [one["id"] for one in answer["erasures"]], "reached": reached}
