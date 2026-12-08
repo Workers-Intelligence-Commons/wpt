@@ -40,6 +40,8 @@ import torch.nn as nn
 
 from .attention import ExactAttention, SparseAttention, WindowAttention
 from .engram import Engram
+from .key_memory import KeyMemory
+from .spelling import Spelling
 
 NEWTON_SCHULZ = [(3.4445, -4.7750, 2.0315)] * 8 + [(2.0, -1.5, 0.5)] * 2  # DeepSeek-V4's hybrid steps
 UPDATE_RMS = 0.18  # DeepSeek-V4's gamma: the RMS of a matrix's update
@@ -75,12 +77,16 @@ def roles(module: nn.Module, vectors=()):
     for part in module.modules():
         if isinstance(part, (WindowAttention, ExactAttention, SparseAttention)):
             heads[id(part.q.weight)] = part.heads
-            if hasattr(part, "gate"):
-                heads[id(part.gate.weight)] = part.heads
+            if hasattr(part, "gate"):  # the heads its output reads: pairs of them in differential attention
+                heads[id(part.gate.weight)] = part.gate.weight.shape[0] // part.head_dim
         elif isinstance(part, nn.Conv1d):
             chosen.add(id(part.weight))
         elif isinstance(part, Engram):
             tables.update(id(table.weight) for table in part.tables)
+        elif isinstance(part, Spelling):  # its table, read a few rows per token as Engram's are
+            tables.add(id(part.table.weight))
+        elif isinstance(part, KeyMemory):  # its values, and its half-keys, which each token reads only in part
+            tables.update((id(part.values), id(part.keys)))
     for name, p in module.named_parameters():
         if id(p) in tables:
             yield name, p, "table", None
@@ -95,14 +101,15 @@ def roles(module: nn.Module, vectors=()):
 
 class NorMuonAdamW(torch.optim.Optimizer):
     """NorMuon over the "matrix" parameters of roles, each in its view,
-    AdamW over the "vector" ones, both with cautious weight decay, and Adam
+    AdamW at vector_lr_factor times lr over the "vector" ones, both with cautious weight decay, and Adam
     at table_lr_factor times lr, with no weight decay, over the "table"
     ones; a parameter that does not require a gradient (a locked part, one
     the loss never reaches) is left out, and so is a role with no
     parameter. Each group's "lr" is lr times its "lr_factor": a schedule
     sets it before each step."""
 
-    def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0):
+    def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0,
+                 vector_lr_factor=1.0):
         found = {"matrix": ([], []), "vector": ([], []), "table": ([], [])}
         for _, parameter, role, view in roles:
             if parameter.requires_grad:
@@ -111,7 +118,7 @@ class NorMuonAdamW(torch.optim.Optimizer):
         groups = [
             {"params": found["matrix"][0], "views": found["matrix"][1], "muon": True, "lr_factor": 1.0,
              "weight_decay": weight_decay},
-            {"params": found["vector"][0], "muon": False, "lr_factor": 1.0, "weight_decay": weight_decay},
+            {"params": found["vector"][0], "muon": False, "lr_factor": vector_lr_factor, "weight_decay": weight_decay},
             {"params": found["table"][0], "muon": False, "lr_factor": table_lr_factor, "weight_decay": 0.0},
         ]
         self.counts = {role: len(params) for role, (params, _) in found.items()}

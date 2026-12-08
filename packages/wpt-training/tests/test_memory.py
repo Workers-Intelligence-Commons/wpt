@@ -10,7 +10,7 @@ from wpt_training import memory
 from wpt_training.memory import FULL_PASS, HEADROOM, MARGIN, choose, measure
 
 GIB = 2 ** 30
-TINY = dict(vocab_size=50, block_size=64, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
+TINY = dict(vocab_size=300, block_size=64, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
             attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2, expert_width=8, latent_width=8,
             shared_width=16, engram_layers=[2], engram_order=3, engram_heads=2, engram_dim=4, engram_table_size=31,
             residual_groups=3)

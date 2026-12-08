@@ -61,7 +61,8 @@ class ReadGraphs:
     def takes(self, model, ids, cache):
         """Whether extend's reading of ids through cache goes through here."""
         return (ids.is_cuda and torch.version.hip is None and not model.training and cache.routes is None
-                and bool(cache.text.values) and cache.text.pending is None and not model.config.loop_kv)
+                and bool(cache.text.values) and cache.text.pending is None and not model.config.loop_kv
+                and model.memory_head is None)
 
     def extend(self, model, ids, cache, counts, undoable, features):
         """WPT.extend's result, through a recording of its key, recorded

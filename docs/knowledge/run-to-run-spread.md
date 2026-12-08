@@ -13,7 +13,12 @@ and which gap between two models one run of each can show.
   order: two runs of one order with one seed, one code and one GPU can
   end with the same weights to the last bit, every tensor equal, in the
   same time as any other run. **measured here**, two runs at 2.9M
-  parameters
+  parameters. Doubt: two later runs of one order at one seed, at a later
+  code, each trained (none given back by a cache of results), differ
+  from each other and from a third in 306 of 307 tensors and by 0.008
+  bits per byte; where the repeat broke is not found. A repeat check has
+  to show in its log that it trained: a cache that gives back a kept
+  result under the same order and seed makes any run look repeatable
 - Under 10M parameters the spread between seeds is several times the
   published one: at 2.9M parameters on 107M tokens, three seeds differ by
   0.015 bits per byte on text none of them read, 0.019 on the corpus's
@@ -21,6 +26,15 @@ and which gap between two models one run of each can show.
   of training. **measured here**, three runs. That the spread shrinks as
   the model grows is a **hypothesis**: one size here, and the published
   sizes start at 80M.
+- The spread grows with the learning rate: at 2.9M parameters, raising
+  the peak rate from 0.004 to 0.032 or 0.064 (NorMuon on the matrices)
+  raises the deviation of one run on hand-written texts from 0.0026 to
+  about 0.0125 bits per byte, about five times, while the mean falls by
+  0.07. **measured here**, three seeds at each of three settings. Larger
+  steps leave the weights in places that differ more from seed to seed,
+  so a gap read at a well-tuned rate needs more seeds than one read at a
+  low rate. **hypothesis**. So the spread has to be measured again each
+  time the learning rate moves.
 - That spread is in the models, not in the text that measures them: the
   validation loss reads the same 2.6M tokens for every seed, and bits per
   byte on 15M tokens, six times more, give nearly the same spread.
@@ -302,6 +316,13 @@ hand-written and depot fixed texts (commits 407d224f84 to 38fbc972cb, RTX
   gaps on the held-out part were -0.0003 and -0.0015, +0.048 and +0.070,
   -0.015 and +0.032; on the hand-written texts, +0.019 and -0.003, +0.028
   and +0.058, -0.006 and +0.022.
+- At width 96 on 428M tokens (92 per footprint, four times the 107M of
+  `96h`; rate 0.032, branch hill-climb, commits 1e44bab00e and e91404cf66),
+  three seeds: hand-written texts 2.0192, 2.0210, 2.0121, a deviation of
+  one run of 0.0047; held-out part 1.2981, 1.3015, 1.2913, 0.0052;
+  validation loss at the last update 3.0491, 3.0523 and (seed 2) not
+  read. About as large as at 214M tokens (0.006 at width 96 at this
+  rate): four times the tokens did not make the seeds closer.
 
 How the seed reaches a run in this code: the windows read come from the
 seed through a hash, apart from the model, and each part of the model

@@ -175,7 +175,7 @@ def test_a_config_without_the_rules_of_the_loop_is_saved_as_before_they_existed(
 
 @pytest.mark.parametrize("rules, problem", [
     (dict(loops=0, loop_decay=0.25), "loop_decay shapes the passes of a loop, and loops is 0"),
-    (dict(loops=1, loop_decay=1.0), "loop_decay must be above 0 and below 1"),
+    (dict(loops=1, loop_decay=1.5), "loop_decay must be above 0 and at most 1"),
     (dict(loops=1, decay_last_pass=True), "decay_last_pass decays by loop_decay, which is left out"),
     (dict(loops=0, loop_losses=[1]), "loop_losses shapes the passes of a loop, and loops is 0"),
     (dict(loops=2, loop_losses=[1, 1]), "loop_losses gives one weight per pass: 3, not 2"),
@@ -264,3 +264,11 @@ def trained(rules, updates=12):
 def test_a_looping_model_with_its_rules_learns(rules):
     losses = trained(rules)
     assert losses[-1] < losses[0] - 0.1
+
+
+@pytest.mark.parametrize("loops", [0, 1])
+def test_a_decay_of_1_is_no_decay_and_is_saved_as_none(loops, tmp_path):
+    # h0 + 1 (out - h0) is out, so a family's column can write 1 for the sizes without a decay, looped or not
+    ModelConfig(**CONFIG, loops=loops, loop_decay=1).save(tmp_path / "config.json")
+    assert "loop_decay" not in json.loads((tmp_path / "config.json").read_text())
+    assert ModelConfig(**CONFIG, loops=loops, loop_decay=1) == ModelConfig(**CONFIG, loops=loops)

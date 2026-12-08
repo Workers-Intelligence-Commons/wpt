@@ -99,6 +99,7 @@ from functools import partial
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.nn.utils.parametrize
 from torch.utils.checkpoint import checkpoint
 
 from .attention import WINDOW, ExactAttention, SparseAttention, WindowAttention
@@ -106,10 +107,13 @@ from .cache import Cache, Recorder, reading_precision
 from .carry import Fold
 from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
-from .engram import Engram
-from .experts import SHARED_EXPERTS, Experts, Routes
+from .engram import Engram, MemoryHead
+from .delta import GatedDeltaNet
+from .key_memory import KeyMemory
+from .spelling import Spelled, Spelling
+from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
 from .graphs import WindowGraphs
-from .layers import EPS, FeedForward, compute_dtype
+from .layers import EPS, FeedForward, ShortConv, compute_dtype
 from .optimizer import roles
 from .read_graphs import ReadGraphs
 from .residuals import Residuals, group_ends
@@ -130,8 +134,10 @@ PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, F
 # the first module names of a parameter's name, in order of precedence, and the part they make it
 _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
-            (("attention",), ATTENTION), (("attention_norm",), ATTENTION), (("experts", "router"), ROUTERS),
-            (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("engram",), ENGRAM),
+            (("attention",), ATTENTION), (("attention_norm",), ATTENTION),
+            (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
+            (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
+            (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS))
 
 
@@ -151,24 +157,44 @@ class Layer(nn.Module):
     """Two sublayers: attention of the layer's kind (with Engram before it
     in the layers the order names), then experts (with In-Place TTT in
     every sixth layer, ttt.py). Attention Residuals gives each its input
-    (residuals.py)."""
+    (residuals.py). pool: the ExpertPool its experts route among, if any."""
 
-    def __init__(self, config, number):
+    def __init__(self, config, number, pool=None):
         super().__init__()
         D = config.d_model
         self.kind = config.kinds[number - 1]
         with drawn_as("attention"):
+            mixes = config.value_residual and number > 1
             if self.kind == EXACT:  # its choice of tokens is made only for the sparse layers that follow it
-                self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,))
+                self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,),
+                                                mixes=mixes, number=number)
+            elif self.kind == SPARSE:  # it reads the exact layer's values, mixed there
+                self.attention = SparseAttention(config, number=number)
+            elif number in config.delta_layers:  # a recurrent layer in the window layer's place
+                self.attention = GatedDeltaNet(config)
             else:
-                self.attention = (SparseAttention if self.kind == SPARSE else WindowAttention)(config)
+                self.attention = WindowAttention(config, mixes=mixes, number=number)
         with drawn_as("experts"):
-            self.experts = Experts(config, hashed=number <= HASH_LAYERS, ttt=changes(number))
+            self.experts = Experts(config, hashed=number <= HASH_LAYERS, ttt=changes(number), pool=pool)
         with drawn_as("engram"):
             self.engram = Engram(config) if number in config.engram_layers else None
+        with drawn_as("key-memory"):
+            self.key_memory = KeyMemory(config) if number in config.key_memory_layers else None
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
+        self.attention_canon = self.experts_canon = None
+        if config.canon_layers:
+            with drawn_as("canon"):
+                self.attention_canon, self.experts_canon = ShortConv(D), ShortConv(D)
+            for canon in (self.attention_canon, self.experts_canon):
+                nn.init.zeros_(canon.conv.weight)  # each starts as nothing
 
-    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None):
+    @staticmethod
+    def _canon(canon, x, sequence):
+        """x plus the Canon convolution canon of x and the inputs before it,
+        or x without Canon layers (canon None)."""
+        return x if canon is None else x + canon(x, sequence.before(canon, "inputs", x))
+
+    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None):
         """The attention sublayer: its input h -> (its output, what an exact
         layer hands the sparse layers after it, None from another kind).
         sequence: where these tokens sit in the window. bridge: what a
@@ -176,21 +202,24 @@ class Layer(nn.Module):
         input when None). handoff: what a sparse layer reads, the exact
         layer's. memory: in a pass after the first of a loop KV model, the
         pass before's output, which a window or exact layer reads the
-        earlier tokens through (attention.py). Engram's Y is added to h
+        earlier tokens through (attention.py). first: the first layer's
+        values at these tokens, which a layer that mixes mixes into its own
+        (ModelConfig.value_residual). Engram's Y is added to h
         before the attention reads it, and is part of the output, as a
         residual sum would hold it."""
         added = None
         if self.engram is not None:
             added = self.engram(h, canonical, sequence)
             h = h + added
-        x = self.attention_norm(h)
+        x = self._canon(self.attention_canon, self.attention_norm(h), sequence)
         given = None
         if self.kind == EXACT:
-            out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory)
+            out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory,
+                                        first)
         elif self.kind == SPARSE:
             out = self.attention(x, handoff, sequence)
         else:
-            out = self.attention(x, sequence, memory)
+            out = self.attention(x, sequence, memory, first)
         return (out if added is None else out + added), given
 
     def feed(self, h, ids, embedding, sequence=WHOLE, collect=True, record=None, replay=None, loop=0):
@@ -200,7 +229,9 @@ class Layer(nn.Module):
         sublayer runs again for the backward pass). record, replay: the
         routed experts' choices (R3), kept apart for each pass, loop, of a
         looping model."""
-        return self.experts(self.experts_norm(h), ids, collect, record, replay, loop, embedding, sequence)
+        x = self._canon(self.experts_canon, self.experts_norm(h), sequence)
+        out = self.experts(x, ids, collect, record, replay, loop, embedding, sequence)
+        return out if self.key_memory is None else out + self.key_memory(x)
 
 
 def _counts(ids, counts):
@@ -226,6 +257,13 @@ def _fused_loss():
         except Exception as error:  # an ImportError, or an error of Triton's own while it starts
             _fused, _fused_error = False, error
     return _fused
+
+
+def _fused_mixture():
+    """The fused loss of a mixture of softmaxes (head_loss.py), imported
+    where the fused head and loss imports."""
+    from .head_loss import mixture_loss
+    return mixture_loss
 
 
 def fused_loss_failure():
@@ -255,8 +293,56 @@ def compile_failure(device):
     return None
 
 
-def _chunk_loss(head, hidden, targets):
-    return F.cross_entropy(head(hidden).float(), targets, reduction="sum")
+class Head(nn.Linear):
+    """The output head: hidden states (..., d_model) -> scores (..., vocab).
+    With a cap above 0 (ModelConfig.logit_cap), each score z becomes
+    cap·tanh(z/cap), so that no score passes ±cap (Gemma 2's soft cap).
+    With sigsoftmax (ModelConfig.sigsoftmax), each score z, capped first
+    when there is a cap, becomes z + log σ(z), so the softmax of the
+    scores gives each token exp(z)·σ(z) before normalizing: a score far
+    below zero is pushed further down, which lifts the rank the
+    log-probabilities can reach above the width (arXiv 1805.10829).
+    With facets above 1 (ModelConfig.head_facets), a mixture of softmaxes
+    (arXiv 1711.03953): each facet k reads tanh(P_k h) through the one
+    table of rows, and the next token's probabilities are the facets'
+    softmaxes weighted by a softmax of U h; the scores returned are those
+    log-probabilities, whose rank is no longer bounded by the width.
+    Either way the scores are computed and returned in FP32."""
+
+    def __init__(self, d_model, vocab_size, cap=0.0, sigsoftmax=False, facets=1):
+        super().__init__(d_model, vocab_size, bias=False)
+        self.cap = cap
+        self.sigsoftmax = sigsoftmax
+        self.n_facets = facets
+        if facets > 1:
+            self.facets = nn.Linear(d_model, facets * d_model)  # P_k, side by side
+            self.prior = nn.Linear(d_model, facets, bias=False)  # U
+
+    def shaped(self, scores):
+        """scores as the head gives them: soft-capped, through sigsoftmax,
+        or as they are."""
+        if self.cap:
+            scores = self.cap * torch.tanh(scores.float() / self.cap)
+        if self.sigsoftmax:
+            scores = scores.float() + F.logsigmoid(scores.float())
+        return scores
+
+    def mixed(self, x):
+        """(the facets (..., K, d_model), their log-weights (..., K)) of x."""
+        facets = torch.tanh(self.facets(x)).unflatten(-1, (self.n_facets, x.shape[-1]))
+        return facets, F.log_softmax(self.prior(x).float(), -1)
+
+    def forward(self, x):
+        if self.n_facets == 1:
+            return self.shaped(super().forward(x))
+        facets, prior = self.mixed(x)
+        scores = F.log_softmax(self.shaped(F.linear(facets, self.weight)).float(), -1)
+        return torch.logsumexp(scores + prior[..., None], -2)
+
+
+def _chunk_loss(head, hidden, targets, memory=None, code=None):
+    scores = head(hidden).float()
+    return F.cross_entropy(scores if memory is None else scores + memory.scores(code), targets, reduction="sum")
 
 
 def _first_run_collects(feed, sequence, record, replay, loop):
@@ -296,7 +382,7 @@ class MultiTokenPrediction(nn.Module):
         D = config.d_model
         self.hidden_norm, self.embedding_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
         self.join = nn.Linear(2 * D, D, bias=False)
-        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False)
+        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
         self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
         self.final_norm = nn.RMSNorm(D, eps=EPS)
@@ -337,10 +423,18 @@ class WPT(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
+        P, pools = config.expert_pool, {}
+        if P > 1:  # the router-balanced layers, P after P, share a pool of their routed experts
+            pooled = []
+            for first in range(HASH_LAYERS + 1, config.n_layer + 1, P):
+                with drawn_as("pool", first):
+                    pooled.append(ExpertPool(config, P))
+                pools.update((number, pooled[-1]) for number in range(first, first + P))
+            self.pools = nn.ModuleList(pooled)
         layers = []
         for number in range(1, config.n_layer + 1):
             with drawn_as("layer", number):
-                layers.append(Layer(config, number))
+                layers.append(Layer(config, number, pools.get(number)))
         self.layers = nn.ModuleList(layers)
         L, K = config.n_layer, config.looped_layers
         with drawn_as("residuals"):
@@ -353,10 +447,19 @@ class WPT(nn.Module):
                     self.coda_residuals = Residuals(config.d_model, 2 * (L - K), ends=ends[2 * K:])
         self.final_norm = nn.RMSNorm(config.d_model, eps=EPS)
         with drawn_as("head"):
-            self.head = nn.Linear(config.d_model, config.vocab_size, bias=False)
+            self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
+                             config.head_facets)
+        with drawn_as("memory-head"):
+            self.memory_head = MemoryHead(config) if config.memory_head else None
         with drawn_as("embedding"):
             self.embedding = (TiedEmbedding(self.head) if config.tied_tables
                               else nn.Embedding(config.vocab_size, config.d_model))
+        with drawn_as("spelling"):
+            self.spelling = Spelling(config) if config.spelling else None
+        if config.spelling == "both":  # the vocabulary table itself is spelled: with tied tables, the head's rows too
+            torch.nn.utils.parametrize.register_parametrization(self.head, "weight", Spelled(self.spelling))
+        # the spelling added to what the layers read, unless the one shared table already carries it
+        self.spells_input = config.spelling == "input" or (config.spelling == "both" and not config.tied_tables)
         with drawn_as("mtp"):
             self.mtp = MultiTokenPrediction(config)
         # Engram's canonical id of each token id, from the vocabulary (engram.canonical_ids); saved with the weights
@@ -405,8 +508,24 @@ class WPT(nn.Module):
         return self.compiled.get(layer, (layer.attend, layer.feed)) if self._whole(sequence) else (layer.attend,
                                                                                                    layer.feed)
 
-    def set_canonical_ids(self, ids: torch.Tensor):
+    def _embed(self, ids):
+        """What the layers read of each token: its embedding, with its spelling when the model adds one there."""
+        embedding = self.embedding(ids)
+        return embedding + self.spelling(ids).to(embedding.dtype) if self.spells_input else embedding
+
+    def set_spelling(self, grams: torch.Tensor):
+        """Each token's hashed byte n-grams (spelling.spelling_grams), from the vocabulary."""
+        self.spelling.grams.copy_(grams)
+
+    def set_canonical_ids(self, ids: torch.Tensor, starts: torch.Tensor | None = None):
+        """Engram's canonical id of each token id, and with engram_word whether each starts a word
+        (engram.canonical_ids, engram.word_starts)."""
         self.canonical.copy_(ids)
+        for grams in [layer.engram for layer in self.layers] + [self.memory_head]:
+            if grams is not None and grams.word:
+                if starts is None:
+                    raise ValueError("engram_word needs the vocabulary's word starts (engram.word_starts)")
+                grams.starts.copy_(starts)
 
     def forward(self, idx, next_tokens=None, *, record: Routes | None = None, replay: Routes | None = None,
                 sequence=None, features=(), targets=None, by_pass=False, head_input=False):
@@ -458,12 +577,15 @@ class WPT(nn.Module):
             hidden, found, exited = self._hidden(idx, record, replay, sequence, features, targets is not None)
             if targets is None:
                 read = self.final_norm(hidden)
-                outputs = [read if head_input else self.head(read).float()]
+                if head_input and self.memory_head is not None:
+                    raise ValueError("head_input: a model with a memory head scores through its ids too (memory_head)")
+                outputs = [read if head_input else self.head(read).float() + self._memory(idx, sequence)]
                 if next_tokens is not None:
                     mtp = self._running(self.mtp, sequence)
-                    outputs.append(self.head(mtp(hidden, self.embedding(next_tokens), sequence)).float())
+                    outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
             else:
-                outputs = list(self._sums(hidden, next_tokens, targets, sequence, exited, by_pass))
+                outputs = list(self._sums(hidden, next_tokens, targets, sequence, exited, by_pass,
+                                          self._code(idx, sequence)))
             if features:
                 outputs.append(found)
             return outputs[0] if len(outputs) == 1 else tuple(outputs)
@@ -480,20 +602,30 @@ class WPT(nn.Module):
         recorded graph): what a recorded pass records (graphs.py)."""
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
             hidden, _, exited = self._hidden(idx, record, replay, sequence, (), True)
-            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass)
+            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass, self._code(idx, sequence))
 
-    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass):
+    def _code(self, idx, sequence):
+        """The memory head's code of idx at its place (engram.MemoryHead), or None without a memory head."""
+        return None if self.memory_head is None else self.memory_head.code(self.canonical[idx], sequence)
+
+    def _memory(self, idx, sequence):
+        """The scores the memory head adds for idx at its place, or 0 without a memory head."""
+        return 0 if self.memory_head is None else self.memory_head.scores(self._code(idx, sequence))
+
+    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass, code=None):
         """The summed cross-entropies from the final hidden states and the
         exits (_hidden), inside forward's autocast: the next-token one, then
         the multi-token prediction one unless targets is (tokens,), then
-        with by_pass each weighted pass's next-token one."""
+        with by_pass each weighted pass's next-token one. code: the memory
+        head's (_code), which the next-token scores add."""
         if len(targets) > 1:
-            ahead = self._running(self.mtp, sequence)(hidden, self.embedding(next_tokens), sequence)
+            ahead = self._running(self.mtp, sequence)(hidden, self._embed(next_tokens), sequence)
         if exited is None:
-            each = [self._summed(self.final_norm(hidden), targets[0])]
+            each = [self._summed(self.final_norm(hidden), targets[0], code)]
             found = [each[0]]
         else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
-            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0]) for exit in exited]
+            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0], code)
+                    for exit in exited]
             weights = [weight for weight in self.config.pass_weights if weight > 0]
             found = [sum(weight * one for weight, one in zip(weights, each))]
         if len(targets) > 1:
@@ -502,7 +634,7 @@ class WPT(nn.Module):
             found.append(torch.stack([torch.as_tensor(one).detach().float() for one in each]))
         return tuple(found)
 
-    def _summed(self, hidden, targets):
+    def _summed(self, hidden, targets, code=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)
         against targets (B, t), summed, CHUNK tokens at a time. With
         gradients on a GPU where Triton imports, the fused head and loss
@@ -517,18 +649,38 @@ class WPT(nn.Module):
         whose gradient adds up over the chunks. A chunk holds only the head
         and the loss: no routing, statistic or random draw runs twice."""
         hidden, targets = hidden.reshape(-1, hidden.shape[-1]), targets.reshape(-1)
+        code = None if code is None else code[:, :len(targets) // code.shape[0]].reshape(len(targets), -1)
         grads = torch.is_grad_enabled()
         total = 0
-        if grads and hidden.is_cuda and (fused := _fused_loss()):
+        if grads and hidden.is_cuda and self.head.n_facets > 1 and code is None and (fused := _fused_loss()):
+            # the mixture's facets and log-weights by autograd, their loss and its gradients fused, a chunk
+            # holding CHUNK rows of scores
+            facets, prior = self.head.mixed(hidden)
+            dtype = compute_dtype(hidden)
+            with torch.autocast("cuda", enabled=False):
+                return _fused_mixture()(facets.to(dtype), prior, targets, self.head.weight,
+                                        max(1, CHUNK // self.head.n_facets), self.head.cap, self.head.sigsoftmax)
+        plain = self.head.n_facets == 1 and not self.head.cap and not self.head.sigsoftmax
+        if grads and hidden.is_cuda and plain and code is not None and (fused := _fused_loss()):
+            # the memory head's scores add to the head's: one product of the hidden state and the code side by
+            # side with the two tables side by side, through the fused head and loss
+            dtype = compute_dtype(hidden)
+            together = torch.cat([hidden.to(dtype), code.to(dtype)], -1)
+            weight = torch.cat([self.head.weight, self.memory_head.out.weight.to(self.head.weight.dtype)], 1)
+            with torch.autocast("cuda", enabled=False):
+                return fused(together, targets, weight, CHUNK, 0.0, False)
+        if grads and hidden.is_cuda and self.head.n_facets == 1 and code is None and (fused := _fused_loss()):
             # the fused head and loss, which computes the gradients inside its forward pass: only with
             # gradients, and outside autocast so that its matrix products keep the dtypes given here. A chunk's
             # weight gradient is one product in the autocast dtype, as autocast gives any weight's; one product
             # over every chunk in FP32 would be several times slower
             dtype = compute_dtype(hidden)
             with torch.autocast("cuda", enabled=False):
-                return fused(hidden.to(dtype), targets, self.head.weight, CHUNK)
+                return fused(hidden.to(dtype), targets, self.head.weight, CHUNK, self.head.cap, self.head.sigsoftmax)
         for a in range(0, len(targets), CHUNK):
             args = (self.head, hidden[a:a + CHUNK], targets[a:a + CHUNK])
+            if code is not None:
+                args += (self.memory_head, code[a:a + CHUNK])
             total = total + (checkpoint(_chunk_loss, *args, use_reentrant=False) if grads else _chunk_loss(*args))
         return total
 
@@ -543,7 +695,7 @@ class WPT(nn.Module):
         if self.config.loop_kv:
             return self._recalled(idx, record, replay, sequence, features, exits)
         canonical = self.canonical[idx]
-        embedding = self.embedding(idx)
+        embedding = self._embed(idx)
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         coda = self.config.looped_layers < len(self.layers)
@@ -575,7 +727,7 @@ class WPT(nn.Module):
         through the final norm already: each is computed once, for the head
         and for the next pass; the last pass's z feeds no pass."""
         canonical = self.canonical[idx]
-        embedding = self.embedding(idx)
+        embedding = self._embed(idx)
         weights, last = self.config.pass_weights, self.config.loops
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         memory = None
@@ -599,7 +751,7 @@ class WPT(nn.Module):
         makes of the pass's output goes into the cache for the later tokens.
         Returns (the final hidden states, them through the final norm, the
         features' hidden states side by side or None)."""
-        canonical, embedding = self.canonical[ids], self.embedding(ids)
+        canonical, embedding = self.canonical[ids], self._embed(ids)
         # these tokens' own rows of the keys and values made of the pass before are never read: zeros stand for them
         # until the pass's own output is remembered in their place
         hidden, found, _ = self._pass(embedding, ids, canonical, embedding, None, None, place, place.loop, features,
@@ -644,6 +796,7 @@ class WPT(nn.Module):
         recompute = self.recompute and self.training and torch.is_grad_enabled()
         found = {}
         handoff = None  # a sparse layer's exact layer runs in the same part (ModelConfig's loop_layers rule)
+        first = None  # the first layer's values, which the layers after it mix in (ModelConfig.value_residual)
         for number in numbers:
             layer = self.layers[number - 1]
             attend, feed = self._sublayers(layer, sequence)
@@ -653,7 +806,10 @@ class WPT(nn.Module):
                 found[number - 1] = h.float()
             if number == self.config.first_half + 1:
                 bridge = h  # the first half's output, as Attention Residuals gives it to the second half
-            args = (h, canonical, sequence, bridge, handoff) + (() if memory is None else (memory,))
+            if self.config.value_residual and number == 1:  # its attention's values, made again: one product
+                first = layer.attention.v(layer.attention_norm(h))
+            args = (h, canonical, sequence, bridge, handoff) + (() if memory is None and first is None else (memory,))
+            args += () if first is None or number == 1 else (first,)
             if recompute and layer.kind not in (EXACT, SPARSE):
                 out, given = checkpoint(attend, *args, use_reentrant=False)
             else:  # an exact or sparse layer's kernels keep little for their backward pass: it runs once
@@ -731,7 +887,7 @@ class WPT(nn.Module):
         the tokens read."""
         with reading_precision(ids):
             hidden, found, _ = self._hidden(ids, record, None, reading, features)
-            scores = self.head(self.final_norm(hidden)).float()
+            scores = self.head(self.final_norm(hidden)).float() + self._memory(ids, reading)
         return (scores, hidden, found) if features else (scores, hidden)
 
     def _read_one_by_one(self, ids, cache, counts, undoable, features):
@@ -796,7 +952,7 @@ class WPT(nn.Module):
         apart from extend; undo_mtp takes back those of an undoable call."""
         reading = cache.mtp.reading(_counts(next_ids, counts), undoable)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=next_ids.is_cuda):
-            scores = self.head(self.mtp(hidden, self.embedding(next_ids), reading)).float()
+            scores = self.head(self.mtp(hidden, self._embed(next_ids), reading)).float()
         reading.finish()
         return scores
 
@@ -814,7 +970,7 @@ class WPT(nn.Module):
             if balance:
                 layer.experts.balance(reduce)
             else:
-                layer.experts.histogram = None
+                layer.experts.drop()
 
     def parts(self) -> dict[str, list[torch.nn.Parameter]]:
         """{part: its parameters} for every name of PARTS, in the model's
@@ -829,4 +985,6 @@ class WPT(nn.Module):
         """(name, parameter, role, view) for every parameter, by the rule of
         optimizer.roles, with the embedding and the output head among the
         "vector" ones (AdamW)."""
-        return roles(self, (self.embedding.weight, self.head.weight))
+        head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
+        embedding = head if self.config.tied_tables else self.embedding.weight
+        return roles(self, (embedding, head))

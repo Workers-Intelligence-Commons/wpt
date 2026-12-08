@@ -1,0 +1,2122 @@
+# Record of tracks: hill-climbing cobaye's pretraining
+
+This file is the record of tracks the skill `hill-climb-pretraining`
+asks for. It says what every trial changed, what it predicted before it
+ran, and what came of it. A new session starts from it.
+
+## The goal and where it stands
+
+- **Goal**: the best pretraining WPT can have at each cobaye size, and the
+  knowledge gathered on the way. The user gave an open budget on
+  2026-12-04: trials go on until the user says stop.
+- **Where**: branch `hill-climb`, one commit per trial, never merged
+  without the user. Every long job runs on a training machine with a
+  GPU, never on the machine the session works from.
+- **Side effects agreed**: a training machine's GPU busy for hours at
+  a time; a copy of the dock's keys on it; a few GB of disk there; the
+  Notion database "Papiers" read, never written.
+
+## How trials run
+
+- Every trial runs from a checkout of this branch on the training
+  machine, whose GPU work goes to the gpu worker that trained the
+  references. Where and how, with that machine's names, is kept outside
+  git, in `runs/session/hill-climb.md` on the workstation.
+- Each run trains `cobaye:SIZE` on corpus
+  `130415e980ba4ddbb46947d84d025093a872308142894a69795606747585df97`
+  into `runs/cobayes/FOLDER` with `--no-drafter`, then runs the
+  pretraining battery (`bits_per_byte`, `fixed_written_texts`,
+  `fixed_depot_texts`). A queue runs them one after another, each at
+  the commit of its trial.
+- A trial is a row of `data/orders/cobaye.json` named after its size and
+  its change, such as `64-b32k`. The commit of the trial adds the row.
+
+## The reference and its spread
+
+The reference is `cobaye` as on main at 8c879dd5bd: by-part optimizer at
+lr 0.004, warm-up 4%, steps schedule, 131,072 tokens per update, beta2
+0.95. Its measures at three seeds (195936478, 1, 2), mean and standard
+deviation of one run:
+
+| size | held-out bpb | written bpb | cost-adjusted |
+| --- | --- | --- | --- |
+| 64 | 1.6704 ± 0.0168 | 2.3766 ± 0.0026 | 5.5512 ± 0.0027 |
+| 96 | 1.3713 ± 0.0015 | 2.0937 ± 0.0022 | 5.3997 ± 0.0022 |
+| 128 | 1.2550 ± 0.0101 | 1.9899 ± 0.0100 | 5.3786 ± 0.0101 |
+
+Held-out 128's deviation is 0.0069; the cost-adjusted score moves as the
+written bits per byte, since cost terms do not move between seeds.
+
+A gap between a trial and its reference at one seed has the noise of two
+runs: √2 times the deviation above. So one seed shows a gap at 3
+standard errors only past about 0.071 held-out and 0.011 written at 64,
+0.006 and 0.009 at 96, 0.029 and 0.042 at 128. Three seeds give a
+deviation only to within about a factor of two.
+
+**The spread at the high rate (2026-12-04).** At lr 0.032 (steps) and
+0.064 (linear), three seeds each at 64 give written 2.3151, 2.2907,
+2.3089 and 2.3026, 2.2926, 2.3174: a deviation of one run near 0.0125,
+about five times the 0.0026 at lr 0.004; held-out 0.016. A gap between
+two of these settings at one seed moved by 0.011 from seed to seed
+(-0.0125, +0.0019, +0.0085). So from here on, at 64, a written gap needs
+about 0.032 at one seed, 0.019 over three, to stand at 3 standard
+errors, and every one-seed comparison below written after this date is
+read against that. The spread at 96 at the high rate is being measured
+(`96-lr3.2e-2` at seeds 1 and 2).
+
+Seeds a trial may spend: 5 at 64 (195936478, 1, 2, 3, 4), 4 at 96, 3 at
+128. Fresh seeds for the keep decision, never used to choose: 101, 102,
+103.
+
+## Trials
+
+### Trial 0: the setup repeats itself (2026-12-04)
+
+`cobaye-0018-repro-32`: `cobaye:32` at seed 195936478 from the training
+machine's manager, against `cobaye-0001-reference-32` trained from the
+workstation's manager at 443d4f2878. Predicted: every tensor equal.
+Refuted by any tensor that differs, which would be a change outside the
+trials.
+
+Result: every one of the 307 tensors differs. Not a bug: the reference
+of size 32 (and of 48) was trained at 407d224f84 with uncommitted
+changes, before c19c27fe83 drew each part's starting weights from the
+seed and its own name; its provenance and the new run's differ only in
+the code. `cobaye-0018-repro-32` becomes the reference of size 32. The
+references of 64 to 128 come after c19c27fe83, so the check moves to
+size 64: `cobaye-0027-repro-64`, `cobaye:64` at seed 195936478 against
+`cobaye-0003-reference-64` (443d4f2878 with uncommitted changes).
+Predicted: every tensor equal. If not, the same order is trained twice
+at one commit to tell a code change from a setup that does not repeat.
+
+Result: 306 of 307 tensors differ. The only change to training code
+since 443d4f2878 is 21d138bacd, which frees the recorded graphs before a
+stage measures its memory, so a stage may fit more windows per pass and
+sum its gradients in another order; 443d4f2878's uncommitted changes are
+unknown. The gap stays within the spread between seeds: held-out
++0.0091, written +0.0045 for the old reference. `cobaye-0027-repro-64`
+becomes the reference of 64 at seed 195936478, and the references at
+seeds 1 and 2 are trained again at the current code
+(`cobaye-0029`, `cobaye-0030`). `cobaye-0028-repro-32-again` trains
+`cobaye:32` a second time at 8c879dd5bd: equal tensors would show that
+the setup repeats.
+
+### Trial 1: learning rate, update size and beta2 at 64 (2026-12-04)
+
+Why: the learning rate 0.004 comes from `pocket`, a model 4 to 16 times
+wider, and was never set at cobaye's sizes. 131,072 tokens per update
+give size 64 only 864 updates; the fitted best update size of *How to
+Allocate Your Tokens?* (2026, arXiv 2607.01487), 0.667·D^0.566 tokens,
+gives about 23,500 for size 64's 107M tokens, though that law was fit
+from 50M parameters and 32K tokens per update up (unchecked). *Resolving
+Discrepancies in Compute-Optimal Scaling* (2024, arXiv 2406.19146) finds
+beta2 0.99 best below about 200M (unchecked).
+
+Each row at seed 195936478 first; more seeds only for the rows that
+pass the sorting measures.
+
+- `64-lr8e-3`, lr 0.008. Hypothesis: with few updates, a larger step
+  travels further, and NorMuon's normalized updates stay stable there.
+  Predicted: held-out -0.01 to -0.03, written -0.005 to -0.02. Refuted
+  if written bits per byte are higher than the reference's.
+- `64-lr2e-3`, lr 0.002. Same hypothesis seen from below. Predicted:
+  worse by 0.01 to 0.04 on both. Refuted if written is lower than the
+  reference's by more than 0.004 (one standard error of a one-seed gap).
+- `64-b32k`, 32,768 tokens per update, 3,456 updates. Hypothesis: the
+  update is about 5 times past the critical size, so a quarter of it
+  spends the same tokens on 4 times more useful updates. Predicted:
+  held-out -0.02 to -0.06, written -0.01 to -0.04, the largest gain of
+  the batch. Refuted if written is not lower than the reference's by
+  more than 0.004.
+- `64-b32k-lr2e-3`, the same with lr 0.002. Hypothesis: a smaller update
+  is noisier, and the best rate falls about as its square root. Predicted:
+  within 0.01 of `64-b32k` on both, either way. Refuted if it differs
+  from `64-b32k` by more than 0.02 on written.
+- `64-beta2-0.99`, beta2 0.99 for the AdamW parts (tables, norms).
+  Hypothesis: a longer memory of the second moment steadies the tables'
+  rare rows. Predicted: within ±0.01 on both, a gain not shown at one
+  seed. Refuted if it moves written by more than 0.011 either way.
+
+### Trial 2: head width, depth and experts (2026-12-04)
+
+Architecture changes, first at 32 to show they run, then at 64 with the
+learning rate trial 1 finds and one step either side of it. Footprints
+at 64, against the cap of 2,384,345: `64-head64` 2,182,312,
+`64-head64-deep` 2,369,930, `64-e16k2` 2,105,259. A smaller footprint
+alone lowers the cost-adjusted score by 0.1·log2 of its ratio: 0.013
+for `64-head64`, 0.018 for `64-e16k2`.
+
+- `head64`, one head of 64 instead of 128. At a width of 64 one head of
+  128 makes every attention projection twice the model's width, and a
+  window layer rotates 64 of its dimensions, so a head of 64 is rotated
+  whole there. Hypothesis: the extra head width buys little at these
+  widths. Predicted at 64: written +0.000 to +0.010, cost-adjusted
+  -0.003 to -0.013. Refuted if the cost-adjusted score is not lower.
+- `head64-deep`, the same with 7 sparse layers instead of 5 (13 layers,
+  Attention Residuals over all 26 sublayers), spending the saved
+  parameters on depth. Hypothesis: Attention Residuals make depth pay
+  where a plain residual stream would not (*DepthBench*, 2026, arXiv
+  2609.32534, at 400M, unchecked). Predicted at 64: written -0.005 to
+  -0.020 against the reference. Refuted if written is higher than the
+  reference's.
+- `e16k2`, 16 routed experts with 2 per token instead of 32 with 4, each
+  as wide. Hypothesis: the experts' count matters less than the active
+  share at these sizes, and the share is the same. Predicted at 64:
+  written +0.000 to +0.020, cost-adjusted within ±0.01. Refuted if
+  written is lower than the reference's by more than 0.011, which would
+  say fewer experts are better here.
+
+### Trial 1, first results (2026-12-04)
+
+- ~~The setup repeats~~ (corrected 2026-12-05): `cobaye-0028` did not
+  train. The dock keeps each step's result under a fingerprint of the
+  order, the seed and the commit, and gave back `cobaye-0018`'s ("step 1
+  read-text: reused"), so its equal tensors show nothing. The check runs
+  again as `cobaye-0094`, at a commit with the same files as 8c879dd5bd
+  and another hash.
+- `64-lr8e-3` (`cobaye-0019`) against `cobaye-0027-repro-64`, seed
+  195936478: written -0.0332, held-out -0.0300, depot -0.0057,
+  cost-adjusted -0.0332. Written stands about 9 standard errors of a
+  one-seed gap (0.0037) from zero; held-out does not yet (0.024). The
+  gain is larger than predicted (-0.005 to -0.020): the hypothesis holds
+  and the best rate may be higher still.
+
+Dropped before running, since 0.008 gained: `64-lr2e-3` and
+`64-b32k-lr2e-3`, whose rate now lies on the far side of the reference
+from the gain.
+
+### Trial 1b: a learning rate of 0.016 at 64 (2026-12-04)
+
+- `64-lr1.6e-2`, lr 0.016. Hypothesis: the best rate at 64 lies above
+  0.008. Predicted: written -0.02 to -0.05 against the reference, within
+  ±0.015 of `64-lr8e-3`. Refuted if written is higher than `64-lr8e-3`'s
+  by more than 0.011, which would put the best rate at or below 0.008.
+
+Results:
+- `64-lr1.6e-2` (`cobaye-0031`): written -0.0527, held-out -0.0697,
+  depot -0.0569, cost-adjusted -0.0527 against the reference; written
+  -0.0195 against `64-lr8e-3`, past the 0.011 of one seed. The
+  hypothesis holds: the best rate at 64 lies above 0.008, and maybe
+  above 0.016. Held-out now stands about 3 standard errors from zero.
+- `32-head64` (`cobaye-0024`), at lr 0.004: written +0.0350, held-out
+  +0.0171, cost-adjusted +0.0188 against `cobaye-0028`. It runs; it is
+  worse at the reference's rate, which trial 1 showed is far from the
+  best, so it is judged at 64 at the new rate.
+
+### Trial 1c: a learning rate of 0.032 at 64 (2026-12-04)
+
+- `64-lr3.2e-2`, lr 0.032. Hypothesis: each doubling gains less (0.033,
+  then 0.020), so the best rate is near 0.016 to 0.032. Predicted:
+  written within ±0.015 of `64-lr1.6e-2`. Refuted if it gains more than
+  0.015 over `64-lr1.6e-2`, which would put the best rate further up; if
+  it loses more than 0.015, the best lies between 0.008 and 0.032.
+
+Results:
+- `64-lr3.2e-2` (`cobaye-0032`): written -0.0596, held-out -0.0779,
+  depot -0.1056, cost-adjusted -0.0595 against the reference; written
+  -0.0069 against `64-lr1.6e-2`, within the prediction. Each doubling
+  gains less: 0.033, 0.020, 0.007 on written.
+- `32-head64-deep` (`cobaye-0025`), at lr 0.004: written +0.0243,
+  held-out +0.0133 against `cobaye-0028`. It runs; judged at 64 at the
+  new rate.
+
+### Trial 3: the rate's peak, its seeds, its sizes, and trial 2 at the new rate (2026-12-04)
+
+The new candidate reference is lr 0.032. Its seeds 1 and 2 at 64 are
+compared with `cobaye-0006` and `cobaye-0007`, the references at those
+seeds trained at an older commit: the gap expected, about 0.06, is
+fifteen times the noise of one seed, so the code's drift does not
+matter here. `cobaye-0029` and `cobaye-0030`, the references at the
+current code, leave the queue.
+
+- `64-lr6.4e-2`. Hypothesis: the gains shrinking by doubling put the
+  peak near 0.032. Predicted: written within +0.000 to +0.020 of
+  `64-lr3.2e-2`. Refuted if it gains more than 0.011 over it.
+- `64-lr3.2e-2` at seeds 1 and 2. Predicted: written -0.04 to -0.08
+  against the reference of each seed, held-out likewise. Refuted if
+  either seed's written gap is above -0.02.
+- `96-lr1.6e-2`, `96-lr3.2e-2`, `128-lr1.6e-2`, `128-lr3.2e-2`.
+  Hypothesis: NorMuon's updates are normalized, so its best rate barely
+  moves with the width; the tables' AdamW rate is per entry and does not
+  either. Predicted: both gain at 96 and 128, written -0.03 to -0.06 for
+  the better of the two, and the better is the same rate at both sizes
+  within one doubling. Refuted if neither gains 0.02 at 96, or if the
+  best rate halves from 64 to 128 (a rate that falls as 1/width).
+- `64-head64-lr3.2e-2`, `64-head64-deep-lr3.2e-2`, `64-e16k2-lr3.2e-2`:
+  trial 2's hypotheses and predictions, now against `64-lr3.2e-2`. A
+  rate either side follows for any that comes within 0.011.
+- `64-b32k-lr1.6e-2`, 32,768 tokens per update at half the rate.
+  Hypothesis: as in trial 1, with the rate falling as the square root of
+  the update. Predicted: written -0.00 to -0.03 against `64-lr3.2e-2`.
+  Refuted if worse than it by more than 0.011. `64-b32k` at 0.004 stays
+  queued: it measures the update's effect at the old rate.
+- `64-beta2-0.99-lr3.2e-2`: trial 1's beta2 prediction against
+  `64-lr3.2e-2`, at a rate where the tables move faster and a longer
+  memory may matter more. Predicted: within ±0.011.
+
+Results so far:
+- `64-lr6.4e-2` (`cobaye-0033`): written -0.0319 against the reference,
+  +0.0276 against `64-lr3.2e-2`: the peak is bracketed, the hypothesis
+  holds, and the prediction (+0.000 to +0.020) undershot the loss. A
+  parabola in log2 of the rate through 0.016, 0.032 and 0.064 (written
+  2.3219, 2.3151, 2.3427) puts the best rate at 64 near 0.026, less than
+  0.002 better than 0.032 by that fit, which one seed cannot show: 0.032
+  stays.
+- `32-e16k2` (`cobaye-0026`), at lr 0.004: written +0.0108, held-out
+  +0.0044, cost-adjusted -0.0008 against `cobaye-0028`. It runs and is
+  not clearly worse.
+
+Results of trial 3 so far:
+- `64-lr3.2e-2` at three seeds, each against the reference of its seed:
+  written -0.0596, -0.0831, -0.0678, mean -0.0702 with a standard error
+  of 0.0069 (10 errors from zero); held-out -0.0779, -0.0844, -0.0728,
+  mean -0.0784, error 0.0034 (23 errors); cost-adjusted mean -0.0701.
+  The prediction (-0.04 to -0.08) holds at both seeds. It passes the
+  sorting measures at 64; the judging sizes 96 and 128 and the fresh
+  seeds 101 to 103 are still to run before it can become the reference.
+
+### Trial 4: a rate that falls in a straight line to zero (2026-12-04)
+
+The optimizer gains a schedule `linear` (code in this commit): the same
+warm-up, the peak held until `decay_from` of the updates, then a straight
+fall to zero. *Straight to Zero* (2025, arXiv 2502.15938, unchecked)
+finds it lowers the loss by 0.77% at 20 tokens per parameter against a
+fall to a tenth; cobaye reads 36.6. The steps schedule already ends at a
+tenth, and the average of the last states removes part of the wandering
+a decay removes, so they may share their gain.
+
+- `64-linear-lr3.2e-2`, linear from the warm-up's end. Hypothesis: a
+  fall to zero removes the wandering of the last updates better than two
+  drops. Predicted: written -0.005 to -0.020 against `64-lr3.2e-2`.
+  Refuted if it is not lower by more than 0.004.
+- `64-linear-lr6.4e-2`: a linear fall spends a lower mean rate, so its
+  best peak may be higher. Predicted: within ±0.015 of
+  `64-linear-lr3.2e-2`; refuted as a guide to the peak if it gains more
+  than 0.011 over it.
+- `64-wsd-lr3.2e-2`, held to half the updates, then linear. Hypothesis:
+  more time at the peak travels further, as in WSD. Predicted: within
+  ±0.011 of `64-linear-lr3.2e-2`.
+
+### Trial 5: which parts need the high rate (2026-12-04)
+
+The optimizer gains `vector_lr_factor` (code in this commit): the AdamW
+parts (the tied vocabulary table, norms, Attention Residuals' queries,
+attention sinks) run at that factor times the rate the NorMuon matrices
+run at.
+
+- `64-lr3.2e-2-vectors4e-3`: matrices at 0.032, AdamW parts at 0.004.
+- `64-lr4e-3-vectors3.2e-2`: matrices at 0.004, AdamW parts at 0.032.
+
+Hypothesis: NorMuon's updates have an RMS of 0.18 times the rate, so at
+0.004 the matrices move about 0.0007 per entry per update and cannot
+travel far in 864 updates, while Adam's per-entry steps of about the
+rate already let the table move. Predicted: the first row keeps at
+least two thirds of `64-lr3.2e-2`'s gain of 0.060 on written (written
+at most 2.335), the second keeps less than a third (written above
+2.355). Refuted if the second row keeps more than half the gain.
+
+### Trial 6: weight decay apart from the rate (2026-12-04)
+
+The weight decay is applied as rate times decay, so moving the rate from
+0.004 to 0.032 also made the decay eight times stronger: its timescale,
+1/(lr·wd), fell from 2,500 updates (2.9 runs) to 312 (36% of the run).
+Part of trial 3's gain may be the decay's (a reading of the code by the
+research brief of 2026-12-04, not a measure).
+
+- `64-lr3.2e-2-wd1.25e-2`: rate 0.032, decay 0.0125, the reference's
+  product. Hypothesis: the gain is the rate's, not the decay's.
+  Predicted: within ±0.011 of `64-lr3.2e-2` on written. Refuted if it
+  loses more than 0.011, which would give part of the gain to the decay.
+- `64-lr3.2e-2-wd0.2`: twice the decay. Predicted: within ±0.011 of
+  `64-lr3.2e-2`. Refuted if it gains more than 0.011, which would say
+  the stronger decay helps and more of it helps more.
+
+### Trial 7: no multi-token prediction loss (2026-12-04)
+
+- `64-nomtp-lr3.2e-2`: the token-after-next loss at weight 0 instead of
+  0.3, then 0.1 after 80% of the updates; the block still runs, so the
+  footprint and compute stay. Hypothesis: at 2.9M parameters the shared
+  layers have no capacity to spare for a second target, and
+  DeepSeek-style multi-token prediction lowered quality at 1.4B
+  (*LightMTP*, 2026, arXiv 2610.06031, from a Notion note, unchecked).
+  Predicted: written -0.005 to -0.020 against `64-lr3.2e-2`. Refuted if
+  it is not lower by more than 0.004.
+
+### Trial 8: an architecture for 3M parameters, not 300B (2026-12-04)
+
+The model's layout comes from large models: one query head of 128, 32
+routed experts with 4 per token, 11 layers in HySparse2's layout. At
+2.9M parameters several of these may cost more than they bring. All rows
+at lr 0.032, against `64-lr3.2e-2`; footprints against the cap of
+2,384,345. A footprint smaller by a ratio r lowers the cost-adjusted
+score by 0.1·log2(r) on its own.
+
+- `64-h2x64-lr3.2e-2`, two heads of 64 instead of one of 128 (footprint
+  2,324,625). Hypothesis: two heads can attend to two places at once, as
+  copying needs, at no added size. Predicted: written -0.000 to -0.015.
+  Refuted if written is higher by more than 0.004.
+- `64-shallow-h4x64-lr3.2e-2`, 9 layers (one window layer each side
+  instead of two) with four heads of 64 (2,331,090). Hypothesis: at this
+  size heads matter more than depth; the best depth near 2M non-table
+  parameters is about 7 layers (*The Model Shape Behind Scaling Laws*,
+  2026, arXiv 2605.27989, bytes, from a Notion note). Predicted: written
+  -0.005 to -0.020. Refuted if higher by more than 0.004.
+- `64-e8k2-lr3.2e-2`, 8 experts with 2 per token (1,976,644; -0.027 on
+  the score from the footprint). Hypothesis: 32 experts each see too few
+  tokens to specialize at this size. Predicted: written +0.000 to
+  +0.015, cost-adjusted -0.012 to -0.027. Refuted if the cost-adjusted
+  score is not lower.
+- `64-e2k1-lr3.2e-2`, 2 experts with 1 per token, almost a dense layer
+  of the two shared experts (1,857,821; -0.036 from the footprint).
+  Hypothesis: below 10M a mixture does not pay for the parameters it
+  holds idle. Predicted: written +0.000 to +0.025, cost-adjusted -0.011
+  to -0.036. Refuted if the cost-adjusted score is not lower.
+- `64-shallow-ew48-lr3.2e-2`, 9 layers with routed experts 48 wide
+  instead of 32 (2,353,809). Hypothesis: the same parameters do more as
+  width of experts than as two more window layers. Predicted: written
+  within ±0.010. Refuted if it moves more than 0.011 either way, which
+  would give a clear direction.
+- `64-sparse3-h2x64-ew48-lr3.2e-2`, 9 layers by 3 sparse layers instead
+  of 5, two heads of 64, experts 48 wide (2,327,639). Hypothesis: the
+  same as the two above together. Predicted: written -0.005 to -0.020.
+  Refuted if higher by more than 0.004.
+
+### Trial 9: shorter windows, a dense layer, and a broad trial (2026-12-04)
+
+A second research brief (2026-12-04) ranked, for these sizes, a dense
+gated layer in place of the mixture first, several heads second, no
+multi-token prediction third; no paper measures this regime, so its
+effect sizes are guesses. All rows at lr 0.032, against `64-lr3.2e-2`.
+
+- `64-short-lr3.2e-2`: six stages, windows of 128 to 2,048 then 32,768,
+  each a sixth of the tokens, instead of nine from 128 to 32,768. The
+  model's context, and so the windows the evaluation reads, stays 32,768;
+  compute falls from 7.37e7 to 6.71e7 FLOPs per token. Hypothesis: a
+  model this small uses little context beyond a few thousand tokens, so
+  tokens spent on windows of 4,096 to 16,384 teach it less than short
+  windows, whose updates mix more documents. Predicted: written -0.000 to
+  -0.015, cost-adjusted lower by at least 0.0027 from the compute alone.
+  Refuted if written is higher by more than 0.004.
+- `64-dense-sw176-lr3.2e-2`: 2 routed experts with 1 per token and the
+  shared experts 176 wide instead of 64, a nearly dense layer at the
+  reference's footprint (2,373,934). Hypothesis: below 10M a mixture
+  holds parameters idle that a dense layer would use on every token
+  (*Scaling Laws for Fine-Grained MoE*, 2024, arXiv 2402.07871: the
+  mixture's gain shrinks with the size; from a Notion note). Predicted:
+  written -0.005 to -0.030. Refuted if it is not lower by more than
+  0.004.
+- `64-combo-a-lr3.2e-2`, a broad trial: the nearly dense layer (shared
+  experts 184 wide), two heads of 64, and no multi-token prediction loss
+  (footprint 2,352,247). Predicted: written -0.010 to -0.050, more than
+  any of its parts alone. Refuted if it is not lower by more than 0.011;
+  if it gains, it is split into its parts, which trials 7 and 8 already
+  run alone.
+
+- `64-groups2-lr3.2e-2`: the second half as two groups of one exact
+  layer and two sparse layers, instead of one exact layer and five
+  sparse layers; still 11 layers. The second exact layer's chooser puts
+  the footprint 0.36% over the cap, so the shared experts are 60 wide
+  instead of 64 (footprint below the cap): a small confound.
+  Hypothesis: one exact layer of a 2.9M model chooses the 1,024 tokens
+  five sparse layers read, so a poor choice costs five layers; a second
+  exact layer halves that reach. Predicted: written -0.000 to -0.010.
+  Refuted if it is higher by more than 0.004.
+
+### Trial 10: one loop through the layers (2026-12-04)
+
+A loop runs the text through every layer a second time with the same
+weights: the footprint stays, the run's compute rises from 7.89e15 to
+1.44e16 FLOPs (1.82 times), so the cost-adjusted score pays about
+0.017. At equal parameters a looped model gains, and the gain grows as the
+model shrinks, 0.12 nats at 140M with 8 loops
+([experts-and-loops.md](../knowledge/experts-and-loops.md)); a decayed
+loop, each pass adding a quarter of its change, gains more (*Loopback
+Transformer*, 2026, arXiv 2611.07226). Both rows at lr 0.032, against
+`64-lr3.2e-2`.
+
+- `64-loop1-lr3.2e-2`, one loop. Hypothesis: at 2.9M the gain per pass is
+  large enough to pay its compute. Predicted: written -0.010 to -0.040,
+  cost-adjusted -0.000 to -0.023. Refuted if the cost-adjusted score is
+  not lower.
+- `64-loop1-decay-lr3.2e-2` was dropped before it ran: a family's size
+  table cannot write "no decay" (null) in a column, so the decayed loop
+  waits until the plain one shows a gain.
+
+### Trial 4, results so far, and trial 4b (2026-12-04)
+
+- `64-linear-lr3.2e-2` (`cobaye-0045`): written 2.3107, -0.0044 against
+  `64-lr3.2e-2`, at the edge of the 0.004 the prediction asked: not shown
+  at one seed.
+- `64-linear-lr6.4e-2` (`cobaye-0046`): written 2.3026, the best so far:
+  -0.0720 against the reference, -0.0125 against `64-lr3.2e-2`, -0.0081
+  against `64-linear-lr3.2e-2`; held-out -0.0816, depot -0.1111. With the
+  steps schedule, 0.064 lost 0.028 to 0.032; with the linear fall it
+  gains. The prediction (within ±0.015) holds. A schedule that falls to
+  zero spends a lower mean rate, so its best peak lies higher.
+
+Trial 4b:
+- `64-linear-lr1.28e-1`. Hypothesis: the linear fall's best peak lies
+  between 0.064 and 0.128. Predicted: written higher than
+  `64-linear-lr6.4e-2`'s by 0.000 to 0.030. Refuted if it is lower by
+  more than 0.011.
+- `64-linear-lr6.4e-2` at seeds 1 and 2. Predicted: written -0.060 to
+  -0.095 against the reference of each seed. Refuted if either gap is
+  above -0.04.
+
+- `96-linear-lr6.4e-2`, `128-linear-lr6.4e-2`: the linear fall at 0.064
+  at the judging sizes. Predicted: written -0.03 to -0.08 against the
+  reference of each size, and lower than the steps schedule at 0.032 at
+  the same size. Refuted if it does not gain 0.02 at 96.
+
+### Trial 11: a value residual (2026-12-04)
+
+The model gains `value_residual` (code in this commit): every window and
+exact layer after the first sums its values and the first layer's with
+two learned weights, both starting at 0.5 (ResFormer's learnable form,
+arXiv 2410.17897); the sparse layers read the exact layer's mixed
+values. Two parameters per such layer; a test shows that at weights
+(1, 0) the model gives the scores of the same weights without it.
+
+- `64-vres-lr3.2e-2`, against `64-lr3.2e-2`. Hypothesis: the first
+  layer's values carry each token's identity, which deeper layers' values
+  lose; Attention Residuals already let a layer's input read the
+  embedding, a confound that may take part of the gain. Predicted:
+  written -0.000 to -0.015 (ResFormer -0.034 at 82M; -0.013 at 70M from
+  IMU-1, Notion notes). Refuted if it is not lower by more than 0.004.
+
+### Trial 12: the average of the last states, with and without a fall to zero (2026-12-04)
+
+An open question of `docs/knowledge/training-recipe.md`: whether an
+average of the last weights still gains after a decay to zero. Without
+the average (`average_states` 0) the step keeps the weights of its last
+stage's lowest validation loss, which the corpus's validation windows
+choose; the measures read other texts.
+
+- `64-lr3.2e-2-noavg`, steps schedule, no average. Predicted: written
+  higher than `64-lr3.2e-2`'s by 0.000 to 0.015: with drops to a tenth,
+  the weights still wander and the average removes part of it.
+- `64-linear-lr6.4e-2-noavg`, linear fall, no average. Hypothesis: the
+  fall to zero removes the same wandering, so the average adds little.
+  Predicted: within ±0.004 of `64-linear-lr6.4e-2`. Refuted if it loses
+  more than 0.011.
+
+### Trial 4, the held rate (2026-12-04)
+
+- `64-wsd-lr3.2e-2` (`cobaye-0047`): written 2.3001, the best so far:
+  -0.0106 against `64-linear-lr3.2e-2`, -0.0150 against `64-lr3.2e-2`,
+  -0.0025 against `64-linear-lr6.4e-2`; held-out -0.0883 and depot -0.1088
+  against the reference. Within the ±0.011 predicted, at its edge: half
+  the updates at the peak, then a fall to zero, beats a fall from the
+  start at the same peak.
+
+Trial 4c:
+- `64-wsd-lr6.4e-2`. Hypothesis: the held rate and the higher peak add up,
+  as the linear fall gained at 0.064. Predicted: written -0.000 to -0.012
+  against `64-wsd-lr3.2e-2`. Refuted if it is higher by more than 0.011
+  (the peak at 0.064 then overshoots once it is held).
+- `64-wsd0.8-lr3.2e-2`, held to 80% of the updates. Hypothesis: more time
+  at the peak travels further still, as WSD's short decays report.
+  Predicted: within ±0.011 of `64-wsd-lr3.2e-2`, lower more likely.
+
+### Trial 13: Canon layers (2026-12-04)
+
+The model gains `canon_layers` (code in this commit): each layer adds a
+causal depthwise convolution of its last 4 tokens, starting at zero, to
+the normed input of its attention (Canon A) and of its experts (Canon C),
+from *Physics of Language Models: Part 4.1, Architecture Design and the
+Magic of Canon Layers* (Allen-Zhu, 2025). They pass their last inputs on
+through segments and the cache, as Engram's convolution does; a test
+reads them through the cache. 5,632 parameters at size 64, paid for by a
+shared width of 62 instead of 64 (footprint 2,380,691, cap 2,384,345).
+
+- `64-canon-lr3.2e-2`, against `64-lr3.2e-2`. Hypothesis: mixing each
+  token with its 3 neighbours before every attention and every
+  experts block gives the shallow model local n-gram features for free,
+  which its 3 window layers otherwise spend attention on. Predicted:
+  written -0.005 to -0.030. Refuted if it is not lower by more than
+  0.004.
+
+### Trial 14: NorMuon's momentum and the warm-up, on the held rate (2026-12-04)
+
+Built on `64-wsd-lr3.2e-2`, the best so far, which also runs at seeds 1
+and 2 (predicted: written -0.060 to -0.095 against the reference of each
+seed; refuted if either gap is above -0.04).
+
+- `64-wsd-lr3.2e-2-mom0.9`, `-mom0.98`: NorMuon's momentum, 0.95 so far.
+  Hypothesis: with 864 updates, a momentum that averages over about 20
+  updates is near its best. Predicted: each within ±0.011 of
+  `64-wsd-lr3.2e-2`; refuted if either gains more than 0.011.
+- `64-wsd-lr3.2e-2-warm0.01`, `-warm0.1`: a warm-up of 9 and 86 updates
+  instead of 35. Hypothesis: NorMuon's normalized updates need little
+  warm-up even at a high rate, and a long one wastes updates at a low
+  rate. Predicted: within ±0.011 for 0.01; 0.1 higher by 0.000 to 0.015.
+  Refuted if 0.1 gains more than 0.011.
+
+### Trial 4b results, and a gain that was luck (2026-12-04)
+
+- `64-linear-lr6.4e-2` at seeds 1 and 2 (`cobaye-0066`, `0067`): written
+  -0.0812 and -0.0594 against the reference of each seed, in the
+  -0.060 to -0.095 predicted at its edge. Against `64-lr3.2e-2` at the
+  same seed: -0.0125, +0.0019, +0.0085 over the three seeds, mean
+  -0.0007, standard error 0.006. **The linear fall at 0.064 does not beat
+  the steps schedule at 0.032**; its one-seed lead was luck, the lesson
+  that started the spread's new measure above.
+- `64-linear-lr1.28e-1` (`cobaye-0065`): written 2.3367, +0.034 against
+  `64-linear-lr6.4e-2`, beyond the 0.000 to 0.030 predicted; not refuted
+  (it was refuted by a gain). The linear fall's best peak lies between
+  0.032 and 0.064, likely nearer 0.064 than 0.128.
+- So `64-wsd-lr3.2e-2`'s -0.015 at one seed is not shown either; its
+  seeds 1 and 2 are queued and decide it.
+
+### Trial 15: a soft cap on the scores (2026-12-04)
+
+The model gains `logit_cap` (code in this commit): each next-token score
+z is read as c·tanh(z/c), in every path and in the fused head and loss,
+whose gradient takes the slope 1 - tanh² (*Gemma 2*, 2024, arXiv
+2408.00118; the modded-nanogpt speedrun's cap of 15). No parameter.
+
+- `64-cap15-lr3.2e-2` at seeds 195936478, 1 and 2, against `64-lr3.2e-2`
+  at the same seeds. Hypothesis: at a high rate, a few scores grow large
+  and confident early, and the cap keeps the tied table from being pushed
+  by them, which steadies training. Predicted: written -0.000 to -0.015
+  over the three seeds; the spread then shows only past 0.019, so a
+  result inside that is written as not shown. Refuted if the mean is
+  higher by more than 0.019.
+
+- `64-wsd-lr6.4e-2` (`cobaye-0073`): written 2.3098, +0.0097 against
+  `64-wsd-lr3.2e-2` at one seed; the prediction (-0.000 to -0.012) missed
+  in sign, not refuted (that needed +0.011, and the spread now needs 0.032
+  at one seed to show anything). The held rate's peak stays at 0.032.
+
+- Dropped before they ran: `96-linear-lr6.4e-2` and `128-linear-lr6.4e-2`
+  (the linear fall at 0.064 only matches the steps at 0.032 at 64, so
+  the steps at 0.032 climb in their place), and `64-b32k` at lr 0.004 (a
+  rate no longer in use; `64-b32k-lr1.6e-2` asks the question).
+
+### Trial 16: a longer average of the last states (2026-12-04)
+
+- `64-lr3.2e-2-avg20`: 20 states at 0.9 instead of 10 at 0.8, a moving
+  average over about the last 20% of the updates instead of 10%, at
+  seeds 195936478, 1 and 2. Hypothesis: the spread grew five times with
+  the rate because the last weights wander further at a high rate; a
+  longer average removes more of it. Predicted: written -0.000 to -0.012
+  in mean, and a deviation between the three seeds below the 0.0125 of
+  `64-lr3.2e-2`. Refuted if the mean is higher by more than 0.019, or if
+  the deviation is not lower (three seeds read it only to within about a
+  factor of two, so only a deviation under about 0.006 confirms).
+
+- `64-wsd0.8-lr3.2e-2` (`cobaye-0074`): written 2.3236, +0.0235 against
+  `64-wsd-lr3.2e-2` at one seed: inside the 0.032 one seed needs, and
+  outside the ±0.011 predicted, on the side of a loss; a fall over the
+  last 20% of the updates leaves less of the wandering removed than a
+  fall over half. Not run further.
+
+### Trial 17: a wider model at the same footprint (2026-12-05)
+
+At a width of 64 and 16,384 entries, the output head's rank is 64: the
+scores of every context lie in a space of 64 dimensions (*Why do small
+language models underperform?*, 2024, arXiv 2404.07647, finds a loss of
+quality below about 1,000), and the gradient that reaches the body
+through the head loses 95 to 99% of its norm (*Lost in Backpropagation*,
+2026, arXiv 2603.10145, at 2B; the smallest widths suffer most). Each
+shape pays for a wider table with fewer layers and experts, under the
+cap of 2,384,345, the tokens unchanged:
+
+- `64-w80-l8-lr3.2e-2`: width 80, 8 layers (2 sparse), 20 experts;
+  footprint 2,355,271.
+- `64-w80h96-l9-lr3.2e-2`: width 80, heads of 96, 9 layers, 20 experts;
+  footprint 2,350,681.
+- `64-w96h96-l7-lr3.2e-2`: width 96, heads of 96, 7 layers (1 sparse), 12
+  experts, shared width 44; footprint 2,369,581.
+
+Hypothesis: at this size the head's rank limits the model more than its
+depth or its experts. Predicted: written -0.00 to -0.05 against
+`64-lr3.2e-2` at the same seed, the widest gaining most if the
+hypothesis holds. Refuted if all three are higher by more than 0.032 (a
+gap one seed shows). Those within 0.032 run at seeds 1 and 2, and a
+winner at two more rates (0.016 and 0.064) since its best rate may move.
+
+### Setup: the compile cache (2026-12-05)
+
+From `cobaye-0076` on, every run passes `--no-compile-cache`: the GPU
+worker keeps its own compiled kernels and no longer fetches the dock's
+archives, which took 2 min 10 s to 2 min 35 s a run and grew with the
+archives; a run at 64 now takes about 11 min 50 s instead of 13 min 40 s.
+`cobaye-0090`, `64-wsd-lr3.2e-2` at the commit and seed of `cobaye-0047`,
+gave the same 307 tensors only because the dock gave back 0047's result
+without training (see trial 1's correction); `cobaye-0094` checks the
+repeat for real, and the change of setup with it, since it runs without
+the dock's cache.
+
+### Trial 17, first result, and trial 17b (2026-12-05)
+
+- `64-w80-l8-lr3.2e-2` (`cobaye-0091`): written 2.2677, **-0.0474**
+  against `64-lr3.2e-2` at seed 195936478; held-out -0.0362, depot
+  -0.0474, cost-adjusted -0.0500. Past the 0.032 one seed shows, and
+  inside the -0.00 to -0.05 predicted: the head's rank limits this model
+  more than three of its layers and a third of its experts. Seeds 1 and 2
+  run next.
+
+Trial 17b, wider still, each under the cap:
+- `64-w96h64-l8-lr3.2e-2`: width 96, heads of 64, 8 layers, 12 experts,
+  shared width 40; footprint 2,313,567.
+- `64-w112-l7-lr3.2e-2`: width 112, heads of 64, 7 layers, 6 experts of
+  which 2 per token, shared width 16, latent width 24; footprint
+  2,341,488; its table is 78% of its parameters.
+Predicted: if the rank is what limits, the gain grows from 80 to 96 and
+shrinks or turns at 112, where the body becomes too small; written
+against `64-lr3.2e-2`: 96 at -0.03 to -0.08, 112 at -0.08 to +0.03.
+Refuted if 96 is higher than `64-w80-l8` by more than 0.032.
+
+### The setup no longer repeats bit for bit (2026-12-05)
+
+`cobaye-0094` (without the dock's compile cache) and `cobaye-0099` (with
+it), both `cobaye:32` at seed 195936478 at commits whose files are those
+of 8c879dd5bd, both trained (no "reused" in their logs): each differs
+from `cobaye-0018`, and from the other, in 306 of 307 tensors (the final
+norm by up to 0.007 on weights near 1.8). Written bits per byte 3.5574
+against 0018's 3.5490. So one order at one seed no longer gives one
+model; the compile cache is not the cause. The last repeat that held,
+in `docs/knowledge/run-to-run-spread.md`, ran at ac770b8b59; the only
+change to the model or the training since is 21d138bacd (a stage's
+recorded graphs released before the next stage measures its memory).
+`cobaye-0100` and `cobaye-0101`, meant to train `cobaye:32` twice at the
+files of ac770b8b59, told nothing: at that code the dock's fingerprint
+leaves the commit out, and 0100 was given back without training. Where
+the repeat broke stays unknown; the check left is to train the current
+code twice with the dock's step cache out of reach.
+
+What it changes for the trials: a run's noise was already read against
+the spread between seeds, measured on runs of this same setup, and
+pairing two runs at one seed was already found to remove nothing (0.011
+a gap at the high rate). So no comparison above loses its meaning, but
+"same seed" no longer means "same windows and the same start, then the
+same bits", only "same windows and the same start".
+
+- `64-w80-l8-lr3.2e-2` at seeds 1 and 2 (`cobaye-0095`, `0096`): written
+  2.2852 and 2.2834, against `64-lr3.2e-2`'s 2.2907 and 2.3089: gaps
+  -0.0474, -0.0055, -0.0255 over the three seeds, mean **-0.026**,
+  standard error about 0.010 (2.6 errors); held-out -0.036, +0.011,
+  -0.025, mean -0.017; cost-adjusted mean -0.029. Not yet 3 errors:
+  seeds 3 and 4 run for both, the last two seeds 64 allows.
+
+- `96-w120-l8-lr3.2e-2`, the same move at 96: width 120 instead of 96,
+  8 layers instead of 11, 28 experts instead of 32; footprint 4,584,854,
+  cap 4,666,411; at seeds 195936478, 1 and 2, against `96-lr3.2e-2` at
+  the same seeds. Hypothesis: the head's rank still limits at width 96,
+  less than at 64. Predicted: written -0.00 to -0.03 in mean, smaller
+  than at 64. Refuted if the mean is higher by more than the spread at
+  96 shows (measured by `96-lr3.2e-2`'s three seeds).
+
+- Trial 17 and 17b at seed 195936478, written against `64-lr3.2e-2`'s
+  2.3151: `64-w80h96-l9` (`cobaye-0092`) 2.2717, -0.0434;
+  `64-w96h96-l7` (`cobaye-0093`) 2.2733, -0.0418; `64-w96h64-l8`
+  (`cobaye-0097`) 2.2848, -0.0303. Every wider shape gains past the 0.032
+  one seed shows or near it, and they differ among themselves by less
+  than one seed tells apart: the gain holds from 80 to 96, and the
+  shapes' details matter less than the width.
+
+- `64-w112-l7` (`cobaye-0098`): written 2.2918, -0.0233 at one seed,
+  inside the -0.08 to +0.03 predicted: the gain shrinks past a width of
+  96, where 78% of the parameters are the table and 7 thin layers are
+  left. Read with the shapes above, the best width at this footprint
+  lies near 80 to 96 (one seed each, so only the turn past 96 is a
+  lean, not a measure).
+
+- `64-w80-l8-lr1.6e-2` and `64-w80-l8-lr6.4e-2`: the wider shape at half
+  and twice the rate, since a change of shape can move the best rate.
+  Predicted: both higher than `64-w80-l8-lr3.2e-2` at the same seed by
+  0.000 to 0.030, as the narrow shape's bowl was. Refuted as a guide to
+  the rate if either is lower by more than 0.032.
+
+- `64-w80-l8-lr3.2e-2` against `64-lr3.2e-2` at seeds 3 and 4
+  (`cobaye-0102` to `0105`): written 2.2734 against 2.2998, 2.2882
+  against 2.3034. Over the five seeds 64 allows: written gaps -0.0474,
+  -0.0055, -0.0255, -0.0264, -0.0152, mean **-0.0240**, standard error
+  0.0070, **3.4 errors: shown**; held-out -0.0363, +0.0114, -0.0246,
+  -0.0073, -0.0020, mean -0.0118, error 0.0084, 1.4 errors: **not
+  shown**; cost-adjusted about the written gap minus 0.0007 (footprint
+  1.2% lower, compute 3.7% higher). It does not go to the battery yet
+  (both gains must stand at 3 errors at every judging size); it climbs
+  to 96 (`96-w120-l8-lr3.2e-2`, three seeds). The wider model gains on
+  texts outside the corpus more than on the corpus's own held-out part.
+
+- `128-w160-l8-lr3.2e-2` (row written, not queued until 96 answers): width
+  160 instead of 128, 8 layers, 32 experts; footprint 6,977,779, cap
+  7,097,553.
+
+### Overnight results, read 2026-12-05
+
+Against `64-lr3.2e-2` at seed 195936478 (written 2.3151, held-out
+1.6019), one seed each, where one seed shows only past 0.032 written:
+
+- **`64-vres-lr3.2e-2` (`cobaye-0070`), trial 11: written 2.2476,
+  -0.0675; held-out -0.0622; depot -0.0921.** Past the -0.000 to -0.015
+  predicted, by far: the first layer's values matter much more to this
+  model than ResFormer's -0.034 at 82M suggested. Seeds 1 to 4 and three
+  seeds at 96 (`96-vres-lr3.2e-2`) run next.
+- `64-groups2-lr3.2e-2` (`cobaye-0062`): written -0.0242, held-out
+  -0.0232; seeds 1 and 2 next.
+- Inside one seed's noise: Canon (`0075`) -0.0093; NorMuon only on
+  matrices at 0.032 with AdamW parts at 0.004 (`0048`) -0.0042; no MTP
+  (`0052`) -0.0058; dense with a shared width of 176 (`0060`) -0.0002;
+  weight decay 0.0125 (`0050`) -0.0049 and 0.2 (`0051`)
+  +0.0002; heads of 64 deep (`0038`) -0.0099; heads of 64 (`0037`)
+  +0.0117; 16 experts of 2 (`0039`) +0.0089; the loop (`0063`) +0.0091;
+  combo-a (`0059`) +0.0095; no average (`0072`) +0.0011, with the linear
+  fall (`0071` against `0046`) +0.0061.
+- Worse: matrices at 0.004 with AdamW parts at 0.032 (`0049`) +0.1199,
+  so the gain of the rate comes from the NorMuon matrices; updates of
+  32,768 tokens at 0.016 (`0040`) +0.1343; the short stages (`0061`)
+  +0.0251.
+- Soft cap at 15 (`0084` to `0086`, trial 15): written -0.0109, +0.0023,
+  -0.0043, mean -0.0043, not shown; refuted neither way.
+- Longer average (`0087` to `0089`, trial 16): +0.0063, +0.0031,
+  +0.0142, mean +0.0079, and a spread between its seeds of 0.016, not
+  lower: refuted, the wandering a longer average removes is not the
+  spread's source.
+- The held rate (`0077`, seed 2): -0.0075 against the steps; over seeds
+  195936478, 1, 2: -0.0150, -0.0107, -0.0075, mean -0.0111. The two
+  schedules share their first half, so their gaps vary less than two
+  unrelated runs (0.0038 here); not shown against the spread of one run.
+- The wider shape at 64 (`0109`, `0110`): 0.016 gives 2.3169 and 0.064
+  gives 2.2941 against 2.2677 at 0.032: its best rate stays at 0.032.
+
+Size 96, at seeds 195936478, 1, 2:
+- `96-lr3.2e-2` against the reference at 0.004: written -0.0143,
+  -0.0134, +0.0009, mean -0.009; held-out -0.0157, -0.0157, -0.0187,
+  mean -0.0167 with a spread of 0.0018, shown. The rate gains far less
+  at 96 than at 64 (-0.07): its best rate may lie lower at 96 (0.016 at
+  96 is queued).
+- `96-w120-l8-lr3.2e-2` against `96-lr3.2e-2`: written +0.0011, -0.0049,
+  -0.0123, mean -0.0054; held-out +0.0003, +0.0014, +0.0120. **The width
+  gain does not hold at 96**: trial 17 is not kept (it must win at every
+  judging size). The relation: at 16,384 entries, trading layers for
+  width gains 0.024 at a width of 64 and about nothing at 96, so the
+  head's rank stops limiting between 256 and 170 entries per dimension.
+
+- `64-vres-lr1.6e-2`, `64-vres-lr6.4e-2`: the value residual at half and
+  twice the rate. Predicted: both higher than at 0.032 by 0.000 to
+  0.030. Refuted as a guide to the rate if either is lower by more than
+  0.032. Tests added: with the residual's weights away from their start,
+  no token changes the scores before it, and the cache reads as the
+  whole text does, so the gain is no leak.
+
+- `64-vres-groups2-lr3.2e-2`: the value residual and the two exact groups
+  together, at seeds 195936478, 1, 2, against `64-lr3.2e-2`. Hypothesis:
+  the residual gives later layers the token's own values, the groups give
+  a second exact attention; they act on different things, so their
+  gains add. Predicted: written -0.06 to -0.10. Refuted as additive if it
+  gains less than the value residual alone at the same seeds by more
+  than 0.032 in mean.
+
+- `64-h2x64-lr3.2e-2` (`cobaye-0053`): written 2.2855, -0.0296; held-out
+  -0.0265. Not refuted (the refutation was +0.004), and past the -0.015
+  predicted, near what one seed shows: seeds 1 and 2 next.
+- `64-e2k1-lr3.2e-2` (`cobaye-0054`): written +0.0196, held-out +0.0488,
+  cost-adjusted -0.0167. Not refuted: a near-dense layer loses on bits per
+  byte and gains on cost about as predicted, but the loss on the held-out
+  part, twice the written one, says the 30 experts held idle carry the
+  corpus's own facts.
+
+- Trial 18, `64-sigsoft-lr3.2e-2`: sigsoftmax at the output, each score
+  z read as z + log σ(z) (arXiv 1805.10829; *onóna*, arXiv 2611.10556),
+  no parameter added. Hypothesis: the function is not linear in z, so
+  the log-probabilities are no longer bounded to rank width + 1, which
+  matters most where the width (64) is far under the vocabulary (16,384),
+  the same limit the wider shapes eased at 64. Predicted: written -0.000
+  to -0.025 at 64, smaller at 96. Refuted if written is higher by more
+  than 0.032 at one seed, or than 0.019 in a 3-seed mean.
+
+- `64-vres-lr3.2e-2` at seeds 1 and 2 (`cobaye-0111`, `0112`), against
+  `64-lr3.2e-2`: written -0.0386 and **+0.0649**; held-out -0.0363 and
+  +0.0002; depot -0.1557 at seed 2. Over three seeds: written -0.0137 ±
+  0.0402, held-out -0.0327 ± 0.0181: not shown. Seed 2 is odd: its
+  validation loss ends lower than the reference's (3.86 against 4.02 at
+  update 656), its depot texts gain the most of any run, and its written
+  texts lose in every Latin-script language (+0.07 to +0.18) while
+  Arabic, Korean and Chinese gain (-0.04 to -0.14). The first layer's
+  value weights learned at the three seeds are alike (layer 4: 0.94/0.32,
+  0.77/0.42, 0.82/0.76), so the mix did not run away. Two readings: the
+  written texts' spread has heavy tails, which one run at 0.0125 cannot
+  show, or this seed learned a corpus-specific shortcut. Seeds 3 and 4
+  (`0116`, `0117`) and 96 at three seeds will tell.
+
+- `96-vres-lr3.2e-2` (`cobaye-0113`): held-out +0.0821, written
+  +0.2442, depot +0.0556 against the reference, while its last
+  validation loss in training is the same as `96-lr3.2e-2`'s (3.1935
+  both). A probe on its saved weights, by plain forward and by the
+  evaluation's own reading through the cache (`wpt_worker.evaluation.
+  losses`, Triton and PyTorch attention, texts to 12,000 tokens), gives
+  it 0.02 to 0.14 nats per token *below* `cobaye-0036`'s on the same
+  texts. Check: the battery run again on copies of 0113 and 0036
+  (`cobaye-0130`, `0131`), with no training, at the same commit, gives
+  the same figures to the last digit: the battery repeats, and the
+  probe's six texts were too few to stand for 707 (at seed 2 at 64 the
+  loss sat in the Latin-script languages). The doubt on the battery is
+  withdrawn.
+- `96-vres-lr3.2e-2` at seed 1 (`cobaye-0114`): written -0.0150,
+  held-out +0.0000 against `96-lr3.2e-2` at seed 1; at seed 2
+  (`cobaye-0115`): written +0.2010, held-out +0.1103, while its last
+  validation loss in training is *lower* than the reference's (3.1369
+  against 3.1859). Two of three seeds at 96 and one of five at 64 break
+  between the last update and the saved model.
+- Trial 19, `64-vres-noavg-lr3.2e-2` at seed 2, `96-vres-noavg-lr3.2e-2`
+  and `96-noavg-lr3.2e-2` at seed 195936478: the value residual with no
+  average of the last states. Hypothesis: the training's validation loss
+  reads the last weights and matches the reference's, while the battery
+  reads the average of the states of the last 18% of updates; the value
+  residual's output is a product of its mix weights and its value
+  matrices, which move together at a rate of 0.032, so the average of
+  the states is not a state the model passed through, and at some seeds
+  it lands far from any. Predicted: without the average, 0112's and
+  0113's losses vanish: 64 seed 2 written below 2.3089 (its reference),
+  96 written below `96-noavg-lr3.2e-2`'s. Refuted if either stays above
+  its reference by more than 0.032.
+
+- `64-vres-noavg-lr3.2e-2` at seed 2 (`cobaye-0132`): written 2.4354,
+  worse than with the average (2.3738): trial 19 refuted, the average is
+  not what breaks the value residual.
+- **Found: the break comes from END at the first position.** Probes on
+  the saved weights, 12 French written texts by plain forward: read
+  bare, 0112 beats its reference (5.003 against 5.048 nats per token);
+  read as the battery reads them, END then the text, 0112 loses (5.827
+  against 5.082), at every position, not only the first ones (5.62
+  against 4.91 past token 512); read with another text, then END, then
+  the text, as training windows hold them, 0112 and 0113 win again
+  (4.861 against 4.908, 4.303 against 4.359). 0111, which the battery
+  scores well, reads all three ways alike. The training windows are
+  slices of the token stream that start anywhere, so END almost never
+  sits at a window's first position, while the battery puts it there in
+  every text: a case training does not teach and its validation loss
+  does not measure. Some seeds of the value residual learn to read the
+  first position's values in a way an END there breaks. This is outside
+  the trial (the training data's windows against the battery's reading),
+  reported to the user; until it is settled, the value residual's
+  battery figures read a gap in the training, not the change alone.
+
+- `96-vres-noavg-lr3.2e-2` (`cobaye-0133`): written 2.9037, +0.81
+  against the reference, held-out +0.35: without the average the value
+  residual reads END at the first position even worse, so the average
+  softened the break rather than caused it, as at 64 (`0132`).
+
+### The skill now aims at large models (2026-12-05)
+
+The skill was changed on main: the trials serve the large models WPT
+will train, a trial's result is how its effect scales over 64, 96 and
+128, a hyperparameter is studied as a relation with the size, and a
+larger size's GPU time goes only to a trend the smaller sizes show.
+Read against it, the queue drops the searches of one value at one size
+(`0042` beta2, `0078` to `0081` momentum and warm-up) and the shape
+variants at 64 alone (`0055` to `0058`); it keeps the rates at 96 and
+128 (`0041`, `0043`, `0044`), which say how the best rate moves with the
+size. The value residual's runs wait (`0116`, `0117`, `0120` to `0124`,
+`0134`) until the training windows and the battery agree on END at the
+first position, reported to the user, since the battery's figures for
+it read that gap and not the change alone. Trial 17's wider shape stays
+not kept: its gain shrinks from 64 to 96, which the skill now reads as a
+trait of small models, the vocabulary table's share, and the relation
+it gives is written in `docs/knowledge/width-and-vocabulary.md`.
+
+- Trial 20, `64-groups-of-experts-lr3.2e-2`: grouped experts (*Grouped
+  Mixture-of-Experts*, 2026, arXiv 2611.36205, abstract only): the
+  routed experts' latent of 32 cut into 2 slices of 16, each with 30
+  experts of its own and its own choice of 4; footprint 2,371,018, cap
+  2,384,345. Why it should hold at a large size: published at 69B after
+  5,000B tokens, where it reaches the fine-grained mixture's loss at
+  1.79 times less sparsity; the mechanism, more combinations of experts
+  per token (C(30,4)² against C(32,4)) at the same compute, does not
+  lean on the vocabulary table's share. Predicted: written -0.000 to
+  -0.020 at 64, a gain that holds or grows at 96 and 128. Refuted at 64
+  if written is higher by more than 0.032 at one seed or 0.019 in a
+  3-seed mean; refuted as a large-model change if the gain shrinks from
+  64 to 96 to 128. Rows for 96 and 128 written, the same change (2
+  groups of 30): footprints 4,627,361 and 7,022,490, under 4,666,411 and
+  7,097,553; queued once 64's three seeds win.
+- `64-groups-of-experts-lr3.2e-2` (`cobaye-0135` to `0137`) against
+  `64-lr3.2e-2`: written -0.0163, +0.0151, +0.0212, mean +0.0067 ±
+  0.0116; held-out -0.0172, +0.0163, +0.0196, mean +0.0062 ± 0.0118. Not
+  refuted (the mean stays under +0.019) and not a win: it does not climb
+  (skill: a larger size only checks a trend the smaller ones show). What
+  its effect may depend on, a hypothesis: each group's slice of the
+  latent is 16 wide here, where the published models' are hundreds; an
+  expert working on 16 numbers can tell few things apart, so more
+  combinations of narrow experts buy little. The relation to find is
+  the gain against the slice's width, at 64 by cutting a wider latent;
+  it waits behind tracks with a clearer reason.
+- `64-groups2-lr3.2e-2` at seed 1 (`cobaye-0118`): written +0.0293,
+  held-out +0.0201; with the first seed, mean written +0.0026, held-out
+  -0.0015: the first seed's -0.024 was noise so far. Seed 2
+  (`cobaye-0119`): written +0.0005, held-out -0.0059; over three seeds
+  written +0.0019 ± 0.0154, held-out -0.0030 ± 0.0126: no gain at 64, so
+  two exact groups do not climb.
+- `64-h2x64-lr3.2e-2` at seed 1 (`cobaye-0125`): written +0.0357,
+  held-out +0.0373; with the first seed, mean written +0.0030 ± 0.0326:
+  the first seed's -0.030 was noise so far; seed 2 (`0126`) runs after
+  the END runs.
+
+### Every training window opened by END (2026-12-05)
+
+Not a trial of the model: a fix of the training, approved by the user
+after the value residual's breaks were traced to it (see the overnight
+results and `docs/knowledge/training-recipe.md`). Each window's first
+token, which is only read, is now END, in training and validation alike,
+so every model learns the place every text it is given starts at. Every
+earlier result compares models trained without it, so the reference and
+the value residual are trained again with it before any trial is judged
+on it:
+
+- `64-lr3.2e-2` and `64-vres-lr3.2e-2` at seeds 195936478, 1 and 2
+  (`cobaye-0138` to `0143`), then `96-lr3.2e-2` and `96-vres-lr3.2e-2`
+  at the same seeds (`cobaye-0144` to `0149`).
+- Predicted: the reference moves within noise on written and held-out
+  (between -0.02 and +0.01 against its run without the fix at the same
+  seed), since a plain model already read END first within 0.03 nats.
+  The value residual breaks at no seed: written within +0.03 of its
+  reference at every seed, with a mean gain of 0.00 to -0.03 at 64 and
+  96, as when its texts came after another text.
+- Refuted if a value-residual seed still loses more than 0.05 written
+  to its reference at the same commit: then END at the start is not the
+  whole cause.
+- First attempt at `d41f8c5e22`: every run failed at its start, since
+  the text windows imported END from the tokenizer, which the gpu worker
+  refuses to import. Fixed at `54ee0b6c22` (END's id from the model, and
+  a test that loads every training part where the tokenizer cannot be
+  imported); the twelve runs queued again at that commit.
+- First results at 64. The reference with END against without, same
+  seed: written -0.0319 at seed 195936478 (2.2832 against 2.3151) and
+  +0.0168 at seed 1 (2.3075 against 2.2907); held-out -0.0210 and
+  +0.0214. Both written gaps fall outside the -0.02 to +0.01 predicted,
+  one each way: the fix moves a run as much as another seed does, so the
+  references are compared only to runs with the fix.
+  `64-vres` with END at seed 195936478 (`0139`): written 2.2300, -0.0532
+  against its reference with END (0.24 of a size step), held-out
+  -0.0423; no break at this seed. Seed 1 (`0141`): written 2.2535,
+  -0.0540 against 2.3075, held-out -0.0472; no break. Seed 2 next.
+- The reference with END at seed 2 (`0142`): written 2.2836 against
+  2.3089 without, -0.0253. Over three seeds the fix moves written by
+  -0.0319, +0.0168, -0.0253, mean -0.0135, held-out -0.0210, +0.0214,
+  -0.0261: within the spread of one run, and from here every comparison
+  pairs runs numbered 138 and above (the pairing script's FROM=138),
+  since the references with and without END share their row names.
+- The value residual with END at seed 2 (`0143`): written 2.2805
+  against 2.2836, -0.0030, held-out -0.0018. Over the three seeds,
+  written -0.0541, -0.0030, -0.0533, mean -0.0368 se 0.0169 (2.2 se);
+  held-out mean -0.0304 se 0.0144. Seed 2 failed without END too
+  (`0112`, +0.06), so the failure follows the seed, not chance. The
+  validation loss shows where: the value residual leads by 0.14 at
+  update 480 at seed 2 as at seed 0 (0.17), then loses its lead while
+  the rate drops (0.08 at 656, 0.027 at 816), where seed 0 keeps 0.135.
+  Hypothesis: the mixed values make a direction that the decayed rate
+  cannot hold at some starts or data orders. Seeds 3 and 4 of both rows
+  (`cobaye-0174` to `0177`, at `54ee0b6c22` as the other END runs) say
+  how often a seed fails; the 96 runs say whether it fails there.
+  The final mixing weights of the five mixing layers are alike at the
+  three seeds (the last one 0.53/1.12, 0.55/1.23, 0.46/1.08 for its own
+  and the first layer's values), so the failure is not a weight that
+  drifted there.
+- The reference with END at 96 (`0144`): written 2.0719 against 2.0800
+  without (-0.0081), but held-out 1.3725 against 1.3540 (+0.0185, six
+  times the 0.003 spread of three seeds at 96) and the depot's fixed
+  texts 1.8298 against 1.6526 (+0.177, every language by about 0.25),
+  where at 64 END moved the depot texts by -0.018. The training curves
+  of `0036` and `0144` are alike to the end (validation 3.1935 and
+  3.1830), so the loss comes from how the evaluation reads the text,
+  not from training. The evaluation reads a text in windows of 32,768
+  tokens, END first, so its windows do start as training's do; the
+  depot texts run far past the training windows of 2,048 tokens. Being
+  measured: the depot loss by position at 64 and 96, with and without
+  END. Until it is read, no comparison rests on the depot texts, and
+  the END runs at 96 at seeds 1 and 2 (`0146`, `0148`) say whether it
+  follows the seed.
+  Read: over the first 12,000 tokens of every depot text, `0144` and
+  `0036` stay within 0.02 nats at every position. The loss is in the
+  23 texts longer than one window (up to 380,518 tokens): the
+  evaluation's later windows start mid-text, on the last token of the
+  window before, without END (`wpt.eval.held_out.windows_of`), and hold
+  22% of the depot's tokens. On 4,096 tokens from token 32,768 of those
+  texts, `0144` loses 6.430 nats per token when the window starts
+  mid-text and 4.632 when END comes first; `0036`, trained without END
+  first, 4.635 and 4.645; at 64, `0138` 5.331 and 5.070, `0032` 5.110
+  and 5.119. A model that always saw END at position 0 leans on it, as
+  on an attention sink, and the lean grows with the size (+0.26 at 64,
+  +1.80 at 96). Training is right for a model that reads a text from its
+  start; the depot measure reads past the training windows in pieces
+  that no reader of the model would make. Reported to the user, since
+  the measure is outside the trials. Meanwhile, trials are read on the
+  hand-written texts, which fit one window, and on held-out, and never
+  on the depot texts.
+  The user chose to train both: from the commit after `dcb05281db`, a
+  window's first token is read as END in half of the windows, drawn by
+  the window's place in the walk and the order's seed alone. Every
+  reference is trained again so (`cobaye-0191` on), the END runs not
+  yet started are dropped, and every trial still queued runs at the new
+  commit; comparisons pair runs numbered 191 and above (FROM=191).
+
+## Large ideas (2026-12-05)
+
+The user turned the work toward large gains: ideas worth a large share
+of a size step, which at width 64 to 96 is 0.220 bits per byte on the
+hand-written texts (mean of three seeds). Candidates, each from a limit
+of today's models, with the share it would give if it worked (guesses,
+to rank them, not predictions):
+
+- **The first layer's values in every layer** (value residual), already
+  built: about 0.3 of a step at its first seed, waiting for the END runs
+  to say whether it holds.
+- **Compute spent where tokens are hard.** Every token goes through every
+  layer, though most are easy to predict. A router that sends only part
+  of the tokens through each layer's sublayers (*Mixture-of-Depths*,
+  Raposo et al., 2024, arXiv 2404.02258) spends the saved compute on a
+  wider or deeper model at the same cost. Share: 0.2 to 0.5, at equal
+  compute only, so the cost-adjusted score judges it.
+  Trial 21, its first version: **null experts** (MoE++, arXiv
+  2410.07348). Each routed layer's router scores 8 choices that compute
+  nothing beside 31 experts, with top_k 5: balancing gives each of the 39
+  choices the same load, so a token uses 0 to 5 experts, 3.97 on average
+  against the reference's 4, and the router decides which tokens get
+  fewer. The 3 hash-routed layers take 5 experts (no nulls there), about
+  1.6% more compute per token, which the cost-adjusted score counts.
+  Footprint 2,379,653 under 2,384,345. `64-nulls-lr3.2e-2` at seeds
+  195936478, 1, 2 (`cobaye-0150` to `0152`), and at 0.016 and 0.064 at
+  the first seed (`0153`, `0154`), against the END references
+  (`0138`, `0140`, `0142`).
+  Predicted: written -0.005 to -0.030 at 64 (up to 0.14 of a size step),
+  a gain that grows at 96 and 128, since a larger model has more experts
+  for the router to withhold. Refuted at 64 if the three-seed mean is
+  higher than the reference by more than 0.019; refuted as a large idea
+  if it gains less than 0.022 (a tenth of a step) at every rate.
+- **Attention that subtracts two maps** (*Differential Transformer*,
+  2024, arXiv 2410.05258: about 62% of the parameters for the same loss
+  from 830M to 13B, a constant factor, so about 0.7 of a size step at
+  every size; nothing published under 830M). Trial 22. Each pair of
+  heads reads the same keys and values, so its output RMSNorm(o_a -
+  lambda o_b)(1 - lambda_init) is (softmax_a - lambda softmax_b) V, the
+  paper's difference with maps that differ by their queries alone, since
+  the model has one key-value head.
+  - `64-diff-lr3.2e-2`: 4 query heads of 64 in 2 pairs, so the output
+    reads 128 as the reference's one head of 128; keys and values of 64;
+    28 experts instead of 32 to stay under the cap (footprint 2,370,373
+    under 2,384,345). Seeds 195936478, 1, 2 (`cobaye-0155` to `0157`),
+    and 0.016 and 0.064 at the first seed (`0158`, `0159`), against the
+    END references.
+  - `64-diff1pair-lr3.2e-2` (`0160`) against `64-h2x64-lr3.2e-2` at the
+    END commit (`0161`): the same two heads of 64, with and without the
+    difference, which isolates it from the change of heads.
+  Predicted: written -0.01 to -0.05 at 64 for `64-diff`, and the single
+  pair under its control by at least 0.01; a gain that holds or grows at
+  96 and 128, as the paper's constant factor says. Refuted at 64 if the
+  three-seed mean is above the reference's by more than 0.019, or if the
+  pair does no better than its control; refuted as a large idea if it
+  gains less than 0.022 at every rate.
+  Doubt on its cost: the counts give attention 12 x d_model x block_size
+  FLOPs per token whatever the heads, while 4 query heads of 64 compute
+  twice the scores of one head of 128; the cost-adjusted score then
+  undercounts `64-diff`'s attention, which is to be weighed by hand if
+  it wins by its cost.
+  Its runs were queued again at `f1cb9ba5c3` before any started: NorMuon
+  cut a differential layer's gate into the query heads instead of the
+  pairs its output reads.
+- **Shared experts for the tokens that need them** (*Mixture-of-Depths*,
+  arXiv 2404.02258, here on the feed-forward sublayer only). Trial 23.
+  In each router-balanced layer a router of its own sends half of the
+  tokens through the shared experts, weighted by its score, and the rest
+  past them; the half saved is spent on wider shared experts (79 instead
+  of 64), footprint 2,380,684 under 2,384,345. At width 64 the output
+  head takes most of the compute, so the trial asks whether choosing the
+  tokens costs less than the width buys; at a large size, where the
+  feed-forward part takes most of the compute, the same choice halves
+  it. `64-depth-lr3.2e-2` at seeds 195936478, 1, 2 (`cobaye-0162` to
+  `0164`), at 0.016 and 0.064 (`0165`, `0166`), against the END
+  references. Predicted: written -0.020 to +0.010 at 64, a gain that
+  grows with the size as the feed-forward share of compute grows.
+  Refuted at 64 if the mean is above the reference's by more than 0.019;
+  refuted as a large idea if it gains less than 0.022 at every rate and
+  does not gain more at 96 than at 64.
+- **Layers that share their experts** (*MoRE: Mixture of Reused
+  Experts*, 2026, arXiv 2609.18176: from 114M to 1.15B parameters, lower
+  perplexity than a plain MoE at equal parameters and compute; the
+  abstract gives no gap). Trial 24. Each run of P neighbouring
+  router-balanced layers shares one pool of their routed experts, n
+  each, and every layer chooses its k among all P n with its own router
+  and reads them through its own latent projections, which already tell
+  the layers apart, so the paper's depth embeddings are left out. The
+  held parameters stay those of separate experts, the routers grow by
+  P; the choices a layer can make grow from C(n, k) to C(P n, k), and
+  each expert is trained on the tokens of P layers.
+  - `64-pool2-lr3.2e-2`: pairs of layers, 30 experts each instead of 32
+    to pay for the routers (footprint 2,371,018 under 2,384,345). Seeds
+    195936478, 1, 2 (`cobaye-0167` to `0169`), 0.016 and 0.064
+    (`0170`, `0171`).
+  - `64-pool4-lr3.2e-2` (28 each, 2,369,758, `0172`) and
+    `64-pool8-lr3.2e-2` (25 each, all eight layers, 2,372,181,
+    `0173`): how the gain moves with the pool.
+  Predicted: written -0.005 to -0.03 at 64 for pairs, a gain that grows
+  from pairs to fours and falls by eight (the layers' needs part); at
+  96 and 128 a gain that holds, as the paper's constant gap from 114M
+  to 1.15B says. Refuted at 64 if the pairs' three-seed mean is above
+  the reference's by more than 0.019; refuted as a large idea if no
+  pool gains 0.022.
+- **Deeper and thinner at the same footprint** (*MobileLLM*, 2024,
+  arXiv 2402.14905: under a billion parameters, deep and thin beats wide
+  and shallow at equal parameters, 30 layers against 12 at 125M;
+  *DepthBench*, 2026, arXiv 2609.32534: Attention Residuals make added
+  depth pay again). Trial 25. The footprint is the geometric mean of
+  held and active parameters, and each layer adds about 70k active ones,
+  so depth is bought by thinning each layer: its attention head, its
+  shared experts, its count of routed experts. The reference has 11
+  layers (one head of 128, shared experts of 64, 32 experts). Every
+  shape keeps one Attention Residuals group per sublayer, as the
+  reference (22 groups): 34, 46 and 14.
+  - `64-deep17-lr3.2e-2`: 17 layers (3 window layers on each side of
+    the first exact one, then 2 groups of an exact layer and 4 sparse
+    ones), one head of 64, shared experts of 32, 24 experts; held
+    2,935,791, active 1,891,311, footprint 2,356,373; 4.45e7 FLOPs per
+    token against 3.55e7 (+25%, attention's cost per layer). Seeds
+    195936478, 1, 2 (`cobaye-0178` to `0180`), 0.016 and 0.064 (`0181`,
+    `0182`).
+  - `64-deep23-lr3.2e-2` (23 layers, a head of 64, the narrowest the
+    kernels take, shared experts of 16, 15 experts; footprint
+    2,368,059; 5.46e7 FLOPs, +54%; `0183`) and
+    `64-shallow7-lr3.2e-2` (7 layers, a head of 128, shared 136, 56
+    experts; 2,373,672; 2.90e7 FLOPs, -18%; `0184`): the shape of the
+    curve along the depth.
+  Predicted: written -0.01 to -0.05 at 64 for 17 layers, less or a loss
+  at 23 (shared experts of 16 hold too little), a loss of 0.01 to 0.04 at 7;
+  the cost-adjusted score gains less than the bits per byte, since the
+  deep shapes compute more. Refuted at 64 if 17 layers' three-seed mean
+  is above the reference's by more than 0.019 and 7 layers do no worse
+  than the reference; refuted as a large idea if 17 layers gain less
+  than 0.022 at every rate. Whatever comes, the three depths give the
+  loss along the depth at a fixed footprint, a relation for setting a
+  model's shape without training it.
+- **How the large ideas are chosen, corrected (2026-12-05).** Trials 21,
+  22 and 23 came from 2024 papers (MoE++, Differential Transformer,
+  Mixture-of-Depths), while the model already carries newer work on the
+  same parts: its attention is HySparse's (arXiv 2602.03560) and
+  HySparse2's (arXiv 2609.26368), sparse layers that reuse the exact
+  layer's choice of tokens and its values, and a second half whose keys
+  and values come from the first half's output. Differential attention
+  answers the noise of a full softmax over every token, which sparse
+  layers reading a chosen 1,024 already cut. From here the large ideas
+  come from the newest sources first, and an older idea runs only when
+  no newer work on the same part is already in the model. The queue
+  runs trials 24 (MoRE, 2026) and 25 (depth, 2026) before 21 to 23,
+  which stay queued for the knowledge they give.
+- **A loop whose passes decay** (*Loopback Transformer*, 2026, arXiv
+  2611.07226: a pass after the first starts from the loop's input plus a
+  quarter of the pass's change, with no parameter; from 374M to 3B it
+  beats a standard model of the same executed depth with 40 to 75% of
+  its parameters, nothing clear at 191M; with 8 passes at inference the
+  loss rises 0.060 against 0.454 for a plain loop). Trial 26. The model
+  already has the rule (`loop_decay`); trial 10 dropped it because a
+  size table cannot leave a cell empty, and a decay of 1 now means no
+  decay (h0 + 1 (out - h0) is out), so every other row writes 1 and
+  stays as it was. Same footprint as the reference; 1.82 times its
+  training compute for one loop, about 3.5 times for three, which the
+  cost-adjusted score pays.
+  - `64-loop1-decay-lr3.2e-2`: one loop, decay 0.25, seeds 195936478,
+    1, 2 (`cobaye-0185` to `0187`).
+  - `64-loop1-lr3.2e-2` at seed 195936478 again (`0188`): the plain
+    loop with END, its control (`0063` ran before END).
+  - `64-loop3-decay-lr3.2e-2` (`0189`): three loops, where the decay
+    should matter most.
+  Predicted: written -0.01 to -0.04 for one decayed loop against the
+  reference, and below the plain loop by at least 0.01; three decayed
+  loops below one. Refuted at 64 if the decayed loop does no better than
+  the plain one; refuted as a large idea if it gains less than 0.022
+  against the reference. The bits per byte judge it at equal parameters,
+  the cost-adjusted score at equal compute: the paper wins on the first
+  and not always on the second.
+- **Learning from the tokens that teach.** The loss weighs every token
+  alike, though many are already known or unlearnable noise. Training on
+  the tokens whose loss stands above a reference's (*Rho-1*, Lin et al.,
+  2024, arXiv 2404.07965), with the model's own averaged weights as the
+  reference so that no other model is needed. Share: 0.1 to 0.4; refuted
+  if the hand-written texts lose while the held-out part wins.
+  Set aside before any trial, by reasoning: Rho-1's selection works
+  because its reference was trained on text chosen for its quality, so
+  the excess loss marks the tokens that text teaches. The model's own
+  averaged weights follow the model within a few hundred updates, so
+  their excess loss is mostly noise, and it costs one more forward pass
+  per update (about a third more compute). It comes back only with a
+  reference trained on the hand-written kind of text, which needs a
+  corpus choice from the user.
+- **A model that reads its context twice.** Attention reads each earlier
+  token once, through one layer's keys; the loop already in the model
+  runs layers again on the same tokens. Untried here at a fixed
+  footprint with Attention Residuals. Share: unknown; the loop's first
+  trial (`0063`) lost 0.009 at one seed, inside noise.
+
+## Where the model is short (2026-12-05)
+
+The large ideas start from here: what a size step buys, split token by
+token, shows where a small model's capacity is short. The references at
+64 (`0032`, `0034`, `0035`) and at 96 (`0036`, `0082`, `0083`), before
+END, each pair's mean over three seeds, on the 688,490 tokens of the
+hand-written texts in nine languages, each text from its start (END)
+over at most 1,023 tokens; losses in nats per token, 4.685 at 64 and
+4.243 at 96.
+
+- **Size buys the rest of a word, not the next word.** Tokens inside a
+  word (not starting with a space or a line break) are 59% of the
+  tokens and take 71% of the gain, 0.534 nats each; the tokens that
+  start a word hold 49% of the loss and take 29% of the gain, 0.308
+  each. Completing a word is lexical memory, which grows with the
+  parameters; choosing the next word grows far less.
+- **Copying from the context stays costly and size barely helps.** A
+  token whose pair with the token before it already appeared earlier in
+  the text costs 2.057 nats at 64 and 1.830 at 96, a gain of 0.227,
+  under half the 0.556 of tokens never seen before. Whether the context
+  dictates the token is measured next, with three tokens of context.
+- **Position is not where it is short.** The gain per token is 0.44 to
+  0.46 from position 8 to past 512; the model uses its context no
+  worse at 64 than at 96, relative to its start.
+- Rarer tokens (ids above 4,096) lose most and gain most (6.121 nats,
+  0.514 gain); French gains most of the nine languages (0.596).
+
+- **The context rarely dictates the token, so copying is not where it is
+  short.** With three tokens of context, a token the earlier text
+  dictates (the same three tokens always followed by it) is 4.9% of the
+  tokens and 0.7% of the loss at 64, 0.632 nats at 64 and 0.508 at 96;
+  a token whose context appeared earlier followed by another token is
+  5.4% and 6.4% of the loss; tokens whose context never appeared are
+  88.6% of the tokens and 92.4% of the loss, 4.884 nats at 64 and 4.421
+  at 96. What is short is knowledge held in the weights, not reading
+  the context.
+- **Removing a part, one at a time** (mean loss on the same texts, in
+  nats; `0032` at 64, 4.718; `0036` at 96, 4.246). Window attention
+  costs most at both sizes (+2.73, +2.51); the shared experts +0.93 and
+  +1.18; the routed experts +0.34 and +0.45, under half the shared
+  experts though they hold most of the expert parameters. Exact
+  attention matters less at 96 (+0.56 to +0.17) and sparse attention
+  more (+0.59 to +1.16): at 96 the sparse layers do the long reading.
+  At 64 the first three layers carry most (+1.50, +1.40, +0.85 removed
+  whole); at 96 the weight spreads to the later layers. The routed
+  experts, the model's held memory, earn little for what they hold.
+
+Both point to lexical memory held cheaply: an n-gram table (Engram) or
+routed experts that earn more per parameter they hold.
+
+## Sorting at 96 on half its tokens (trial 27, 2026-12-05)
+
+From the user's correction: trials are sorted at one seed at 96 trained
+on half its tokens (`96h-*`, about a quarter of an hour each), and
+judged against the reference curve with `scripts/verdict.py`, which
+needs the 96 reference at half and at full length (`96h` and `0197`)
+and 64 (`0191`). No footprint cap: a trial that grows pays for it on
+the curve. A tenth of a size step is 0.022 bits per byte.
+
+Predictions, each a gain under the curve at 96h, one seed:
+
+- `96h-engram` (an Engram table of 5,003 rows at layer 2): the tokens
+  inside a word gain, +0.03 to +0.06; refuted if under +0.01. The
+  table's rows cost held parameters, so the curve charges it 0.08 of a
+  footprint doubling.
+- `96h-latent96` (routed experts work at the full width): +0.01 to
+  +0.03, if the routed experts are short of width rather than of use;
+  refuted if it falls on the curve.
+- `96h-deep17` (17 layers at the same width): +0.02, from the later
+  layers taking weight at 96; refuted under +0.005.
+- `96h-loop1-decay` (one decaying loop, 1.66 times the compute): it
+  must gain past 0.07 to beat the curve's compute slope; predicted to
+  fall under it.
+- `96h-pool2` and `96h-vres`: on the curve within 0.02.
+
+Queued behind them, written before any of them ran:
+
+- `96h-engram-big` (50,021 rows, 1.8 times the footprint): if lexical
+  memory is what is short, ten times the rows gain more than the 5,003
+  table, past the 0.08 the curve charges; refuted if it gains no more.
+- `96h-engram-l1` (the table at layer 1): within 0.01 of layer 2.
+- `96h-e16w96` (16 routed experts twice as wide, the same held
+  parameters): if the routed experts earn little because each is too
+  narrow, +0.01 to +0.02; refuted on the curve.
+- `96h` at seed 1: the spread at this size and length, which the
+  verdict needs.
+
+`0191` (64, half the windows on END) reads 2.3054 bits per byte on the
+written texts, between `0032` without END (2.3151) and `0138` with END
+always (2.2832), one seed each.
+
+Trial 27, first reading (one seed, before the curve): `0200` (96h)
+reads 2.1910 bits per byte on the written texts and 1.4711 on the
+held-out part; `0201` (Engram, 5,003 rows) 2.1741 and 1.4555, gains of
+0.017 and 0.016 for 1.12 times the footprint. Under the predicted 0.03,
+above the 0.01 that refutes it: not shown yet. Its gain falls where the
+mechanism says: tokens inside a word are 59% of the tokens and take
+79% of the gain (0.053 nats each, 0.021 for tokens that start a word).
+The table does hold lexical memory; whether more rows buy more is
+`0208`'s question.
+
+`0211` (the word so far, one seed): 2.1710 on the written texts and
+1.4476 on the held-out part, against `0201`'s 2.1741 and 1.4555: +0.003
+and +0.008. On the written texts that is under the +0.004 that refutes
+the prediction; on the held-out part it holds. Its gain over `0200` is
+0.064 nats per token inside a word (`0201`: 0.053) and 0.025 at a word
+start (0.021): the word gram adds where it was meant to, a little. Not
+shown at one seed; it gets a second seed only if `0208` or the head's
+trials do not take the lead.
+
+Trial 28, the word so far (an idea of ours, from the measures above):
+Engram's N-grams are the last two or three tokens whatever they are, so
+a token inside a long word is read through its last pieces only, and
+across a word start the table mixes two words. `engram_word` adds one
+more gram per hash head: the tokens since the last that starts a word
+(its text begins with whitespace), at most six. `96h-engram-word` is
+`96h-engram` with it, 8 more tables of the same size. Predicted: the
+tokens inside a word gain 0.01 to 0.02 nats more than with `0201`'s
+table, written-text gain +0.008 to +0.015 over `0201`; refuted if under
++0.004, which at one seed reads as no effect, so it gets a second seed
+if it lands between.
+
+`0202` (routed experts at the full width, 1.26 times the footprint)
+reads 2.1848 on the written texts and 1.4646 on the held-out part, a
+gain of 0.006 and 0.007 over `0200`: on or above the curve once its
+footprint is paid, so the routed experts are not short of width. Left.
+
+Engram's follow-ups, queued before `0211` and `0208` end, each against
+`0201`:
+
+- `96h-engram-o4` (N-grams up to 4, 24 tables instead of 16): the
+  longer gram reaches further into a word; +0.005 to +0.01.
+- `96h-engram-2layers` (a second table at layer 6): if the later layers
+  also read memory, +0.005; refuted on the curve.
+- `96h-engram-word-big` (the word gram with 50,021 rows): only worth
+  its 1.8 times the footprint if `0208` shows that rows buy memory.
+
+## The softmax bottleneck (trial 29, 2026-12-05)
+
+At width 96 and 16,384 tokens, the matrix of log-probabilities over
+contexts has rank at most 97. Published work puts the point where a
+head's rank starts to cost quality near 1,000 (*Why do small language
+models underperform?*, 2024, arXiv 2404.07647), and finds the head also
+throws away 95 to 99% of the gradient's norm at low rank (*Lost in
+Backpropagation*, 2026, arXiv 2603.10145). If the rank binds here, it
+binds most on sharp, context-specific distributions, such as the end of
+a word already started: what a size step buys (64 to 96 raises the rank
+from 65 to 97). A model of width 1,024 or more with this vocabulary is
+far less bound, so this limit is one the cobaye has and large models
+lack: it may mask or inflate every trial's effect here.
+
+Measured first, without training a model: on the frozen `0200` and
+`0032`, a linear head of the same rank retrained on their hidden
+states (the control) against a nonlinear head of rank up to 1,120,
+trained the same way on the depot texts, both read on the written
+texts. Predicted: the nonlinear head beats the control by 0.05 nats or
+more at 96 and more at 64; refuted if under 0.02.
+
+`96h-sigsoft` (z + log σ(z) on the scores, no parameter) lifts the rank
+past the width at no cost. Predicted +0.01 to +0.03 on the written
+texts if the rank binds; on the reference within 0.01 otherwise.
+
+The family Pocket (`data/orders/pocket.json`), models meant for use,
+has widths 64 to 256 with the same vocabulary of 16,384: every size of
+it sits under the rank where published work finds the head costs
+quality, so an answer here serves those models directly, and the family
+`coherent` at 512 in part.
+
+Question for the user: if the rank binds, should the cobaye family get
+a head of high rank, so that its trials measure what large models
+would gain rather than what a narrow head allows?
+
+`96h-mos4` (a mixture of 4 softmaxes sharing the table of rows,
+`head_facets`, arXiv 1711.03953): log-probabilities of rank up to 4
+times the width, for 37,632 more parameters and about twice the head's
+compute. Predicted +0.03 or more on the written texts if the rank
+binds, which must also clear the curve's charge for the compute;
+refuted under +0.01.
+
+An idea of ours that joins the two limits measured: a head that reads
+memory. Engram's rows are added to a layer's input, so whatever they
+hold must pass through the hidden state of width D to reach the scores,
+and through a head of rank D + 1. A second, low-rank head fed by the
+lookup itself, scores = W h + W₂ g(e) with e the gram rows and W₂ a
+table of V × r, adds up to r to the rank where the memory says the
+token is (the end of a word), for V × r held parameters and no
+attention or layer compute. Hypothesis: if `0216` or the head probe
+shows the rank binds and Engram's gain lies inside words, this head
+gains more inside words than Engram at layer 2 alone. Built only once
+the probe answers.
+
+Built while the probe ran (`memory_head`, engram.MemoryHead): its own
+tables of 5,003 rows with the word gram, a code of rank 32 and a W₂ of
+32 × 16,384 that starts at zero. `96h-memhead32`: 1.20 times the
+reference's footprint and 1.06 times its compute, with no Engram in the
+layers, so it is read against `0201` (Engram at layer 2, 1.12 times the
+footprint) as well as `0200`. Predicted: inside a word it gains at least
+as much as `0201` (0.053 nats), and on the written texts +0.02 or more
+over `0200`; refuted if under `0201`'s +0.017.
+
+How the head probe will be read. The nonlinear head holds 16.8M
+parameters and trains on about 5M tokens of depot texts, so it can learn
+those texts by heart; it is read on the written texts, which it never
+saw. A gain over the control therefore shows the rank binds; no gain
+says little, since overfitting could hide it, and then `0216` (whose
+facets add 37,632 parameters only) decides. If the rank binds:
+
+- the gain inside words against at word starts says whether the rank
+  is what a size step buys inside words, or a cost spread over all
+  tokens;
+- a gain larger at 64 than at 96 says the cost falls as the width
+  grows, as the rank argument predicts, and gives its rate;
+- the Pocket sizes (64 to 256) carry the cost with them, so the answer
+  becomes a candidate for those models, and the cobaye's other trials
+  are read knowing that part of what a size step buys is rank.
+
+The probe as first run read nothing: trained on the depot texts and
+read on the written ones, even the retrained linear head lost (4.3795
+against the original 4.2880 nats at 96), and the nonlinear head, its
+trained head left free at a rate of 1e-3, broke (6.28). It runs again
+read on a held-out tenth of the same texts, the trained head frozen,
+at 3e-4.
+Run again so, it still reads nothing: on the held-out tenth (484,859
+tokens), the original head 5.2371 nats at 96h and 5.5351 at 64, the
+retrained linear head 5.3598 and 5.6767, the nonlinear head 6.1464 and
+6.9787. Every retrained head loses, the large one most: 4.4M tokens
+are too few to train a head of 16.8M parameters, which learns the
+training texts by heart. Left: a probe of the head needs the training
+corpus, and `0216` answers the question by training instead.
+
+Effective ranks (the exponential of the entropy of the normalized
+singular values), on 18 written texts of up to 512 tokens: the head
+uses 60.1 of 64 dimensions at 64, 90.4 of 96 at 96 and 90.5 at 96h; the
+final hidden states 51.6, 78.4 and 77.6; the centred log-probabilities
+45.3, 67.4 and 66.1. The head leaves almost no dimension unused, which a
+head with rank to spare would: consistent with a saturated head, not a
+proof of it.
+
+`0215` (sigsoftmax), validation loss against `0200` at the same
+updates: +0.027 at 96, +0.018 to +0.054 up to 512, +0.013 at 656. The
+cheapest lift of the rank does not help so far.
+Its result, one seed: 2.1859 on the written texts and 1.4777 on the
+held-out part, against `0200`'s 2.1910 and 1.4711: -0.005 and +0.007,
+both inside the noise, and its 0.009 nats per token are spread evenly
+over tokens inside a word and at a word start. Refuted as an answer at
+this size: a lift of the rank that costs nothing does nothing here.
+`0216` (four facets) says whether a real rank lift does.
+
+Withdrawn (the rank does not bind, see `0220`). Question for the user: the other answer published to the bottleneck
+is a smaller vocabulary (the rank needed grows with it). The vocabulary
+belongs to the corpus, which trials leave as it is. If the probe shows
+the rank binds, is a trial of the cobaye on a vocabulary of 8,192 (the
+same corpus tokenized again) allowed? The work goes on with the heads
+meanwhile.
+
+## The routed experts route by the token (2026-12-05)
+
+Why the routed experts earn little for what they hold: on `0200` (96h),
+over 180 written texts, the share of the first chosen expert's entropy
+that the token id alone explains (mutual information over entropy; the
+same estimate with the experts shuffled against the tokens gives 11%,
+the floor rare tokens make it read): 93% at layer 4, 75 to 81% at
+layers 5, 8, 9, 10 and 11, 76% at layer 8, and 53% at layer 7, the
+second exact layer. The routers use 3.3 to 4.7 bits of the 5 that 32
+experts allow. So at this size the routed experts act mostly as a
+memory keyed by the current token, a unigram memory computed by matrix
+products, while Engram's tables hold bigrams and trigrams for one read
+each. This agrees with *Mixture of Parrots* (experts add memorization
+more than reasoning).
+
+Hypothesis: the held parameters of the routed experts would do more as
+tables keyed by longer contexts, or routing would do more if what it
+reads were less lexical. A trial: part of the routed experts' held
+parameters moved into Engram's rows at equal footprint, against `0201`.
+
+`96h-e16-engram10k`: 16 routed experts instead of 32 and Engram's tables
+at 10,007 rows instead of 5,003, the footprint of `0201` within 0.2%.
+Predicted: on or under `0201` by 0.005 or more on the written texts, the
+gain inside words larger than `0201`'s 0.053 nats; refuted if it loses
+0.01 or more to `0201`, which would mean the routed experts hold more
+than a token-keyed memory.
+
+An idea of ours from the same measure: if the routers choose by the
+token because the hidden state is still mostly the token's embedding,
+a router that reads its input less the token's normalized embedding
+(`context_routing`, a learned scale per dimension) chooses on what the
+context added. `96h-ctxroute`: D more parameters per routed layer.
+Predicted: the token id explains under half the routers' entropy, and
+the written texts gain +0.01 or more; refuted if it reads on `0200`
+within 0.01.
+
+## Tracks not yet tried
+
+From the Notion database "Papiers" and `docs/knowledge`, newest first
+where they conflict:
+
+- A frozen vocabulary table (*Embeddings Are Overpriced?*, 2026, arXiv
+  2610.22428, abstract only): binary codes drawn from a pre-trained
+  table, which loses 0.20 nat. Not a trial here: the codes come from a
+  model already trained, and the footprint counts held parameters.
+
+- A logit cap or a z-loss, which may let a rate above 0.032 train (arXiv
+  2309.14322 trains 2.4M models up to 0.1 with QK-norm).
+- A head width of 64 instead of 128 at widths 64 to 128, where one head
+  of 128 is wider than the model.
+- Fewer, wider routed experts at the smallest sizes (32 experts of width
+  32 at a width of 64).
+- More depth, which Attention Residuals make pay again (*DepthBench*,
+  arXiv 2609.32534).
+- Weight decay above 0.1 for few updates (*Power Lines*, arXiv
+  2505.13738; *Frontier Pre-training at Microsoft AI*).
+- A vocabulary of about 8,192 instead of 16,384, its freed parameters
+  put into width (*Scaling Laws with Vocabulary*, 2024, arXiv
+  2407.13623, from width 512 up). Not a trial here: the vocabulary is
+  the corpus's, which trials leave as it is; it needs the user's choice.
+- A wide stream with narrow middle layers (*Variable-Width Transformers*,
+  2026, arXiv 2606.18246: the middle at 30% of the width, the narrowest
+  point at 75% of the depth; 22% less compute for the same loss from
+  200M). If trial 17's wider shapes win, this keeps the head's rank while
+  giving back the middle's parameters.
+- Twin embeddings with a gated output (*onóna*, arXiv 2611.10556), and
+  sigsoftmax alone at no parameter cost.
+
+## A generated input table is weighed and not run (2026-12-05)
+
+*Leviathan* (2026, arXiv 2601.22040) replaces the input table by a small
+network of the token's index written in three base-b digits, keeps a
+whole untied head, and gains on one shared table 0.021 nats at 200M,
+0.060 at 400M and 0.087 at 1.2B, almost all of it on tokens seen fewer
+than 1,000 times. But at 200M it starts behind and crosses the shared
+table only near 3B tokens (2.5B at 400M), and it holds a second V·D
+table. The cobayes read about 100M tokens and their tables already
+outweigh their bodies, so it would be judged before its crossing and
+pay a second table: predicted to lose at every cobaye size, not run.
+What it says that we can use: a shared table's cost falls on rare
+tokens, so a cheaper answer at our scale would add to the shared input
+row a composed code of the index rather than replace it. Left open,
+behind the queued trials.
+
+
+
+The token-keyed routing holds at every size: on 54 texts, 73 to 84% at
+64, 75 to 89% at 96 and 76 to 84% at 128 (old reference `0005`),
+against 20 to 21% shuffled; the middle layer that reads less at 64 and
+96 (50%, 56%) reads 82% at 128. Nothing in it fades as the model grows,
+so `0218` and `0219` matter at every judging size.
+
+`0216` (four facets) under way: validation loss 4.1425 at update 384
+against `0200`'s 4.1735 (-0.031), where sigsoftmax read 4.1920
+(+0.019). A real lift of the head's rank gains early where the free
+one lost. Its cost: 115.0 MFLOP per token against 58.2 (the head runs
+four times), so it spends twice the reference's compute, the compute of
+`0197` (96 on all its tokens), which is its control at equal FLOPs on
+the curve. Its wall time is 15 times the reference's (3,296 s against
+220 s at update 384): the facets leave the fused head and loss for
+checkpointed chunks of 4,096 tokens in FP32, which sigsoftmax already
+paid 2.5 times for. A fused kernel for the facets is worth writing only
+if `0216` lands under the curve.
+
+The facets' loss is now fused (commit 7307195868): the kernel gives each
+facet's own loss and gradient, and the mixture only weighs each
+facet's row by its share of the target's probability. On 16,384
+tokens at width 96, four facets and 16,384 scores, the same loss in 42
+ms against 625 and 0.38 GiB at peak against 5.61. `0216` is stopped at
+update 384 (it would have held the GPU over two more hours) and runs
+again as `0220`, the same order on the fused code; `0216`'s early
+reading stands as the sort. The memory head's scores join the fused
+kernel too (commit 372fa4e835): the hidden state and the code side by
+side, read by the two tables side by side, exactly when the head has no
+cap and no sigsoftmax; `0217` runs on it.
+`0216` did not stop on SIGTERM: from stage 5 on (windows of 2,048
+tokens, the layers recomputed 4 windows per pass) it wrote nothing for
+20 minutes with the GPU at 0%, so it was killed. Whether the unfused
+facets hung or only crawled on the host is not known; the fused path
+leaves that stage's memory far lower, which `0220` shows.
+`0220` on the fused path: update 192 at 236 s against 1,844 s for
+`0216`, about 2.3 times the reference's time for twice its FLOPs, and
+the same validation loss as the unfused run (5.8202 against 5.8089 at
+update 96, 4.9449 against 4.9363 at 192).
+
+`96h-mos2`, written before `0220` ends and run only if `0220` lands
+under the curve: two facets, 77.2 MFLOP per token against 115.0 for
+four and 58.2 for one. If the rank is what binds, the first facet added
+does most of the work (the rank goes from 97 to about 194, already past
+what four facets of width 96 add per facet): predicted to keep at
+least two thirds of `0220`'s gain under the curve for a third of its
+extra compute. Refuted if its gain under the curve is under half of
+`0220`'s, which would make the gain follow the compute spent in the
+head rather than the rank.
+
+`0220` (four facets, fused), one seed: 1.4652 on the held-out part and
+2.1947 on the written texts, against `0200`'s 1.4711 and 2.1910:
+-0.006 and +0.004, both in the noise, for twice the FLOPs. Its lead in
+validation loss (-0.031 at update 384) closed by the end; its 0.005
+nats per token over the written texts are all at word starts, inside
+words it loses 0.003. Refuted: the head's rank does not bind the final
+loss of the cobaye at 96h, so the softmax bottleneck is not where the
+small cobayes lose. `96h-mos2` is not run. The memory head (`0217`)
+still runs: it adds a memory of the last tokens to the scores, which
+is more than a rank. Written in
+`docs/knowledge/width-and-vocabulary.md`. The question to the user
+about a smaller vocabulary loses its reason and is withdrawn.
+
+## A memory read by meaning in place of half the experts (2026-12-05)
+
+The measured limit: the routed experts act as a memory keyed by the
+token, computed by three matrix products per expert, and Engram's
+tables are keyed by the last tokens' ids; nothing in the cobaye keeps
+a memory keyed by what the context means, where 92% of the loss sits
+(contexts that do not dictate the token). *Memory Layers at Scale*
+(2024, arXiv 2412.09764) finds a memory of product keys beats routed
+experts at equal compute and parameters. `key_memory.KeyMemory`: 4
+heads, each scoring two halves of a query against 100 half-keys,
+reading the 16 best of 10,000 rows of width 96, gated by SiLU, its
+output starting at zero; at layer 6, in the experts sublayer beside the
+experts. `96h-e16-keymem10k`: 16 routed experts instead of 32 and that
+memory, footprint 0.996 of `0200`'s, 58.7 MFLOP per token against 58.2.
+Against `0200`. Predicted: -0.01 or better on the written texts, the
+gain mostly on tokens starting a word (Engram's falls inside words),
+so the two should add. Refuted if it reads +0.01 or worse, which would
+say that at this size a memory read by meaning does no better than the
+experts it replaces.
+
+`0217` (memory head, rank 32, word gram), one seed: 1.4458 on the
+held-out part and 2.1714 on the written texts, against `0200`'s 1.4711
+and 2.1910 (-0.025, -0.020), footprint 5.58M against 4.67M, 61.4 MFLOP
+per token against 58.2. Its 0.049 nats per token fall 86% inside words.
+It lands where `0211` (Engram with the word gram at layer 2: 1.4476,
+2.1710, footprint 5.47M) lands: the same N-gram memory read at the
+output instead of in a layer does the same, so the prediction that the
+output's rank would add to it is refuted with `0220`. Whether either
+pays its 17 to 20% of footprint waits on the curve, so `0197` moves up
+the queue to run next.
+
+`0218` (16 experts, Engram at 10,007 rows, `0201`'s footprint), one
+seed: 1.4507 held-out and 2.1809 written, against `0201`'s 1.4555 and
+2.1741: -0.005 and +0.007, both in the noise. Neither the predicted
+gain (-0.005 or better on the written texts) nor the refutation (+0.01
+or worse). Its gain inside words over `0200` is 0.047 nats against
+`0201`'s 0.053 with half the rows: doubling the rows did not raise it,
+and the experts given up cost about what the rows brought. At this
+size a parameter moved from the routed experts to Engram's rows is
+worth about the same; token-keyed routing does not make the experts
+worse than a table. Engram's rows past 5,003 add little (the published
+gain grows with the logarithm of the rows), which `0208` (50,021 rows)
+measures directly.
+
+## The night of 2026-12-05 (written before any of them ran)
+
+Each against its control at the same seed, one seed unless said; a gap
+under 0.01 bits per byte is noise until more seeds.
+
+- **Seeds of the best candidate.** `96h-engram-word` at seeds 1 and 2,
+  with `0200`'s order at seeds 1 (`0207`) and 2: whether its -0.020 on
+  the written texts holds. Predicted: -0.015 to -0.025 at each seed.
+- **Engram's tables at another rate** (`table_lr_factor`, 5 by default,
+  never tried): 1.6 and 16 against `0211`. A row is read by few tokens,
+  so its updates are rare; predicted: 16 gains 0.005 or more, 1.6 loses
+  as much. Refuted if both land within 0.005 of `0211`.
+- **Combinations with the word gram.** Context routing with it, against
+  `0211`: predicted to add `0219`'s effect, whatever it is, within
+  0.005. The key memory with it (16 experts), against `0211` at equal
+  footprint: predicted -0.01, since the two memories key different
+  things (the last tokens, the context's meaning). Refuted if it reads
+  +0.005 or worse.
+- **Where and how large the key memory is.** At layer 3 instead of 6,
+  against `0221`: predicted within 0.005 (the published layers sit in
+  the middle). With all 32 experts (footprint 5.14M), against `0200` and
+  on the curve: predicted -0.01 or better. With 8 experts and 16,384
+  rows at `0200`'s footprint, against `0221`: if the memory is worth
+  more than the experts per parameter, it gains 0.005 more; refuted if
+  it loses 0.01 to `0221`.
+- **The same three at 64** (ctxroute, engram word, key memory with 16
+  experts and 6,400 rows at the reference's footprint), against `0191`
+  (64, END first): each gain predicted the same sign as at 96h and at
+  least half its size, which says how it moves with the width.
+
+The key memory's values and half-keys take the tables' role in the
+optimizer, so they move at `table_lr_factor` (5) times the rate.
+
+## The curve (2026-12-05, `0197` in)
+
+References: `0191` (64, 2.3054), `0197` (96 on all its tokens, 2.0746)
+and `0200` (96 on half, 2.1910); three points for three coefficients,
+so the fit is exact and carries no error of its own. Doubling the
+tokens at 96 gains 0.116 bits per byte on the written texts; the size
+step 64 to 96 is 0.231. Gains under the curve, one seed each: Engram
+(`0201`) 0.009, with the word gram (`0211`) 0.009, memory head
+(`0217`) 0.003, half the experts into Engram (`0218`) 0.002,
+sigsoftmax (`0215`) 0.005, four facets (`0220`) -0.067 (its doubled
+FLOPs would have bought 0.116). Every one is under a tenth of a step
+(0.023): tweaks at best. Engram's raw 0.020 is mostly the 17% of
+footprint it adds. So the night's queue puts the trials at an equal
+footprint first (key memory variants and the 64 runs), and Engram's
+seeds and rates last.
+
+`0219` (context routing), one seed: 1.4701 held-out and 2.1852 written
+against `0200`'s 1.4711 and 2.1910 (-0.001, -0.006), at the same
+footprint and FLOPs: within the noise, so the prediction (-0.01 or
+better) is refuted. Whether its routers stopped choosing by the token
+is measured next, to tell a routing that changed and did not help from
+one that did not change.
+
+`0221` (key memory) trains at 129 s for 192 updates against about 104
+s for `0200`, its validation loss 5.1621 there against 5.2821.
+Measured on `0219` (54 written texts): the token id explains 87 to 99%
+of the first chosen expert's entropy in every routed layer (99% at
+layer 6), against 53 to 93% in `0200`, with the routers spread wider
+(4.5 to 4.9 bits of 5, against 3.3 to 4.7). Taking the token's
+embedding out of what the router reads made the routing more lexical,
+not less: the hidden state carries the token's identity beyond its
+embedding, and training drives the experts toward token-keyed memory
+whatever the router reads. The hypothesis that the routing is lexical
+because the input is still mostly the embedding is refuted.
+
+`0221` (key memory, 16 experts, `0200`'s footprint), one seed: 1.4838
+held-out and 2.2020 written against 1.4711 and 2.1910 (+0.013,
++0.011): refuted at the threshold written. It loses on both kinds of
+token (0.017 nats inside words, 0.026 at word starts), and its early
+lead (-0.12 at update 192) closed, as the four facets' did. Two
+readings: half the experts were worth more than 10,000 rows, or the
+memory learns badly with its values and half-keys at 5 times the rate
+(the tables' role). `0229` (the memory beside all 32 experts) tells the
+first; `96h-keymem10k-tlr1` (the same at the base rate, `0235`)
+tells the second, against `0229`. Predicted: `0229` lands under `0200`
+by 0.005 or more on the written texts; `0235` beats `0229` by 0.005 or
+more. Both run first in the night.
+
+`0212` (Engram up to 4-grams, footprint 5.47M as `0211`), one seed:
+1.4527 held-out and 2.1721 written, against `0211`'s 1.4476 and 2.1710
+and `0201`'s 1.4555 and 2.1741: the 4-gram does what the word gram
+does, within the noise, and both stay a tweak on the curve (about
+0.009 under it). Engram's gram choice is settled at this size.
+
+`0229` (key memory beside all 32 experts, footprint 5.14M), one seed:
+1.4733 held-out and 2.1827 written against `0200`'s 1.4711 and 2.1910
+(+0.002, -0.008): within the noise, and a tweak on the curve. The
+prediction (-0.005 or better on the written texts) holds on the
+written texts alone and not on the held-out part. So the memory adds
+almost nothing even when nothing is taken from the experts: `0221`
+lost because the memory is worth less than the experts it replaced,
+and what it adds alone is near zero at 10,000 rows. `0235` (the same at
+the base rate) says whether its rate held it back.
+
+## The night of 2026-12-05, as it went
+
+The queue ran `0235`, then stalled at 00:20 for eleven hours: the
+early-stop watcher sent SIGTERM to `0213` (Engram at layers 2 and 6),
+whose validation loss read 3.9065 at update 656 against `0200`'s 3.7563
+(+0.150), and the run never exited, waiting on a lock with the GPU idle,
+without writing the runner's "SIGTERM: stopping" line. `0216` hung the
+same way after a SIGTERM. Both times the signal went to uv and to its
+Python child at once. The runner's handler should stop at the end of
+the update, and a second signal should kill at once; neither happened.
+Cause unknown (no stack: ptrace is refused there). A bug outside the
+trials, reported to the user. The watcher now kills the Python process
+with SIGKILL, and kills any training whose log stays silent 20
+minutes.
+
+`0235` (key memory beside all 32 experts, at the base rate instead of
+5 times), one seed: 1.4657 held-out and 2.1811 written, against
+`0229`'s 1.4733 and 2.1827 (-0.008, -0.002), and `0200`'s 1.4711 and
+2.1910. The prediction (beats `0229` by 0.005) holds on the held-out
+part only; both within the noise. The memory stays a tweak at any rate
+tried: at 10,000 rows of width 96 it holds about 1M numbers, and the
+cobaye at 107M tokens does not fill it.
+
+## Architecture tracks chosen with the user (2026-12-06)
+
+The user chose four tracks, all on the architecture: the layout of the
+layers, an input that knows each token's spelling, a head that shares
+it, and recurrent layers in place of window layers. The low-value
+trials left from the night are dropped (`0227`, `0228`, `0231`, Engram's
+rates and seeds).
+
+**Layout.** Window attention weighs most in the ablations (+2.73 nats
+removed at 64, +2.51 at 96) and the second half's exact layer least
+(layer 6, +0.02 at 64, +0.06 at 96), while the sparse layers weigh
++0.59 at 64 and +1.16 at 96. At 11 layers, more depth to local
+attention: `96h-w3s3` (W W W E W W W E S S S, footprint +1%) and
+`96h-w4s1` (four windows on each side, one sparse layer, +2%). Predicted:
+`w3s3` -0.01 on the written texts, `w4s1` about the same or worse
+(the sparse layers' long reach weighs more at 96 than at 64). Refuted
+if both read +0.01 or worse, which would say the reference's balance of
+local and long reach is already right at 96.
+
+**Spelling.** Every capacity added so far leads early and ends where
+the reference ends, while doubling the tokens gains 0.116: the cobaye
+is limited by what it sees. A token's row learns only where that token
+appears; Engram's gain falls inside words, where the pieces of a word
+must be composed. `spelling.Spelling` adds to a token's row the mean of
+the rows of its hashed byte n-grams (1 to 3, with start and end marks,
+4,096 shared rows of width 96, starting at zero), so tokens that share
+letters share what they learn, as fastText does for words.
+`96h-spell-input` adds it to what the layers read; `96h-spell-both`
+adds it to the one shared table, so the output head's rows are spelled
+too. Footprint 4.82M (+3.3%), the same FLOPs. Predicted: `input` -0.01
+or better on the written texts, the gain largest on rare tokens and
+inside words; `both` better than `input` by 0.005 (the head is where
+rare tokens are hardest to predict). Refuted if `input` reads within
+0.005 of `0200`, which would say a row per token already learns as
+fast as shared spellings at 107M tokens.
+
+**Moved to size 96 (2026-12-06).** The user asked for runs that read
+more tokens: the cobaye 96h reads about 23 tokens per parameter, near
+Chinchilla's ratio, while the models WPT aims at read 100 or more, so a
+change that adds capacity may only show once the model reads more. The
+user chose twice the tokens; unique tokens are worth at least repeated
+ones (*Scaling Data-Constrained Language Models*, 2023, arXiv
+2305.16264), and size 96 is 96h on twice its tokens, with its reference
+`0197` (2.0746 written) on the curve. So the layout and spelling trials
+run at 96 instead of 96h (`0240` to `0243`), with the same predictions
+against `0197`, and the 96h ones (`0236` to `0239`) are dropped. The
+added-memory track (Engram, key memory, memory head) is closed by the
+rule of breadth: its waiting trials (`0208`, `0210`, `0214`, `0233`,
+`0234`) are dropped. Open: whether the memories that tied at 96h pull
+ahead at 96, which `0197` against `0201`-like rows at 96 would show.
+
+## Where the cobaye's data term meets its size term (2026-12-06)
+
+The ratio of tokens per parameter decides which term of the loss a trial
+can move: near 20 the data term weighs as much as the size term, so a
+change that adds capacity meets a model short of tokens, as the added
+memories did (ahead early, level at the end), while the models WPT aims
+at read 200 to 1,000 tokens per parameter, where the size term dominates
+(`docs/knowledge/size-and-tokens.md`). The user wants a cobaye that both
+iterates fast and says something of large models, so the ratio is chosen
+from our own measure, with a margin for the architecture changes and
+seeds that will run on it.
+
+The measure: size 96 at 4 and 8 times 107M tokens (428M and 856M, 92 and
+183 tokens per footprint parameter), beside `0200` (107M) and `0197`
+(214M), all at seed 195936478. A fit L(D) = E + B/D^β on the four
+lengths gives the cobaye's own β and the loss its size tends to.
+Predicted, from the Chinchilla refit's β = 0.37: each doubling gains
+0.78 of the one before, 0.116, then about 0.090, then about 0.070, on
+the hand-written texts. Refuted if the gains fall faster than 0.6 per
+doubling (the cobaye is nearer its size's floor than the refit says, and
+a short ratio suffices) or slower than 0.9 (the data term weighs more
+here, and a longer ratio is needed).
+
+The four lengths read prefixes of the one corpus every cobaye reads
+(built at 1,179,648,000 tokens), so `0200` and `0197` keep what they
+read. Confound: a prefix holds the snapshot's own mix of the five
+shares until a tag set of the build reaches its budget, so a longer
+prefix may read another mix; the corpus job's record of each tag set
+would say where. Rows `96x4` and `96x8` (428,221,752 and 856,443,504
+tokens), runs `0244` and `0245`.
+
+**Recurrent layers in the window layers' place.** Window attention
+weighs most in the ablations, and a window layer reads only its last
+WINDOW tokens, while the second half's exact layer, the one that reads
+everything, weighs least (+0.02 at 64, +0.06 at 96): the long reach the
+model has is little used, perhaps because it is too costly to learn
+through. A Gated DeltaNet (arXiv 2412.06464, `delta.py`) reads every
+earlier token through a decaying matrix per head, with a bias to what is
+near from its decay, at a fixed cost per token; the paper's hybrids of it
+with attention beat a transformer at 1.3B. `96-delta2` makes layers 2
+and 5 Gated DeltaNets and keeps windows at 1 and 4 (footprint 4.72M,
+FLOPs 55.9M per token against 58.2M); `96-delta4` makes all four
+(4.78M, 53.7M). Predicted: `delta2` -0.01 on the written texts against
+`0197`, `delta4` about level (it loses the window's exact recall of
+nearby tokens). Refuted if `delta2` reads +0.01 or worse, which would
+say a window layer's exact local reading is worth more here than
+reaching every token. Both run before the crossing measure (`0246`,
+`0247`).
+
+**`0240` (spelling on the input, size 96): refuted.** Written 2.0769
+against `0197`'s 2.0746, held-out 1.3569 against 1.3579; under the
+curve -0.0044 (it pays for its 3.3% more footprint), one seed. It led
+early (validation 5.254 against 5.282 at update 192), then ended level,
+as every addition did at 96h. So shared spellings on the input do not
+teach rare tokens faster at 214M tokens: a token row learns as fast as
+its byte n-grams would. `0243` (the spelled table shared with the head)
+still runs: it tests the output side, which this one did not.
+
+**H-Net (learned cuts over bytes): open, deferred.** The user proposed
+going further than spelling, to a model that reads bytes and learns its
+cuts. Reasoned with the user: the published H-Net passes tokens only
+after 30B to 100B bytes, and the cobaye 96 reads 0.73B, so a trial now
+would measure the delay, not the idea. It waits for two answers: the
+crossing measure (`0244`, `0245`), which sets how long a cobaye can
+read, and the DeltaNet trials (`0246`, `0247`), since the cuts need
+recurrent layers on the bytes. Written as hypotheses in
+`docs/knowledge/learned-chunking.md`.
+
+**`0241` (layout W W W E W W W E S S S, size 96): a tweak.** Written
+2.0693 against `0197`'s 2.0746 (-0.0053), held-out 1.3539 against
+1.3579; under the curve +0.0042, a fiftieth of a size step, one seed.
+Predicted -0.01, not refuted (the refutation needed both layouts at
++0.01 or worse), but below a tenth of a step: moving depth from the
+sparse layers to windows changes little at 96. `0242` (four windows a
+side, one sparse layer) says whether more of the same moves further.
+
+**`0242` (layout W W W W E W W W W E S, size 96): a tweak; the layout
+track is closed.** Written 2.0716 (-0.0030 against `0197`), held-out
+1.3546; under the curve +0.0008, one seed. Three sparse layers moved to
+windows gave +0.0042, four gave +0.0008: the balance of window and
+sparse layers is not where the cobaye is short. By the rule of breadth,
+no more layouts; the next part tried is the recurrent layers.
+
+**`0243` (the spelled table shared with the head, size 96): refuted;
+the spelling track is closed.** Written 2.0787 against `0197`'s 2.0746
+(+0.0041), held-out 1.3553 against 1.3579; under the curve -0.0062, one
+seed. Predicted better than `0240` by 0.005, it is worse by 0.0018 on
+the written texts. Spelling the output's rows does not help either: at
+214M tokens a token's row, on either side, learns what its letters
+would give.
+
+**`0246` stopped by the stopper, not by its result.** Its log went
+silent for over 20 minutes at stage 8 (windows of 16,384 tokens):
+torch.compile unrolled the chunk-to-chunk loop, 256 steps per layer at
+that length. Through stage 7 it trained (validation 4.967 against
+`0197`'s 5.282 at update 192, 24% slower). The loop now runs outside
+compile (8 s to compile at 16,384 tokens on the processor). `0247` was
+stopped at its start for the same reason. Both run again as `0248`
+(`96-delta2`) and `0249` (`96-delta4`), with the predictions written
+above.
+
+**`0244` (size 96 at 4 times 107M tokens): the gains fall faster than
+predicted.** Written 2.0192, held-out 1.2981. The doublings gain 0.1164
+then 0.0554 on the written texts (ratio 0.48) and 0.1132 then 0.0598 on
+the held-out part (0.53), one seed each. Predicted 0.78 per doubling
+from the Chinchilla refit; refuted, past its threshold of 0.6. Fitted
+on the three lengths, L = E + B/D^β gives β ≈ 1.07 and a floor E ≈
+1.969 on the written texts (β ≈ 0.92, E ≈ 1.231 held-out), so at 4
+times its tokens the cobaye 96 is already within 0.05 of what its size
+can reach on these texts. Doubt: three points fit three numbers
+exactly, and the longer runs also read a longer schedule and perhaps
+another mix of the corpus; `0245` tests it. Predicted for `0245` (8
+times): written 1.993 and held-out 1.267, within 0.01; refuted if
+written is under 1.98 or over 2.005.
+
+**`0248` (Gated DeltaNet in layers 2 and 5, size 96): level; refuted.**
+It trained to the end: validation loss 3.1896 at update 1632 against
+`0197`'s 3.1862 (+0.003), after leading by 0.34 at update 192 (4.944
+against 5.282), and level by update 1456 (3.2731 against 3.2722); 24% to
+60% slower, the chunks running outside compile. Predicted -0.01 on the
+written texts; the validation loss says level, so the prediction is
+refuted. It then failed in the sample written after training, which
+reads through the generation cache, which refused a DeltaNet's state:
+fixed (commit b264a6d502, whole-row reads only), so its bits per byte
+were not measured; retraining for them would cost 45 minutes for a
+figure the validation loss already gives. As the sources read say
+(`docs/knowledge/layer-changes.md`: state-keeping layers mixed with
+attention gain from 300M, not below 200M), and as every addition did at
+this length, it leads early and ends level. `0249` (four layers) was
+stopped: the same hypothesis, stronger, and it would have failed in the
+same place. The DeltaNet track waits, with Engram and the word gram,
+for a cobaye that reads enough tokens for capacity to show (`0245`).
+
+**`0245` (size 96 at 8 times 107M tokens): refuted; the gains do not
+shrink.** Written 1.9638, held-out 1.2360, 93 minutes. Predicted 1.993,
+refuted under 1.98: the floor of 1.969 fitted on three lengths is
+passed. From 214M to 428M to 856M tokens each doubling gains 0.0554
+then 0.0554 written, 0.0598 then 0.0621 held-out: the data term does not
+fade at 183 tokens per footprint. The larger gain from 107M to 214M
+(0.1164) is the step from a run too short for its schedule, a reading
+not tested. What it means for the cobaye: no crossing is found below 8
+times, so the length cannot be set from a crossing; at every length up
+to 183 tokens per footprint, more tokens still gain about a quarter of
+the size step from 64 to 96 per doubling, and a change that helps the
+model use its data shows as much as one that adds capacity. A length
+is then a choice of time against how much a capacity change can show;
+proposed to the user (4 times, 51 minutes a trial, and the three changes
+that led early and ended level, Engram, the word gram and DeltaNet,
+retried there against `0244`).
+
+## Judging by the ceiling (2026-12-06)
+
+**Why.** At 46 tokens per footprint the cobaye 96 is far from what its
+size can reach: one doubling of its tokens gains 0.055 to 0.116, a
+quarter to a half of the size step from 64 to 96, so a small change in
+what and how much it reads moves it more than most changes to the model,
+and every change that added capacity led early and ended level. The
+user asked for a measure where a gain stands for the architecture
+itself, and chose what to aim at: **a lower ceiling**, the loss a size
+reaches with endless data, E + A/N^α in the law L = E + A/N^α + B/D^β.
+A change that only learns faster lowers B or raises β; its gain fades
+as the tokens grow, so it helps a large model little, since a large
+model reads its data term nearly away (`docs/knowledge/size-and-tokens.md`,
+"How far past the best ratio").
+
+**How.** Three parts, the first two queued on 2026-12-06 at commit
+e91404cf66 (rows added with a column `steps.1.settings.readings`, 1 but
+for `96x16`, which reads its 856M tokens twice: a family's corpus is the
+largest size's, so a size past 856M would have asked for a new corpus):
+
+1. **Sorting at 4 times** (`96x4`, 428M tokens, 92 per footprint, 51
+   minutes), against `0244`, with the noise measured there: `0253` and
+   `0254`, `0244` at seeds 1 and 2. The three changes that led early,
+   `0250` Engram, `0251` the word gram, `0252` DeltaNet in layers 2 and
+   5, run first.
+2. **The map of the ceiling**: `0255` size 128 at 338M, `0256` and
+   `0257` size 64 at 2 and 4 times 106M, `0258` 128 at 676M, `0259` 96
+   at 1.71B (16 times 107M, the corpus read twice). With `0191`,
+   `0200`, `0197`, `0244` and `0245`, ten runs over three sizes and up
+   to five lengths, enough to fit the four numbers of the law and give
+   each size's ceiling. Ordered so the longest runs last; the queue
+   ends near 06:30 at the GPU's measured speeds, with 128's guessed
+   from its compute.
+3. **Judging in two steps**: a change that sorts well at 4 times runs
+   at 8 and 16 times. Its gain holds as the tokens grow if it lowers the
+   ceiling, and fades if it only learns faster. Only the first is kept.
+
+**Predictions**, one seed each:
+- `0253`, `0254`: written within 0.012 of `0244` (2.0192), so a
+  deviation of one run between 0.003 and 0.012 (0.006 at 96 on 214M,
+  0.0125 at 64 at this rate). Refuted past 0.02.
+- `0250`, `0251`, `0252` at 4 times: if they only learn faster, each
+  within the noise of `0244`, that is within twice the deviation of
+  `0253` and `0254`; a gain under the curve past that shows them
+  lowering the ceiling. No direction is predicted: this run asks which.
+- `0259` (16 times): written 1.91 ± 0.015 if the doublings keep gaining
+  0.055; over 1.935 says the gains start to fade, or that reading the
+  corpus a second time costs, which `0259` alone cannot separate.
+- `0255` (128 at 338M): written 1.96 ± 0.03; `0258` (676M) 0.05 to 0.10
+  lower. `0256`, `0257` (64 at 2 and 4 times): 2.20 ± 0.03 and 2.14 ±
+  0.03, gaining less at each doubling than 96 does if the ceiling is
+  nearer at 64.
+
+**`0250` (Engram at 4 times): raw gain 0.014, not yet judged.** Written
+2.0054, held-out 1.2820, against `0244`'s 2.0192 and 1.2981: -0.0138 and
+-0.0161 before any account of its footprint (+17%) and compute. At 1
+times (`0201`, 96h) its raw gain was 0.020 written, 0.009 under the
+curve. The curve at 4 times needs `0257` (64 at 4 times), and the noise
+`0253` and `0254`: judged in the morning.
+
+**`0251` (Engram with the word gram at 4 times): raw gain 0.018, not yet
+judged.** Written 2.0008, held-out 1.2738: -0.0184 and -0.0243 against
+`0244`, more than Engram alone (`0250`, -0.0138 and -0.0161), same
+footprint. At 1 times its gain under the curve was 0.009, as Engram's.
+Judged under the curve at 4 times with `0257` and the noise of `0253`
+and `0254`.
+
+**A rented RTX 5090 trains the cobaye 96 1.4 times as fast (2026-12-06).**
+`cobaye:96-lr3.2e-2` at seed 195936478, as `0197`, on one RTX 5090 of
+RunPod's Secure Cloud (1.39 dollars an hour; its Community Cloud had none
+left), the manager on the usual training machine and a gpu worker on the
+rented one started from the public code: 965 s of training against 1,360
+s for `0197`, 673 s against 936 s from update 192 to 1456 (compilation
+left out), 1.39 to 1.41 times as fast. Validation loss 3.1975 at update
+1632 against 3.1862 (+0.011). The model is small enough that a larger
+GPU is not filled; many cheap GPUs at once, one trial each, is where
+rented machines would save time. Compiled kernels for that GPU now sit
+on the dock, so the next one skips 2 minutes of compiling.
+
+**`0252` (DeltaNet in layers 2 and 5 at 4 times): leads in validation
+loss; its bits per byte lost.** Validation loss 3.0176 at update 3264
+against `0244`'s 3.0491 (-0.032), where at 2 times it ended level
+(+0.003). Engram (`0250`) ends at 3.0070 by the same measure. The run then
+failed writing its sample: the generation cache's check of a DeltaNet
+state read the GPU inside a CUDA graph's capture (`cudaErrorStreamCaptureUnsupported`),
+which the CPU tests do not reach; fixed at 10a2f1709b (a device-side
+assertion while capturing), checked on the training machine's GPU: a
+DeltaNet model samples 60 tokens through the cache, where the code
+before the fix fails the same way. The model was not saved, so `0260`
+trains it again at the end of the queue.
+
+**The noise at 4 times (`0253`, `0254`): a deviation of 0.005; the
+prediction holds.** `96x4` at seeds 195936478, 1 and 2: written 2.0192,
+2.0210, 2.0121 (mean 2.0174, deviation of one run 0.0047), held-out
+1.2981, 1.3015, 1.2913 (1.2970, 0.0052). Predicted 0.003 to 0.012:
+holds. Not smaller than at 214M tokens (0.006): the length does not
+quiet the seeds, so a gap at one seed against the mean of the three
+references has a standard error of about 0.0054 written and 0.0060
+held-out, and three standard errors are 0.016 and 0.018. Raw gaps
+against that mean, before the curve: the word gram (`0251`) -0.0166
+written and -0.0232 held-out (3.1 and 3.9 standard errors), Engram
+(`0250`) -0.0120 and -0.0150 (2.2 and 2.5). Both add 17% of footprint,
+which the curve at 4 times (`0257`) takes off.
+

@@ -5,10 +5,11 @@ The update rule is wpt_model.NorMuonAdamW over the model's optimizer_roles:
 NorMuon for matrix weights (DeepSeek-V4's hybrid Newton-Schulz steps, each
 output neuron normalized, updates of RMS 0.18, query and gate projections
 head by head, routed experts one by one), AdamW for the embedding, the
-output head, norms, the queries of Attention Residuals and attention sinks,
-both with cautious weight decay (only where the update and the weight have
-the same sign), and Adam at table_lr_factor times the rate, with no weight
-decay, for Engram's tables. Only the parameters the step trains are in it:
+output head, norms, the queries of Attention Residuals and attention sinks
+at vector_lr_factor times the rate, both with cautious weight decay (only
+where the update and the weight have the same sign), and Adam at
+table_lr_factor times the rate, with no weight decay, for Engram's
+tables. Only the parameters the step trains are in it:
 those of the parts it locks, and of the parts its method never reaches,
 are not.
 
@@ -73,13 +74,13 @@ from wpt_training import Optimizer, PluginError, Verdict
 SETTINGS = {
     "lr": 0.002, "weight_decay": 0.1, "momentum": 0.95,
     "beta1": 0.9, "beta2": 0.95, "eps": 1e-8,
-    "table_lr_factor": 5.0,
-    "schedule": "steps",
+    "table_lr_factor": 5.0, "vector_lr_factor": 1.0,
+    "schedule": "steps", "decay_from": 0.0,
     "warmup": 0.04, "first_drop": 0.8, "first_factor": 0.316, "second_drop": 0.9, "second_factor": 0.1,
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
 }
-SCHEDULES = ("steps", "constant")
+SCHEDULES = ("steps", "linear", "constant")
 
 
 def updates(share, of) -> int:
@@ -92,6 +93,8 @@ def check(settings):
         raise ValueError(f"schedule {settings['schedule']!r}: one of {', '.join(SCHEDULES)}")
     if settings["patience"] < 0:
         raise ValueError(f"patience {settings['patience']}: 0 (no early stop) or more evaluations")
+    if not 0 <= settings["decay_from"] < 1:
+        raise ValueError(f"decay_from {settings['decay_from']}: a share of the updates, from 0 to less than 1")
     for key in ("warmup", "average_every"):
         if not 0 < settings[key] <= 1:
             raise ValueError(f"{key} {settings[key]}: a share of the updates, above 0 and at most 1")
@@ -116,11 +119,11 @@ class ByPart(Optimizer):
         self.weight_decay = settings["weight_decay"] / run.readings
         self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
-                                      settings["table_lr_factor"])
+                                      settings["table_lr_factor"], settings["vector_lr_factor"])
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"
-                + (f", warm-up {self.warmup:,} updates" if settings["schedule"] == "steps" else "")
+                + (f", warm-up {self.warmup:,} updates" if settings["schedule"] != "constant" else "")
                 + f"; weight decay {self.weight_decay:g}"
                 + (f" (weight_decay {settings['weight_decay']:g} over {run.readings} readings)"
                    if run.readings > 1 else ""))
@@ -146,6 +149,9 @@ class ByPart(Optimizer):
             return 1.0
         if step <= self.warmup:
             return step / self.warmup
+        if s["schedule"] == "linear":
+            start = max(self.warmup, math.floor(s["decay_from"] * self.steps))  # the last update at the peak
+            return min(1.0, (self.steps + 1 - step) / (self.steps + 1 - start))
         if step > s["second_drop"] * self.steps:
             return s["second_factor"]
         if step > s["first_drop"] * self.steps:

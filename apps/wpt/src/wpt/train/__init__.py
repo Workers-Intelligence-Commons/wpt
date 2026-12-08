@@ -260,7 +260,8 @@ from pathlib import Path
 from freight import api as freight
 from wpt_inference import COSTS_FILE
 from wpt_inference.drafting import settings as drafter_settings
-from wpt_model import PARTS, WPT, ModelConfig, canonical_ids, save_drafter, save_model, weight_files, weight_hashes
+from wpt_model import (PARTS, WPT, ModelConfig, canonical_ids, save_drafter, spelling_grams, word_starts, save_model,
+                       weight_files, weight_hashes)
 from wpt_model.drafter import Drafter
 from wpt_model.kernels import FORMS, named_form
 from wpt_model.notice import CREDITS_NAME, WEIGHT_METADATA, write_documents
@@ -1419,6 +1420,9 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     spec = {"task": "wpt-train", "files": files, "steps": order["steps"], "record": record,
             "model": asdict(model_config), "seed": order["seed"], "drafter": order["drafter"],
             "canonical": canonical_ids(tokenizer.decode, tokenizer.vocab_size).tolist(),
+            "word_starts": word_starts(tokenizer.decode, tokenizer.vocab_size).tolist(),
+            **({"spelling": spelling_grams(tokenizer.decode, tokenizer.vocab_size,
+                                           model_config.spelling_buckets).tolist()} if model_config.spelling else {}),
             "tokens": {"end": Tokenizer.END, "turn_end": TURN_END}, "checkpoints": mode,
             "checkpoint": str(checkpoint), "join": telemetry.child_environment(live=False),
             "options": {"strategy": args.strategy, "processes": args.processes, "max_restarts": args.max_restarts,

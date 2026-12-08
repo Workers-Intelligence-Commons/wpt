@@ -36,8 +36,11 @@ import math
 SHARED_EXPERTS = 2
 HASH_LAYERS = 3                  # the first 3 layers' experts are hash-routed, without a router
 CONV_KERNEL = 4                  # Engram's short convolution
+KEY_MEMORY_HEADS = 4             # a memory of product keys' queries per token (wpt_model.key_memory)
+KEY_MEMORY_TOP = 16              # the rows each of its heads reads
 TTT_EVERY, TTT_KERNEL = 6, 5     # In-Place TTT in layers 1, 7, 13, ...; its target's convolution
 FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass through each weight
+DELTA_CHUNK = 64                # tokens per chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 MTP_HEADS = 1                    # the multi-token prediction block's scores, read through the output head
 
@@ -70,9 +73,10 @@ def parameters(model: dict, vocab_size: int) -> tuple[int, int]:
     """(parameters without the vocabulary tables, every parameter) of the
     model wpt_model builds from these numbers (a model order's `model`):
     two tables, the embedding and the output head, or one with
-    `tied_tables`."""
+    `tied_tables`, and the memory head's W₂ of memory_head rows."""
     count = _count(model, active=False)
-    return count, count + (1 if model.get("tied_tables") else 2) * vocab_size * model["d_model"]
+    tables = (1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
+    return count, count + tables * vocab_size
 
 
 def active_parameters(model: dict) -> int:
@@ -96,39 +100,71 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     H, c = model["attention_heads"], model["attention_head_dim"]
     norm, mix = D, 2 * D  # a sum of Attention Residuals: its query and its norm's weight
     queries, keys = D * H * c + c, D * c + c  # each with its norm, per head or for the one key-value head
-    gated = D * H * c + H  # a window or sparse layer's gate and sinks
-    attention = {"window": queries + keys + D * c + gated + H * c * D,
-                 "exact": queries + keys + D * c + H * c * D,
-                 "sparse": queries + gated + H * c * D}
+    read = H // 2 if model.get("differential") else H  # the heads the output reads: pairs when differential
+    paired = 5 * c if model.get("differential") else 0  # a differential layer's four lambda vectors and its norm
+    gated = D * read * c + H  # a window or sparse layer's gate and sinks
+    # a Gated DeltaNet: q, k, v, gate and output, the convolutions of q, k and v, b and a with a's two vectors,
+    # and the norm of its heads
+    delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
+    attention = {"window": queries + keys + D * c + gated + read * c * D + paired,
+                 "exact": queries + keys + D * c + read * c * D + paired,
+                 "sparse": queries + gated + read * c * D + paired, "delta": delta}
 
     def feed_forward(width, hidden):
         return 3 * width * hidden
 
     def experts(hashed):
         L, E, n = model["latent_width"], model["expert_width"], model["n_experts"]
-        routed = model["top_k"] if active else n
-        count = SHARED_EXPERTS * feed_forward(D, model["shared_width"]) + 2 * D * L + L + 3 * routed * E * L
-        return count if hashed else count + D * n
+        k, nulls = model["top_k"], 0 if hashed else model.get("null_experts", 0)
+        chosen = n if hashed else n * model.get("expert_pool", 1)  # a pool's experts: its layers' n each, held once
+        routed = round(k * chosen / (chosen + nulls)) if active else n  # a balanced router's per token, nulls left out
+        shared = SHARED_EXPERTS * feed_forward(D, model["shared_width"])
+        capacity = 1 if hashed else model.get("shared_capacity", 1)
+        if active:  # a token goes through the shared experts at the share capacity of the depth router's layers
+            shared = round(shared * capacity)
+        count = shared + 2 * D * L + L + 3 * routed * E * L + (D if capacity < 1 else 0)  # the depth router
+        token_norm = D if model.get("context_routing") else 0  # context routing's norm of the token's embedding
+        return count if hashed else count + D * (chosen + nulls) * model.get("expert_groups", 1) + token_norm  # a router per group
 
     def engram():
-        tables = (model["engram_order"] - 1) * model["engram_heads"]
+        tables = (model["engram_order"] - 1 + (model.get("engram_word", 0) > 0)) * model["engram_heads"]
         width = tables * model["engram_dim"]
         rows = 0 if active else sum(_primes_from(model["engram_table_size"], tables))
         return rows * model["engram_dim"] + 2 * width * D + 3 * D + D * CONV_KERNEL
 
+    def key_memory():
+        rows = model.get("key_memory_rows", 0)
+        side = round(rows ** 0.5)
+        read = KEY_MEMORY_HEADS * KEY_MEMORY_TOP if active else rows  # the value rows a token reads, or all held
+        # its queries, every half-key (each token scores them all), the value rows, its gate and its output
+        return KEY_MEMORY_HEADS * D * D + KEY_MEMORY_HEADS * side * D + read * D + 2 * D * D
+
     ttt = D * TTT_KERNEL + D * D  # In-Place TTT's convolution and W_target
     layers = []
     for number, kind in enumerate(layer_kinds(model), start=1):
-        count = attention[kind] + experts(number <= HASH_LAYERS) + 2 * norm + 2 * mix
+        own = attention["delta" if number in model.get("delta_layers", ()) else kind]
+        count = own + experts(number <= HASH_LAYERS) + 2 * norm + 2 * mix
         count += memory(model) if kind != "sparse" else 0
+        count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
+        count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
         count += engram() if number in model["engram_layers"] else 0
+        count += key_memory() if number in model.get("key_memory_layers", ()) else 0
         count += ttt if _changes(number) else 0
         layers.append(count)
     multi_token = (2 * norm + 2 * D * D + norm + attention["window"] + norm
                    + feed_forward(D, SHARED_EXPERTS * model["shared_width"]) + norm)
     # the first sublayer reads the embedding without a sum, and the output head reads one: 2 sums per layer (with
     # loop_layers, the loop's output and the coda's first sublayer stand for them)
-    return layers, norm + multi_token  # the final norm, the multi-token prediction block
+    r = model.get("memory_head", 0)
+    grams = (model["engram_order"] - 1 + (model.get("engram_word", 0) > 0)) * model["engram_heads"]
+    rows = 0 if active else sum(_primes_from(model["engram_table_size"], grams)) * model["engram_dim"]
+    memory_head = rows + grams * model["engram_dim"] * r + r if r else 0  # its W₂ is a vocabulary table (parameters)
+    K = model.get("head_facets", 1)
+    facets = K * D * D + K * D + D * K if K > 1 else 0  # the mixture of softmaxes' P_k with their biases, and U
+    # the spelling's table, held only as Engram's: a token reads a few of its rows
+    spelling = 0 if active or not model.get("spelling") else (model["spelling_buckets"] + 1) * D
+    # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only)
+    return layers, norm + multi_token + facets + memory_head + spelling
 
 
 def memory(model: dict) -> int:
@@ -159,7 +195,9 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     vocab_size x d_model each time it reads a token, once for each pass
     the loss weighs and once for the multi-token prediction block."""
     _, rest = _counts(model, active=True)
-    heads = (weighed_passes(model) + MTP_HEADS) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
+    heads = ((weighed_passes(model) + MTP_HEADS) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
+             * model.get("head_facets", 1)  # each facet reads the table of rows
+             + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
     return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
 
 
@@ -173,10 +211,18 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     each other pass the loss weighs."""
     layers, _ = _counts(model, active=True)
 
+    deltas = set(model.get("delta_layers", ()))
+    H, c = model["attention_heads"], model["attention_head_dim"]
+    # a Gated DeltaNet's mixing of tokens, training (3 x forward): per head and token, the chunk's own products
+    # (q k^T, its scores by the values, the gathered keys, values and rewrites: about 10 x DELTA_CHUNK x c) and
+    # three products with the state (6 c^2), in place of attention's term
+    delta = 3 * H * (10 * DELTA_CHUNK * c + 6 * c * c)
+
     def work(numbers, parameters):
         ttt = sum(_changes(number) for number in numbers)
-        return (FLOPS_PER_PARAMETER * parameters
-                + ATTENTION_FLOPS * len(numbers) * model["d_model"] * block_size
+        mixing = sum(delta if number in deltas else ATTENTION_FLOPS * model["d_model"] * block_size
+                     for number in numbers)
+        return (FLOPS_PER_PARAMETER * parameters + mixing
                 + FLOPS_PER_PARAMETER * ttt * 2 * model["d_model"] * SHARED_EXPERTS * model["shared_width"])
 
     every = range(1, len(layers) + 1)
@@ -204,5 +250,5 @@ def scored_pass_compute(model: dict, vocab_size: int, rows: int, width: int, sco
     instead of 6)."""
     tokens = rows * width
     found = (tokens * (layers_compute_per_token(model, width) + FLOPS_PER_PARAMETER * model["d_model"])
-             + scored * FLOPS_PER_PARAMETER * vocab_size * model["d_model"])
+             + scored * FLOPS_PER_PARAMETER * vocab_size * model["d_model"] * model.get("head_facets", 1))
     return found // 3 if forward_only else found

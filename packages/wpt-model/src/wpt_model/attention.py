@@ -22,6 +22,16 @@ scores by 1 / sqrt(head width).
                      WINDOW tokens, through the layer's own query
                      projection; no position encoding
 
+With differential attention (ModelConfig.differential; Differential
+Transformer, arXiv 2410.05258), the heads go in pairs: a pair's output is
+RMSNorm(o_a - lambda o_b) (1 - lambda_init), and since both heads read
+the same values, o_a - lambda o_b is (softmax_a - lambda softmax_b) V,
+the difference of the two maps the paper takes, its two maps differing
+here by their queries alone (one key-value head). lambda = exp(l_q1 .
+l_k1) - exp(l_q2 . l_k2) + lambda_init, learned, with lambda_init = 0.8 -
+0.6 exp(-0.3 (l - 1)) at layer l. The output projection and the gate
+read H / 2 heads.
+
 The window and sparse layers multiply their output by a sigmoid gate of
 their input, per dimension of each head (Qiu et al., 2025), and add a
 learned sink logit per head to the softmax's denominator, as HySparse2
@@ -46,6 +56,8 @@ of those tokens alone), so its cost grows with the text times WINDOW, and the sc
 block stay in memory for the backward pass. The exact and sparse layers'
 attention runs in kernels.py.
 """
+
+import math
 
 import torch
 import torch.nn as nn
@@ -160,24 +172,65 @@ def _memory(config):
     return Memory(config.d_model, config.attention_head_dim) if config.loop_kv else None
 
 
+def _mix():
+    """The two weights a layer's values and the first layer's are summed with
+    (ResFormer's learnable form, arXiv 2410.17897), each starting at 0.5."""
+    return nn.Parameter(torch.full((2,), 0.5))
+
+
+class Differential(nn.Module):
+    """A layer's pairs of heads as one (the module's docstring): o (B, T,
+    H, c) -> (B, T, H / 2, c)."""
+
+    def __init__(self, head_dim, number):
+        super().__init__()
+        self.lambdas = nn.Parameter(torch.randn(4, head_dim) * 0.1)  # l_q1, l_k1, l_q2, l_k2
+        self.norm = nn.RMSNorm(head_dim, eps=EPS)
+        self.start = 0.8 - 0.6 * math.exp(-0.3 * (number - 1))  # lambda_init
+
+    def forward(self, o):
+        l = self.lambdas.float()
+        lam = torch.exp((l[0] * l[1]).sum()) - torch.exp((l[2] * l[3]).sum()) + self.start
+        return self.norm(o[:, :, 0::2] - lam.to(o.dtype) * o[:, :, 1::2]) * (1 - self.start)
+
+
+def _paired(config, number):
+    """(the heads the output reads, a layer's Differential or None)."""
+    if not config.differential:
+        return config.attention_heads, None
+    return config.attention_heads // 2, Differential(config.attention_head_dim, number)
+
+
+def _mixed(mix, values, first):
+    """values, or with mix and the first layer's values given, their sum
+    weighted by mix."""
+    if mix is None or first is None:
+        return values
+    return mix[0] * values + mix[1] * first
+
+
 class WindowAttention(nn.Module):
     """A window layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, memory=True):
+    def __init__(self, config, memory=True, mixes=False, number=1):
         """memory: whether it has a Memory in a loop KV model (the
-        multi-token prediction block's has none)."""
+        multi-token prediction block's has none). mixes: whether its values
+        mix in the first layer's (ModelConfig.value_residual). number: its
+        layer's, which sets a differential pair's lambda_init."""
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
+        read, self.differential = _paired(config, number)
         self.q = nn.Linear(D, H * c, bias=False)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
         self.k = nn.Linear(D, c, bias=False)
         self.k_norm = nn.RMSNorm(c, eps=EPS)
         self.v = nn.Linear(D, c, bias=False)
-        self.gate = nn.Linear(D, H * c, bias=False)
+        self.gate = nn.Linear(D, read * c, bias=False)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
-        self.out = nn.Linear(H * c, D, bias=False)
+        self.out = nn.Linear(read * c, D, bias=False)
         self.memory = _memory(config) if memory else None
+        self.mix = _mix() if mixes else None
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
@@ -188,23 +241,29 @@ class WindowAttention(nn.Module):
         B, T, _ = x.shape
         return rotate(self.q_norm(self.q(x).view(B, T, self.heads, self.head_dim)), positions)
 
-    def entries(self, x, positions):
-        """Each token's key and value, side by side (B, T, 2c)."""
-        return torch.cat([rotate(self.k_norm(self.k(x)), positions), self.v(x)], -1)
+    def entries(self, x, positions, first=None):
+        """Each token's key and value, side by side (B, T, 2c). first: the
+        first layer's values at these tokens, which a layer that mixes
+        mixes in."""
+        return torch.cat([rotate(self.k_norm(self.k(x)), positions), _mixed(self.mix, self.v(x), first)], -1)
 
     def output(self, o, x):
-        """The gated heads o (B, T, H, c), projected back to the width."""
+        """The gated heads o (B, T, H, c), paired when differential,
+        projected back to the width."""
+        if self.differential is not None:
+            o = self.differential(o)
         return self.out((o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
-    def forward(self, x, sequence=WHOLE, memory=None):
-        """(B, T, D) -> (B, T, D). sequence: where these tokens sit in the
+    def forward(self, x, sequence=WHOLE, memory=None, first=None):
+        """(B, T, D) -> (B, T, D). first: the first layer's values at these
+        tokens (entries). sequence: where these tokens sit in the
         window (sequence.py). memory: in a pass after the first of a loop KV
         model, the pass before's output at these tokens (B, T, D): each query
         then reads the keys and values the Memory makes of it at its WINDOW -
         1 tokens before, and its own key and value, made of x, in place of its
         own row."""
         positions = sequence.positions(x.shape[1], x.device)
-        entries = self.entries(x, positions)
+        entries = self.entries(x, positions, first)
         if memory is None:
             name, made, own = "window", entries, None
         else:  # Loop KV: the Memory's keys and values before, its own at the token
@@ -234,28 +293,33 @@ class WindowAttention(nn.Module):
 class ExactAttention(nn.Module):
     """An exact layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, chooses=True):
-        """chooses: whether sparse layers follow it and read its choice of tokens."""
+    def __init__(self, config, chooses=True, mixes=False, number=1):
+        """chooses: whether sparse layers follow it and read its choice of
+        tokens. mixes: whether its values mix in the first layer's
+        (ModelConfig.value_residual). number: its layer's."""
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
+        read, self.differential = _paired(config, number)
         self.chooses = chooses
         self.q = nn.Linear(D, H * c, bias=False)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
         self.k = nn.Linear(D, c, bias=False)
         self.k_norm = nn.RMSNorm(c, eps=EPS)
         self.v = nn.Linear(D, c, bias=False)
-        self.out = nn.Linear(H * c, D, bias=False)
+        self.out = nn.Linear(read * c, D, bias=False)
         self.memory = _memory(config)
+        self.mix = _mix() if mixes else None
 
     def passes_on(self):
         """The key and value of every token, side by side; in a loop KV
         model, also those its Memory made."""
         return {"entries": Entries(), **({} if self.memory is None else {"memory": Entries()})}
 
-    def forward(self, x, source, sequence=WHOLE, memory=None):
+    def forward(self, x, source, sequence=WHOLE, memory=None, first=None):
         """x (B, T, D), the queries' input, and source (B, T, D), the keys'
-        and values' -> (output (B, T, D), (keys, values, chosen)): every
+        and values' (first: the first layer's values at these tokens, which
+        it mixes in when it mixes) -> (output (B, T, D), (keys, values, chosen)): every
         token's key and value so far (B, N, c), token p's at row p, and each
         query's chosen rows (B, T, K), what the sparse layers after it
         read. memory: in a pass after the first of a loop KV model, the pass
@@ -268,11 +332,13 @@ class ExactAttention(nn.Module):
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
         q = self.q_norm(self.q(x).view(B, T, H, c))
-        new = torch.cat([self.k_norm(self.k(source)), self.v(source)], -1)
+        new = torch.cat([self.k_norm(self.k(source)), _mixed(self.mix, self.v(source), first)], -1)
         if memory is not None:
             o, handoff = sequence.outside(self._attend, q, self.memory(memory), positions, new)
         else:
             o, handoff = sequence.outside(self._attend, q, new, positions)
+        if self.differential is not None:
+            o = self.differential(o)
         return self.out(o.flatten(2)), handoff
 
     def _attend(self, sequence, q, new, positions, own=None):
@@ -290,15 +356,16 @@ class ExactAttention(nn.Module):
 class SparseAttention(nn.Module):
     """A sparse layer's attention (see the module's docstring)."""
 
-    def __init__(self, config):
+    def __init__(self, config, number=1):
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
+        read, self.differential = _paired(config, number)
         self.q = nn.Linear(D, H * c, bias=False)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
-        self.gate = nn.Linear(D, H * c, bias=False)
+        self.gate = nn.Linear(D, read * c, bias=False)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
-        self.out = nn.Linear(H * c, D, bias=False)
+        self.out = nn.Linear(read * c, D, bias=False)
 
     def passes_on(self):
         return {}
@@ -311,7 +378,9 @@ class SparseAttention(nn.Module):
         positions = sequence.positions(T, x.device)
         q = self.q_norm(self.q(x).view(B, T, H, c))
         o, _ = sequence.outside(self._attend, q, handoff, positions)
-        return self.out((o * torch.sigmoid(self.gate(x)).view(B, T, H, c)).flatten(2))
+        if self.differential is not None:
+            o = self.differential(o)
+        return self.out((o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
     def _attend(self, sequence, q, handoff, positions):
         """(the attention's output, nothing): the work whose shapes follow

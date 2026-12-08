@@ -14,7 +14,7 @@ from wpt_telemetry import Telemetry
 from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, Options, Strategy, energy, in_process,
                           load_step, train)
 
-TINY = dict(vocab_size=50, block_size=32, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
+TINY = dict(vocab_size=300, block_size=32, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
             attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2, expert_width=8, latent_width=8,
             shared_width=16, engram_layers=[2], engram_order=3, engram_heads=2, engram_dim=4, engram_table_size=31,
             residual_groups=3)
@@ -70,7 +70,7 @@ def test_an_update_spends_its_passes_padded_to_the_longest_with_the_head_at_the_
     environment, numbers = step.start_environment(data), ModelConfig(**TINY).numbers()
     for update in range(1, 10):
         # the update's passes as the environment gives them: rows padded to the longest, -100 where nothing is learned
-        expected = sum(scored_pass_compute(numbers, 50, *inputs.shape, int((targets != -100).sum()))
+        expected = sum(scored_pass_compute(numbers, TINY["vocab_size"], *inputs.shape, int((targets != -100).sum()))
                        for inputs, targets, _ in environment.batch(update, None, CPU))
         assert points[update][0] - points.get(update - 1, (0,))[0] == expected
     assert trained.flops == points[9][0]
@@ -110,7 +110,7 @@ def test_reading_text_spends_every_token_of_its_windows_at_the_compute_per_token
         environment.close()
     numbers = ModelConfig(**TINY).numbers()
     assert len(trained.stages) == 2 and trained.flops == sum(
-        stage["steps"] * stage["batch_size"] * stage["block_size"] * compute_per_token(numbers, 50, stage["block_size"])
+        stage["steps"] * stage["batch_size"] * stage["block_size"] * compute_per_token(numbers, TINY["vocab_size"], stage["block_size"])
         for stage in trained.stages)
 
 

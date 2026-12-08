@@ -368,7 +368,10 @@ def _train(spec, link, dock, work, strategy, telemetry):
     seed = spec["seed"]
     torch.manual_seed(seed)  # the same initial weights in every process
     model = WPT(model_config)
-    model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long))  # Engram's, from the vocabulary
+    model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long),  # Engram's, from the vocabulary
+                            torch.tensor(spec["word_starts"], dtype=torch.bool) if "word_starts" in spec else None)
+    if model_config.spelling:  # each token's byte n-grams, from the vocabulary
+        model.set_spelling(torch.tensor(spec["spelling"], dtype=torch.long))
     model.recompute = options["recompute"] is True  # None: each stage chooses (wpt_training.memory)
     named = options["kernels"]
     if strategy.device.type == "cuda" or named:  # decided once, before training

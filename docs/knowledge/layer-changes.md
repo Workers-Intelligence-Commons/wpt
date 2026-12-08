@@ -52,6 +52,15 @@ by two sources.
   so it saves parameters only when r is under d/2. **proved**, by
   counting
 
+- At 4.7M parameters, 11 layers and windows of attention of a few hundred
+  tokens beside layers that read chosen earlier tokens, moving 3 or 4 of
+  the 5 layers that read far into layers that read near changes bits per
+  byte by under 0.006, inside a fiftieth of what one size step gains: the
+  balance of near and far reading is not where such a model is short.
+  **measured here**, one run of each (cobaye 96 on 214M tokens, seed
+  195936478, branch hill-climb, commit 3696a70925: 2.0693 and 2.0716
+  bits per byte on the hand-written texts against 2.0746)
+
 ### State-keeping layers against attention
 
 - A state-keeping layer holds a state of fixed size whatever the length

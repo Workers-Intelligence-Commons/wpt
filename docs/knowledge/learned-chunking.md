@@ -119,6 +119,32 @@ text.
   smaller model reads fewer bytes to pay the delay with, so nothing says
   which wins.
   **hypothesis**
+- So a learned cutting judged on a small model that reads few bytes
+  measures its delay, not what it gives a large model. A model of 4.7M
+  parameters that reads 214M tokens of 3.4 bytes reads 0.73B bytes, 40 to
+  140 times fewer than the 30B to 100B the published crossing needs, and
+  8 times its tokens still reads 6B. If the delay does not shrink with
+  the size, such a trial loses whatever the cutting is worth, and its loss
+  says nothing of a large model. **hypothesis**, resting on the crossing
+  in bytes, which is **published, one source**, **unchecked**
+- The part of the gain that comes from the tables gone fades as the model
+  grows, since their share falls; the part that should carry to a large
+  model is the learned cuts and their levels, the 2% of bits per byte at
+  two levels from 680M to 1.6B. A trial on a small model must tell the
+  two apart, for example against a model of tokens with a smaller or
+  shared table ([vocabulary-tables.md](vocabulary-tables.md)).
+  **hypothesis**
+- Giving a model of tokens its spelling does not lower its loss at a few
+  million parameters: each token's row plus the mean of rows of its byte
+  n-grams (1 to 3, hashed into 4,096 shared rows) ends level with the
+  plain table, ahead early then caught up, and adding them to the one
+  table the input and the output share ends 0.004 behind. So at that
+  size and 214M
+  tokens a token's row learns its spelling's worth from context as fast
+  as shared n-grams would, and what a model of bytes gains there should
+  come from its cuts and its tables, not from reading letters.
+  **measured here**, one run of each; the step from n-grams on the input
+  to a model of bytes is a **hypothesis**
 
 ## Evidence
 
@@ -188,6 +214,17 @@ exists under the id or address given.
   where training one from nothing takes thousands of billions. Both need
   the model of tokens first.
 
+### Measured with WPT
+
+- Cobaye 96 (width 96, 11 layers, footprint 4.67M, a vocabulary of
+  16,384 with one shared table) on 214M tokens at seed 195936478, with
+  and without spelling on the input (the n-grams above, 4,096 rows of
+  width 96 starting at zero): 2.0769 and 2.0746 bits per byte on the
+  hand-written texts, and 2.0787 with the n-grams in the shared table, 1.3569 and 1.3579 on the held-out part; validation
+  loss 5.254 and 5.282 at update 192 (RTX 5080 Laptop, branch hill-climb, commit
+  059124a2ed). 3.4 bytes per token is the corpus's 4,099,923,248 bytes over
+  its 1,179,648,000 tokens, less the 2% margin its build keeps.
+
 ### Derivations
 
 - The delay in bytes. At 20 tokens per parameter and 4.6 bytes per token a
@@ -198,6 +235,18 @@ exists under the id or address given.
   times the positions give 4.6² ≈ 21 times that work.
 
 ## Open
+
+- **A learned cutting on a cobaye long enough to judge it.** Once the
+  number of tokens a small model can read is known (where its data term
+  meets its size term, [size-and-tokens.md](size-and-tokens.md)), a
+  model of one level of cuts against the model of tokens at several
+  lengths says whether the delay in bytes shrinks at a few million
+  parameters, and whether the comparison is worth running at that size
+  at all.
+- **A recurrent layer reading the bytes.** The source's cuts need
+  state-space layers on the bytes; a gated delta rule layer is one, and
+  measured in place of window attention on a model of tokens it says
+  first whether such a layer learns well at this size.
 
 - **A model of learned cuts under 100M parameters.** A measure trains one
   level of grouping at about 60M parameters against a model of tokens of

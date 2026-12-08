@@ -64,6 +64,34 @@ language model stop learning, and what sets that floor.
 - Whether a model copies a token from its context is the test of the floor,
   not the loss: a model under the floor still writes grammatical text.
   **measured here**, one run
+- At a fixed budget of parameters, a narrow model with a large vocabulary
+  gains from trading depth and experts for width: at 2.9M parameters and
+  16,384 entries (256 per dimension), a width of 80 with 8 layers and 20
+  experts gives 0.026 fewer bits per byte on hand-written texts than a
+  width of 64 with 11 layers and 32 experts, at the same footprint and
+  tokens: 0.024 over five seeds, 3.4 standard errors. **measured here**,
+  five seeds each. On the corpus's own held-out part the gain is 0.012,
+  1.4 errors, not shown: the wider model gains more on text unlike its
+  corpus. The head's rank, the width, caps what the scores of all
+  contexts can hold and what of the loss's gradient reaches the body, so
+  under some ratio of entries per dimension a dimension of width buys
+  more than a layer. **hypothesis**; it predicts that the gain of a wider
+  shape shrinks as the width grows at a fixed vocabulary, and turns once
+  the body left is too small.
+- At a width of 96 with 16,384 entries (171 per dimension), a head whose
+  rank is not bound by the width learns faster early and ends where the
+  plain head ends: a mixture of four softmaxes leads by 0.031 nats of
+  validation loss after 384 of 960 updates, then ends at -0.006 bits per
+  byte on the corpus's held-out part and +0.004 on hand-written texts,
+  both within the spread between seeds, for twice the training FLOPs;
+  a rank lift that costs nothing (sigsoftmax) gains nothing at any point.
+  The plain head uses 90.5 of its 96 dimensions (effective rank of its
+  table). **measured here**, one seed each, about 100M tokens. So at
+  this ratio and this length of training the output's rank does not bind
+  the final loss, while more directions reached per update speed the
+  early learning, as the gradient bottleneck predicts. **hypothesis**
+  for the reading; it predicts a lead that lasts longer in a shorter
+  training or at a larger ratio of entries per dimension.
 
 ## Evidence
 
@@ -165,6 +193,18 @@ in [size-and-tokens.md](size-and-tokens.md).
   95% and 82% at two seeds with one shared table
   ([vocabulary-tables.md](vocabulary-tables.md)). **measured here**
 
+### Measures of our own: width against depth at one footprint
+
+- Cobaye family at size 64 (`data/orders/cobaye.json`, branch
+  `hill-climb`, 2026-12-05): 107M tokens, peak rate 0.032, tied table of
+  16,384 entries, footprint cap 2,384,345 (the square root of held times
+  active parameters). Width 64, 11 layers, 32 experts: 2.3151, 2.2907,
+  2.3089 bits per byte on hand-written texts at seeds 195936478, 1, 2.
+  Width 80, 8 layers, 20 experts: 2.2677, 2.2852, 2.2834. At seeds 3
+  and 4: 2.2998 and 2.3034 against 2.2734 and 2.2882. At seed
+  195936478 only: width 80 with 9 layers 2.2717, width 96 with 7 layers
+  2.2733 and with 8 layers 2.2848, width 112 with 7 layers 2.2918.
+
 ## Open
 
 - **The floor as a function of the vocabulary.** No source crosses width
@@ -178,6 +218,8 @@ in [size-and-tokens.md](size-and-tokens.md).
 - Whether more training tokens, or more updates, lift a model that is under
   the floor, as the gradient bottleneck predicts.
 - Whether a head of higher rank than the width (a mixture of heads, or a
-  factorized output) moves the floor.
+  factorized output) moves the floor: at 171 entries per dimension it
+  speeds the early learning and not the final loss; untested at the
+  ratios where models fail to copy (256 and more).
 - How the floor moves with depth: depth helps copying, and does not lift the
   limit on the output's rank.

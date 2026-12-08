@@ -4,6 +4,8 @@ rounding, for each kind of layer and the whole model, past block_size; and
 so do a prompt shared by several rows, rows read together at different
 places, and undoing rejected draft tokens."""
 
+import dataclasses
+
 import pytest
 import torch
 
@@ -101,9 +103,12 @@ def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_
         assert close(got.float(), both(x, WHOLE).float(), share)
 
 
-def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the_whole_text():
+@pytest.mark.parametrize("word", [0, 5])
+def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the_whole_text(word):
     torch.manual_seed(0)
-    engram = randomized(Engram(CONFIG)).eval()
+    engram = randomized(Engram(dataclasses.replace(CONFIG, engram_word=word))).eval()
+    if word:
+        engram.starts.copy_(torch.arange(51) % 3 == 0)
     hidden = torch.randn(2, 300, CONFIG.d_model)
     canonical = torch.randint(50, (2, 300))
     with torch.no_grad():
@@ -112,19 +117,21 @@ def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the
         assert close(got, engram(hidden, canonical, WHOLE))
 
 
-def model():
+def model(**changes):
     torch.manual_seed(0)
-    return randomized(WPT(CONFIG)).eval()
+    return randomized(WPT(dataclasses.replace(CONFIG, **changes))).eval()
 
 
-def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing):
+@pytest.mark.parametrize("changes", [{}, {"canon_layers": True}, {"value_residual": True}, {"differential": True}, {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64},
+                                     {"expert_pool": 3}, {"delta_layers": [1]}])
+def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
     # (hidden state, next token) pairs as they come. On a GPU, BF16's
     # rounding sends some tokens of this random model to other experts, so
     # the whole model is compared on the CPU only. On the CPU, the cache's
     # routes differ from the whole text's at near ties only, and a row's scores are compared before the
-    # first position that went to other experts
-    wpt = model()
+    # first position that went to other experts; with Canon layers, whose convolutions read the tokens before
+    wpt = model(**changes)
     ids = torch.randint(50, (2, 301), generator=torch.Generator().manual_seed(0))
     cache = wpt.new_cache(2, routes=True)
     with torch.no_grad():
@@ -236,3 +243,16 @@ def test_undoing_rejected_draft_tokens_leaves_the_cache_as_if_only_the_kept_ones
             routed = wpt(torch.tensor([texts[row][:place[row]]]), replay=cache.routes[row])
             assert close(routed[0, :n], whole[:n])
             assert all(len(chosen) == place[row] for chosen in cache.routes[row].chosen.values())
+
+
+def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
+    """The word gram's row depends on the tokens since the last that starts a word, at most engram_word of them."""
+    engram = Engram(dataclasses.replace(CONFIG, engram_word=3))
+    engram.starts.copy_(torch.arange(51) >= 40)  # ids 40 and above start a word
+    word_rows = lambda ids: engram.lookup(torch.tensor([ids]), torch.full((1, engram.reach), 50))[0, :, -2 * 4:]
+    one, other = word_rows([1, 2, 40, 5, 6]), word_rows([7, 8, 40, 5, 6])
+    assert torch.equal(one[2:], other[2:])  # what came before the word start is not read
+    assert not torch.equal(one[:2], other[:2])
+    longer, shorter = word_rows([40, 1, 2, 3, 4]), word_rows([40, 9, 2, 3, 4])
+    assert torch.equal(longer[4:], shorter[4:])  # at most 3 tokens of the word
+    assert not torch.equal(longer[1:4], shorter[1:4])

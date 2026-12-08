@@ -162,6 +162,9 @@ class Drafter(nn.Module):
         if not all(1 <= n <= model_config.n_layer for n in config.features):
             raise ValueError(f"drafter config: features {config.features} are not layers of a "
                              f"{model_config.n_layer}-layer model")
+        if model_config.head_facets > 1:  # its scores read the head's table of rows as one softmax
+            raise ValueError("drafter config: the drafter reads one softmax, and the model's head has "
+                             f"{model_config.head_facets} facets")
         self.model_config, self.config = model_config, config
         self.features, self.window, self.block = config.features, WINDOW, config.block  # what wpt_inference reads
         self.fuse = nn.Linear(len(config.features) * D, D, bias=False)  # W_c
@@ -195,7 +198,7 @@ class Drafter(nn.Module):
         visible = torch.cat([seen.new_ones(R, count, count), seen], -1)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=anchors.is_cuda):
             fused = self.fuse_norm(self.fuse(context))
-            x = torch.cat([model.embedding(anchors).detach()[:, None],
+            x = torch.cat([model._embed(anchors).detach()[:, None],
                            self.mask.expand(R, count - 1, -1).to(model.embedding.weight.dtype)], 1)
             ids = torch.cat([anchors[:, None], anchors.new_zeros(R, count - 1)], 1)
             sources = self.residuals.start(x)
@@ -205,7 +208,7 @@ class Drafter(nn.Module):
                                                visible))
                 sources.output(j + 1, layer.feed(sources.input(j + 1), ids, collect))
             h = self.final_norm(sources.end())
-            return h.float(), F.linear(h, model.head.weight.detach()).float()
+            return h.float(), model.head.shaped(F.linear(h, model.head.weight.detach())).float()
 
     def _markov(self, previous):
         """(the Markov bias (..., vocab), W1[previous] (..., r))."""

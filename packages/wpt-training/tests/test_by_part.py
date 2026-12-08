@@ -10,7 +10,7 @@ from wpt_telemetry import Telemetry
 from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, Options, PluginError, Run, Strategy, load_state,
                           load_step, train, weights)
 
-TINY = dict(vocab_size=50, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
+TINY = dict(vocab_size=300, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
             attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2, expert_width=8, latent_width=8,
             shared_width=16, engram_layers=[2], engram_order=3, engram_heads=2, engram_dim=4, engram_table_size=31,
             residual_groups=3)
@@ -68,7 +68,7 @@ def test_early_stop_is_off_unless_patience_turns_it_on():
     # a stage after the first starts counting again
     stopping.stage(1, 32)
     assert stopping.evaluated(5, 2.5).best
-    with pytest.raises(PluginError, match=r"schedule 'cosine': one of steps, constant"):
+    with pytest.raises(PluginError, match=r"schedule 'cosine': one of steps, linear, constant"):
         read_text(schedule="cosine")
     with pytest.raises(PluginError, match=r"average_states and patience"):
         read_text(patience=2)
@@ -546,7 +546,7 @@ def test_the_test_family_s_model_trains_with_a_falling_loss():
     from wpt_orders import Orders
     order = Orders(Path(__file__).parents[3]).model_order("test:128")
     torch.manual_seed(0)
-    model = WPT(ModelConfig(vocab_size=64, **{**order["model"], "block_size": 128})).train()
+    model = WPT(ModelConfig(vocab_size=300, **{**order["model"], "block_size": 128})).train()
     method = by_part(model, steps=20, **{**order["steps"][0]["optimizer"]["settings"], "warmup": 0.1})
     loss_of = read_text().start_method()  # next-token, with its multi-token prediction schedule
     text = torch.arange(129).remainder(13)[None].expand(4, -1)  # a period of 13 tokens

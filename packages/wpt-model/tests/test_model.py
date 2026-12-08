@@ -12,7 +12,8 @@ from wpt_model import attention
 from wpt_model.experts import Experts
 from wpt_model.layers import expert_forward, grouped_experts
 from wpt_model import model as model_module
-from wpt_model.model import _fused_loss, fused_loss_failure
+from wpt_model.sequence import WHOLE
+from wpt_model.model import Head, _fused_loss, fused_loss_failure
 from wpt_utils.device import select_device
 
 TINY = dict(vocab_size=50, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -28,14 +29,20 @@ def few_chosen(monkeypatch):
     monkeypatch.setattr(attention, "TOP_K", 16)
 
 
-def test_a_token_never_changes_the_scores_before_it(few_chosen):
+@pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
+                                     {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}])
+def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the
     # exact layers (their choice of tokens too), the sparse layers, Engram,
     # the experts and Attention Residuals; 300 tokens let the window slide
     # and the exact layers choose
     torch.manual_seed(0)
-    model = WPT(ModelConfig(**{**TINY, "block_size": 300})).eval()
+    model = WPT(ModelConfig(**{**TINY, "block_size": 300, **changes})).eval()
+    with torch.no_grad():  # the residual's weights and Canon's convolutions away from their start
+        for name, p in model.named_parameters():
+            if name.endswith(".mix") or "_canon." in name:
+                p.normal_(0, 0.5)
     ids = torch.randint(50, (2, 300))
     changed = ids.clone()
     changed[:, 150] = (ids[:, 150] + 1) % 50
@@ -64,6 +71,147 @@ def test_quantile_balancing_gives_each_expert_its_share():
         experts(x, ids)
         experts.balance(lambda tensor, op: tensor)
     assert torch.allclose(shares(), torch.full((8,), 1 / 8), atol=0.02)
+
+
+def test_expert_groups_route_each_slice_within_its_own_group_and_balance_each_group_on_its_own():
+    # experts.py with expert_groups 2: each token's two slices of the latent choose k experts each among their own
+    # group's (group 1's from n on), hash-routed layers too, and the balance gives each expert of each group k/n of
+    # the slices with its group's biases at mean 0, a router that favours one group's experts included
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "n_experts": 8, "expert_groups": 2})
+    experts = Experts(config, hashed=False)
+    with torch.no_grad():
+        experts.router.weight[:3] += 0.5  # group 0's experts 0, 1 and 2 score higher
+    x, ids = torch.randn(4, 256, 16) + 0.5, torch.randint(50, (4, 256))
+
+    def chosen():
+        found, weights = experts.route(x.reshape(-1, 16), ids.reshape(-1))
+        assert torch.allclose(weights.sum(-1), torch.ones(len(weights)))
+        return found
+
+    for routed in (chosen(), Experts(config, hashed=True).route(x.reshape(-1, 16), ids.reshape(-1))[0]):
+        group = torch.arange(len(routed)) % 2
+        assert ((routed // 8) == group[:, None]).all()
+    experts.train()
+    for _ in range(40):
+        experts(x, ids)
+        experts.balance(lambda tensor, op: tensor)
+    shares = torch.bincount(chosen().reshape(-1), minlength=16) / (chosen().numel() / 2)
+    assert torch.allclose(shares, torch.full((16,), 1 / 8), atol=0.02)
+    assert torch.allclose(experts.bias.view(2, 8).mean(1), torch.zeros(2), atol=1e-6)
+    assert experts(x, ids).shape == x.shape
+
+
+def test_a_pool_of_experts_is_held_once_and_each_of_its_layers_chooses_among_all_of_it():
+    # experts.py, ExpertPool: with expert_pool 2, layers 4 and 5 (the first two router-balanced ones) read the
+    # same 2 n_experts experts, each through its own router; the model holds the pool once, as many parameters as
+    # two layers' own experts, and each router scores twice as many experts
+    alone = WPT(ModelConfig(**{**TINY, "window_layers": 3}))
+    pooled = WPT(ModelConfig(**{**TINY, "window_layers": 3, "expert_pool": 2}))
+    fourth, fifth = pooled.layers[3].experts, pooled.layers[4].experts
+    assert all(a is b for a, b in zip(fourth.weights(), fifth.weights()))
+    assert fourth.weights()[0].shape[0] == 2 * TINY["n_experts"] and fourth.router.out_features == 2 * TINY["n_experts"]
+    assert not hasattr(pooled.layers[2].experts, "router") and pooled.layers[2].experts.pool is None
+    routers = (pooled.config.n_layer - 3) * TINY["d_model"] * TINY["n_experts"]  # each router's extra scores
+    assert sum(p.numel() for p in pooled.parameters()) == sum(p.numel() for p in alone.parameters()) + routers
+    assert {name.split(".")[0] for name, _ in pooled.named_parameters() if "w_gate" in name} == {"layers", "pools"}
+    loss = pooled(torch.randint(50, (2, 16)), targets=(torch.randint(50, (2, 16)),))
+    loss.backward()
+    assert pooled.pools[0].w_gate.grad is not None and pooled.pools[0].w_gate.grad.abs().sum() > 0
+
+
+def test_a_shared_capacity_sends_its_share_of_the_tokens_through_the_shared_experts_and_the_rest_past_them():
+    # experts.py with shared_capacity 0.25: once balanced, a quarter of the tokens pass, each weighted by its
+    # depth router's score; a token that does not pass gets the routed experts alone; hash-routed layers have no
+    # depth router
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "shared_capacity": 0.25})
+    experts = Experts(config, hashed=False)
+    x, ids = torch.randn(4, 256, 16) + 0.5, torch.randint(50, (4, 256))
+    experts.train()
+    for _ in range(5):
+        experts(x, ids)
+        experts.balance(lambda tensor, op: tensor)
+    experts.eval()
+    flat = x.reshape(-1, 16)
+    weights = experts._passes(flat, False)
+    assert abs((weights > 0).float().mean() - 0.25) < 0.02
+    passing = torch.sigmoid(experts.depth(flat)).squeeze(-1)
+    assert torch.equal(weights[weights > 0], passing[weights > 0])
+    with torch.no_grad():
+        got = experts(x, ids).reshape(-1, 16)
+        shared = sum(expert(flat) for expert in experts.shared)
+        routed = experts.up(experts.latent_norm(experts._routed(flat, experts.down(flat), ids.reshape(-1), False,
+                                                                None, None, 0)))
+    assert torch.allclose(got, weights[:, None] * shared + routed, atol=1e-6)
+    assert not hasattr(Experts(config, hashed=True), "depth")
+
+
+@pytest.mark.parametrize("groups", [1, 2])
+def test_null_experts_take_their_share_of_the_choices_and_of_the_weights_and_compute_nothing(groups):
+    # experts.py with null_experts 2 beside 8 experts per group and k 3: the balance gives every choice, nulls
+    # included, k/10 of the slices; a slice's output is the sum over its chosen experts alone of weight x expert,
+    # the weights summing to one over the k choices; a slice that chose nulls only gets nothing; hash-routed
+    # layers have no nulls
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "n_experts": 8, "top_k": 3, "null_experts": 2, "expert_groups": groups})
+    experts = Experts(config, hashed=False)
+    x, ids = torch.randn(4, 256, 16) + 0.5, torch.randint(50, (4, 256))
+    experts.train()
+    for _ in range(40):
+        experts(x, ids)
+        experts.balance(lambda tensor, op: tensor)
+    experts.eval()
+    chosen, weights = experts.route(x.reshape(-1, 16), ids.reshape(-1))
+    assert torch.allclose(weights.sum(-1), torch.ones(len(weights)))
+    shares = torch.bincount(chosen.reshape(-1), minlength=10 * groups) / (len(chosen) / groups)
+    assert torch.allclose(shares, torch.full((10 * groups,), 3 / 10), atol=0.03)
+    assert (Experts(config, hashed=True).route(x.reshape(-1, 16), ids.reshape(-1))[0] % 8 < 8).all()
+    assert Experts(config, hashed=True).slots == 8
+
+    flat = x.reshape(-1, 16)[:3]
+    z = experts.down(flat)
+    picks = torch.tensor([[8, 9, 0], [1, 8, 2], [8, 9, 3]])  # group 0's choices: 8 and 9 are its nulls
+    if groups == 2:  # group 1's choices are numbered from 10, its experts from 8
+        picks = torch.stack([picks, picks + 10], 1).reshape(-1, 3)
+    given = torch.rand(len(picks), 3)
+    given = given / given.sum(-1, keepdim=True)
+    given[0] = torch.tensor([0.5, 0.5, 0.0])  # token 0's first slice: nulls only, and an expert at weight 0
+    experts.route = lambda *args, **kwargs: (picks, given)
+    u = experts._routed(flat, z, None, False, None, None, 0).reshape(len(picks), -1)
+    slices = z.reshape(len(picks), -1)
+    for row in range(len(picks)):
+        expected = torch.zeros_like(slices[row])
+        for choice, weight in zip(picks[row].tolist(), given[row]):
+            group, j = divmod(choice, 10)
+            if j < 8:
+                e = group * 8 + j
+                expected += weight * expert_forward(slices[row][None], experts.w_gate[e], experts.w_up[e],
+                                                    experts.w_down[e])[0]
+        assert torch.allclose(u[row], expected, atol=1e-6), row
+    assert (u[0] == 0).all()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="grouped matrix multiplications need a CUDA device")
+def test_null_experts_give_nothing_through_the_grouped_matrix_multiplications():
+    # the CUDA path (BF16 tokens) sorts the nulls' copies after every expert's, past the last end the grouped
+    # multiplications read: their rows must come out as zeros and the rest as the loop over experts gives them
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "n_experts": 8, "top_k": 3, "null_experts": 2})
+    experts = Experts(config, hashed=False)
+    flat = torch.randn(300, 16)
+    picks = torch.randint(10, (300, 3))
+    picks[0] = torch.tensor([8, 9, 8])  # nulls only
+    given = torch.rand(300, 3)
+    given = given / given.sum(-1, keepdim=True)
+    experts.route = lambda *args, **kwargs: (picks.to(flat.device), given.to(flat.device))
+    with torch.no_grad():
+        expected = experts._routed(flat, experts.down(flat), None, False, None, None, 0)
+        experts.cuda()
+        flat = flat.cuda()
+        got = experts._routed(flat, experts.down(flat).bfloat16(), None, False, None, None, 0).float().cpu()
+    assert (got[0] == 0).all() and torch.isfinite(got).all()
+    assert torch.allclose(got, expected, atol=0.05, rtol=0.05)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="grouped matrix multiplications need a CUDA device")
@@ -305,16 +453,18 @@ def test_dropped_graphs_give_their_memory_back_and_the_next_pass_records_them_ag
 
 @pytest.mark.skipif(select_device().type != "cuda" or not _fused_loss(),
                     reason="needs a GPU where the fused head and loss imports")
-def test_the_fused_head_and_loss_give_the_checkpointed_form_s_loss_and_gradients(monkeypatch):
+@pytest.mark.parametrize("changes", [{}, {"memory_head": 8}, {"head_facets": 3}])
+def test_the_fused_head_and_loss_give_the_checkpointed_form_s_loss_and_gradients(monkeypatch, changes):
     # the summed loss and its gradients, scaled by the incoming gradient
-    # as training scales them, are the checkpointed chunks' within BF16 rounding
+    # as training scales them, are the checkpointed chunks' within BF16 rounding; with a memory head, whose
+    # code and table join the head's, and with a mixture of softmaxes
     device = select_device()
     monkeypatch.setattr(model_module, "CHUNK", 8)  # several chunks in a few tokens
     ids = torch.randint(0, 50, (3, 2, 16), generator=torch.Generator().manual_seed(0)).to(device)
 
     def run(fused):
         torch.manual_seed(0)
-        model = WPT(ModelConfig(**TINY)).to(device).train()
+        model = WPT(ModelConfig(**{**TINY, **changes})).to(device).train()
         monkeypatch.setattr(model_module, "_fused_loss", _fused_loss if fused else lambda: False)
         next_sum, ahead_sum = model(ids[0], next_tokens=ids[1], targets=(ids[1], ids[2, :, :15]))
         (next_sum / 3 + 0.3 * ahead_sum / 7).backward()
@@ -325,16 +475,22 @@ def test_the_fused_head_and_loss_give_the_checkpointed_form_s_loss_and_gradients
     assert losses == pytest.approx(expected, rel=2e-3)
     # the head, the norm before it and the embedding: deeper weights differ between two identical runs
     # already (atomic additions in the kernels), whichever form computes the loss
-    for name in ("head.weight", "final_norm.weight", "embedding.weight"):
+    extra = {"memory_head": ("memory_head.out.weight", "memory_head.down.weight"),
+             "head_facets": ("head.facets.weight", "head.prior.weight")}
+    for name in ("head.weight", "final_norm.weight", "embedding.weight", *(n for k in changes for n in extra[k])):
         assert (grads[name] - expected_grads[name]).abs().max() <= 0.05 * expected_grads[name].abs().max(), name
 
 
 @pytest.mark.skipif(select_device().type != "cuda" or not _fused_loss(),
                     reason="needs a GPU where the fused head and loss imports")
-def test_the_fused_head_and_loss_follow_the_cross_entropy_over_rows_of_several_blocks():
+@pytest.mark.parametrize("cap, sigsoftmax", [(0.0, False), (3.0, False), (0.0, True), (3.0, True)])
+def test_the_fused_head_and_loss_follow_the_cross_entropy_over_rows_of_several_blocks(cap, sigsoftmax):
     # head_loss.py: a vocabulary of more than one block of the kernel and a part block, and the
-    # ignored target -100, give F.cross_entropy's summed loss and gradients within BF16 rounding
+    # ignored target -100, give F.cross_entropy's summed loss and gradients within BF16 rounding; with a cap,
+    # those of the soft-capped scores, a cap of 3 bending most of these scores; with sigsoftmax, those of the
+    # scores read through it
     from wpt_model import head_loss as module
+    from wpt_model.model import Head
 
     device = select_device()
     generator = torch.Generator(device).manual_seed(0)
@@ -343,10 +499,11 @@ def test_the_fused_head_and_loss_follow_the_cross_entropy_over_rows_of_several_b
     weight = (torch.randn(V, 32, device=device, generator=generator) * 0.5).bfloat16().requires_grad_()
     targets = torch.randint(0, V, (64,), device=device, generator=generator)
     targets[::7] = -100
-    loss = module.head_loss(hidden, targets, weight)
+    loss = module.head_loss(hidden, targets, weight, cap=cap, sigsoftmax=sigsoftmax)
     (2 * loss).backward()
     hidden_f, weight_f = hidden.detach().float().requires_grad_(), weight.detach().float().requires_grad_()
-    expected = F.cross_entropy(hidden_f @ weight_f.t(), targets, reduction="sum")
+    head = Head(32, V, cap, sigsoftmax)
+    expected = F.cross_entropy(head.shaped(hidden_f @ weight_f.t()), targets, reduction="sum")
     (2 * expected).backward()
     assert loss.item() == pytest.approx(expected.item(), rel=1e-3)
     for got, want in ((hidden.grad, hidden_f.grad), (weight.grad, weight_f.grad)):
@@ -563,3 +720,223 @@ def test_a_part_starts_the_same_whatever_other_part_is_added_removed_or_reshaped
     torch.manual_seed(8)
     other = dict(WPT(ModelConfig(**TINY)).named_parameters())
     assert not all(torch.equal(reference[name], other[name]) for name in kept)  # the seed still decides
+
+
+def test_a_value_residual_with_its_weights_at_one_and_zero_is_the_model_without_it(few_chosen):
+    # each window and exact layer after the first sums its values and the first layer's with two learned weights,
+    # counted by wpt_orders.counts; at (1, 0) every layer's values are its own, so the scores are those of the same
+    # weights without the residual, and the weights learn: the first layer's values reach the loss
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, mixed = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, value_residual=True)).eval()
+    for model, numbers in ((plain, config), (mixed, {**config, "value_residual": True})):
+        assert counts.parameters(numbers, config["vocab_size"])[1] == sum(p.numel() for p in model.parameters())
+    mixes = [name for name, _ in mixed.named_parameters() if name.endswith(".mix")]
+    assert mixes == [f"layers.{n}.attention.mix" for n in (1, 2, 3)]  # window, exact, window, exact, sparse
+    state = plain.state_dict()
+    with torch.no_grad():
+        for name in mixes:
+            state[name] = torch.tensor([1.0, 0.0])
+    mixed.load_state_dict(state)
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert torch.allclose(plain(ids), mixed(ids), atol=1e-5)
+    mixed.train()
+    for name, p in mixed.named_parameters():
+        if name.endswith(".mix"):
+            p.data = torch.tensor([0.5, 0.5])
+    mixed(ids).float().logsumexp(-1).mean().backward()
+    assert all(p.grad is not None and p.grad.abs().sum() > 0 for n, p in mixed.named_parameters() if n.endswith(".mix"))
+
+
+def test_canon_layers_start_as_nothing_and_see_no_later_token(few_chosen):
+    # each layer's two Canon convolutions start at zero, so the scores are those of the same weights without them; once
+    # they are not zero, a token still never changes the scores before it (test_cache.py reads them through the cache),
+    # and the parameters are those wpt_orders.counts counts
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, canon = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, canon_layers=True)).eval()
+    assert counts.parameters({**config, "canon_layers": True}, 50)[1] == sum(p.numel() for p in canon.parameters())
+    canon.load_state_dict(plain.state_dict(), strict=False)
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert torch.allclose(plain(ids), canon(ids), atol=1e-5)
+        for name, p in canon.named_parameters():
+            if "_canon." in name:
+                p.normal_(0, 0.3)
+        whole = canon(ids)
+        changed = ids.clone()
+        changed[:, 150] = (ids[:, 150] + 1) % 50
+        after = canon(changed)
+        assert torch.allclose(whole[:, :150], after[:, :150], atol=1e-5)
+        assert not torch.allclose(whole, plain(ids), atol=1e-3)
+
+
+def test_a_sigsoftmax_head_gives_each_token_its_exponential_times_its_sigmoid():
+    # model.Head: the softmax of z + log σ(z) is exp(z)·σ(z) normalized, which no softmax of z alone equals
+    head = Head(16, 50, sigsoftmax=True)
+    x = torch.randn(4, 16)
+    with torch.no_grad():
+        z = F.linear(x, head.weight)
+        want = torch.exp(z) * torch.sigmoid(z)
+        assert torch.allclose(torch.softmax(head(x), -1), want / want.sum(-1, keepdim=True), atol=1e-6)
+        assert not torch.allclose(torch.softmax(head(x), -1), torch.softmax(z, -1), atol=1e-4)
+
+
+def test_a_capped_head_bends_no_score_past_its_cap_and_leaves_small_ones_nearly_as_they_are():
+    # model.Head: cap·tanh(z/cap), the scores every path reads (forward, the cache, the loss); a model whose cap is
+    # 0 reads them as they are
+    head = Head(16, 50, 2.0)
+    with torch.no_grad():
+        head.weight.normal_(0, 3.0)
+        scores = head(torch.randn(4, 16))
+        assert scores.abs().max() <= 2.0 and scores.dtype == torch.float32
+        small = torch.tensor([0.01, -0.02])
+        assert torch.allclose(head.shaped(small), small, rtol=1e-3)
+    torch.manual_seed(0)
+    plain = WPT(ModelConfig(**TINY)).eval()
+    capped = WPT(ModelConfig(**TINY, logit_cap=1.0)).eval()
+    capped.load_state_dict(plain.state_dict())
+    ids = torch.randint(50, (1, 16))
+    with torch.no_grad():
+        assert capped(ids).abs().max() <= 1.0 and not torch.allclose(capped(ids), plain(ids))
+
+
+@pytest.mark.parametrize("differential", [False, True])
+def test_normuon_takes_the_queries_head_by_head_and_the_gate_by_the_heads_it_reads(differential):
+    # optimizer.roles: an attention's queries split into its heads, and a window or sparse layer's gate into the
+    # heads the output reads, pairs of them with differential attention
+    model = WPT(ModelConfig(**{**TINY, "differential": differential}))
+    views = {name: view for name, _, role, view in model.optimizer_roles() if role == "matrix"}
+    H, c, D = TINY["attention_heads"], TINY["attention_head_dim"], TINY["d_model"]
+    read = H // 2 if differential else H
+    assert views["layers.0.attention.q.weight"] == (H, c, D)
+    assert views["layers.0.attention.gate.weight"] == (read, c, D)
+
+
+def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():
+    # model.Head with head_facets: the scores are log-probabilities (their exponentials sum to 1), and over many
+    # contexts their matrix, centred per context, has a rank above d_model, which one softmax cannot reach
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "head_facets": 4})
+    head = WPT(config).head
+    with torch.no_grad():
+        scores = head(torch.randn(400, config.d_model) * 3)
+    assert torch.allclose(scores.exp().sum(-1), torch.ones(400), atol=1e-4)
+    centred = scores - scores.mean(-1, keepdim=True)
+    assert torch.linalg.matrix_rank(centred.double()) > config.d_model + 1
+
+
+def test_a_memory_head_starts_as_nothing_and_its_scores_follow_the_last_tokens_alone():
+    # engram.MemoryHead: W₂ starts at zero, so the scores are the model's without it; once W₂ is not zero, the
+    # scores it adds at a place change with the last tokens there and not with a token further back
+    torch.manual_seed(0)
+    config = ModelConfig(**{**TINY, "memory_head": 8})
+    model = WPT(config).eval()
+    ids = torch.randint(50, (1, 12))
+    with torch.no_grad():
+        base = model.head(model.final_norm(model._hidden(ids, None, None, WHOLE, ())[0])).float()
+        assert torch.equal(model(ids), base)
+        torch.nn.init.normal_(model.memory_head.out.weight)
+        changed = ids.clone(); changed[0, 2] = (ids[0, 2] + 1) % 50
+        memory = lambda x: model._memory(x, WHOLE)
+        assert torch.equal(memory(ids)[0, 6:], memory(changed)[0, 6:])  # order 3: places 5 and on do not read place 2
+        assert not torch.equal(memory(ids)[0, 2:5], memory(changed)[0, 2:5])
+
+
+@pytest.mark.skipif(select_device().type != "cuda" or not _fused_loss(),
+                    reason="needs a GPU where the fused head and loss imports")
+@pytest.mark.parametrize("cap", [0.0, 3.0])
+def test_the_fused_mixture_of_softmaxes_follows_the_head_s_own_scores(cap):
+    # head_loss.mixture_loss: the facets' and their log-weights' loss and gradients, over rows of several blocks,
+    # in several chunks and with ignored targets, are those of Head's mixture read by F.cross_entropy
+    from wpt_model import head_loss as module
+
+    device = select_device()
+    torch.manual_seed(0)
+    V, D, K, m = 2 * module.BLOCK + 1000, 32, 3, 40
+    head = Head(D, V, cap, facets=K).to(device)
+    torch.nn.init.normal_(head.weight, std=0.5)
+    x = torch.randn(m, D, device=device)
+    targets = torch.randint(0, V, (m,), device=device)
+    targets[::7] = -100
+
+    def gradients(loss_of):
+        head.zero_grad()
+        x_ = x.clone().requires_grad_()
+        (2 * loss_of(x_)).backward()
+        return [x_.grad] + [p.grad.clone() for p in head.parameters()]
+
+    def fused(x_):
+        facets, prior = head.mixed(x_)
+        return module.mixture_loss(facets.bfloat16(), prior, targets, head.weight, 16, cap)
+
+    got = gradients(fused)
+    want = gradients(lambda x_: F.cross_entropy(head(x_), targets, reduction="sum"))
+    facets, prior = head.mixed(x)
+    assert module.mixture_loss(facets.bfloat16(), prior, targets, head.weight, 16, cap).item() == \
+        pytest.approx(F.cross_entropy(head(x), targets, reduction="sum").item(), rel=2e-3)
+    for a, b in zip(got, want):
+        assert (a.float() - b).abs().max() <= 3e-2 * b.abs().max()
+
+
+@pytest.mark.parametrize("mode", ["input", "both"])
+def test_spelling_starts_as_nothing_and_then_shares_what_tokens_of_common_bytes_learn(mode):
+    # spelling.Spelling: its table starts at zero, so the scores are a plain model's; once its rows are not zero,
+    # two tokens that share byte n-grams share part of their rows, and with "both" the head's rows are spelled too
+    from wpt_model.spelling import spelling_grams
+
+    texts = {0: b"cat", 1: b"cats", 2: b"zq"}
+    grams = spelling_grams(lambda ids: texts.get(ids[0], b""), 50, 64)
+    torch.manual_seed(0)
+    plain = WPT(ModelConfig(**TINY)).eval()
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "spelling": mode, "spelling_buckets": 64})).eval()
+    model.set_spelling(grams)
+    model.load_state_dict({**plain.state_dict(), **{k: v for k, v in model.state_dict().items()
+                                                     if "spelling" in k or "parametrizations" in k}}, strict=False)
+    ids = torch.randint(50, (1, 8))
+    with torch.no_grad():
+        assert torch.allclose(model(ids), plain(ids), atol=1e-6)
+        torch.nn.init.normal_(model.spelling.table.weight)
+        rows = model.spelling.rows()
+        shared = torch.cosine_similarity(rows[0], rows[1], dim=0)
+        apart = torch.cosine_similarity(rows[0], rows[2], dim=0)
+        assert shared > apart
+        if mode == "both":
+            assert not torch.equal(model.head.weight, model.head.parametrizations.weight.original)
+
+
+def test_gated_deltanet_by_chunks_follows_its_formula_token_by_token():
+    # delta.delta_chunks against delta.delta_steps, from a state not zero, on a length that is not whole chunks
+    from wpt_model.delta import delta_chunks, delta_steps
+
+    torch.manual_seed(0)
+    B, H, T, c = 2, 3, 150, 8
+    q = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
+    k = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
+    v, S = torch.randn(B, H, T, c), torch.randn(B, H, c, c)
+    b, g = torch.rand(B, H, T), -torch.rand(B, H, T) * 0.3
+    o, last = delta_chunks(q, k, v, b, g, S)
+    o_ref, last_ref = delta_steps(q, k, v, b, g, S)
+    assert torch.allclose(o, o_ref, atol=1e-4) and torch.allclose(last, last_ref, atol=1e-4)
+
+
+def test_segments_carry_a_gated_deltanet_s_state_and_convolutions():
+    # carry.State and the convolutions' tails: segments of any length give what the window gives whole
+    from wpt_model.delta import GatedDeltaNet
+    from wpt_model.sequence import WHOLE, Carried
+
+    torch.manual_seed(0)
+    layer = GatedDeltaNet(ModelConfig(**{**TINY, "delta_layers": [1]}))
+    x = torch.randn(2, 150, TINY["d_model"])
+    with torch.no_grad():
+        expected = layer(x, WHOLE)
+        carried, out, start = {}, [], 0
+        for size in (5, 70, 1, 64, 10):
+            place = Carried(start, carried)
+            out.append(layer(x[:, start:start + size], place))
+            carried, start = place.passed, start + size
+    assert torch.allclose(torch.cat(out, 1), expected, atol=1e-4)

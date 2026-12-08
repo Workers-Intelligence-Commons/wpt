@@ -11,6 +11,9 @@ has passes_on(): {name: what}, each one of
     Fold()             a running value that changes at some tokens only:
                        In-Place TTT's sum of chunk updates since the
                        document began
+    State()            a value every token rewrites: a Gated DeltaNet's
+                       matrices; segments carry it, a split window and
+                       the generation cache cannot
 
 Training's places (sequence.py: a window in segments, or split across
 processes) carry these from one part of a window to the next, and the
@@ -131,6 +134,45 @@ class Fold:
         follow before."""
         applied = (new[..., 0] < kept[:, None]).to(new.dtype)[..., None]
         return self.follow(before, torch.cat([new[..., :1], new[..., 1:] * applied], -1))
+
+
+@dataclass(frozen=True)
+class State:
+    """A value (B, K) that every token rewrites, in a way no sum of changes
+    states (a Gated DeltaNet's matrices, delta.py). A pass reads it, then
+    gives the value its last token leaves by a second call, x (B, 1, K + 1):
+    the value, then the number of tokens the pass read. A segment passes it
+    on; the generation cache keeps it when every row read all of the pass's
+    tokens. Before the text, zeros (FP32). A window split across processes
+    cannot carry it, since a slice's value needs every slice before it, nor
+    can the cache take tokens back from it or read rows of different
+    lengths in one pass."""
+
+    def start(self, x, rows):
+        return torch.zeros(rows, x.shape[-1] - 1, dtype=torch.float32, device=x.device)
+
+    def follow(self, earlier, x):
+        return x[:, -1, :-1].float()
+
+    def share(self, x):
+        raise ValueError("a value every token rewrites cannot be carried across processes: run the window whole "
+                         "or in segments")
+
+    def across(self, earlier, shares, rank):
+        self.share(shares)
+
+    def undo(self, before, new, kept):
+        """The value once row b's first kept[b] tokens are read: only when
+        every row read all the pass's tokens. Inside a CUDA graph's capture,
+        where the host cannot read the GPU, the check is an assertion on the
+        device."""
+        whole = (kept.to(new.device) == new[:, -1, -1]).all()
+        if new.is_cuda and torch.cuda.is_current_stream_capturing():
+            torch._assert_async(whole, "a value every token rewrites cannot be taken back to an earlier token")
+        elif not bool(whole):
+            raise ValueError("a value every token rewrites cannot be taken back to an earlier token: read every "
+                             "row's tokens in full, one length per pass")
+        return self.follow(before, new)
 
 
 def described(module, name):

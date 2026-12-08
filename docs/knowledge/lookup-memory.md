@@ -111,6 +111,41 @@ The question is open at small sizes.
   no depth ([experts-and-loops.md](experts-and-loops.md)), so the two are
   the natural pair to try together. **hypothesis**
 
+- A table's gain falls mostly on the tokens inside a word, those whose
+  text does not start with whitespace: 79% of the gain for 59% of the
+  tokens, 0.053 nats each against 0.021 for the tokens that start a word.
+  **measured here**, one run with the table and one without, at a width
+  of 96. This fits a table that holds how words go on, the knowledge a
+  wider model also buys most of (in the same models, a size step from a
+  width of 64 to 96 puts 71% of its gain inside words). Adding to the
+  N-grams one more gram, the tokens since the last that starts a word,
+  raises the gain inside words from 0.053 to 0.064 nats and changes the
+  bits per byte by under 0.01. **measured here**, one run each, a gap
+  within the spread between seeds.
+- The same hashed N-gram memory gains the same whether it is added to a
+  layer's input or read by its own rank-32 code into the output's
+  scores: 0.020 bits per byte on hand-written texts at a width of 96,
+  within 0.001 of each other, both mostly inside words. **measured
+  here**, one run each. Where the memory enters matters less than what
+  keys it.
+- Routed experts chosen by a learned router already act mostly as a
+  memory keyed by the current token in small models: the token's id
+  alone explains 73 to 89% of the entropy of the first chosen expert in
+  most routed layers, from width 64 to 128, without falling as the width
+  grows; one layer in the middle reads 50 to 56% at widths 64 and 96.
+  **measured here**, one model per width. A table reads such a memory
+  for one lookup where an expert computes it with three matrix products,
+  which is why parameters moved from experts to tables might do more.
+  Measured, they do not: at a width of 96, half the routed experts moved
+  into Engram's rows at an equal footprint reads -0.005 bits per byte on
+  the held-out part and +0.007 on hand-written texts, both within the
+  spread between seeds. **measured here**, one run each. A token-keyed
+  expert and a table row are worth about the same per parameter here.
+  The routing is lexical by what training favours, not by what the
+  router reads: a router fed its input less the token's normalized
+  embedding chooses by the token more (87 to 99% of the entropy) and
+  gains nothing. **measured here**, one run.
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
@@ -215,6 +250,21 @@ machine), and 37% and 19% for the large one (44% and 24% with it). The
 models differ by their table and, with it, by their number of parameters
 and of tokens per parameter: the comparison says what the table adds to
 this model, not what its parameters would do elsewhere.
+
+- Our measures at a width of 96 (cobaye family, the size 96 trained on
+  half its tokens, 107M, one seed, commits 4b58d6f46e and 9792633ab8):
+  bits per byte on the hand-written texts 2.1910 without a table, 2.1741
+  with a table of 16 × 5,003 rows of width 16 at layer 2, 2.1710 with the
+  word gram added. The split by word start reads each text from its
+  start over at most 1,023 tokens, 688,490 tokens in nine languages.
+- Routing against the token, our own (cobaye, 32 routed experts of a
+  latent half the width, top 2, layers 4 to 11, models of widths 64, 96
+  and 128, one each): the mutual information between the token id and the
+  first chosen expert over that expert's entropy, on 54 hand-written
+  texts at 64, 96 and 128 and 180 at 96 trained on half its tokens.
+  Pairing the experts with shuffled tokens reads 20 to 21% on 54 texts
+  and 11% on 180, the bias rare tokens give the estimate; every layer
+  reads far above it.
 
 ## Open
 

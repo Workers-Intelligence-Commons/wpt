@@ -20,6 +20,16 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   less far from the start. A long run has the distance behind it and
   gains from the first effect, and a short one needs the distance and
   loses from the second. **hypothesis**
+- At 2.9M parameters and 37 tokens per parameter, with NorMuon on the
+  matrices, a rate falling in a straight line to zero from a peak of
+  0.064 ends where steps from a peak of 0.032 end: their gap over three
+  seeds is -0.0007 bits per byte on hand-written texts, standard error
+  0.006. **measured here**, three seeds each. A schedule that falls to
+  zero spends a lower mean rate, so it needs a higher peak to match one
+  that ends at a tenth: at one seed, the straight fall at 0.032 is 0.004
+  worse than at 0.064, and at 0.128 it loses 0.034. **measured here**,
+  one seed per peak. A rate held for half the updates before the fall
+  gained 0.015 at one seed, not shown at a spread of 0.0125 per run.
 - An average of a model's last checkpoints raises the mean benchmark score
   of a 430M model from 0.560 to 0.574. **published, one source**,
   **unchecked**. An average of weights that wander around one point
@@ -103,6 +113,33 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   differ in their model, their loss and their size as well as in the
   readings. Doubt: how many times the first source reads its text was not
   read, and the hypothesis rests on it being few.
+- Training windows cut from a stream of documents at any place almost
+  never start on a document's first token, so a model trained only on
+  them never learns to read a text that opens its context, the case
+  every text it is given at use and every evaluation that reads a text
+  from its start meet. A model can then score well on its validation
+  windows and badly on texts read from their start: at 2.9M and 5.9M
+  parameters with the first layer's values mixed into every later
+  layer's, two of three seeds at 5.9M and one of five at 2.9M lose 0.20
+  to 0.26 bits per byte read from the start, while the same weights read
+  with another text before win 0.05 nats per token, and the validation
+  loss matches the reference's. **measured here**, probes on 5 models. A
+  plain model reads both ways within 0.03 nats. Why some changes are
+  hurt and not others is a **hypothesis**: a change that gives every
+  layer the first positions' values directly lets a token that never
+  sat there in training reach every layer.
+- The opposite fails too: a model whose every training window opens on
+  END leans on it, as on an attention sink, and a window that starts
+  inside a text, as a reader gives it past the training windows' length,
+  costs it far more than it costs a model that never read END first. On
+  4,096 tokens read from token 32,768 of long texts, starting inside the
+  text against starting on END: +1.80 nats per token at 5.9M parameters,
+  +0.26 at 2.9M, and within 0.01 for the same models trained without END
+  first. **measured here**, one seed at each size. The lean grows with
+  the size, so a larger model is hurt more. Opening a share of the
+  windows with END and the rest inside a text, drawn window by window,
+  is meant to teach both places; that it does is a **hypothesis** until
+  a model trained so reads both within the spread.
 
 ## Evidence
 
@@ -145,6 +182,34 @@ exists under the id or address given.
   gives final results that match cosine decay; *mHC* (2025, arXiv
   2512.24880) uses it too. The sizes and the gap were not read.
 
+### Measures of our own
+
+- Cobaye family, size 64 (`data/orders/cobaye.json`, branch `hill-climb`,
+  2026-12-04, one RTX 5080 Laptop GPU): 2.9M parameters, 107M tokens in
+  864 updates of 131,072 tokens, warm-up 4%, NorMuon on matrices and
+  AdamW on vectors, an average of the last ten states, one seed each.
+  Bits per byte on hand-written texts, at seeds 195936478, 1 and 2:
+  steps at 0.032, 2.3151, 2.2907, 2.3089; straight fall at 0.064, 2.3026,
+  2.2926, 2.3174. At the first seed only: straight fall at 0.032, 2.3107,
+  and at 0.128, 2.3367; held for half then straight fall at 0.032,
+  2.3001.
+
+- Cobaye family at sizes 64 and 96 with the value residual (branch
+  `hill-climb`, 2026-12-05): 12 French hand-written texts read three
+  ways by plain forward. The model of size 64 at seed 2 reads them bare
+  at 5.003 nats per token against its reference's 5.048, after END at
+  5.827 against 5.082, and after another text and END at 4.861 against
+  4.908; size 96 at the family's seed reads them after another text and
+  END at 4.303 against 4.359, while the battery, which opens every text
+  with END, gives it 0.24 bits per byte more than its reference on 707
+  hand-written texts.
+- Cobaye family at sizes 64 and 96 with every training window opened
+  by END (branch `hill-climb`, commit `54ee0b6c22`, 2026-12-05): the 23
+  fixed depot texts longer than 32,768 tokens, 4,096 tokens from token
+  32,768, nats per token starting inside the text and on END: size 96
+  with END first 6.430 and 4.632, without 4.635 and 4.645; size 64 with
+  5.331 and 5.070, without 5.110 and 5.119.
+
 ### Scarce text
 
 - arXiv 2509.14786 (2025). 200M tokens, 150M to 1.4B parameters. The best
@@ -170,10 +235,13 @@ exists under the id or address given.
 ## Open
 
 - **The decay to zero at 20 tokens per parameter under 100M.** The source
-  measures it at 200 and at 2, with opposite signs. If its gain comes
-  from removing the wandering of the last updates, it changes sign
-  somewhere between 2 and 20 tokens per parameter at every size, and a
-  run of one size at 2, 5, 10 and 20 would place that point.
+  measures it at 200 and at 2, with opposite signs, and it gains at 37
+  here. If its gain comes from removing the wandering of the last
+  updates, it changes sign somewhere between 2 and 20 tokens per
+  parameter at every size, and a run of one size at 2, 5, 10 and 20 would
+  place that point.
+- **How long to hold the peak before the fall to zero.** Half the updates
+  beats none at 2.9M; holds of 80% and peaks of 0.064 are running.
 - **Whether an average of the last weights gains after a decay to zero.**
   If both remove the same wandering, the average gains less after a decay
   to zero than after a decay to a tenth. One order run both ways, each

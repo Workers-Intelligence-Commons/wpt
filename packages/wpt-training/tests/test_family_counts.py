@@ -8,14 +8,17 @@ import numpy as np
 import pytest
 import torch
 
+from wpt_model.spelling import Spelling
+from wpt_model.key_memory import HEADS, TOP, KeyMemory
 from wpt_model import PARTS, ModelConfig, WPT
-from wpt_model.engram import Engram
+from wpt_model.engram import Engram, MemoryHead
 from wpt_model.experts import Experts
 from wpt_orders import Orders, counts, family
 from dock import api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import write_shard
 from wpt_telemetry import Telemetry
+from wpt_tokenizer import END
 from wpt_training import Data, Strategy, load_step
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,7 +40,8 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         with torch.device("meta"):
             built = WPT(config)
         parts = built.parts()
-        tables = sum(p.numel() for part in ("embedding", "output-head") for p in parts[part])
+        tables = (sum(p.numel() for p in parts["embedding"]) + built.head.weight.numel()  # the head's facets are not a table
+                  + (built.memory_head.out.weight.numel() if built.memory_head is not None else 0))
         everything = sum(p.numel() for p in built.parameters())
         assert counts.parameters(model, 32768) == (everything - tables, everything), size
         assert tuple(counts.layer_kinds(model)) == config.kinds and counts.layer_count(model) == config.n_layer
@@ -45,7 +49,7 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             tied = WPT(ModelConfig(vocab_size=32768, block_size=32768, **model, tied_tables=True))
         one_table = sum(p.numel() for p in tied.parameters())
         assert counts.parameters({**model, "tied_tables": True}, 32768) == (everything - tables, one_table), size
-        assert one_table == everything - tables // 2, size
+        assert one_table == everything - built.head.weight.numel(), size  # the embedding table is gone
         # a loop over the first half: the loop's output and the coda's first sublayer take the sums of one
         # boundary, and nothing else changes
         looping = {**model, "loops": 1, "loop_layers": config.first_half}
@@ -54,25 +58,64 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         assert sum(p.numel() for p in coda.parameters()) == everything, size
         assert counts.parameters(looping, 32768) == (everything - tables, everything), size
         # loop KV: each window and exact layer's Memory
-        recalling = {**model, "loops": 1, "loop_kv": True}
+        recalling = {**model, "loops": 1, "loop_kv": True, "value_residual": False, "loop_decay": 1,
+                     "memory_head": 0, "delta_layers": []}  # Loop KV excludes these
         with torch.device("meta"):
             kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())
-        assert kv > everything and counts.parameters(recalling, 32768) == (kv - tables, kv), size
+        memory = model.get("memory_head", 0) * 32768 + (sum(p.numel() for p in built.memory_head.parameters())
+                                                       if built.memory_head is not None else 0)
+        assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
+        # grouped experts: a router per group, so twice the groups hold more
+        grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
+        with torch.device("meta"):
+            two = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **grouped)).parameters())
+        assert (two > everything or model.get("expert_pool", 1) > 1) and \
+            counts.parameters(grouped, 32768) == (two - tables, two), size
+        # differential attention, over twice the heads: the output and the gate read half of them, and each layer
+        # holds its lambdas and its pair's norm
+        paired = {**model, "attention_heads": 2 * model["attention_heads"], "differential": True}
+        with torch.device("meta"):
+            pairs = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **paired)).parameters())
+        assert counts.parameters(paired, 32768) == (pairs - tables, pairs), size
+        # a pool of experts: each router-balanced layer's router chooses among its pool's, held once
+        pooled = {**model, "expert_pool": 2 * model.get("expert_pool", 1), "expert_groups": 1}
+        if (counts.layer_count(model) - 3) % pooled["expert_pool"] == 0 and model.get("expert_groups", 1) == 1:
+            with torch.device("meta"):
+                shared = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **pooled)).parameters())
+            assert shared > everything and counts.parameters(pooled, 32768) == (shared - tables, shared), size
+        # a shared capacity: each router-balanced layer holds its depth router
+        depth = {**model, "shared_capacity": model.get("shared_capacity", 1) / 2}
+        with torch.device("meta"):
+            gated = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **depth)).parameters())
+        assert gated >= everything and counts.parameters(depth, 32768) == (gated - tables, gated), size
+        # null experts: each routed layer's router scores them too, and they hold nothing else
+        nulls = {**model, "null_experts": model.get("null_experts", 0) + 4}
+        with torch.device("meta"):
+            held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **nulls)).parameters())
+        assert held > everything and counts.parameters(nulls, 32768) == (held - tables, held), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():
     # the model's own count without the vocabulary tables, less the routed experts a token does not reach
-    # (n_experts - top_k of each layer's stacked experts) and less Engram's lookup tables
+    # (n_experts - top_k of each group's stacked experts), less the rows a memory of product keys does not read,
+    # and less Engram's lookup tables
     for size, model in models().items():
         with torch.device("meta"):
             built = WPT(ModelConfig(vocab_size=32768, block_size=32768, **model))
         unused = tables = 0
         for module in built.modules():
             if isinstance(module, Experts):
-                routed = sum(p.numel() for p in (module.w_gate, module.w_up, module.w_down))
-                unused += routed - routed // module.n * module.k
-            if isinstance(module, Engram):
+                routed = sum(p.numel() for p in module.weights()) // module.sharers  # a pool is held once
+                reached = round(module.k * module.per / module.slots)  # of top_k choices, the experts among them
+                unused += routed - routed * module.sharers // module.n * reached * module.groups  # in each group
+                shared = sum(p.numel() for p in module.shared.parameters())
+                unused += shared - round(shared * module.capacity)  # the shared experts its tokens skip
+            if isinstance(module, (Engram, MemoryHead)):
                 tables += sum(p.numel() for p in module.tables.parameters())
+            if isinstance(module, Spelling):
+                tables += module.table.weight.numel()
+            if isinstance(module, KeyMemory):  # the value rows a token does not read
+                unused += module.values.numel() - HEADS * TOP * module.values.shape[1]
         assert unused > 0
         assert counts.active_parameters(model) == counts.parameters(model, 0)[0] - unused - tables, size
 
@@ -118,8 +161,10 @@ def test_a_smaller_size_reads_exactly_the_start_of_the_corpus_built_for_a_larger
     # same windows on every run
     dock, record = dataset
     found, learned = windows(dock, record, 250, stream_shards)
-    assert (found[:, 1:] == found[:, :-1] + 1).all()
-    assert found.min() >= 0 and found.max() <= 249 and found.max() >= 240
+    opened = found[:, 0] == END  # half the windows opened by END, the rest a run of the corpus's tokens
+    assert opened.any() and (~opened).any() and (opened | (found[:, 0] == found[:, 1] - 1)).all()
+    assert (found[:, 2:] == found[:, 1:-1] + 1).all()
+    assert found[:, 1:].min() >= 0 and found[:, 1:].max() <= 249 and found[:, 1:].max() >= 240
     assert learned == {"plain": 250}
     again, _ = windows(dock, record, 250, stream_shards)
     assert (found == again).all()
@@ -132,3 +177,18 @@ def test_a_prefix_longer_than_the_corpus_is_refused_before_any_step_runs(dataset
     dock, record = dataset
     with pytest.raises(ValueError, match="reads the first 401 tokens; the corpus has 400"):
         windows(dock, record, 401)
+
+
+def test_half_the_windows_open_on_end_drawn_by_their_key_and_seed_alone():
+    # text-windows.py, _opened: whether a window's first token is read as END depends on its key (its place in
+    # the walk) and the seeds only, so the same window opens the same way on any machine, whatever batch it is in
+    import importlib
+    module = importlib.import_module("wpt_training.environments.text-windows")
+    rows = np.arange(4000 * 3).reshape(4000, 3) % 200
+    keys = list(range(0, 4000 * 7, 7))
+    once = module._opened(rows.copy(), keys, 1337, 1)
+    opened = once[:, 0] == END
+    assert abs(opened.mean() - module.OPENED) < 0.03
+    reversed_ = module._opened(rows[::-1].copy(), keys[::-1], 1337, 1)
+    assert (reversed_[::-1] == once).all()
+    assert (module._opened(rows.copy(), keys, 1338, 1)[:, 0] == END).tolist() != opened.tolist()

@@ -13,12 +13,28 @@ direction for most choices and a value for few.
 
 ### What follows the size by a rule
 
+- **Reading a small trial for a large model.** A gain whose cause is a
+  limit of the small model, such as the vocabulary table's share of the
+  parameters, fades as the model grows; only a gain that holds or grows
+  over several sizes, each near its best settings, speaks for large
+  models ([small-to-large.md](small-to-large.md)). **measured here** at
+  two sizes, with one source
+
 - **The training tokens.** 15 to 20 tokens per parameter, every parameter
   counted, when each token is read once
   ([size-and-tokens.md](size-and-tokens.md)). **published, agreed**. The
   ratio is fixed because the best size grows about as the square root of
   the compute; at an exponent of 0.46 it would grow 1.45 times for 100
   times the compute. **proved** from the published exponents
+- **Training past the best ratio.** A model of fixed size keeps
+  improving to at least 1,000 tokens per parameter (10,000 at 150M), with
+  no plateau seen; what more tokens remove halves every 6.7 times the
+  tokens, and near 150 tokens per parameter it is half of what the size
+  term still holds, at any size ([size-and-tokens.md](size-and-tokens.md)).
+  Measured at 4.67M (cobaye 96): each doubling from 46 to 183 tokens per
+  parameter gains the same 0.055 bits per byte, no fading seen yet.
+  **published, agreed** for the first, **proved** from one refit for the
+  second
 - **Attention's share of the compute.** Over windows of T tokens it adds
   T/(12·d) to the count 6·N·D at a width d, so it weighs most in narrow
   models with long windows ([size-and-tokens.md](size-and-tokens.md)).
@@ -83,6 +99,17 @@ direction for most choices and a value for few.
 
 ### What a small model must do differently
 
+- **A rate of its own.** A model of 2.9M parameters with NorMuon trains
+  best at a peak rate near 0.026 to 0.032, eight times the rate it took
+  from a model 4 to 16 times wider, and gains 0.07 bits per byte from it
+  ([learning-rate.md](learning-rate.md)). **measured here**, three seeds.
+  How the best rate moves with the width is open.
+- **Width before depth under a large vocabulary.** At 2.9M parameters and
+  16,384 entries, trading 3 of 11 layers and a third of the experts for a
+  width of 80 instead of 64 gains 0.024 bits per byte on hand-written
+  texts at the same footprint, and the gain shrinks again at 112
+  ([width-and-vocabulary.md](width-and-vocabulary.md)). **measured
+  here**, five seeds at 80, one at the other widths.
 - **Small updates to bring copying.** At a fixed window, the tokens until
   a model copies from its context grow as the tokens per update to the
   power 0.63, about the same from 70M to 2.8B, so a model that reads few

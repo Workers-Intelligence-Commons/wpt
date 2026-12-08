@@ -6,9 +6,30 @@ space,
     y = sum of the shared experts(x) + W_up RMSNorm(u)
 
 chosen by a fixed hash of the token id in the first 3 layers, and by a
-router balanced with Quantile Balancing after. In the layers In-Place TTT
+router balanced with Quantile Balancing after. With expert_groups G above
+1 (Grouped Mixture-of-Experts, arXiv 2611.36205), the latent z is cut
+into G slices, each with n experts of its own working on it and its own
+choice of k of them, the router scoring the n experts of every slice and
+each slice balanced on its own; at the same n, k and expert width, the
+experts hold and compute what one group does, and the router G times as
+much. With null_experts Z, each group's router also scores Z choices
+that compute nothing (MoE++, arXiv 2410.07348): a chosen null keeps its
+share of the weights and adds nothing, so a token uses from k - Z to k
+experts, and k n / (n + Z) on average once balancing gives every choice
+the same load. In the layers In-Place TTT
 names (ttt.py), the shared experts' down projections, side by side, change
 while the text is read.
+
+With shared_capacity c below 1 (Mixture-of-Depths, arXiv 2404.02258, on
+the feed-forward sublayer), a router-balanced layer sends only part of
+its tokens through the shared experts: a router of its own scores each
+token s = sigmoid(w . x), the token goes through when s + b >= 1/2, and
+the shared experts' output is multiplied by s there and is 0 elsewhere.
+b is set after each step so that a share c of the step's tokens passes,
+from a histogram of s that processes add up; each token's choice depends
+on itself alone, so a text is read the same whole or token by token.
+The skipped tokens' shared experts are computed and dropped here: the
+saving is in what a kernel would skip, as the counts take it.
 
 Quantile Balancing's quantile is read from a histogram of each expert's
 s_j - alpha, which processes can add up: 4096 bins within 0.5 of the
@@ -88,14 +109,40 @@ class Routes:
         return known[:positions]
 
 
+class ExpertPool(nn.Module):
+    """The routed experts that `sharers` neighbouring layers share
+    (config.expert_pool, MoRE, arXiv 2609.18176): n_experts for each of
+    them, stacked as an Experts' own. Each layer routes among all of them
+    with its own router and reads them through its own latent projections,
+    so the combinations a layer can choose grow with the pool while the
+    held parameters stay those of separate experts."""
+
+    def __init__(self, config, sharers):
+        super().__init__()
+        n, E, S = sharers * config.n_experts, config.expert_width, config.latent_width
+        self.n, self.sharers = n, sharers
+        with drawn_as("routed"):
+            self.w_gate = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
+            self.w_up = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
+            self.w_down = nn.Parameter(torch.empty(n, S, E).uniform_(-E ** -0.5, E ** -0.5))
+
+
 class Experts(nn.Module):
     """ttt: the shared experts' down projections change while a text is
-    read (ttt.py)."""
+    read (ttt.py). pool: an ExpertPool whose experts this layer routes
+    among, held by the model, instead of experts of its own."""
 
-    def __init__(self, config, hashed, ttt=False):
+    def __init__(self, config, hashed, ttt=False, pool=None):
         super().__init__()
         D, L, E, n = config.d_model, config.latent_width, config.expert_width, config.n_experts
-        self.n, self.k, self.hashed = n, config.top_k, hashed
+        n = pool.n if pool is not None else n
+        object.__setattr__(self, "pool", pool)  # not a submodule: the model holds it once for its sharers
+        self.sharers = pool.sharers if pool is not None else 1
+        G = config.expert_groups
+        self.groups, self.per, self.k, self.hashed = G, n, config.top_k, hashed
+        self.n = G * n  # every group's experts, group g's from g * per on
+        self.slots = n if hashed else n + config.null_experts  # a group's choices: its experts, then its nulls
+        S = L // G  # the width of a group's slice of the latent
         with drawn_as("shared"):
             self.shared = nn.ModuleList(FeedForward(D, config.shared_width) for _ in range(SHARED_EXPERTS))
         with drawn_as("ttt"):
@@ -105,50 +152,74 @@ class Experts(nn.Module):
             self.up = nn.Linear(L, D, bias=False)
         self.latent_norm = nn.RMSNorm(L, eps=EPS)
         # routed experts, stacked: expert j is w_gate[j], w_up[j], w_down[j]
-        with drawn_as("routed"):
-            self.w_gate = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
-            self.w_up = nn.Parameter(torch.empty(n, E, L).uniform_(-L ** -0.5, L ** -0.5))
-            self.w_down = nn.Parameter(torch.empty(n, L, E).uniform_(-E ** -0.5, E ** -0.5))
+        if pool is None:
+            with drawn_as("routed"):
+                self.w_gate = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
+                self.w_up = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
+                self.w_down = nn.Parameter(torch.empty(G * n, S, E).uniform_(-E ** -0.5, E ** -0.5))
         if not hashed:
             with drawn_as("router"):
-                self.router = nn.Linear(D, n, bias=False)
-            self.register_buffer("bias", torch.zeros(n))  # Quantile Balancing's b; saved, frozen for inference
+                self.router = nn.Linear(D, G * self.slots, bias=False)
+            self.register_buffer("bias", torch.zeros(G * self.slots))  # Quantile Balancing's b; saved, frozen for inference
             self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
+        # with context_routing, the router reads its input less the token's normalized embedding, scaled per
+        # dimension: what the context added, so that the choice is not the token's alone
+        self.token_norm = nn.RMSNorm(D, eps=EPS) if config.context_routing and not hashed else None
+        self.capacity = 1.0 if hashed else config.shared_capacity
+        self.passing = None  # this step's histogram of the depth router's scores
+        if self.capacity < 1:
+            with drawn_as("router"):
+                self.depth = nn.Linear(D, 1, bias=False)
+            self.register_buffer("depth_bias", torch.zeros(1))  # b of the depth router, set by balance
+
+    def weights(self):
+        """(w_gate, w_up, w_down) of the routed experts this layer chooses
+        among: its own, or its pool's."""
+        source = self if self.pool is None else self.pool
+        return source.w_gate, source.w_up, source.w_down
 
     def route(self, x, ids, collect=True, record=None, replay=None, loop=0):
-        """(chosen experts (m, k), their weights (m, k)) for m tokens; in
-        training with collect, the scores also go into the histogram. With
+        """(chosen experts (m G, k), their weights (m G, k)) for m tokens,
+        row i G + g for token i's slice g, a choice counted among every
+        group's (group g's from g * slots on, its experts then its nulls:
+        _experts maps them to experts); in training with collect, the
+        scores also go into the histogram. With
         replay (Routes), the chosen experts are the recorded ones and nothing
         is collected; with record, the choices are added to it. loop: the
         pass of a looping model, under which they are kept."""
-        if self.hashed:
-            h = (ids * HASH_MULTIPLIER) % 2**32 % self.n
-            spread = torch.arange(self.k, device=ids.device) * self.n // self.k
-            return (h[:, None] + spread) % self.n, torch.full((len(ids), self.k), 1 / self.k, device=ids.device)
+        G, n, k = self.groups, self.slots, self.k
+        start = (torch.arange(len(ids) * G, device=ids.device) % G * n)[:, None]  # each row's group's first choice
+        if self.hashed:  # group g hashes the token as group 0 hashes token + g
+            h = ((ids[:, None] + torch.arange(G, device=ids.device)) * HASH_MULTIPLIER) % 2**32 % n
+            spread = torch.arange(k, device=ids.device) * n // k
+            return (h.reshape(-1, 1) + spread) % n + start, torch.full((len(ids) * G, k), 1 / k, device=ids.device)
         with torch.autocast(x.device.type, enabled=False):
-            s = torch.sigmoid(self.router(x.float()))  # routing scores in FP32
+            s = torch.sigmoid(self.router(x.float())).view(-1, n)  # routing scores in FP32, a row per slice
             if replay is not None:
-                chosen = replay.replay((self, loop), len(x)).to(x.device)
-                weights = s.gather(1, chosen)
+                chosen = replay.replay((self, loop), len(x) * G).to(x.device)
+                weights = s.gather(1, chosen - start)
                 return chosen, weights / weights.sum(-1, keepdim=True)
-            top = torch.topk(s + self.bias, self.k + 1)
-            chosen = top.indices[:, :self.k]
+            bias = self.bias.view(G, n).repeat(len(x), 1)
+            top = torch.topk(s + bias, k + 1)
+            chosen = top.indices[:, :k]
             weights = s.gather(1, chosen)
             if self.training and collect:
-                self._count(s.detach(), top.values[:, self.k].detach())
+                self._count(s.detach(), top.values[:, k].detach(), bias, start)
+            chosen = chosen + start
             if record is not None and collect:
                 record.record((self, loop), chosen)
             return chosen, weights / weights.sum(-1, keepdim=True)
 
-    def _count(self, s, cutoff):
+    def _count(self, s, cutoff, bias, start):
         """Add this batch's s_j - alpha_i to each expert's histogram, whose
-        bins are centred on the previous quantile -b_j; alpha_i is token i's
-        (k+1)-th largest biased score."""
-        offset = s - cutoff[:, None] + self.bias  # s_j - alpha_i minus the previous quantile -b_j
+        bins are centred on the previous quantile -b_j; alpha_i is row i's
+        (k+1)-th largest biased score. s, bias: (rows, per), a row per
+        token's slice; start: each row's group's first expert."""
+        offset = s - cutoff[:, None] + bias  # s_j - alpha_i minus the previous quantile -b_j
         bins = ((offset + WINDOW) * (BINS / (2 * WINDOW))).floor().long().clamp(0, BINS - 1)
-        flat = (bins + torch.arange(self.n, device=s.device) * BINS).reshape(-1)
+        flat = (bins + (start + torch.arange(self.slots, device=s.device)) * BINS).reshape(-1)
         if self.histogram is None:
-            self.histogram = torch.zeros(self.n, BINS, dtype=torch.long, device=s.device)
+            self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
         # added up in place into the step's histogram (a CUDA graph's replay adds into the one it was recorded
         # with: model.py), with no size for the host to read (as torch.bincount's)
         self.histogram.view(-1).index_add_(0, flat, torch.ones_like(flat))
@@ -156,20 +227,52 @@ class Experts(nn.Module):
     @torch.no_grad()
     def balance(self, reduce):
         """After a step: each expert's bias becomes -quantile_{1-k/n} of its
-        s_j - alpha over the step's tokens on every process, then the biases
-        are shifted to mean 0. They route the next step."""
+        s_j - alpha over the step's tokens on every process (n: its group's
+        choices, nulls included), then each group's biases are shifted to
+        mean 0. They route
+        the next step."""
+        self._balance_depth(reduce)
         if self.hashed or self.histogram is None:
             return
         counts = reduce(self.histogram, "sum").double()
         self.histogram = None
         below = counts.cumsum(-1)
-        target = (1 - self.k / self.n) * below[:, -1:]
+        target = (1 - self.k / self.slots) * below[:, -1:]
         index = (below < target).sum(-1, keepdim=True).clamp(max=BINS - 1)
         before = torch.where(index > 0, below.gather(1, (index - 1).clamp(min=0)), 0.0)
         inside = (target - before) / counts.gather(1, index).clamp(min=1)
         quantile = -self.bias + (-WINDOW + (index + inside.clamp(0, 1)) * (2 * WINDOW / BINS)).squeeze(1)
-        bias = -quantile
-        self.bias.copy_(bias - bias.mean())
+        bias = -quantile.view(self.groups, self.slots)
+        self.bias.copy_((bias - bias.mean(1, keepdim=True)).view(-1))
+
+    @torch.no_grad()
+    def _balance_depth(self, reduce):
+        """After a step: the depth router's b becomes 1/2 minus the
+        (1 - capacity) quantile of the step's scores, so that a share
+        capacity of them passes."""
+        if self.passing is None:
+            return
+        counts = reduce(self.passing, "sum").double()
+        self.passing = None
+        below = counts.cumsum(0)
+        index = int((below < (1 - self.capacity) * below[-1]).sum().clamp(max=BINS - 1))
+        self.depth_bias.fill_(0.5 - index / BINS)
+
+    def drop(self):
+        """Forgets the step's statistics without balancing."""
+        self.histogram = self.passing = None
+
+    def _passes(self, flat, collect):
+        """Each token's weight on the shared experts' output (m,): its
+        depth router's score where it passes, 0 elsewhere."""
+        with torch.autocast(flat.device.type, enabled=False):
+            s = torch.sigmoid(self.depth(flat.float())).squeeze(-1)
+        if self.training and collect:
+            bins = (s.detach() * BINS).long().clamp(0, BINS - 1)
+            if self.passing is None:
+                self.passing = torch.zeros(BINS, dtype=torch.long, device=s.device)
+            self.passing.index_add_(0, bins, torch.ones_like(bins))
+        return torch.where(s + self.depth_bias >= 0.5, s, 0)
 
     def forward(self, x, ids, collect=True, record=None, replay=None, loop=0, embedding=None, sequence=WHOLE):
         """x (B, T, D) -> (B, T, D). embedding: the tokens' embeddings, and
@@ -189,7 +292,10 @@ class Experts(nn.Module):
             y = F.linear(z, torch.cat([expert.down.weight for expert in self.shared], 1))
             change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
             y = y + change.reshape(-1, D).to(y.dtype)
-        u = self._routed(flat, self.down(flat), ids.reshape(-1), collect, record, replay, loop)
+        if self.capacity < 1:
+            y = y * self._passes(flat, collect)[:, None].to(y.dtype)
+        routed_on = flat if self.token_norm is None else flat - self.token_norm(embedding.reshape(-1, D)).to(flat.dtype)
+        u = self._routed(routed_on, self.down(flat), ids.reshape(-1), collect, record, replay, loop)
         return (y + self.up(self.latent_norm(u))).view(B, T, D)
 
     def _changed(self, sequence, z, embedding, ids):
@@ -203,7 +309,9 @@ class Experts(nn.Module):
         and the experts, whose sizes depend on the tokens, stay out of a
         compiled pass."""
         chosen, weights = self.route(x, ids, collect, record, replay, loop)
-        m, k = chosen.shape
+        chosen = self._experts(chosen)
+        rows, k = chosen.shape
+        z = z.reshape(rows, -1)  # a row per token's slice of the latent
         order = chosen.reshape(-1).argsort(stable=True)  # the m * k copies, grouped by expert
         inverse = torch.empty_like(order)
         inverse[order] = torch.arange(len(order), device=order.device)
@@ -211,11 +319,26 @@ class Experts(nn.Module):
         # where each expert's copies end: no count whose size the host must read (as torch.bincount's)
         ends = torch.searchsorted(chosen.reshape(-1)[order], torch.arange(self.n, device=order.device), right=True)
         if copies.is_cuda and copies.dtype == torch.bfloat16:  # grouped matrix multiplications: no wait for the sizes
-            out = grouped_experts(copies, ends.to(torch.int32), self.w_gate, self.w_up, self.w_down)
+            out = grouped_experts(copies, ends.to(torch.int32), *self.weights())
         else:
-            out = torch.cat([expert_forward(part, self.w_gate[j], self.w_up[j], self.w_down[j])
-                             for j, part in enumerate(copies.split(ends.diff(prepend=ends[:1] * 0).tolist()))])
-        return (_Rows.apply(out, inverse, order, 1).view(m, k, -1) * weights[..., None].to(out.dtype)).sum(1)
+            sizes = ends.diff(prepend=ends[:1] * 0).tolist()
+            parts = copies.split(sizes + [len(copies) - sum(sizes)])  # the nulls' copies last
+            w_gate, w_up, w_down = self.weights()
+            out = torch.cat([expert_forward(part, w_gate[j], w_up[j], w_down[j])
+                             for j, part in enumerate(parts[:-1])] + [parts[-1] * 0])
+        if self.slots > self.per:  # a null's copies, sorted after every expert's, give nothing
+            out = torch.where((chosen.reshape(-1)[order] < self.n)[:, None], out, 0)
+        u = (_Rows.apply(out, inverse, order, 1).view(rows, k, -1) * weights[..., None].to(out.dtype)).sum(1)
+        return u.view(len(x), -1)
+
+
+    def _experts(self, chosen):
+        """route's choices as experts: group g's j-th choice is expert
+        g n + j when j < n, and a null, numbered self.n, after."""
+        if self.slots == self.per:
+            return chosen
+        g, j = chosen // self.slots, chosen % self.slots
+        return torch.where(j < self.per, g * self.per + j, self.n)
 
 
 class _Rows(torch.autograd.Function):

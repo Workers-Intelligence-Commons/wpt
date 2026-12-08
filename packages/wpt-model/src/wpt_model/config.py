@@ -50,6 +50,31 @@ class ModelConfig:
                             # 2 * n_layer (every attention and every experts sublayer its own) is the full form
     loops: int = 0          # extra passes of the text through every layer, with the same weights; 0: one pass
     tied_tables: bool = False  # one vocabulary table: the embedding reads the output head's rows (TiedEmbedding)
+    logit_cap: float = 0.0  # above 0, each next-token score z is read as logit_cap·tanh(z/logit_cap) (model.Head)
+    expert_groups: int = 1  # the routed experts' latent cut into this many slices, each with n_experts of its own
+                            # and its own top_k choice (experts.py, Grouped MoE)
+    null_experts: int = 0   # router choices that compute nothing, beside each group's n_experts: a token that picks
+                            # some uses fewer experts, top_k * n / (n + null) on average under balancing (experts.py)
+    context_routing: bool = False  # the routers read their input less the token's embedding (experts.Experts)
+    delta_layers: tuple = ()  # window layers (numbered from 1) whose attention is a Gated DeltaNet (delta.py)
+    key_memory_layers: tuple = ()  # layers (numbered from 1) whose experts sublayer reads a memory of product keys
+    key_memory_rows: int = 0  # that memory's rows, a square (key_memory.KeyMemory)
+    spelling: str = ""  # "input" or "both": each token's byte n-grams added to its row (spelling.Spelling)
+    spelling_buckets: int = 0  # the rows of the spelling's table
+    memory_head: int = 0  # above 0, the rank of a memory head whose scores add to the output head's (engram.MemoryHead)
+    head_facets: int = 1  # above 1, the output head is a mixture of this many softmaxes (model.Head)
+    engram_word: int = 0  # above 0, Engram also reads the word so far, at most this many tokens (engram.py)
+    shared_capacity: float = 1.0  # below 1, in each router-balanced layer only this share of the tokens goes through
+                                  # the shared experts, chosen by a router of its own (experts.py, Mixture-of-Depths)
+    expert_pool: int = 1  # above 1, each run of this many router-balanced layers shares one pool of their routed
+                          # experts, every layer choosing among all of them with its own router (experts.py, MoRE)
+    differential: bool = False  # the attention heads go in pairs, each pair's output the difference of its two
+                                # heads' (Differential Transformer, attention.py); attention_heads must be even
+    sigsoftmax: bool = False  # each next-token score z, after the cap, is read as z + log σ(z) (model.Head)
+    canon_layers: bool = False  # each layer adds a causal convolution of its last 4 tokens, channel by channel, to
+                                # the normed input of its attention and of its experts (Canon A and C, Allen-Zhu 2025)
+    value_residual: bool = False  # every window and exact layer after the first mixes the first layer's values into
+                                  # its own with two learned weights (ResFormer, arXiv 2410.17897)
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
     loop_decay: float | None = None  # lambda: a pass after the first starts from h0 + lambda (out - h0), h0 the
                                      # first pass's first source, out the pass before's output; None: from out
@@ -63,17 +88,30 @@ class ModelConfig:
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
+        object.__setattr__(self, "key_memory_layers", tuple(self.key_memory_layers))
+        object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
+        if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
+            object.__setattr__(self, "loop_decay", None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
         problems += self._loop_problems()
+        if self.value_residual and self.canon_layers:
+            problems.append("value_residual remakes the first layer's values from its input without its Canon "
+                            "convolution: leave one of them out")
+        if self.value_residual and 1 in self.engram_layers:
+            problems.append("value_residual remakes the first layer's values from its input without Engram's sum: "
+                            "leave layer 1 out of engram_layers")
+        if self.value_residual and self.loop_kv:
+            problems.append("value_residual mixes the first layer's values of the pass, and loop_kv's passes read "
+                            "the pass before's: leave one of them out")
         if self.block_size < 2:
             problems.append("block_size must be at least 2: multi-token prediction reads the token after next")
-        if not self.top_k < self.n_experts:
+        if not self.top_k < self.n_experts + self.null_experts:
             problems.append("top_k must be smaller than n_experts: Quantile Balancing reads the (k+1)-th score")
         if not (self.attention_head_dim >= ROPE_DIMS and self.attention_head_dim % 2 == 0):
             problems.append(f"attention_head_dim must be even and at least the {ROPE_DIMS} rotary dimensions")
@@ -81,10 +119,43 @@ class ModelConfig:
             problems.append("engram_order must be at least 2")
         if not self.engram_table_size < 2**31:
             problems.append("engram_table_size must be below 2^31, so hashing stays inside 64-bit integers")
+        if self.memory_head < 0:
+            problems.append("memory_head must be 0 (none) or a rank above 0")
+        if self.memory_head and self.loop_kv:
+            problems.append("memory_head reads through the generation cache a pass at a time: leave it out with loop_kv")
+        if self.head_facets < 1:
+            problems.append("head_facets must be at least 1 (1: one softmax)")
+        if self.engram_word == 1 or self.engram_word < 0:
+            problems.append("engram_word must be 0 (no word) or at least 2")
+        if not 0 < self.shared_capacity <= 1:
+            problems.append("shared_capacity must be above 0 and at most 1")
+        if self.expert_pool > 1 and (self.n_layer - 3) % self.expert_pool:  # model.HASH_LAYERS: 3
+            problems.append("expert_pool must divide the router-balanced layers, all but the first 3")
+        if self.expert_pool > 1 and self.expert_groups > 1:
+            problems.append("expert_pool and expert_groups cannot be set together")
+        if self.differential and self.attention_heads % 2:
+            problems.append("differential attention pairs the heads: attention_heads must be even")
+        if self.latent_width % self.expert_groups:
+            problems.append(f"latent_width {self.latent_width} must split into expert_groups {self.expert_groups}")
         if not self.residual_groups <= 2 * self.n_layer:
             problems.append(f"residual_groups must be at most the {2 * self.n_layer} sublayers (2 per layer)")
         problems += [f"engram layer {n} is not between 1 and n_layer" for n in self.engram_layers
                      if not 1 <= n <= self.n_layer]
+        problems += [f"key memory layer {n} is not between 1 and n_layer" for n in self.key_memory_layers
+                     if not 1 <= n <= self.n_layer]
+        problems += [f"delta layer {n} is not a window layer" for n in self.delta_layers
+                     if not 1 <= n <= self.n_layer or self.kinds[n - 1] != WINDOW]
+        if self.delta_layers and (self.value_residual or self.loop_kv):
+            problems.append("delta_layers takes neither value_residual nor loop_kv: a Gated DeltaNet has no "
+                            "window layer's values or keys")
+        if self.spelling not in ("", "input", "both"):
+            problems.append('spelling must be "", "input" or "both"')
+        if self.spelling and self.spelling_buckets < 1:
+            problems.append("spelling needs spelling_buckets of 1 or more")
+        side = round(self.key_memory_rows ** 0.5)
+        if self.key_memory_layers and (side * side != self.key_memory_rows or side < 16 or self.d_model % 2):
+            problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
+                            "layers")
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
 
@@ -96,7 +167,7 @@ class ModelConfig:
             problems += [f"{name} shapes the passes of a loop, and loops is 0: one pass" for name, off in
                          LOOP_RULES.items() if getattr(self, name) != off]
         if self.loop_decay is not None and not 0 < self.loop_decay < 1:
-            problems.append("loop_decay must be above 0 and below 1 (leave it out for no decay)")
+            problems.append("loop_decay must be above 0 and at most 1 (1 or left out: no decay)")
         if self.decay_last_pass and self.loop_decay is None:
             problems.append("decay_last_pass decays by loop_decay, which is left out")
         weights = self.loop_losses

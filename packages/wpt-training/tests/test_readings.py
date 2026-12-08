@@ -13,6 +13,7 @@ from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import write_shard
 from wpt_model import PARTS, WPT, ModelConfig
 from wpt_telemetry import Telemetry
+from wpt_tokenizer import END
 from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, PluginError, Run, Strategy, check_continuations,
                           load_state, load_step, train, window_tokens_left)
 
@@ -55,8 +56,18 @@ def read_text(readings=1, last_update=0, **optimizer):
                       "settings": settings}, PARTS)
 
 
+def unopened(windows):
+    """windows, half of them opened by END, with the corpus's token in place
+    of the END: in these corpora every token is its own position, so the
+    token the END replaces is the one before the window's second."""
+    assert ((windows[:, 0] == END) | (windows[:, 0] == windows[:, 1] - 1)).all()
+    return np.concatenate([windows[:, 1:2] - 1, windows[:, 1:]], 1)
+
+
 def drawn(dataset, step, seed=1337, stream_shards=None, number=1):
-    """The windows of every update of the step, one array per update, and those of its evaluation at update 1."""
+    """The windows of every update of the step, one array per update, and
+    those of its evaluation at update 1, each with the corpus's token in
+    place of its END (`unopened`)."""
     dock, record = dataset
     environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
                                               seed, number, stream_shards=stream_shards))
@@ -65,10 +76,10 @@ def drawn(dataset, step, seed=1337, stream_shards=None, number=1):
         for index, stage in enumerate(environment.stage_list):
             environment.stage(index)
             first = len(found) + 1
-            found += [torch.cat([x for x, _ in environment.batch(update, None, CPU)]).numpy()
+            found += [unopened(torch.cat([x for x, _ in environment.batch(update, None, CPU)]).numpy())
                       for update in range(first, first + stage.steps)]
         environment.stage(0)
-        return found, torch.cat([x for x, _ in environment.evaluation_passes(1)]).numpy()
+        return found, unopened(torch.cat([x for x, _ in environment.evaluation_passes(1)]).numpy())
     finally:
         environment.close()
 
@@ -101,6 +112,18 @@ def test_the_schedule_of_three_readings_is_the_schedule_of_one_stretched_three_t
     one, three = rates(1, 10), rates(3, 30)
     assert three[2::3] == one  # update 3u of three readings runs at the rate of update u of one
     assert three[:6] == [u / 6 for u in range(1, 7)]  # a warm-up of a fifth: 2 updates of 10, 6 of 30
+
+
+def test_the_linear_schedule_warms_up_holds_then_falls_straight_to_zero():
+    model = WPT(ModelConfig(**TINY))
+
+    def rates(**settings):
+        optimizer = read_text(**settings).start_optimizer(model, Run(tokens=400, parameters=1, steps=10,
+                                                                     log=lambda *_: None, readings=1))
+        return [optimizer.factor(update) for update in range(1, 11)]
+
+    assert rates(schedule="linear") == [0.5, 1.0] + [(11 - u) / 9 for u in range(3, 11)]  # from the warm-up's end
+    assert rates(schedule="linear", decay_from=0.5) == [0.5, 1.0, 1.0, 1.0, 1.0] + [(11 - u) / 6 for u in range(6, 11)]
 
 
 def test_the_weight_decay_of_n_readings_is_the_order_s_over_n_for_every_part_that_decays():
@@ -191,7 +214,7 @@ def test_an_update_draws_the_same_windows_whether_or_not_the_update_before_it_wa
                                                   lambda _: None, 1337, 1))
         try:
             environment.stage(index)
-            return torch.cat([x for x, _ in environment.batch(update, None, CPU)]).numpy()
+            return unopened(torch.cat([x for x, _ in environment.batch(update, None, CPU)]).numpy())
         finally:
             environment.close()
 
@@ -201,11 +224,11 @@ def test_an_update_draws_the_same_windows_whether_or_not_the_update_before_it_wa
                                               1337, 1))
     try:  # in order with an evaluation between, and an update skipped as a stage cut short skips them
         environment.stage(0)
-        assert (torch.cat([x for x, _ in environment.batch(1, None, CPU)]).numpy() == in_order[0]).all()
+        assert (unopened(torch.cat([x for x, _ in environment.batch(1, None, CPU)]).numpy()) == in_order[0]).all()
         environment.evaluation_passes(1)
-        assert (torch.cat([x for x, _ in environment.batch(2, None, CPU)]).numpy() == in_order[1]).all()
+        assert (unopened(torch.cat([x for x, _ in environment.batch(2, None, CPU)]).numpy()) == in_order[1]).all()
         environment.stage(1)
-        assert (torch.cat([x for x, _ in environment.batch(4, None, CPU)]).numpy() == in_order[3]).all()
+        assert (unopened(torch.cat([x for x, _ in environment.batch(4, None, CPU)]).numpy()) == in_order[3]).all()
     finally:
         environment.close()
 
@@ -222,7 +245,7 @@ def test_a_gpu_receives_the_windows_the_cpu_reads(positions):
         for update, expected in enumerate(on_cpu, 1):
             passes = environment.batch(update, None, gpu)
             assert all(x.is_cuda for x, _ in passes)
-            assert (torch.cat([x for x, _ in passes]).cpu().numpy() == expected).all()
+            assert (unopened(torch.cat([x for x, _ in passes]).cpu().numpy()) == expected).all()
     finally:
         environment.close()
 

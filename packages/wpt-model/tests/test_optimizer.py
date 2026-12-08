@@ -125,3 +125,10 @@ def test_a_state_moves_between_the_cpu_and_a_gpu_and_the_update_stays_the_same()
         step()
     for p, q in zip(cpu, gpu):
         assert torch.allclose(p.detach(), q.detach().cpu(), atol=1e-4)
+
+
+def test_each_role_runs_at_its_own_share_of_the_rate():
+    matrix, vector, table = (torch.nn.Parameter(torch.randn(*shape)) for shape in ((6, 8), (8,), (5, 4)))
+    rule = NorMuonAdamW([("m", matrix, "matrix", (1, 6, 8)), ("v", vector, "vector", None),
+                         ("t", table, "table", None)], 0.01, 0.1, table_lr_factor=5.0, vector_lr_factor=0.25)
+    assert [group["lr"] for group in rule.param_groups] == [0.01, 0.01 * 0.25, 0.01 * 5.0]

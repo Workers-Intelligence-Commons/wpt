@@ -23,7 +23,9 @@ a step that continues it goes on with. An evaluation runs every eval_tokens toke
 The step walks its training tokens in readings, each a pass without
 replacement (`_Walk`). A window of block_size + 1 tokens starts on the last
 token of the window before it in the walk, so each window predicts
-block_size tokens and the walk advances by block_size. Pass q cuts each
+block_size tokens and the walk advances by block_size; its first token,
+which is only read, is read as END in half of the windows, drawn window by
+window (`_opened`). Pass q cuts each
 segment of the tokens (the whole of them; with --stream, each token file)
 into slots of the longest window length, from an offset of its own, and
 takes the slots in an order of its own; it reads them in groups of GROUP
@@ -83,6 +85,7 @@ import torch
 from wpt_corpus.shards import ShardStream, prefix_shards, token_file
 from wpt_training import WINDOWS, Environment, Stage
 from wpt_training import parts as windows_in_parts
+from wpt_model.ttt import END_OF_DOCUMENT as END  # wpt_tokenizer.END: the gpu worker has no tokenizer
 
 GIVES = WINDOWS
 KINDS = ("plain",)  # the kinds of texts it reads (depot.kinds)
@@ -236,20 +239,48 @@ def _starts(length, block_size, count, *seed_parts) -> list[int]:
     return torch.randint(length - block_size - 1, (count,), generator=generator).tolist()
 
 
-def _gathered(tokens, starts, block_size, pinned=False):
+OPENED = 1 / 2  # the share of windows whose first token is read as END (`_opened`)
+
+
+def _opened(rows, keys, *seed_parts):
+    """rows, windows of tokens, with the first token of a share OPENED of
+    them read as END, each window drawn by its key (its place in the walk,
+    or its row) and seed_parts alone, the same on every machine and for any
+    number of processes.
+
+    A window cut from the stream at any place almost never starts on a
+    text's first token, while every text a model is given at use opens its
+    context with END: a model that never read END first learns nothing of
+    that place, and a change can break there unseen by the validation loss.
+    A model that always reads END first leans on it instead, and loses far
+    more on a window that starts inside a text, as a reader of a text
+    longer than its windows gives it, the more so the larger the model
+    (docs/knowledge/training-recipe.md). Half of each keeps both places
+    learned. The first token is only read, to predict the second, so END
+    there costs that one prediction its one token of context."""
+    for row, key in zip(rows, keys):
+        if _seed(*seed_parts, "opened", key) < OPENED * 2**63:
+            row[0] = END
+    return rows
+
+
+def _gathered(tokens, starts, block_size, keys, seed_parts, pinned=False):
     """The windows of block_size + 1 tokens that start at starts, as one
-    tensor; with pinned, in page-locked memory, which a GPU copies from
-    while the host goes on."""
+    tensor, part of them opened by END by their keys and seed_parts
+    (`_opened`); with pinned, in page-locked memory, which a GPU copies
+    from while the host goes on."""
     found = torch.empty((len(starts), block_size + 1), dtype=torch.int64, pin_memory=pinned)
     rows = found.numpy()
     for row, s in enumerate(starts):
         rows[row] = tokens[s:s + block_size + 1]
+    _opened(rows, keys, *seed_parts)
     return found
 
 
 def _windows(tokens, block_size, count, *seed_parts):
     """count random windows of block_size + 1 tokens, the same on every machine."""
-    return _gathered(tokens, _starts(len(tokens), block_size, count, *seed_parts), block_size)
+    return _gathered(tokens, _starts(len(tokens), block_size, count, *seed_parts), block_size, range(count),
+                     seed_parts)
 
 
 GROUP = 64  # the slots a pass reads together, each group's windows in an order of their own
@@ -487,14 +518,19 @@ class TextWindows(Environment):
             first += stage.steps
         return place
 
+    def _places(self, step, stage):
+        """The place in the walk of each window of update `step`'s global batch."""
+        place = self._place(step)
+        return [place + i * stage.block_size for i in range(stage.batch_size)]
+
     def _starts(self, step, stage):
         """Where each window of update `step`'s global batch starts in the tokens."""
-        place = self._place(step)
-        return [self.walk.start(place + i * stage.block_size, stage.block_size) for i in range(stage.batch_size)]
+        return [self.walk.start(place, stage.block_size) for place in self._places(step, stage)]
 
     def _drawn(self, step, stage):
         """The global batch of update `step` on the host, from the tokens read whole (not streamed)."""
-        return _gathered(self.train_tokens, self._starts(step, stage), stage.block_size, self.pinned)
+        return _gathered(self.train_tokens, self._starts(step, stage), stage.block_size, self._places(step, stage),
+                         self.walk.seeds, self.pinned)
 
     def _ahead(self, step, stage):
         """The global batch of update `step` on the host: the one drawn ahead
@@ -531,7 +567,7 @@ class TextWindows(Environment):
                 joined = stream.at(base)
             found.append(np.asarray(joined[(start - base) % total:(start - base) % total + stage.block_size + 1],
                                     dtype=np.int64))
-        return self._split(torch.from_numpy(np.stack(found)))
+        return self._split(torch.from_numpy(_opened(np.stack(found), self._places(step, stage), *self.walk.seeds)))
 
     def evaluates(self, step, first, last):
         """Every eval_every updates, and at the stage's last update."""
