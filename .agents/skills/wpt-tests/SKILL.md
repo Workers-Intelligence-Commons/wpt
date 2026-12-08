@@ -46,6 +46,10 @@ them at its own folder.
   a subprocess where a call would do.
 - A test waits for the thing to happen, never for a time, and a limit in
   seconds stands far above what the thing takes.
+- The tests see no GPU: their models are too small for one to help, and
+  each would pay its start. `WPT_TEST_GPU=1` gives a serial run the
+  machine's GPUs, for a test that is skipped without one or to check a
+  change on a GPU.
 - A test passes alone and under pytest-xdist. One that compares two
   trainings bit for bit, or runs several processes of one training, takes
   `on_the_cpu`.

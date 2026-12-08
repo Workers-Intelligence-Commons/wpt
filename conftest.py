@@ -1,6 +1,7 @@
-"""Shared setup for the tests of every package and application: one
-PyTorch thread and no GPU per test process when pytest-xdist runs the tests
-in parallel (ci/tests.py), the `on_the_cpu` fixture, whether Docker runs
+"""Shared setup for the tests of every package and application: no GPU
+unless WPT_TEST_GPU asks for it, one PyTorch thread per test process when
+pytest-xdist runs the tests in parallel (ci/tests.py), the `on_the_cpu`
+fixture, whether Docker runs
 on this machine and a Debian-based image the sandbox tests run in, how two
 passes over the same tokens may differ in routing, a dock in the test's
 folder (each test opening its docks anew), and a local OpenTelemetry backend. Test files reach them as
@@ -17,17 +18,30 @@ import pytest
 from dock import api as dock_api
 
 NO_GPU = {"CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}  # the settings that hide every GPU from a program
+WITH_GPU = "WPT_TEST_GPU"  # set to 1, a serial run's tests and the programs they start see the machine's GPUs
 
-# In a pytest-xdist worker, PyTorch and the programs it starts use 1 thread
-# and no GPU, as in CI: every worker taking every core makes the machine
-# unusable, and on a GPU that shares the machine's memory every worker
-# holds its own share of it. The threading libraries read these variables
-# when torch is first imported, and apps/wpt/tests/conftest.py imports it before
-# pytest_configure runs, so they are set here, when pytest loads this file;
-# a serial run keeps the defaults and the GPU.
+# The tests and the programs they start see no GPU, as in CI. Their models
+# are the smallest there are and train for a few updates, so a GPU gives
+# them nothing and costs each its start: a whole test file takes minutes
+# on a GPU and seconds without. WPT_TEST_GPU=1 gives a serial run the
+# machine's GPUs, for the tests that are skipped without one and for
+# checking a change on a GPU.
+#
+# In a pytest-xdist worker, PyTorch and the programs it starts also use 1
+# thread, and no GPU whatever was asked: every worker taking every core
+# makes the machine unusable, and on a GPU that shares the machine's memory
+# every worker holds its own share of it. The threading libraries read
+# these variables when torch is first imported, and apps/wpt/tests/conftest.py
+# imports it before pytest_configure runs, so they are set here, when pytest
+# loads this file.
 if "PYTEST_XDIST_WORKER" in os.environ:
     os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = "1"
     os.environ.update(NO_GPU)
+elif os.environ.get(WITH_GPU, "") not in ("1", "true", "yes"):
+    os.environ.update(NO_GPU)
+else:  # a test that names a GPU itself finds it made ready, as the code that chooses one makes it
+    from wpt_utils.device import gpu_count
+    gpu_count()
 
 
 def pytest_configure(config):
@@ -44,8 +58,9 @@ def pytest_configure(config):
 
 @pytest.fixture
 def on_the_cpu(monkeypatch):
-    """Every program the test starts sees no GPU, in a serial run too, where
-    this machine's GPU would otherwise be theirs."""
+    """Every program the test starts sees no GPU, in a serial run given the
+    GPUs too (WPT_TEST_GPU), where this machine's GPU would otherwise be
+    theirs."""
     for name, value in NO_GPU.items():
         monkeypatch.setenv(name, value)
 
