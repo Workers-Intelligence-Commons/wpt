@@ -278,6 +278,17 @@ direction for most choices and a value for few.
   gain at 1.3B ([teachers-and-specialists.md](teachers-and-specialists.md)).
   **published, one source**, **unchecked**, two sizes
 
+- **What a held-out part of the corpus measures.** A larger model scores
+  better on it than its training deserves, since it memorizes more of
+  what the training text still holds of it; a text from outside the
+  corpus does not move this way
+  ([held-out-text.md](held-out-text.md)). **published, one source**,
+  **unchecked**; the cause is a **hypothesis**
+- **Forecasting.** A power law of loss against compute fitted on small
+  models gave a model of 360 times their compute within 1%
+  ([predicting-a-larger-model.md](predicting-a-larger-model.md)).
+  **published, one source**, **unchecked**
+
 ### How often a parameter works
 
 One reading holds the statements above together. **hypothesis**

@@ -105,10 +105,41 @@ by two sources.
   compute. Nothing under 0.5B. **published, one source**, **unchecked**
 - Learned pause tokens in the training text gain on 6 tests of 9 at 130M
   and 8 of 9 at 1B. **published, one source**, **unchecked**
+- A head that drafts several tokens by running one layer again for each
+  further token loses quality past the number of steps it was trained
+  at, when each step starts from the step before alone. Three changes
+  keep it over hundreds of steps: every step starts again from the
+  model's final state, the step before is added through a learned
+  projection, and the attention reads keys and values fixed at the first
+  step. Trained at two steps, it writes 30% to 50% faster with little
+  loss of accepted drafts. **published, one source**, **unchecked**.
+  Whether a draft changes what is written is in
+  [speculative-decoding.md](speculative-decoding.md).
 - Normalizing every vector of a model to one length (nGPT) reaches its
   loss in 4 to 20 times fewer updates, each 60% to 80% slower, so in 2.2
   to 12.5 times less time, at 0.5B and 1B. **published, one source**,
   **unchecked**; the time is **proved**, by dividing the two
+- Several residual streams whose vectors are held at one length: four
+  streams, each token's vector in each kept at a fixed L2 norm, every
+  layer reading a learned mix of the four and writing back as a
+  rotation. It is given as worth 1.20 to 1.25 times the compute at every
+  size of its source's ladder, for under 0.1% more parameters, and it
+  replaces both a scaling of each layer's output by the depth and a
+  normalization on both sides of each layer. In the model it replaces,
+  the stream's norm grows about 100 times from the first layer to the
+  last; here it stays at one through 60 layers. **published, one
+  source**, **unchecked**. Doubt: no spread between seeds, and the sizes
+  of the ladder were not read beyond one of 5.6B. A mechanism: a stream
+  whose norm grows with the depth makes each later layer's write a
+  smaller share of what the next one reads, so late layers change the
+  stream little; a fixed norm keeps every layer's write the same share.
+  **hypothesis**, ours. It predicts a gain that grows with the depth.
+- A gated feed-forward part whose gate and whose other branch are each
+  passed through a scaled tanh, so that neither grows without bound,
+  removes the extreme values that the product of two unbounded branches
+  can give. Its source adopts it for what those values cost when the
+  weights and activations are stored in few bits, and gives no gain in
+  loss. **published, one source**, **unchecked**
 - A convolution over the last 4 tokens before the attention and before the
   feed-forward part gives 2 to 4 times deeper reasoning on built tasks for
   under 0.5% more parameters. **published, one source**, **unchecked**.
@@ -183,6 +214,16 @@ exists under the id or address given.
 - *Differential Transformer* (2024, arXiv 2410.05258). 1.4B: loss 3.087 to
   3.062. Nothing under 830M.
 
+- *Pretraining Beam 2* (2026, https://reflection.ai/blog/pretraining-beam2), a laboratory's account read through a summary and not word for
+  word. 839B parameters, 39B active for a token, 60 layers, 37 tokens
+  read for each parameter. Four residual streams of fixed L2 norm, named
+  an adaptation of *mHC* (2025, arXiv 2512.24880) after *nGPT* (2024,
+  arXiv 2410.01131), written back in 32-bit floats: 20% to 25% of
+  compute across its ladder for under 0.1% more parameters. The stream's
+  norm in the model before it goes from about 2 to about 200 across the
+  layers. The feed-forward part caps its gate and its other branch with
+  a scaled tanh, in place of SwiGLU, for storing in few bits.
+
 ### Matrices of fewer numbers
 
 - arXiv 2410.02117 (2024). 120K to 76M parameters. The matrices that scale
@@ -207,6 +248,11 @@ exists under the id or address given.
 - *Think before you speak* (2023, arXiv 2310.02226). Learned pause tokens
   placed in the training text: better on 6 tests of 9 at 130M, 8 of 9 at
   1B.
+
+- *Pretraining Beam 2* (2026, https://reflection.ai/blog/pretraining-beam2). A drafting head of one layer run once for each token drafted,
+  trained at two steps with the cross-entropy on the first and a total
+  variation loss toward the model's own distribution: 30% to 50% faster
+  writing, little loss of accepted drafts over hundreds of steps.
 
 ### Derivations
 
@@ -238,6 +284,17 @@ exists under the id or address given.
   recalling what the context states.
 - The share of a small model's parameters that should go to attention and
   to the feed-forward part: no controlled measure found near 100M.
+- **Residual streams of fixed norm, in a shallow model.** The mechanism
+  above predicts a gain that grows with the depth, so little in a model
+  of few layers. A measure trains one order with and without them at two
+  depths, twice each, and reads beside the loss the stream's norm at
+  each layer of the model without them: a norm that already stays flat
+  there predicts no gain. If the source's constant multiplier holds
+  instead, the gain is the same at both depths.
+- **Fixed-norm streams beside paths from every earlier layer.** Both
+  change what a layer reads of the layers before it. Whether their gains
+  add is an interaction nothing read measures: one order with neither,
+  each alone, and both.
 - **Why the gain of removing the token's own value grows with the size**,
   unlike the gains that a fixed factor of parameters gives: nothing in
   this file explains it.

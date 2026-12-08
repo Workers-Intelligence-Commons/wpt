@@ -89,6 +89,10 @@ A surprising result is checked against the instrument before it is read as an ef
 
 What must never last for hours, such as compute left idle by a run that hangs, is watched by a check that runs by itself, since nobody is there to notice it.
 
+A law fitted on measures is an instrument too, and it is checked the same way. It is trusted once it has predicted a measure kept out of its fit, the field's **out-of-sample** test, and it is trusted no further than the distance that test covered. A law that passed is then what gives a gain its unit: the **compute multiplier**, how many times more compute the reference would need to reach the changed model's result. A multiplier has no unit and compares a change across scales where a gap in loss cannot, and it carries an error like any gain, since a small error on a loss is a large one on the multiplier.
+
+A result that beats what such a law predicts is checked against the instrument before it is read as a gain, like any surprising result. A model can do better than predicted because it is better, or because the test holds something it has already read.
+
 To test the instrument, name the last time the reference was measured against itself and the last time a known effect was found again. If the settings, the code or the data changed since, run both controls again before the next measure.
 
 ## A hypothesis closes on a criterion written in advance

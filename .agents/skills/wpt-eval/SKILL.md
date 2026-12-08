@@ -47,6 +47,18 @@ A model trained on a snapshot of the public depot taken before the refusals is n
 never names a corpus: only the person running the evaluation may name
 another one.
 
+A held-out part of a corpus is held out only as far as the corpus holds
+nothing of it elsewhere, and text is copied, quoted and translated. What
+remains favours the model that memorizes most, so a score on a held-out
+part can rise with a model's size for a reason that is not its quality. A
+comparison across sizes, and a law fitted across them, therefore rests on
+the fixed texts, and the held-out part decides only between models of one
+size.
+
+A test text is given bare, as its bytes, with nothing a corpus adds around
+its documents, because a model scores best on the presentation its own
+corpus used.
+
 A test leans on what the model outputs. Reading the rest of the model
 folder, such as its vocabulary or its printed training lines, is a
 choice to justify by the test's question.

@@ -50,6 +50,22 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   one source**, **unchecked**. Doubt: what it is compared with was not
   read, so the gain cannot yet be given to NorMuon or to the cautious
   decay.
+- Holding every weight matrix at a fixed norm while an optimizer on
+  whole matrices updates it, with the rows of the input and output
+  tables held at a fixed norm under Adam, removes the spikes of a
+  training: on one 5.6B model, 63 spikes of the loss and 25 of the
+  gradient's norm become 0 and 1. The source then trains with a batch
+  2.7 times larger, which it gives to that stability. **published, one
+  source**, **unchecked**. A weight held at a fixed norm has no weight
+  decay to set, and the size of an update relative to its weight is the
+  learning rate itself, so two settings become one. **proved**, from the
+  constraint. That this is why it is stable, the relative update no
+  longer drifting as the weights grow, is a **hypothesis**.
+- A threshold for clipping the gradient at the activations can be set by
+  a law of two variables, the model's size and the tokens it reads for
+  each parameter, fitted on small models, in place of a search at each
+  size. **published, one source**, **unchecked**; the law's form and its
+  values were not read.
 - When text is scarce, a weight decay tuned with the number of passes
   gains: 0.8 and 16 passes at 150M parameters on 200M tokens. How many
   passes, and the weight decay with them, are in
@@ -110,6 +126,16 @@ exists under the id or address given.
 - *IMU-1* (2026, arXiv 2602.02522). At 70M, NorMuon with cautious weight
   decay lowers the loss from 3.250 to 3.125, for about 3% more time. The
   baseline it is compared with was not read.
+- *Pretraining Beam 2* (2026, https://reflection.ai/blog/pretraining-beam2), a laboratory's account read through a summary and not word for
+  word. MuonH, Muon's update with the norm constraint of *Fantastic
+  Pretraining Optimizers and Where to Find Them II: Hyperball
+  Optimization* (2026, arXiv 2606.16899, not read), on every matrix, the
+  router's included; Adam with fixed row norms on the tables. It replaces
+  AdamC. On a 5.6B model, spikes of the loss from 63 to 0 and of the
+  gradient's norm from 25 to 1. Batch of 134M tokens against 50M. The
+  clipping threshold comes from a law fitted across the size and the
+  tokens for each parameter. No spread between seeds, and no loss at an
+  equal batch.
 - arXiv 2505.24788 (2025). No dropout gives a lower loss than dropout at
   160M and 1.4B.
 - *IMU-1* (2026, arXiv 2602.02522). Averaging the last checkpoints of a
@@ -155,6 +181,16 @@ exists under the id or address given.
 - **The saving of optimizers on whole matrices below 130M.** It falls from
   1.4 to 1.1 between 130M and 1.2B; one order under 30M trained with each,
   each tuned, would say whether it keeps growing as the model shrinks.
+- **Weights held at a fixed norm, against weight decay.** One order
+  trained both ways, twice each, at one batch: the loss, and the number
+  of spikes. Then the largest batch each still trains at. If the
+  hypothesis above holds, the fixed norm keeps its loss as the batch
+  grows where weight decay loses it, and its best learning rate moves
+  less from one size to the next, which a second size would show.
+- **Settings given by a law of the size and the tokens for each
+  parameter.** Any setting searched again at each size is a candidate:
+  fitted on three sizes, the law is tested on a fourth held out of the
+  fit ([predicting-a-larger-model.md](predicting-a-larger-model.md)).
 - **Masked tokens in the loss, at 1B tokens and more.** The sources train
   on 100M words at most. A measure trains one order with and without a
   share of masked tokens and compares the loss of the next token and the
