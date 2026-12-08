@@ -6,8 +6,15 @@ most memory wins. Which of these PyTorch can use depends on the build that
 scripts/setup.py installed; a missing build or driver falls back to the CPU.
 WPT_CPU=1 in the environment forces the CPU, whatever the machine holds.
 processor_name() names the CPU the same way on Linux, Windows and macOS.
+
+Every choice of a GPU goes through here, select_device for one device and
+gpu_count for a training's processes, because a GPU is made ready before
+its first use (_usable_gpus): code that asked PyTorch itself for a device
+would start an AMD GPU the build has no code for without its override,
+and its first operation would crash the process.
 """
 
+import functools
 import math
 import os
 import platform
@@ -27,32 +34,49 @@ def cpu_forced() -> bool:
 
 
 def gpu_count() -> int:
-    """How many CUDA devices a training's processes share out: none when
-    the CPU is forced. device_count, not is_available: with every GPU
-    hidden, Windows still says yes."""
-    return 0 if cpu_forced() else torch.cuda.device_count()
+    """How many CUDA devices a training's processes share out, each made
+    ready as select_device makes its own (_usable_gpus): none when the CPU
+    is forced, and none when the build can run no GPU of the machine, where
+    select_device gives the CPU too. device_count, not is_available: with
+    every GPU hidden, Windows still says yes. A machine with a GPU the build
+    runs beside one it cannot is not told apart: every GPU is counted."""
+    if cpu_forced():
+        return 0
+    usable = _usable_gpus()
+    count = torch.cuda.device_count()
+    if usable is not None and not any(usable(index) for index in range(count)):
+        return 0
+    return count
 
 
-def select_device() -> torch.device:
-    """Return the device to run on: the CPU when the environment forces it,
-    with no GPU runtime started.
+def _usable_gpus():
+    """Makes the machine's GPUs ready for their first use, and returns
+    which CUDA indices are worth considering: None for all, else a function
+    of the index.
 
     Effect, AMD on Linux only: when no installed GPU is in the PyTorch build's
     supported chip list, sets HSA_OVERRIDE_GFX_VERSION (unless already set) so
     the GPU runs the code of the closest supported chip of its family. ROCm
-    reads it when the GPU is first used, so this must run before any GPU work.
-    Without an override, GPUs whose chip the build lacks are never picked.
-    """
+    reads it when the GPU is first used, so this runs before any GPU work.
+    Without an override, the GPUs whose chip the build lacks are not usable."""
+    if not torch.version.hip or OVERRIDE in os.environ:
+        return None
+    supported = _supported_amd_chips()
+    override = _amd_override(_installed_amd_chips(), supported)
+    if override:
+        os.environ[OVERRIDE] = override
+        return None
+    # skip GPUs this build cannot run, such as an integrated one beside a supported card
+    return lambda index: _chip(torch.cuda.get_device_properties(index).gcnArchName) in supported
+
+
+def select_device() -> torch.device:
+    """Return the device to run on: the CPU when the environment forces it,
+    with no GPU runtime started; else a GPU made ready for its first use
+    (_usable_gpus), never one the build cannot run."""
     if cpu_forced():
         return torch.device("cpu")
-    usable = None  # GPU indices worth considering; None = all
-    if torch.version.hip and OVERRIDE not in os.environ:
-        supported = _supported_amd_chips()
-        override = _amd_override(_installed_amd_chips(), supported)
-        if override:
-            os.environ[OVERRIDE] = override
-        else:  # skip GPUs this build cannot run, such as an integrated one beside a supported card
-            usable = lambda i: _chip(torch.cuda.get_device_properties(i).gcnArchName) in supported
+    usable = _usable_gpus()
     if torch.cuda.is_available():
         index = _largest(torch.cuda, usable)
         if index is not None:
@@ -239,8 +263,9 @@ def _installed_amd_chips():
     return chips
 
 
+@functools.cache
 def _supported_amd_chips():
-    """Chips the installed PyTorch build was compiled for.
+    """Chips the installed PyTorch build was compiled for, asked once per process.
 
     Asking PyTorch starts the GPU runtime, after which the override would come
     too late, so a short child process asks instead.

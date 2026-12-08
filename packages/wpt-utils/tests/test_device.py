@@ -1,3 +1,4 @@
+import os
 import platform
 import subprocess
 import sys
@@ -85,6 +86,36 @@ def test_the_setting_forces_the_cpu_on_a_machine_with_a_gpu(monkeypatch):
     assert select_device().type == "cuda" and gpu_count() == 2
     monkeypatch.setenv("WPT_CPU", "1")
     assert select_device().type == "cpu" and gpu_count() == 0
+
+
+def test_a_training_s_processes_get_an_amd_gpu_ready_as_one_device_does(monkeypatch):
+    # a chip the build has no code for, gfx1152, beside a build that holds its family's gfx1151: counting the GPUs
+    # sets the override ROCm reads at the GPU's first use, as choosing one device does
+    monkeypatch.setattr(torch.version, "hip", "7.2")
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(wpt_utils.device, "_installed_amd_chips", lambda: [(11, 5, 2)])
+    monkeypatch.setattr(wpt_utils.device, "_supported_amd_chips", lambda: [(11, 5, 1)])
+    monkeypatch.setenv("HSA_OVERRIDE_GFX_VERSION", "set, so that the test's end removes what gpu_count sets")
+    monkeypatch.delenv("HSA_OVERRIDE_GFX_VERSION")
+    monkeypatch.delenv("WPT_CPU", raising=False)
+    assert gpu_count() == 1 and os.environ["HSA_OVERRIDE_GFX_VERSION"] == "11.5.1"
+
+
+def test_a_machine_whose_only_gpu_the_build_cannot_run_trains_on_the_cpu(monkeypatch):
+    # no chip of the family in the build: no override helps, so no process is given the GPU
+    class Properties:
+        gcnArchName = "gfx1152"
+
+    monkeypatch.setattr(torch.version, "hip", "7.2")
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda index: Properties)
+    monkeypatch.setattr(wpt_utils.device, "_installed_amd_chips", lambda: [(11, 5, 2)])
+    monkeypatch.setattr(wpt_utils.device, "_supported_amd_chips", lambda: [(9, 0, 10)])
+    monkeypatch.setenv("HSA_OVERRIDE_GFX_VERSION", "set, so that the test's end leaves it as it was")
+    monkeypatch.delenv("HSA_OVERRIDE_GFX_VERSION")
+    monkeypatch.delenv("WPT_CPU", raising=False)
+    assert gpu_count() == 0 and select_device().type == "cpu" and "HSA_OVERRIDE_GFX_VERSION" not in os.environ
 
 
 def test_the_allocator_is_capped_at_what_the_gpu_has_free_and_the_cpu_is_left_alone(monkeypatch):

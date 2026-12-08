@@ -100,7 +100,7 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
 from wpt_training.launch import REFUSED, STOPPED, launch
 from wpt_training.plugins import part_view
 from wpt_utils import build_tools
-from wpt_utils.device import describe, keep_to_gpu_memory, train_in_tf32
+from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32
 from wic_utils.lines import ERROR, WARNING, say
 
 from .compile_cache import FOLDER as CACHE_FOLDER
@@ -186,8 +186,9 @@ def run(spec, link, work: Path) -> int:
 
 def _first_device() -> torch.device:
     """The machine's first GPU, which describes the compile cache, else
-    the CPU, for which nothing is cached."""
-    return torch.device("cuda", 0) if torch.cuda.is_available() else torch.device("cpu")
+    the CPU, for which nothing is cached. Chosen as a training's processes
+    choose theirs (gpu_count), so the GPU is ready before anything reads it."""
+    return torch.device("cuda", 0) if gpu_count() else torch.device("cpu")
 
 
 def placement(machines, options) -> dict:
