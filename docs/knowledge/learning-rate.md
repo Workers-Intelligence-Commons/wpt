@@ -48,7 +48,10 @@ decay 0.1 (branch `hill-climb`, commits 26cf82b8b9 to d327fd8965, RTX
   hand-written texts and 0.084 and 0.073 on the held-out part against
   the rate 0.004 at the same seed; with the family's seed, 0.060 and
   0.078. The spread of one run between seeds at this size is 0.003 on
-  the hand-written texts and 0.017 on the held-out part
+  the hand-written texts and 0.017 on the held-out part at the rate
+  0.004, and about 0.0125 on the hand-written texts at the rates 0.032
+  and 0.064: the spread grows with the rate, so each gap here is read
+  against the spread of its noisier side
   ([run-to-run-spread.md](run-to-run-spread.md)).
 - Doubt: the references at seeds 1 and 2 were trained at an earlier
   commit, whose weights differ bit for bit from the current code's at

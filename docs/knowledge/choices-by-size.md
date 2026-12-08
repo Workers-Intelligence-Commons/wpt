@@ -380,7 +380,11 @@ parameters. Each shape is a reading of them, not a measured best.
   as the model grows.
 - **How it is trained.** Under 30M parameters the updates are small,
   since their size follows the number of training tokens and a small
-  model reads few. It reads its text several times if text is scarce.
+  model reads few. Doubt: the one measure here, at 2.9M parameters and
+  37 tokens read per parameter, lost 0.134 bits per byte with updates
+  four times smaller at half the rate, one run, so it does not separate
+  the size of an update from the rate; the size of an update at both
+  extremes at each of two rates would. It reads its text several times if text is scarce.
   From 30M parameters up it reads 15 to 20 tokens per parameter. From 30M
   to 150M it trains with an optimizer on whole matrices, whose saving of
   tokens is larger at the smaller size.
