@@ -2933,3 +2933,42 @@ and a rest (a two-way layout without repeats).
   not the spread between seeds; the knowledge page's statement that one
   seed for two models buys nothing is then replaced. If not, the seed
   buys nothing and any reference run serves any trial.
+
+Result (23:44), 36 old runs read from their kept reports: the
+prediction fails as written, and what the runs show instead is an
+interaction.
+
+- Over the twelve settings, seed 1 is the lowest of the three in 7 on
+  the held-out part, 6 on the hand-written texts and 7 on the depot's
+  fixed texts. The F ratio of the seeds is 2.96, 3.37 and 1.80, under
+  or at the 5% point, and the seeds carry 21%, 23% and 14% of the
+  variance the settings leave, where more than half was predicted. The
+  rest has a deviation of 0.015 bits per byte on the held-out part and
+  0.023 on the hand-written texts, hardly under the plain deviation
+  between seeds (0.016 and 0.025). So over all settings, the same seed
+  buys almost nothing.
+- Seen after the count, so a lead and not a result: the six settings
+  that change the training only (the reference, the rate, its two
+  schedules, the cap, the average) have seed 1 lowest 6 times of 6 on
+  the held-out part, by 0.017 to 0.033. The six that change the model's
+  parts or its windows have it lowest once. A setting that leaves every
+  part's shape alone starts from the same weights, to the last one,
+  and reads the same windows; a change of shape draws other weights from
+  the same seed. If that is the cause, the level belongs to the draw of
+  the starting weights, and a seed is worth keeping exactly for the
+  trials that change no shape.
+- What it changes now: a trial that changes the architecture is read
+  against the spread between seeds whatever seed it has, as the
+  knowledge page says. A trial that changes the training only may be
+  read against a smaller spread at its reference's seed, which the
+  reruns of the reference at one seed (`0260`, `0261`, `0271`) will
+  size. The six-of-six needs a test it did not choose: the next
+  training-only settings run at three seeds predict seed 1 lowest again.
+- Also read: the reference of today at the family's seed (1.7238 and
+  1.7359 held-out, 2.3916 and 2.3989 hand-written) lies above the
+  journal's at the same seed (1.6888, 2.3791), by two deviations of the
+  old spread on the held-out part and five on the hand-written texts.
+  Seed 1 moved less (1.6712 and 2.3775 against 1.6558 and 2.3739). The
+  code between them changed the windows (each now opens by END) and the
+  machine's system changed, so the old table of the reference at the
+  top of this file no longer describes the reference that trains now.
