@@ -2120,3 +2120,599 @@ written and -0.0232 held-out (3.1 and 3.9 standard errors), Engram
 (`0250`) -0.0120 and -0.0150 (2.2 and 2.5). Both add 17% of footprint,
 which the curve at 4 times (`0257`) takes off.
 
+
+## Session of 2026-12-08, evening: the instrument does not repeat, no trial runs
+
+This session starts under the skill as rewritten on main (a result is
+said by its regime, not its size). It opened on the negative control the
+skill asks for at the start of every session. The control fails, so no
+trial ran: every measure below is on the instrument.
+
+**The control, read from runs already made today** (`cobaye-0260` and
+`cobaye-0261`, the reference trained twice at one seed at commits of the
+same files, both trained): different weights. The record of the cause
+was "not found" (`docs/knowledge/run-to-run-spread.md`, Open).
+
+**Question 1: which operation stops repeating.** Rival hypotheses,
+written before the measure:
+
+- A, the attention's backward pass: the Triton kernels add the queries'
+  gradients by atomic additions whose order the GPU picks (their own
+  documentation says so). Predicts: one backward pass on one batch from
+  one set of weights, run several times in one process, gives gradients
+  that differ in the attention's inputs and everything under them, and
+  the same pass with the PyTorch form of the attention repeats.
+- B, something outside a pass (the optimizer, the order of the windows,
+  the recorded passes): predicts that a single pass repeats in every
+  form and that two trainings still part.
+- Refutes A alone: the PyTorch form parts as well. Refutes B: trainings
+  stopped after their first updates give equal weights wherever single
+  passes repeat.
+
+Measure: `runs/hill/probe_repeat.py` on the training machine (not in
+git), the saved model of `cobaye-0263`, random tokens, four repeats of
+one pass, gradients compared bit for bit; no training.
+
+Result: both hold, each in its own range of window lengths.
+
+- Windows of 128 tokens (1,024 per pass): all 281 gradients repeat, in
+  one process and across processes, with the Triton form and with the
+  PyTorch form.
+- Windows of 256, 512 and 2,048 tokens, Triton form: 153, 3 and 207 of
+  281 gradients differ between four repeats, by up to 5e-3 of the
+  largest value of a tensor. At 1,024 the four repeats happened to
+  agree.
+- Windows of 2,048 tokens, PyTorch form: 137 of 281 differ as well, and
+  none differ once PyTorch is told to use only operations that repeat
+  (`torch.use_deterministic_algorithms`). So the PyTorch form's own sum
+  over the chosen rows (`index_add_`) is unordered too.
+- Yet two trainings part before update 48, inside the first stage, whose
+  windows are 128 tokens long: with compiled passes (train loss 10.1122
+  and 10.1126) and without (10.1111 and 10.1120). So a second source
+  acts where a single pass repeats: B holds as well.
+
+**Question 2: where the second source is.** Measure: `cobaye:32`
+trained twice without compiled passes and stopped after its first
+updates (`--stop-after-updates`), the two checkpoints compared tensor by
+tensor. Predictions: if the weights already differ after two updates,
+the source is in what one update does beyond a pass on random tokens
+(the optimizer's step, the real windows, the losses a training pass adds
+to the probe's); if they are equal after two updates and differ after
+48, it builds up with something that happens between updates, and the
+number of updates is cut in two until the first update that differs.
+
+The first try of that measure told nothing: both runs were started at
+the branch's own commit, where the dock already held the step
+(`cobaye-0263`), and it gave the result back ("step 1 read-text:
+reused"), so nothing trained and nothing stopped. They run again as
+`cobaye-0267` and `cobaye-0268`, each at a commit of the same files and
+another hash (`runs/hill/same-files-commits.txt` on the training
+machine), through the queue `runs/hill/queue2.txt`.
+
+**Question 3: the spread of the reference as it trains now.** The
+reference changed twice since its spread was measured (the code, and the
+machine's system), so the skill asks for the spread again, and every
+later trial needs it to know the smallest gap it can show. Measure, in
+the same queue: the reference (`cobaye:64`, rate 0.004) at seeds 1 and 2
+(`cobaye-0269`, `cobaye-0270`), and a third time at its own seed
+(`cobaye-0271`), each with the pretraining battery against
+`cobaye-0260`. With `cobaye-0260` and `cobaye-0261` that gives three
+runs at one seed and three seeds.
+
+Written before they run:
+
+- Hypothesis: once runs stop repeating, a second run at the same seed
+  is one more draw of the same spread as another seed, because training
+  amplifies any difference to the whole spread whatever its source.
+- Predicted: the deviation of one run on the hand-written texts lies
+  between 0.003 and 0.012 bits per byte for the three seeds and for the
+  three runs at one seed alike, and between 0.008 and 0.03 on the
+  held-out part.
+- What each result changes: the deviation over the seeds sets the gap a
+  trial must open at this reference (three times √2 times it at one
+  seed). If the runs at one seed spread like the seeds, giving a trial
+  its reference's seed buys nothing and the negative control can only be
+  "the reference against itself stays inside the spread". If they spread
+  several times less, the seed is worth keeping.
+- Limit known in advance: three runs give a deviation to within a
+  factor of about two, so only a ratio above about four between the two
+  deviations would show. A smaller ratio is written as not shown.
+
+**Question 4: does the verdict pass its two controls once it knows the
+spread.** Earlier today `wpt eval --reference` without the seeds called
+the reference's own repeat a trade-off, since it read each gap against
+the error over its items alone. At the end of the same queue, the repeat
+(`cobaye-0261`) and the known effect (`cobaye-0262`, a rate eight times
+higher) are judged again against `cobaye-0260` with `--seeds` naming the
+three new runs of the reference. Written before:
+
+- Negative control, the repeat: predicted "not shown". Any score named
+  as gained or lost refutes it, and the verdict then cannot judge a
+  trial even with the spread.
+- Positive control, the higher rate: predicted a gain on the
+  cost-adjusted score (its gap on the hand-written texts was 0.096, far
+  above three spreads). Losses named beside it are either real, which a
+  second seed of the higher rate would say, or come from scores of few
+  items whose spread three runs measure poorly.
+- Doubt on the measure itself: one of the three runs given as seeds is a
+  run at the reference's own seed. If the first question's hypothesis is
+  wrong and such runs spread less than seeds, the spread given to the
+  verdict is a little too small.
+
+**Question 2, a sharper hypothesis found by reading the code, written
+before its measure.** A sparse layer's attention has two ways to
+compute, by rows and by tiles, and each process times both the first
+time it meets a shape and keeps the faster
+(`wpt_model.triton_kernels._faster`). The two ways sum in different
+orders. So two processes whose timings fall on different sides give
+different roundings from their first update, at any window length,
+which is what the first stage shows. Measure, in the queue before the
+long runs: the same probe with each way forced, then three times with
+the timed choice, at windows of 128 and of 2,048 tokens. Predicted: at
+128 tokens the two forced ways give different gradients, each repeating
+in itself, and the three timed processes report choices that are not
+all the same. Refuted if the two forced ways give the same gradients at
+128 tokens: the choice then cannot part the first stage, and the source
+is elsewhere.
+
+Result of the first measure of question 2 (`cobaye-0267`,
+`cobaye-0268`, each trained, stopped after its first update): the two
+checkpoints are equal in all 903 tensors, weights and optimizer state.
+So the first update repeats across processes, and the source acts
+between update 2 and update 48. As written before, the number of updates
+is cut: `cobaye-0272` and `cobaye-0273` train the same way to update 41
+and keep their weights every 2 updates (`--points-every 2`), so one pair
+gives the first update at which they differ. Predicted from the
+timed-path hypothesis: if it is the source, the pair either stays equal
+to the end (both processes timed the same way faster) or differs from
+the first update at which a new shape is met, not gradually; a gap that
+starts in a few tensors and spreads would point to something else.
+
+Result of the first measure of question 2 (`cobaye-0267`,
+`cobaye-0268`, each trained, stopped after its first update): the two
+checkpoints are equal in all 903 tensors, weights and optimizer state.
+So the first update repeats across processes, and the source acts
+between update 2 and update 48. As written before, the number of updates
+is cut: `cobaye-0272` and `cobaye-0273` train the same way to update 41
+and keep their weights every 2 updates (`--points-every 2`), so one pair
+gives the first update at which they differ. Predicted from the
+timed-path hypothesis: if it is the source, the pair either stays equal
+to the end (both processes timed the same way faster) or differs from
+the first update at which a new shape is met, not gradually; a gap that
+starts in a few tensors and spreads would point to something else.
+
+A mistake of mine in the queue: the probe lines of question 2 first ran
+with a `python` that was not the project's and failed in a second each,
+before the long run started. They run again, with the two stopped runs,
+after the training of `cobaye-0269` and before its evaluation.
+
+Result of the timed-path probe (eight processes): the hypothesis is
+refuted for the first stage and holds beyond it.
+
+- At windows of 128 tokens no choice is timed at all: a layer with no
+  chosen rows always takes the first way, and all three timed processes
+  give the gradients of that way, bit for bit. The two ways do round
+  differently there when forced (other loss, other gradients, each
+  repeating), but the code never takes the second. So the timed choice
+  cannot part the first stage, as the refutation clause said.
+- The choice does flip between processes: on the small shape every
+  process times when it starts, one process of eight kept the forward
+  pass by tiles and seven by rows. At windows of 2,048 tokens a timed
+  process gives a loss that neither forced way gives. So from the stage
+  where rows are chosen, two runs can differ by their path as well as
+  by their unordered sums.
+- What parts the first stage is still not found. `cobaye-0272` and
+  `cobaye-0273` answer next.
+
+### The session is taken over (2026-12-08, 23:05)
+
+I WAS WAITING. The agent that wrote the lines above ended its turn at
+22:45 on "I am waiting for them", with the queue still running. A new
+agent, given the same brief, goes on from this record. Nothing was lost
+on the training machine: the queue went on by itself.
+
+Result of `cobaye-0272` and `cobaye-0273` (stopped after update 40):
+890 of the 903 tensors of the two checkpoints differ, with gaps of 1% to
+15% of a tensor's largest value. The 13 equal ones are parts that never
+train here (`canonical`, the `ttt` weights of two layers and the
+optimizer state of those). So by update 40 the two runs are as far apart
+as two seeds, not a rounding apart. The weights kept every two updates
+did not survive: a run that is stopped drops its points with its
+temporary folder, so the pair gives no first update. That is a lesson on
+the instrument: `--points-every` and a stop do not go together.
+
+**Question 2, next measure, written before it runs.** `cobaye:32`
+trained twice to its end, without compiled passes, with
+`--points-every 1` and no stop (`cobaye-0274`, `cobaye-0275`, each at a
+commit of the same files and another hash). Each run leaves its weights
+after every update of the 304, and the two series are compared update
+by update. Rival hypotheses and what each predicts for the first update
+at which the weights differ:
+
+- R, a rounding source the one-pass probe missed (the probe used random
+  tokens on trained weights; real text, or weights near their start,
+  may take an unordered sum the probe did not): the first gap is at the
+  level of rounding, about 1e-7 of a tensor's largest value, it starts
+  in few tensors, and it grows by a steady factor per update until it
+  saturates near 1e-1.
+- D, the two runs do not read the same windows from some update on
+  (a race in the reading): the first gap is large at once, 1e-3 or more,
+  in nearly every tensor at the same update.
+- O, the optimizer's step is the source (the first update repeats
+  because its state starts empty): the first gap is at rounding level
+  and shows in one family of tensors only, those of one of the two
+  optimizers, before the others.
+- Refuted, all three: the two series are equal to the end. Then the
+  stop itself, or what a stop triggers, is where the runs part, and the
+  next measure compares a stopped run with an unstopped one.
+
+Predicted: R, first gap at update 2 or 3, growth by a factor of 1.3 to 2
+per update (39 updates carried a rounding to 1e-1, which is a factor of
+about 1.4 each). What each result changes: R or O name the operation to
+look for and say whether a training can be made to repeat by ordering
+one sum; D is a fault of the data reading, which every comparison made
+so far would have suffered from, and stops everything else.
+
+The same pair gives a second result for the map whatever the source:
+the factor by which training multiplies a rounding per update, which
+says after how many updates two runs of one seed are two seeds. That
+number has no unit of size and belongs in
+`docs/knowledge/run-to-run-spread.md`.
+
+These two runs go into the queue before the reference's seed 2, since
+their answer can change what the spread runs mean (under D they would
+measure a fault, not a spread).
+
+**A question for the person who started the work.** The skill says to
+stop when the reference no longer repeats bit for bit. It has not
+repeated since the first check today, and the cause is in the kernels'
+unordered sums at least from the second stage on. Two ways out, and the
+choice is not mine: (1) the framework is changed so a training repeats
+(ordered sums, a forced path), which is a change outside the trials and
+may cost speed; (2) the negative control becomes "the reference against
+itself stays inside the spread between seeds", which the measures of
+question 3 make possible. Until the answer, no trial is kept or
+dropped; the work goes on with what both ways need: the cause, the
+spread, and the verdict's two controls.
+
+**Work that needs no compute, done while the queue runs** (refilled
+before it empties):
+
+1. Read the optimizer's step and the training pass for sums whose order
+   is not fixed, and for what is exactly zero at the first update.
+2. Read how `wpt eval --seeds` turns the seeds into the error of a
+   score, before question 4's verdicts arrive.
+3. Read the user's Notion base for what bears on pretraining.
+4. From `docs/knowledge/`, list the bold changes whose predicted effect
+   is above what one run can show at the reference, each said by its
+   regime, so the compute has trials ready the day the instrument is
+   settled.
+
+**Question 4, a sharper prediction from counting, written before the
+verdicts arrive (23:10).** Read in `apps/wpt/src/wpt/eval/verdict.py`
+and `report.py`: with `--seeds`, a score's spread is the standard
+deviation of its value over the reference and the runs named, and a
+score moves when it passes the test over its items and its gap is at
+least 3 times √2 times that spread. The rule of 3 assumes the spread is
+known. Here it is estimated from 4 runs, and an estimate from so few
+runs is often too small. Simulated (a million draws, no effect at all):
+a gap passes "3 spreads" with probability 0.073 when 3 runs give the
+spread, 0.038 with 4, 0.017 with 6, 0.0075 with 10, 0.004 with 20. A
+known spread would give 0.003.
+
+The test over the items does not protect against this: this afternoon
+the reference's own repeat passed it on 10 scores of 127, because it
+reads the noise of the texts and not the noise of training. So for the
+repeat, about 10 scores reach the seeds' test with 0.038 each:
+
+- Predicted: the repeat is called "not shown" with probability about
+  0.7, and something else about 3 times in 10. The scores are not
+  independent (several rest on the same texts), so a false move, when
+  it comes, comes as a few scores together.
+- What it changes: whatever this one verdict says, a verdict whose
+  spread rests on 4 runs calls a run with no effect a move on some
+  guardrail about 3 times in 10. Half of those are losses, so about 1
+  truly better trial in 7 would be written "trade-off" for no reason,
+  and with 3 runs 1 in 4. The spread needs about 10 runs of the
+  reference before the rule of 3 means what it says, or the rule must
+  count how few runs gave the spread (the quantile of Student's t in
+  place of 3). The second is a change to the evaluation code, which a
+  trial may not make: it goes to the person who started the work.
+- The cheaper way inside the rules: every reference run made from now
+  on is kept and named in `--seeds`. The queue already gives 4; the
+  compute's idle slots go to more seeds of the reference until there
+  are 10, since each one sharpens every later verdict.
+
+### Question 2 answered without compute: the runs fall into a few exact variants (23:12)
+
+Every run keeps its training loss of each update in its record on the
+dock, to the last digit. Read for the 14 trainings of today
+(`runs/hill/losses.py` on the training machine, no GPU):
+
+- The losses differ from update 1, before any weight has moved, between
+  runs of one seed without compiled passes: 12.8288536 (`0265`, `0272`),
+  12.8290443 (`0266`), 12.8291883 (`0267` twice, `0268`, `0273`). Three
+  values over seven runs, about 2e-4 apart, a hundred times a rounding
+  of the sum.
+- Two runs that start on the same value stay equal for as long as both
+  ran: `0265` and `0272` give the same 40 losses to the last digit. The
+  three runs stopped after one update all started on 12.8291883, which
+  is why their checkpoints were equal: that pair did not show that the
+  first update repeats, it showed three runs of one variant.
+- At the reference's width the three runs of this afternoon give the
+  same loss at update 1 and part at update 2 (gap 4.5e-4).
+- Between two seeds the gap at update 1 is 9e-3, forty times larger, so
+  the runs of one seed do read the same windows.
+
+So the three hypotheses written above (a missed rounding, other
+windows, the optimizer) are all refuted for the first stage, and the
+two runs with a point at every update (`0274`, `0275`) are no longer
+needed for their question. They stay in the queue only for the second
+result they give, how fast two variants drift apart in their weights.
+
+**Hypothesis T, from the code.** A run's result in the first stage is
+set by choices its process makes once by timing, and nothing else.
+The attention kernels' tile sizes are picked by an autotuner that times
+each candidate and keeps the fastest; tiles of another size sum in
+another order and round differently
+(`wpt_model/triton_kernels.py`, whose own text says the choices are
+kept on disk "so the rounding that depends on them does not change from
+run to run"). The disk in question is a folder the run creates anew
+each time, filled from the dock before the first kernel, unless the run
+is started with `--no-compile-cache`. Every run of today was started
+with `--no-compile-cache`. So each of them timed its tiles again, and
+landed on one of a few sets of tiles.
+
+Measure: `cobaye:32` three times with the compile cache left on (the
+default), without compiled passes like the pairs above, each at a
+commit of the same files and another hash (`cobaye-0276`, `0277`,
+`0278`). The first fills the dock's cache for this machine if it is
+empty, so the second and third are the pair that counts. Read from
+their losses on the dock, no weights needed.
+
+- Predicted under T: `0277` and `0278` give equal losses over the whole
+  first stage (updates 1 to 48). From the second stage on they may
+  part, since the sums by atomic additions and the timed choice between
+  rows and tiles act there (both measured earlier this evening); a
+  first gap there would be at rounding level, 1e-5 or less on the loss.
+- Refutes T: `0277` and `0278` differ at update 1 or 2.
+- What it changes: under T the way out of the instrument's fault is in
+  how runs are started, not in the framework: no run of a comparison
+  gets `--no-compile-cache`. It also says how far a run can repeat at
+  all with the kernels as they are, which decides between the two ways
+  out asked above.
+
+These three go into the queue before the reference's seed 2. The
+spread runs after them keep `--no-compile-cache`, as the reference
+`0260` had it, so the spread is measured under one condition; if T
+holds, the spread without it is a question of its own.
+
+Change to the queue (23:15): the two runs with a point at every update
+(`0274`, `0275`) had not started and are taken out. Their only result
+left was how fast two variants drift apart in their weights, and no
+decision depends on it: the spread runs say what two variants differ by
+where it counts, at the end. The three runs of hypothesis T take their
+place.
+
+Two more facts for hypothesis T, read without compute (23:13). The
+folder a run keeps its tuned choices in is created for the run and
+removed after it: one such folder exists on the training machine, the
+running command's. And the one-pass probe of this evening did not use
+that folder but Triton's own, which stays from one process to the
+next, with 251 saved choices in it: that is why the probe repeated
+across processes at 128 tokens while the trainings did not.
+
+### What the old journal settled, and the trials ready for the day the instrument is (23:14)
+
+A helper agent read the journal above and `docs/knowledge/` and sorted
+them (read-only, no compute). Its full answer is in this session's
+transcript; what the work needs from it:
+
+**The reference, in ratios.** 37 tokens read per parameter; about 811
+updates; 1,024 windows per update in the first stage down to 4 in the
+last; 256 vocabulary entries per dimension of width; the tied table
+holds about 36% of the parameters and the routed experts about 37%,
+each expert at work on 1 token in 8; depth over width 0.17; peak rate
+an eighth of the best one measured.
+
+**Read as it stands, most of the old journal is unreadable.** Of 30
+hypotheses, the gaps of about 15 lie under what their runs could show.
+Shown: the rate (8 times higher: 0.070 ± 0.007 lower over three seeds,
+the matrices' rate alone carrying it, and the gain shrinking one width
+step up); width for depth at equal footprint where the table has 256
+entries per dimension (0.024 ± 0.007, five seeds); each doubling of the
+tokens at fixed size (0.116, 0.055, 0.055). Shown as no gain: the
+straight fall of the rate, two exact groups, grouped experts. Open with
+a lead: the first layer's values given to every layer (0.037 ± 0.017,
+one seed in three failing), Engram's rows, DeltaNet at twice the
+tokens. Queued once and never read: null experts, differential
+attention, expert pools, the depths 7, 17 and 23, the decayed loop.
+
+**Trials ready, each one bold change, none started.** By what its
+answer would teach for its compute:
+
+1. The feed-forward parts removed, as three runs: shared experts
+   emptied, routed experts emptied, both. Rivals: "a parameter at work
+   on every token is worth more than one at work on 1 token in 8"
+   predicts the shared part costs more to remove (0.05 to 0.15) than
+   the routed one (0.02 to 0.05) though it is four times smaller.
+   Refuted if the routed part costs more. If the routed part costs
+   under 0.03, 37% of the model can go: a gain on the cost-adjusted
+   score of about 0.04 by footprint alone.
+2. The size of an update at both extremes at a fixed rate (a quarter
+   and four times). Rivals: the number of updates binds (the large
+   update loses 0.05 or more), or the windows per update bind in the
+   last stage, where 4 become 1 (the small update loses, the large one
+   does not).
+3. The first layer's values in every layer, on three seeds no choice
+   used. Predicted 0.035 lower; refuted above -0.015 or if more than
+   one seed in three fails.
+4. The stages of windows removed: one stage of 2,048 tokens, and one of
+   32,768. Predicted: the short one within 0.03 for several times less
+   training compute, since the tokens whose context dictates them are
+   5% of the text and 0.7% of the loss.
+5. Depth at both extremes at equal footprint (5 layers, 23 layers).
+6. The matrices under AdamW in place of the orthogonalized update
+   (needs a setting written).
+7. The sparse layers' long reach removed.
+8. Ten times the rows of the held-only memory, to read the slope of its
+   log law.
+
+**A confound that touches every one of them, and a question for the
+person who started the work.** The family's reference trains at an
+eighth of the rate measured best for it. Any change that makes the
+effective step larger then shows part of the rate's 0.07 to 0.10 as its
+own gain. The journal also measured that the best rate multiplies the
+spread between seeds by about five (0.0026 against 0.0125 on the
+hand-written texts), so the reference at the low rate is the sharper
+instrument and the worse model. Three ways: keep the order's reference
+and run every candidate at both rates, which doubles the compute and
+reads the interaction; move the reference to the best rate and accept
+that one run shows only gaps above about 0.05; or keep the low rate and
+write every gain as "not separated from the rate". Until an answer the
+work takes the first, since it changes nothing that cannot be undone
+and its interaction is a result for the map.
+
+**Pages that contradict each other**, to settle when their subject
+comes up: `learning-rate.md` gives a spread of 0.003 where
+`run-to-run-spread.md` gives 0.015 (the rate explains it, neither page
+says so); `choices-by-size.md` and `batch-and-updates.md` recommend
+small updates for small models where the one measure here lost 0.134
+(the rate moved with it); `choices-by-size.md` lists the first layer's
+values under "pay only on large models" where the journal's largest
+lead is at the smallest size; `size-and-tokens.md` still states as
+proved a fading of the data term (each doubling 0.78 of the last) that
+the measure contradicts (1.0 from 46 to 183 tokens per parameter).
+
+Rows written for the first three ready trials (23:16), in
+`data/orders/cobaye.json`, not committed, none run: `64-noshared`,
+`64-norouted`, `64-noffn`, `64-b524k`, each also at the rate 0.032,
+with `64-vres` and `64-b32k-lr3.2e-2` to complete the pairs. Each
+builds on the training machine's CPU: 2,903,914 parameters for the
+reference, 2,613,610 without the shared experts (10% fewer), 1,763,287
+without the routed ones (39% fewer), 1,472,983 without both. They read
+the reference's tokens, as a trial must, so the tokens read per
+parameter rise from 37 to 41, 60 and 72: the ablations' gaps are read
+with that written beside them.
+
+A fact against hypothesis T, found in this journal after it was
+written (23:17), and why the measure still runs. On 2026-12-05
+("The setup no longer repeats bit for bit") one run with the dock's
+compile cache and one without both differed from an older run and from
+each other at the end of training, and the cache was cleared of blame.
+That compared final weights of single runs, which the later stages'
+unordered sums part anyway, and the run with the cache was compared
+with a run that had tuned its own tiles. It did not compare two runs
+that both read one settled cache, update by update, which is what
+`0277` against `0278` does. T's prediction is about the first stage
+only; a full repeat is not predicted.
+
+One more reading of the history, as a lead: runs repeated bit for bit
+to the end on 2026-12-04, with the same atomic additions in the
+kernels (they date from November). An atomic sum of two terms is
+exact whatever their order, and it is with three or more that the
+order shows, so whether a pass repeats depends on how many blocks add
+into one place, which the tuned tile size sets. This would tie the two
+sources together: the tiles decide both the variant and whether the
+unordered sums show at a given window length. Guess, not measured.
+
+Started (23:17): a second helper agent, read-only, on the
+method's second task. It reads this journal's probes of where the model
+loses its bits, the knowledge pages and the papers table of the user's
+Notion base, and returns mechanisms that would add an axis the model
+does not have, each with the cheapest measure that could refute it.
+
+A count that corrects the prediction for question 4 (23:17,
+still before its verdicts): in the repeat's report, 18 of the 103
+scores that have a gap and an error are flagged as standing beyond
+their items after the correction, not 10 (10 is what the verdict named
+once it left the diagnostics out). If all 18 reach the seeds' test, a
+false move on at least one comes about 1 time in 2 with a spread from 4
+runs. The known effect's report has the same shape with real moves
+among them: the higher rate gains 0.096 on the hand-written texts and
+loses on the calibration of its first choice (+0.039 ± 0.002) and on
+copying a sequence, so its "trade-off" may be a true one.
+
+**Hypothesis T made sharper by counting, before its runs end
+(23:18).** The candidates the autotuner picks among, read in
+`triton_kernels.py`: the exact layer's forward pass takes its keys in
+tiles of 32, 64 or 128, and its backward pass in tiles of 64 or 128.
+
+- The forward pass adds a query's scores tile after tile in a fixed
+  order, so each tile size gives its own rounding and no more: three
+  sizes, three values. Seven runs gave exactly three values of the
+  first loss. This was counted after seeing the three values, so it is
+  a fit and not a prediction; the prediction it gives is that no fourth
+  value of the first loss ever shows at this width without compiled
+  passes, however many runs are made.
+- The backward pass adds each block of keys' share of a query's
+  gradient by atomic additions. A sum of two terms does not depend on
+  its order, and one of three or more does. Windows of 128 tokens make
+  2 blocks of 64 or 1 of 128: exact, which is why a variant repeats
+  through the first stage. Windows of 256 make 4 blocks of 64 or 2 of
+  128, and windows of 512 make 4 or more whatever the tile.
+- So for `0277` against `0278`, if both read the same tiles:
+  equal losses through updates 1 to 48; through the second stage
+  (updates 49 to 80, windows of 256) equal only if the kept backward
+  tile is 128; and parted by the third stage (from update 81, windows
+  of 512) whatever the tile, unless the GPU happens to run its blocks
+  in the same order each time, as it must have on 2026-12-04 when runs
+  repeated to the end. A first gap, when it comes, at rounding level.
+- If this holds, a run of this model repeats to the last bit only
+  while no more than two blocks of keys add into one query's gradient,
+  that is, for windows up to twice the backward tile. Past that, the
+  kernels as written give no repeat, and only a change to them could
+  (blocks summed in a fixed order, at a cost in speed their own notes
+  give as about 7 products per tile against 5).
+
+**Where a run's minutes go (23:19), since the GPU is the scarce
+resource.** Read from the queue's record and the runs' own records: a
+run's record on the dock opens 5 to 8 minutes after its command starts
+(7 for `0260`, 6 for `0263`, 5.4 for `0272`, 8.2 for `0273`),
+and the GPU does nothing in that time. A width-32 run stopped after 40
+updates takes 10 minutes of which 15 seconds train. At the reference's
+width, 7 of a run's 22 minutes. Read in the code, the only work before
+the record opens is finding the corpus on the dock from the short id
+the command gives, which reads every delivery the dock holds. A measure
+without the GPU times that search with the short id, the full id and
+no id (the order's own data part then names the corpus directly):
+`runs/hill/tfind.py` on the training machine, running now.
+
+- Predicted: the short id and the full id both take minutes, and no id
+  takes seconds and finds the same corpus, 130415e9.
+- What it changes: if so, every later run drops the id and the GPU
+  gets back about a third of its time at this width. If no id finds
+  another corpus, or all three are fast, the minutes are elsewhere and
+  the next look is at Python's start on that machine.
+
+**Question 3, first reading (23:20): another seed lies several
+times further from the reference than its own repeat does.** The
+reference at seed 1 (`cobaye-0269`) against the reference
+(`cobaye-0260`), beside the repeat's gaps (`cobaye-0261`), each
+with its error over the items:
+
+- held-out part: -0.0527 ± 0.0055 against +0.0121 ± 0.0025;
+- depot fixed texts: -0.0705 ± 0.0052 against +0.0084 ± 0.0021;
+- hand-written texts: -0.0140 ± 0.0021 against +0.0074 ± 0.0007.
+
+Over the 137 scores both reports compare, the median ratio of the two
+gaps is 1.0, so the scores of few items move alike; it is the three
+large measures of bits per byte that part, by 2 to 8 times. One run of
+each kind, so this is a lean: the prediction written before (a rerun at
+one seed is one more draw of the spread between seeds, 0.008 to 0.03 on
+the held-out part) fails on the held-out part for the seed, which lands
+at 0.053, and holds for the rerun. The same seed was also the lower one
+at the high rate in the old journal (2.2907 against 2.3151 and 2.3089),
+which a seed that only reshuffled noise would not do twice.
+
+What it would change if `0270` and `0271` confirm it: the seed is
+worth keeping. A trial and its reference at one seed then differ by the
+spread between reruns, about 0.01, and not by the spread between seeds,
+about 0.05 on the held-out part; and the spread `wpt eval --seeds`
+computes, which mixes seeds, is several times too wide for a gap
+between two runs of one seed and too narrow for one between two seeds.
+The spread that fits a same-seed gap is that of reruns at one seed,
+which the queue's `0271` starts (three runs with `0260` and
+`0261`). It would also contradict, for this regime, the published
+statement in `run-to-run-spread.md` that one seed for two models
+removes little of the spread.

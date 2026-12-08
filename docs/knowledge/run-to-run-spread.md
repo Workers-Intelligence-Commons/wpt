@@ -35,6 +35,48 @@ and which gap between two models one run of each can show.
   so a gap read at a well-tuned rate needs more seeds than one read at a
   low rate. **hypothesis**. So the spread has to be measured again each
   time the learning rate moves.
+- The error of a gap paired over the items of a test measures the noise
+  of the texts drawn, not the noise of training, so it cannot say whether
+  two single runs differ by more than a second run of either would. Two
+  runs of one order and one seed that did not repeat differ by 0.007 bits
+  per byte on 707 hand-written texts, ten times the paired error of that
+  gap, which a test over the items reads as certain. **measured here**,
+  one pair at 2.9M parameters and 37 tokens read per parameter. A gap
+  between two runs is therefore read against the spread between runs,
+  and a significance computed over items alone is not evidence of an
+  effect. Among the scores that rest on few items, a second run of the
+  same order moved 10 of 127 beyond their paired error, 2 up and 8 down.
+  **measured here**, the same pair.
+- Runs of one seed that do not repeat need no unordered sum to part: a
+  choice made once per process by timing is enough. Where a kernel's
+  block size, or the way a pass is computed, is picked as the fastest of
+  several candidates each time a process starts, two processes can keep
+  different candidates, which sum in different orders and round
+  differently, and each run then follows one of a few exact variants.
+  Seven runs of one order and one seed gave three values of the loss on
+  the first batch, before any weight moved, about 1.5e-5 of the loss
+  apart, and two runs that began on one value gave the same loss to the
+  last digit over the 40 updates both made. **measured here**, seven
+  runs at 1.1M parameters. That the timed choice of block sizes is the
+  cause is a **hypothesis**: it is what the code's own notes say, and it
+  is not yet tested by fixing the choice. Two things follow for any
+  code that tunes itself by timing. A check that two runs repeat can
+  pass by chance, when both draw the same variant, so it takes several
+  runs, or the first losses compared to the last digit. And the first
+  loss of a run, kept to full precision, names its variant at no cost.
+- A rule that asks a gap for k spreads means what it says only when the
+  spread is known. With the spread estimated from n runs, the gap over
+  the estimate follows Student's t with n - 1 degrees of freedom, whose
+  tails are heavy when n is small: a gap of two runs with no effect
+  passes "3 spreads of a difference" 7 times in 100 when 3 runs gave the
+  spread, 4 in 100 with 4 runs, 2 in 100 with 6, 1 in 130 with 10, 1 in
+  250 with 20, against 1 in 370 for a known spread. **proved**, from the
+  distribution, and simulated with the reference among the runs that
+  give the spread. So a threshold in spreads is replaced by the quantile
+  of t for the runs it has, or the spread is given about 10 runs. The
+  error compounds with the number of scores judged: when m scores can
+  each move, the chance that one does without cause is about m times
+  that of one.
 - That spread is in the models, not in the text that measures them: the
   validation loss reads the same 2.6M tokens for every seed, and bits per
   byte on 15M tokens, six times more, give nearly the same spread.
@@ -257,6 +299,12 @@ address given.
   source of randomness together, and an estimate from few runs is poor;
   pairing two models on one seed helps little when the models differ.
 
+A threshold of 3 spreads with an estimated spread, simulated (a million
+draws with no effect, the gap taken between a new run and the reference,
+the spread from the reference and n - 1 other runs): the gap passes with
+probability 0.073, 0.038, 0.017, 0.0075 and 0.0041 for n of 3, 4, 6, 10
+and 20.
+
 ### Measured with WPT
 
 One order trained twice with two seeds: width 256, 11 layers, 32 routed
@@ -324,6 +372,27 @@ hand-written and depot fixed texts (commits 407d224f84 to 38fbc972cb, RTX
   read. About as large as at 214M tokens (0.006 at width 96 at this
   rate): four times the tokens did not make the seeds closer.
 
+Runs that did not repeat, and what did not cause it (commit 867882c93a
+and commits of the same files, RTX 5080 Laptop GPU under Windows, one
+process, order `cobaye`):
+
+- Width 64 trained twice at one seed gave different weights; the
+  training losses part by the first hundred updates, by 0.0003 nats. The
+  second run is 0.0074 ± 0.0007 bits per byte above the first on the
+  hand-written texts, 0.0084 ± 0.0021 on the depot fixed texts and
+  0.0121 ± 0.0025 on the held-out part, each error paired over the items.
+  One pair.
+- Width 32 trained twice the same way parts as early, with the passes
+  compiled and with them run uncompiled, and both runs of each pair cut
+  every stage into the same passes. So neither the compilation of the
+  passes, nor the way a stage is cut into passes, nor the width explains
+  it. One pair with compilation, one without.
+- Against the first run at width 64, a peak learning rate eight times
+  higher (0.032 for 0.004) lowers the hand-written texts by 0.096 bits
+  per byte, 13 times the gap between the two runs of the reference, and
+  the held-out part by 0.137. One run, which agrees with the fall of 0.07
+  measured over three seeds.
+
 How the seed reaches a run in this code: the windows read come from the
 seed through a hash, apart from the model, and each part of the model
 draws its initial weights from the seed and its own name
@@ -332,8 +401,29 @@ and start equal in every part they share. The first runs at width 64
 drew their weights one after another, the code before that: a run that
 changed one part then started every part drawn after it elsewhere.
 
+The variants of one seed (commit 867882c93a and commits of the same
+files, RTX 5080 Laptop GPU under Windows, order `cobaye` at width 32,
+passes not compiled, each run tuning its kernels afresh): the loss of
+update 1 was 12.8288536 in two runs, 12.8290443 in one and 12.8291883 in
+four; the two runs of the first value gave 40 equal losses; three runs
+of the last value, stopped after one update, saved equal weights and
+optimizer state. At width 64 with compiled passes three runs gave one
+loss at update 1 and two of them parted at update 2. Between two seeds
+the loss of update 1 differs by 9e-3.
+
 ## Open
 
+- **Whether fixing the timed choices makes a run repeat, and how far.**
+  A measure trains one order three times with the choices read from one
+  kept record instead of timed, and compares the losses of each update
+  to the last digit. Sums by atomic additions still act where three or
+  more blocks add into one place, since only a sum of two terms is
+  exact whatever its order, so the repeat may hold only up to the window
+  length at which a third block appears.
+- **Whether a rerun moves as much as another seed at every size.** One
+  pair at 2.9M parameters lies within the spread of three seeds. If the
+  two are the same everywhere, keeping the seed between a trial and its
+  reference buys nothing once runs stop repeating.
 - **Whether one seed shrinks the noise at larger sizes**, or for a
   change that leaves every shape alone, such as a learning rate: two
   seeds of each, against the reference of each seed, would say.
