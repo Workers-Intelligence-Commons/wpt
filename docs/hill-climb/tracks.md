@@ -2716,3 +2716,52 @@ which the queue's `0271` starts (three runs with `0260` and
 `0261`). It would also contradict, for this regime, the published
 statement in `run-to-run-spread.md` that one seed for two models
 removes little of the spread.
+
+### Mechanisms that would add an axis (23:22, from the second helper, nothing run)
+
+Read from this journal's probes, the knowledge pages and the papers
+table of the user's Notion base. Every published figure is unchecked:
+the helper read summaries, not the papers. Where the model loses its
+bits, as measured above: 92% of the loss is on tokens whose context
+never appeared earlier in the text, so what is short is knowledge held
+in the weights; the routed experts are a memory keyed by the token and
+earn little for what they hold; the output rank does not bind.
+
+Candidates, by the quantity each would let someone set that no part
+sets today, with the cheapest measure that could refute it:
+
+1. **A store of plain text read at use and never trained**: store
+   tokens per model parameter. Exact counts of the longest matching
+   context, mixed into the next-token scores with one weight; the store
+   can be changed after training. It spends disk and a lookup, and no
+   active parameter. Refuted without training: build the counts on the
+   training corpus, mix them with a saved model's probabilities on the
+   hand-written texts, fit the weight on a held part; under 0.016 bits
+   per byte, dropped. How the store's bytes count in the usage
+   footprint is a ruling the person who started the work must give.
+2. **Facts taken out of the loss and asked for**: the share of
+   loss-bearing tokens handed to a lookup. Refuted by a count that
+   trains nothing: the share of the loss on numbers and proper names in
+   the hand-written texts; a few percent, and it cannot move bits per
+   byte.
+3. **Blocks of weights fetched once per text**: parameters on disk over
+   parameters in memory, chosen per text where the experts choose per
+   token. Borderline with the held-against-active axis.
+4. **Fast weights that outlive one text**: tokens of use kept in the
+   weights. First check, no training: zero the rate of the in-place
+   update the model already has and read the loss by position; if
+   nothing changes, today's fast weights carry nothing and there is
+   nothing to make last. That ablation is missing from the map anyway.
+5. **Tries per answer with a check that picks one**: does not move
+   bits per byte, so it is outside what the battery judges here.
+6. **Several sizes nested in one training**: worth about 0.013 by the
+   score, under what one run shows; a product feature, not a trial.
+
+Rejected because the map already has their axis: a teacher's
+distribution, bits per weight, bytes and learned cuts, passes chosen
+per token, a larger input vocabulary, a memory read by meaning, state
+layers.
+
+The first and the fourth each start with a measure on a saved model,
+no training: they are the next pieces of work that need little or no
+GPU, after the instrument's own.
