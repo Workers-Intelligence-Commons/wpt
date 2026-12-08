@@ -2908,3 +2908,28 @@ without compiled passes. Either the cache's tiles are a set no run of
 today timed for itself, or the count of forward tiles was a fit to
 seven runs and nothing more. Hypothesis T's own test is unchanged:
 `0277` against `0278`, which both read the cache `0276` filled.
+
+### Question 3 from runs already made: does a seed carry its own level? (23:42)
+
+A count on the old journal's runs, no compute. Twelve settings were each
+trained at the family's seed, seed 1 and seed 2 at the reference's
+width (the reference, the high rate, the linear fall, the held rate,
+the soft cap, the longer average, width 80, the first layer's values,
+two groups, groups of experts, the END windows with and without the
+values). Each score is split into its setting's mean, its seed's mean
+and a rest (a two-way layout without repeats).
+
+- Hypothesis from this evening's first reading: a seed carries a level
+  of its own across settings, because the seed fixes the windows read
+  and the start of the shared parts, and some draws of those are easier.
+- Predicted: seed 1 below the other two on the held-out part in at
+  least 9 settings of 12, and the seeds' share of the variance left
+  after the settings above a half there. On the hand-written texts the
+  share is smaller, since those texts do not come from the windows.
+- Refuted: seed 1 lower in 7 settings or fewer, or an F ratio for the
+  seeds under about 3.4 (the 5% point for 2 and 22 degrees of freedom).
+- What each changes: if the seeds carry a level, a trial is compared
+  with its reference at the same seed and the gap's noise is the rest,
+  not the spread between seeds; the knowledge page's statement that one
+  seed for two models buys nothing is then replaced. If not, the seed
+  buys nothing and any reference run serves any trial.
