@@ -14,11 +14,16 @@ the depot:
 3. Check: each pair to check, once, its two paragraphs read again from the
    snapshot and the Jaccard similarity of their shingles measured; a pair
    at THRESHOLD or above is kept. No pair is kept on its signatures alone.
-   A chunk of CHECK_PAIRS pairs reads each text it needs once: a whole
-   text as the span of its one paragraph wanted, or whole for several; a
-   piece whole. Their shingles are found on worker processes. Where each
-   paragraph lies is read from the inputs' locations once, and kept in the
-   job's store as numbers.
+   The pairs join the paragraphs into parts (groups.components), packed
+   into partitions of about SET_BYTES of shingles (groups.packed), so the
+   two paragraphs of a pair always share a partition. Every text a pair
+   needs is then read once, input after input: a whole text as the span of
+   its one paragraph wanted, or whole for several; a piece whole. The
+   shingles of its paragraphs wanted are found on worker processes and put
+   in the job's store by partition (groups.Sets); then each partition's
+   shingles are read back at once and its pairs measured on worker
+   processes, CHECK_PAIRS at a time. Where each paragraph lies is read from
+   the inputs' locations, and kept in the job's store as numbers.
 4. Groups around a centre (groups.centred): greedily, the paragraph with
    the most exact copies and partners not yet in a group (the least index
    among equal ones) becomes a centre and takes those partners, with their
@@ -32,9 +37,14 @@ A paragraph's index is its place among the kept paragraphs of every
 input, the inputs taken in the order of their names. Steps 1 and 2 sort
 their rows a partition at a time, the partitions put in the job's store,
 a file on the freight's disk (groups.Spill): so the memory the job takes
-follows a partition's rows, and those of the pairs it checks at once
-(CHECK_PAIRS), more than the whole depot's. The pairs to check are kept
-the same way, by the index of their first paragraph.
+follows a partition's rows, and a partition's shingles (SET_BYTES), more
+than the whole depot's. The pairs to check are kept the same way, by the
+index of their first paragraph; the check holds every pair to check as
+two 32-bit places.
+
+Each long step tells how far it is in the job's log (_Progress), at most
+every LOG_SECONDS: done and total, the rate, and when it should end. The
+log alone hears of the clock: what the job asks and answers never does.
 
 The job takes no setting. Its inputs must all be made with the same
 parameters (paragraphs.parameters). It writes:
@@ -56,12 +66,13 @@ import math
 import sys
 import time
 from collections import deque
+from datetime import datetime, timedelta
 
 import numpy as np
 
 from . import exchange
 from .duplicates import groups as grouping
-from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, parameters, similarity, wanted_shingles
+from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, parameters, wanted_shingles
 from .duplicates_job import LOCATIONS, SIGNATURES, SUMMARY, empty_counts, merged
 from .slices import checked, items, worked
 
@@ -73,7 +84,9 @@ except ImportError:  # Windows: the peak memory goes unsaid
 TABLE, MEMBERS, PAIRS = "summary.md", "members.jsonl", "pairs.jsonl"
 PARTITION_BYTES = 256 << 20  # about the bytes of rows a partition holds, which the job sorts at once
 BANDS_AT_ONCE = 4  # the bands whose rows are bucketed in one pass over the inputs
-CHECK_PAIRS = 1 << 20  # the pairs checked at once, whose paragraphs are read again together
+CHECK_PAIRS = 1 << 17  # the pairs one worker's item of the check measures, with the shingles of their paragraphs
+SET_BYTES = 2 << 30  # about the bytes of shingles a partition of the check holds: a paragraph's, about its characters
+LOG_SECONDS = 60.0  # the least seconds between two lines of a step's progress in the job's log
 READ_AHEAD = 64  # the reads of the check asked before the first is read
 SIMILARITIES = (0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0)  # the least similarity of each row of the checked pairs
 GROUP_SIZES = (2, 3, 10, 100, 1000)  # the least paragraphs of each row of the groups' sizes
@@ -93,7 +106,9 @@ class _Inputs:
         if not self.names:
             raise ValueError("the groups job gathers the paragraphs of its inputs, and the request names none")
         self.summaries, self.parameters, self._indexed = [], None, set()
+        told = _Progress(freight, "inputs: summaries read", len(self.names), "inputs")
         for name in self.names:
+            told.add()
             held = json.loads(freight.input(name, SUMMARY))
             made_with = held.get("parameters")
             if not isinstance(made_with, dict) or made_with != parameters(made_with.get("run_words")):
@@ -102,6 +117,7 @@ class _Inputs:
                 raise ValueError(f"the input {name} was made with other parameters than the inputs before it")
             self.parameters = made_with
             self.summaries.append(held["counts"])
+        told.end()
         self.offsets = np.concatenate([[0], np.cumsum([one["kept"] for one in self.summaries])]).astype(np.int64)
         self.total = int(self.offsets[-1])
 
@@ -179,19 +195,67 @@ class _Steps:
         self.last = now
 
 
+def _span(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds >= 3600:
+        return f"{seconds // 3600} h {seconds // 60 % 60:02d}"
+    return f"{seconds // 60} min {seconds % 60:02d}"
+
+
+class _Progress:
+    """How far a long step is, told in the job's log at most every LOG_SECONDS and once at its end: done of total
+    units, the rate since the line before, and when the step should end at that rate; also(), when given, adds its
+    text. Told in the log alone: no call of the job depends on the clock."""
+
+    def __init__(self, freight, step: str, total: int, unit: str, also=None):
+        self.freight, self.step, self.total, self.unit, self.also = freight, step, total, unit, also
+        self.done, self.began = 0, time.monotonic()
+        self.last, self.last_done = self.began, 0
+
+    def add(self, done: int = 1):
+        self.done += done
+        now = time.monotonic()
+        if now - self.last >= LOG_SECONDS:
+            self._said(now)
+
+    def end(self):
+        self._said(time.monotonic(), ended=True)
+
+    def _said(self, now: float, ended: bool = False):
+        share = f" ({self.done / self.total:.1%})" if self.total else ""
+        text = f"{self.step}: {self.done:,} of {self.total:,} {self.unit}{share}"
+        if ended:
+            text += f", in {_span(now - self.began)}"
+        else:
+            rate = (self.done - self.last_done) / max(now - self.last, 1e-9)
+            text += f", {rate:,.1f} {self.unit}/s"
+            if rate > 0 and self.total > self.done:
+                left = (self.total - self.done) / rate
+                text += f", end about {datetime.now() + timedelta(seconds=left):%Y-%m-%d %H:%M} ({_span(left)} left)"
+        if self.also is not None:
+            text += f", {self.also()}"
+        self.freight.log(text)
+        self.last, self.last_done = now, self.done
+
+
 def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(head, copy) of each exact copy, the head its set's first paragraph (the least index), and whether each
     paragraph is one that does not go on (a copy)."""
     bits = _bits(inputs.total, 3)
     spill = grouping.Spill(freight.put, freight.get, "exact", 1 << bits, 3)
+    told = _Progress(freight, "exact: signatures read", len(inputs.names), "inputs")
     for offset, rows in inputs.signatures():
         index = np.arange(offset, offset + len(rows), dtype=np.uint64)
         spill.add(_partition(rows[:, 0], bits), np.column_stack([rows[:, 0], rows[:, 1], index]))
+        told.add()
     spill.flush()
+    told.end()
     copies, heads = [], []
     dropped = np.zeros(inputs.total, dtype=bool)
     sets = 0
+    told = _Progress(freight, "exact: partitions sorted", spill.partitions, "partitions")
     for at in range(spill.partitions):
+        told.add()
         rows = spill.read(at)
         rows = rows[np.lexsort((rows[:, 2], rows[:, 1], rows[:, 0]))]
         begins, ends = grouping.runs(rows[:, :2])
@@ -205,6 +269,7 @@ def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarr
         heads.append(np.repeat(rows[begins, 2], sizes - 1))  # each set's first: the least index, so below its copies
         dropped[rows[places, 2].astype(np.int64)] = True
         del rows
+    told.end()
     copies = np.concatenate(copies) if copies else np.zeros(0, dtype=np.uint64)
     heads = np.concatenate(heads) if heads else np.zeros(0, dtype=np.uint64)
     counts["exact_sets"] = sets
@@ -221,15 +286,21 @@ def _candidates(freight, inputs: _Inputs, dropped: np.ndarray, counts: dict) -> 
     spill = grouping.Spill(freight.put, freight.get, "band", 1 << bits, 2)
     buckets = 0
     for low in range(0, BANDS, BANDS_AT_ONCE):
+        bands = f"bands {low + 1} to {min(low + BANDS_AT_ONCE, BANDS)} of {BANDS}"
         spill.reset()
+        told = _Progress(freight, f"buckets, {bands}: signatures read", len(inputs.names), "inputs")
         for offset, rows in inputs.signatures():
             going = ~dropped[offset:offset + len(rows)]
             index = np.arange(offset, offset + len(rows), dtype=np.uint64)[going]
             for band in range(low, min(low + BANDS_AT_ONCE, BANDS)):
                 keys = rows[going, 2 + band]
                 spill.add(_partition(keys, bits), np.column_stack([keys, index]))
+            told.add()
         spill.flush()
+        told.end()
+        told = _Progress(freight, f"buckets, {bands}: partitions sorted", spill.partitions, "partitions")
         for at in range(spill.partitions):
+            told.add()
             rows = spill.read(at)
             rows = rows[np.lexsort((rows[:, 1], rows[:, 0]))]
             begins, ends = grouping.runs(rows[:, 0])
@@ -239,6 +310,7 @@ def _candidates(freight, inputs: _Inputs, dropped: np.ndarray, counts: dict) -> 
                 place = ((first * np.uint64(1 << pair_bits)) // np.uint64(max(inputs.total, 1))
                          if pair_bits else np.zeros(len(first), dtype=np.uint64))
                 pairs.add(place.astype(np.int64), np.column_stack([first, second]))
+        told.end()
     pairs.flush()
     counts["buckets"] = buckets
     return pairs
@@ -271,60 +343,152 @@ def _contents(freight, reads: list, spent: dict):
         yield given(*asked.popleft())
 
 
-def _read_sets(freight, inputs: _Inputs, wanted: np.ndarray, spent: dict) -> dict[int, np.ndarray]:
-    """{index: its shingles} of each paragraph of wanted (sorted, distinct), read again from the snapshot, each text
-    once, the shingles found on the worker processes (wanted_shingles); spent gets the seconds of each part."""
-    clock = time.monotonic()
-    by_entry = {}
-    for index, entry, start, end in inputs.located(wanted):
-        by_entry.setdefault(entry, []).append((index, start, end))
-    reads = sorted(by_entry.items(), key=lambda one: (one[0][0], -1 if one[0][2] is None else one[0][2]))
-    spent["located"] += time.monotonic() - clock
-    clock = time.monotonic()
-    found = {}
-    for done in worked(wanted_shingles, items(_contents(freight, reads, spent)), freight.threads,
-                       "duplicates check workers"):
-        for indexes, sets in done:
-            found.update(zip(indexes, sets))
-    spent["read"] += time.monotonic() - clock
-    return found
+def _gathered(freight, pairs: grouping.Spill, total: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(the paragraphs of the pairs to check, their indexes sorted and distinct; each pair's first and second as
+    places among them), each pair once, in order of (first, second), of total paragraphs in all: the pairs' Spill
+    read twice, once to find the paragraphs, then to place them."""
+    told = _Progress(freight, "check: paragraphs of the pairs found", pairs.partitions, "partitions")
+    seen = np.zeros(total, dtype=bool)
+    for at in range(pairs.partitions):
+        seen[pairs.read(at).ravel().astype(np.int64)] = True
+        told.add()
+    told.end()
+    nodes = np.flatnonzero(seen).astype(np.int64)
+    del seen
+    small = np.int32 if len(nodes) < 2 ** 31 - 1 else np.int64
+    told = _Progress(freight, "check: pairs placed", pairs.partitions, "partitions")
+    firsts, seconds = [], []
+    for at in range(pairs.partitions):
+        rows = pairs.read(at)
+        if len(rows):
+            rows = np.unique(rows, axis=0)
+            firsts.append(np.searchsorted(nodes, rows[:, 0].astype(np.int64)).astype(small))
+            seconds.append(np.searchsorted(nodes, rows[:, 1].astype(np.int64)).astype(small))
+        del rows
+        told.add()
+    told.end()
+    if not firsts:
+        return nodes, np.zeros(0, dtype=small), np.zeros(0, dtype=small)
+    return nodes, np.concatenate(firsts), np.concatenate(seconds)
+
+
+def _texts_of(inputs: _Inputs, nodes: np.ndarray, told: "_Progress | None" = None):
+    """For each input, in order, that holds a paragraph of nodes (indexes, sorted): (its place among the inputs, the
+    places among nodes of its paragraphs there, the start, end and entry number of each); told counts the inputs."""
+    for at in range(len(inputs.names)):
+        begin, end = np.searchsorted(nodes, inputs.offsets[at:at + 2])
+        if begin < end:
+            owner, starts, ends, entries, offsets = inputs._where(at)
+            local = nodes[begin:end] - inputs.offsets[at]
+            yield at, np.arange(begin, end), starts[local], ends[local], owner[local], entries, offsets
+        if told is not None:
+            told.add()
+
+
+def _reads(inputs: _Inputs, nodes: np.ndarray, told: "_Progress"):
+    """Each read of the check, input after input, the entries of an input in order: (entry, [(index, start, end)]),
+    entry [id, revision, piece] as a tuple, of the paragraphs of nodes (indexes, sorted) it holds; told counts the
+    inputs."""
+    for _, places, starts, ends, owner, entries, offsets in _texts_of(inputs, nodes, told):
+        edges = np.concatenate([[0], np.flatnonzero(np.diff(owner)) + 1, [len(owner)]])  # owner is in order
+        indexes, starts, ends = nodes[places].tolist(), starts.tolist(), ends.tolist()
+        for low, high in zip(edges[:-1].tolist(), edges[1:].tolist()):
+            number = int(owner[low])
+            entry = tuple(json.loads(entries[offsets[number]:offsets[number + 1]]))
+            yield entry, list(zip(indexes[low:high], starts[low:high], ends[low:high]))
+
+
+def _measured(freight, sets: grouping.Sets, part: np.ndarray, component: np.ndarray, first: np.ndarray,
+              second: np.ndarray):
+    """(the places in first and second of some pairs, their similarities), until every pair is measured: partition
+    after partition of sets, the shingles of a partition read back at once, its pairs taken part after part (component
+    names each paragraph's) and measured on worker processes, CHECK_PAIRS pairs an item, each item with the shingles
+    of its own paragraphs."""
+    taken_of = deque()
+
+    def batches():
+        for at in range(sets.partitions):
+            chosen = np.flatnonzero(part[first] == at)
+            if not len(chosen):
+                continue
+            places, starts, ends, values = sets.read(at)
+            chosen = chosen[np.argsort(component[first[chosen]], kind="stable")]  # a part's pairs together
+            for low in range(0, len(chosen), CHECK_PAIRS):
+                taken = chosen[low:low + CHECK_PAIRS]
+                one, two = first[taken], second[taken]
+                wanted, inverse = np.unique(np.concatenate([one, two]), return_inverse=True)
+                held = np.searchsorted(places, wanted)
+                sizes = ends[held] - starts[held]
+                local = np.concatenate([[0], np.cumsum(sizes)])
+                picked = np.repeat(starts[held] - local[:-1], sizes) + np.arange(local[-1])
+                taken_of.append(taken)
+                yield inverse[:len(one)], inverse[len(one):], local, values[picked]
+            del places, starts, ends, values
+
+    for measured in worked(grouping.similarities, batches(), freight.threads, "duplicates check workers"):
+        yield taken_of.popleft(), measured
 
 
 def _checked(freight, inputs: _Inputs, pairs: grouping.Spill, counts: dict) -> tuple:
-    """(first, second, similarity) of the pairs to check whose similarity is THRESHOLD or above; counts gets how
-    many were checked and the rows of their similarities."""
+    """(first, second, similarity) of the pairs to check whose similarity is THRESHOLD or above, in order of (first,
+    second); counts gets how many were checked and the rows of their similarities."""
+    clock = time.monotonic()
+    nodes, first, second = _gathered(freight, pairs, inputs.total)
+    freight.log(f"check: {len(first):,} pairs of {len(nodes):,} paragraphs ({time.monotonic() - clock:.1f} s)")
+    clock = time.monotonic()
+    component = grouping.components(first, second, len(nodes))
+    parts, component = np.unique(component, return_inverse=True)
+    freight.log(f"check: {len(parts):,} parts joined by the pairs ({time.monotonic() - clock:.1f} s)")
+    clock = time.monotonic()
+    lengths = np.zeros(len(nodes), dtype=np.int64)
+    told = _Progress(freight, "check: paragraphs measured", len(inputs.names), "inputs")
+    reads = 0
+    for _, places, starts, ends, owner, _, _ in _texts_of(inputs, nodes, told):
+        lengths[places] = ends - starts
+        reads += int(np.count_nonzero(np.diff(owner))) + 1
+    told.end()
+    part = grouping.packed(np.bincount(component, weights=lengths, minlength=len(parts)), SET_BYTES)
+    partitions = int(part.max()) + 1 if len(part) else 0
+    part = part[component].astype(np.int32)  # each paragraph's partition
+    freight.log(f"check: {reads:,} texts to read, about {int(lengths.sum()):,} characters of paragraphs in "
+                f"{partitions:,} partitions ({time.monotonic() - clock:.1f} s)")
+    del lengths, parts
+    sets = grouping.Sets(freight.put, freight.get, "sets", partitions)
+    spent = {"reads": 0, "bytes": 0}
+    told = _Progress(freight, "check: texts read", reads, "texts", lambda: (
+        f"{spent['bytes'] / 1e9:,.1f} GB read, {spent['bytes'] / 1e6 / max(time.monotonic() - began, 1e-9):,.1f} "
+        "MB/s on average"))
+    began = time.monotonic()
+    inputs_told = _Progress(freight, "check: inputs read", len(inputs.names), "inputs")
+    for done in worked(wanted_shingles, items(_contents(freight, _reads(inputs, nodes, inputs_told), spent)),
+                       freight.threads, "duplicates check workers"):
+        for indexes, found in done:
+            places = np.searchsorted(nodes, np.array(indexes, dtype=np.int64))
+            for place, one in zip(places.tolist(), found):
+                sets.add(int(part[place]), place, one)
+            told.add()
+    sets.flush()
+    inputs_told.end()
+    told.end()
+    rows_of = np.zeros(len(SIMILARITIES), dtype=np.int64)
     kept_first, kept_second, kept_similarity = [], [], []
-    rows_of = [0] * len(SIMILARITIES)
-    checked_, chunks = 0, 0
-    spent = {"located": 0.0, "read": 0.0, "measured": 0.0, "reads": 0, "bytes": 0, "paragraphs": 0}
-    for at in range(pairs.partitions):
-        rows = pairs.read(at)
-        if not len(rows):
-            continue
-        rows = np.unique(rows, axis=0)
-        for begin in range(0, len(rows), CHECK_PAIRS):
-            chunk = rows[begin:begin + CHECK_PAIRS]
-            chunks += 1
-            wanted = np.unique(chunk.ravel())
-            spent["paragraphs"] += len(wanted)
-            sets = _read_sets(freight, inputs, wanted, spent)
-            clock = time.monotonic()
-            measured = np.array([similarity(sets[one], sets[two]) for one, two in chunk.tolist()])
-            spent["measured"] += time.monotonic() - clock
-            checked_ += len(chunk)
-            for row in np.searchsorted(SIMILARITIES, measured, side="right") - 1:
-                rows_of[row] += 1
-            kept = measured >= THRESHOLD
-            kept_first.append(chunk[kept, 0])
-            kept_second.append(chunk[kept, 1])
-            kept_similarity.append(measured[kept])
-    counts["checked"], counts["similarities"] = checked_, rows_of
-    freight.log(f"check: located {spent['located']:.1f} s, read {spent['read']:.1f} s, measured "
-                f"{spent['measured']:.1f} s, in {chunks} chunks: {spent['paragraphs']:,} paragraphs in "
-                f"{spent['reads']:,} reads of {spent['bytes']:,} bytes")
+    told = _Progress(freight, "check: pairs measured", len(first), "pairs")
+    for taken, measured in _measured(freight, sets, part, component, first, second):
+        rows_of += np.bincount(np.searchsorted(SIMILARITIES, measured, side="right") - 1, minlength=len(SIMILARITIES))
+        kept = measured >= THRESHOLD
+        kept_first.append(nodes[first[taken[kept]]].astype(np.uint64))
+        kept_second.append(nodes[second[taken[kept]]].astype(np.uint64))
+        kept_similarity.append(measured[kept])
+        told.add(len(taken))
+    told.end()
+    counts["checked"], counts["similarities"] = len(first), [int(one) for one in rows_of]
     if not kept_first:
         return np.zeros(0, dtype=np.uint64), np.zeros(0, dtype=np.uint64), np.zeros(0)
-    return np.concatenate(kept_first), np.concatenate(kept_second), np.concatenate(kept_similarity)
+    near_first, near_second = np.concatenate(kept_first), np.concatenate(kept_second)
+    near_similarity = np.concatenate(kept_similarity)
+    del kept_first, kept_second, kept_similarity
+    order = np.lexsort((near_second, near_first))  # the order of the pairs to check
+    return near_first[order], near_second[order], near_similarity[order]
 
 
 def _lines(rows: list[dict]) -> bytes:
@@ -354,7 +518,9 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     owner = np.zeros(len(nodes), dtype=np.int32)  # each member's text
     freight.begin(MEMBERS)
     held = []
+    told = _Progress(freight, "groups: members written", len(nodes), "members")
     for place, (index, entry, start, end) in enumerate(inputs.located(nodes)):
+        told.add()
         lengths[place] = end - start
         owner[place] = texts.setdefault(entry[0], len(texts))
         held.append({"group": int(named[place]), "index": index, "id": entry[0], "revision": entry[1],
@@ -364,6 +530,7 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
             held = []
     freight.append(MEMBERS, _lines(held))
     freight.end(MEMBERS)
+    told.end()
     del to_centre
     grouped_texts = len(texts)
     alone_owner = np.zeros(len(alone), dtype=np.int32)
@@ -397,7 +564,9 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
                                         np.full(len(group), is_exact, dtype=np.uint64)]))
     inside.flush()
     freight.begin(PAIRS)
+    told = _Progress(freight, "groups: pairs written", inside.partitions, "partitions")
     for at in range(inside.partitions):
+        told.add()
         rows = inside.read(at)
         rows = rows[np.lexsort((rows[:, 2], rows[:, 1], rows[:, 0]))]
         measured = rows[:, 3].copy().view(np.float64)
@@ -407,6 +576,7 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
                  "similarity": round(float(value), 4), "exact": bool(row[4])}
                 for row, value in zip(rows[low:low + 65_536].tolist(), measured[low:low + 65_536].tolist())]))
     freight.end(PAIRS)
+    told.end()
     inside.reset()
     names = nodes[named == nodes]  # the centres, sorted: each names its group
     sizes = np.zeros(len(names), dtype=np.int64)

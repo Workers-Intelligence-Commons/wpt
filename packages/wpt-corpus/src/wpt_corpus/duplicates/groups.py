@@ -1,21 +1,30 @@
 """From the signatures of every kept paragraph to groups of near-duplicates:
 the buckets of equal keys (runs), the pairs a bucket makes to check
-(bucket_pairs), the groups made around a centre from the checked pairs
-(centred), and rows
-kept on disk while they wait to be sorted (Spill).
+(bucket_pairs), the paragraphs the pairs join (components), those parts
+packed into partitions of about a size (packed), the pairs' similarities
+(similarities), the groups made around a centre from the checked pairs
+(centred), and what is kept on disk while it waits: rows to be sorted
+(Spill), and the shingles of paragraphs (Sets).
 
 Every paragraph is known by its number among all those read (its index),
-so the arrays here hold numbers alone, and none holds a paragraph's text.
+or among the paragraphs of the pairs (its place), so the arrays here hold
+numbers alone, and none holds a paragraph's text.
 
     runs(keys)                   where each run of two or more equal keys begins and ends, the keys sorted
     bucket_pairs(members, runs)  the pairs of paragraphs a bucket makes to check
+    components(first, second, count)   the part of the pairs' graph each paragraph lies in, by its least place
+    packed(sizes, most)          the partition of each part, parts in order, about most a partition
+    similarities(item)           the Jaccard similarity of each pair of a worker's item
     centred(first, second, similarity, copy, head)   the groups around a centre, every member near its centre
     Spill(put, get, name, partitions, width)   rows of 64-bit values kept by partition in the job's store
+    Sets(put, get, name, partitions)   the shingles of paragraphs kept by partition in the job's store
 """
 
 import heapq
 
 import numpy as np
+
+from .paragraphs import similarity
 
 ALL_PAIRS = 16  # the most paragraphs of a bucket whose every pair is checked; a bigger one checks each to its first
 SPILL_BYTES = 64 << 20  # the bytes a Spill holds in memory before it puts them in the store
@@ -55,6 +64,48 @@ def bucket_pairs(members: np.ndarray, begins: np.ndarray, ends: np.ndarray) -> t
     if not found_first:
         return np.zeros(0, dtype=_U), np.zeros(0, dtype=_U)
     return np.concatenate(found_first), np.concatenate(found_second)
+
+
+def components(first: np.ndarray, second: np.ndarray, count: int) -> np.ndarray:
+    """The part of the graph of the pairs (first[n], second[n]) each of count places lies in, named by the least
+    place in it: places joined by a chain of pairs share their part, and a place of no pair is its own.
+
+    Each round, the two ends of every pair take the lesser of their two parts, then each place takes its part's
+    part until none changes; it ends once both ends of every pair share their part. Every part only falls, so the
+    rounds end, and the least place of a part keeps its own name, which the part takes: the same on every run."""
+    part = np.arange(count, dtype=first.dtype if count else np.int64)
+    while len(first):
+        left, right = part[first], part[second]
+        if (left == right).all():
+            break
+        least = np.minimum(left, right)
+        np.minimum.at(part, left, least)
+        np.minimum.at(part, right, least)
+        del left, right, least
+        while True:
+            above = part[part]
+            if (above == part).all():
+                break
+            part = above
+    return part
+
+
+def packed(sizes: np.ndarray, most: int) -> np.ndarray:
+    """The partition of each part of sizes (in order), parts taken in order: a part goes to the partition its first
+    byte falls in, counted most bytes a partition, so a partition holds about most, one part at most past it."""
+    if not len(sizes):
+        return np.zeros(0, dtype=np.int64)
+    before = np.concatenate([[0], np.cumsum(sizes.astype(np.int64))[:-1]])
+    return before // max(int(most), 1)
+
+
+def similarities(item: tuple) -> np.ndarray:
+    """The Jaccard similarity of each pair of an item (first, second, offsets, values): the shingles of the place p
+    are values[offsets[p]:offsets[p + 1]], sorted and unique, and the pair n is (first[n], second[n]). What a worker
+    process of the check gives back."""
+    first, second, offsets, values = item
+    return np.array([similarity(values[offsets[one]:offsets[one + 1]], values[offsets[two]:offsets[two + 1]])
+                     for one, two in zip(first.tolist(), second.tolist())], dtype=np.float64)
 
 
 def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy: np.ndarray, head: np.ndarray
@@ -220,3 +271,56 @@ class Spill:
         if not parts:
             return np.zeros((0, self.width), dtype=_U)
         return np.concatenate(parts).astype(_U)
+
+
+class Sets:
+    """The shingles of paragraphs, each in one of partitions partitions, held in memory up to SPILL_BYTES then put in
+    the job's store (put(name, data=bytes), get(name) -> bytes) under name.partition.number.places and .values.
+    read(partition) gives back the places in order, where each one's shingles begin and end, and the values."""
+
+    def __init__(self, put, get, name: str, partitions: int):
+        self._put, self._get, self.name, self.partitions = put, get, name, partitions
+        self._places = [[] for _ in range(partitions)]
+        self._values = [[] for _ in range(partitions)]
+        self._chunks = [0] * partitions
+        self._bytes = 0
+
+    def add(self, partition: int, place: int, values: np.ndarray):
+        """Add the shingles values (sorted, unique) of the paragraph at place to the partition."""
+        self._places[partition].append((place, len(values)))
+        self._values[partition].append(values)
+        self._bytes += values.nbytes + 16
+        if self._bytes > SPILL_BYTES:
+            self.flush()
+
+    def flush(self):
+        """Put every paragraph held in the store."""
+        for at in range(self.partitions):
+            if self._places[at]:
+                name = f"{self.name}.{at}.{self._chunks[at]}"
+                self._put(name + ".places", data=np.array(self._places[at], dtype="<u8").tobytes())
+                self._put(name + ".values", data=np.concatenate(self._values[at]).astype("<u8").tobytes())
+                self._chunks[at] += 1
+                self._places[at].clear()
+                self._values[at].clear()
+        self._bytes = 0
+
+    def read(self, partition: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(the places of the partition, sorted, where each one's shingles begin among the values, where they end,
+        the values), its paragraphs put and held; the values in the order they were added, copied once."""
+        heads, values = [], []
+        for number in range(self._chunks[partition]):
+            name = f"{self.name}.{partition}.{number}"
+            heads.append(np.frombuffer(self._get(name + ".places"), dtype="<u8").reshape(-1, 2))
+            values.append(np.frombuffer(self._get(name + ".values"), dtype="<u8"))
+        if self._places[partition]:
+            heads.append(np.array(self._places[partition], dtype=_U).reshape(-1, 2))
+            values.append(np.concatenate(self._values[partition]))
+        if not heads:
+            empty = np.zeros(0, dtype=np.int64)
+            return empty, empty, empty, np.zeros(0, dtype=_U)
+        heads = np.concatenate(heads).astype(np.int64)
+        values = np.concatenate(values).astype(_U, copy=False)
+        ends = np.cumsum(heads[:, 1])
+        order = np.argsort(heads[:, 0], kind="stable")
+        return heads[order, 0], (ends - heads[:, 1])[order], ends[order], values

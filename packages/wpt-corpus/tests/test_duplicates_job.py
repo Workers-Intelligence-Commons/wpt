@@ -282,12 +282,17 @@ def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pai
     groups, and write the same files and counts."""
     texts = _texts() + [{"id": f"e-{at}", "kind": "plain", "content": _changed(BASE, 50 + at, 1) + "\n"}
                         for at in range(grouping.ALL_PAIRS + 4)]  # a bucket past ALL_PAIRS
+    texts += [{"id": f"f-{at}", "kind": "plain", "content": _changed(OTHER, 80 + at, 1) + "\n"} for at in range(3)]
     whole = _groups([Snapshot(texts)])["files"]
     monkeypatch.setattr(duplicate_groups_job, "PARTITION_BYTES", 64)
     monkeypatch.setattr(duplicate_groups_job, "CHECK_PAIRS", 3)
     monkeypatch.setattr(duplicate_groups_job, "WRITE_PAIRS", 2)
+    monkeypatch.setattr(duplicate_groups_job, "SET_BYTES", 100)
     monkeypatch.setattr(grouping, "SPILL_BYTES", 100)
-    cut = _groups([Snapshot(texts)])["files"]
+    done = _groups([Snapshot(texts)])
+    cut = done["files"]
+    assert any(re.search(r"in (\d+) partitions", one) and int(re.search(r"in (\d+) partitions", one)[1]) > 1
+               for one in done["log"])
     assert {path: cut[path] for path in (MEMBERS, PAIRS)} == {path: whole[path] for path in (MEMBERS, PAIRS)}
     assert json.loads(cut[SUMMARY])["counts"] == json.loads(whole[SUMMARY])["counts"]
     assert len({one["group"] for one in lines(whole[MEMBERS])}) == 2
@@ -309,3 +314,79 @@ def test_buckets_make_every_pair_of_a_small_one_and_a_star_of_a_big_one():
     size = grouping.ALL_PAIRS + 3
     big_first, big_second = grouping.bucket_pairs(members, grouping.np.array([5]), grouping.np.array([5 + size]))
     assert big_first.tolist() == [5] * (size - 1) and big_second.tolist() == list(range(6, 5 + size))
+
+
+def test_the_clock_tells_the_log_how_far_a_step_is_and_decides_no_call(monkeypatch):
+    """Lines of progress each time a step goes on, or none: the same calls of the job, and the same files."""
+    texts = _texts()
+    quiet = _groups([Snapshot(texts)])
+    monkeypatch.setattr(duplicate_groups_job, "LOG_SECONDS", 0.0)
+    told = _groups([Snapshot(texts)])
+    assert told["files"] == quiet["files"]
+    assert ([one for one in told["calls"] if one["type"] != "log"]
+            == [one for one in quiet["calls"] if one["type"] != "log"])
+    assert any(re.fullmatch(r"check: texts read: \d+ of \d+ texts .*MB/s on average", one) for one in told["log"])
+    assert any(re.fullmatch(r"check: pairs measured: \d+ of \d+ pairs \(100\.0%\), in .*", one) for one in told["log"])
+
+
+def _parts_by_hand(first: list, second: list, count: int) -> list:
+    """The least place joined to each place by a chain of pairs, found by walking the graph."""
+    near = {place: set() for place in range(count)}
+    for one, two in zip(first, second):
+        near[one].add(two)
+        near[two].add(one)
+    found = [None] * count
+    for place in range(count):
+        if found[place] is None:
+            seen, waiting = {place}, [place]
+            while waiting:
+                for other in near[waiting.pop()] - seen:
+                    seen.add(other)
+                    waiting.append(other)
+            for one in seen:
+                found[one] = min(seen)
+    return found
+
+
+def test_components_name_each_part_of_the_pairs_by_its_least_place():
+    np = grouping.np
+    first, second = np.array([5, 1, 2, 7], dtype=np.int32), np.array([9, 2, 9, 8], dtype=np.int32)
+    assert grouping.components(first, second, 10).tolist() == [0, 1, 1, 3, 4, 1, 6, 7, 7, 1]
+    chosen = random.Random(3)
+    for count in (1, 50, 400):
+        pairs = [(chosen.randrange(count), chosen.randrange(count)) for _ in range(count * 2 // 3)]
+        first, second = (np.array([pair[side] for pair in pairs], dtype=np.int32) for side in (0, 1))
+        assert grouping.components(first, second, count).tolist() == _parts_by_hand(first.tolist(), second.tolist(),
+                                                                                    count)
+
+
+def test_parts_are_packed_in_order_one_partition_at_most_past_the_size_asked():
+    np = grouping.np
+    assert grouping.packed(np.array([3, 3, 3, 10, 1, 1]), 5).tolist() == [0, 0, 1, 1, 3, 4]  # 2 left empty
+    assert grouping.packed(np.array([], dtype=np.int64), 5).tolist() == []
+
+
+def test_sets_give_back_each_paragraphs_shingles_by_place_and_their_pairs_similarities(monkeypatch):
+    np = grouping.np
+    monkeypatch.setattr(grouping, "SPILL_BYTES", 40)  # put in the store a few at a time
+    store = {}
+    sets = grouping.Sets(lambda name, data: store.__setitem__(name, data), store.__getitem__, "sets", 3)
+    chosen = random.Random(5)
+    held = {}
+    for place in chosen.sample(range(100), 30):
+        held[place] = np.unique(np.array([chosen.randrange(20) for _ in range(chosen.randint(0, 8))], dtype=np.uint64))
+        sets.add(place % 3, place, held[place])
+    assert store
+    for partition in range(3):
+        places, starts, ends, values = sets.read(partition)
+        assert places.tolist() == sorted(place for place in held if place % 3 == partition)
+        for at, place in enumerate(places.tolist()):
+            assert values[starts[at]:ends[at]].tolist() == held[place].tolist()
+        if len(places) >= 2:  # an item's shingles laid out in order of place, as the check lays them
+            laid = np.concatenate([values[start:end] for start, end in zip(starts.tolist(), ends.tolist())])
+            offsets = np.concatenate([[0], np.cumsum(ends - starts)])
+            first, second = np.array([0, 1, 0]), np.array([1, len(places) - 1, 0])
+            measured = grouping.similarities((first, second, offsets, laid)).tolist()
+            for (one, two), found in zip(zip(first.tolist(), second.tolist()), measured):
+                a, b = set(held[int(places[one])].tolist()), set(held[int(places[two])].tolist())
+                assert found == (len(a & b) / len(a | b) if a | b else found)
