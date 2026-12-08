@@ -51,7 +51,9 @@ results, Markdown in evals/report/report.md and JSON in
 evals/report/report.json, and prints where. With --reference FOLDER, a
 model folder evaluated already, the report also holds the gaps to that
 model's results, paired on their items, and the note of what differs
-between the two folders without being controlled (wpt.eval.differences);
+between the two folders without being controlled (wpt.eval.differences),
+and it ends with the verdict, printed too: whether the model is better
+than the reference over every score compared (wpt.eval.verdict);
 --seeds names other seeds of the reference's order, evaluated already,
 whose spread is each score's seed spread.
 
@@ -244,6 +246,10 @@ def _report(args, log=say):
     from . import report
     written = report.write(Path(args.model), args.reference, args.seeds)
     log(f"report in {written[0]} and {written[1]}")
+    if args.reference:
+        from . import verdict
+        judged = json.loads(written[1].read_text(encoding="utf-8"))["verdict"]
+        log(verdict.line(judged, Path(args.model).name, Path(args.reference).name))
 
 
 def main(argv=None):

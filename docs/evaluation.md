@@ -154,6 +154,43 @@ The weights are provisional, to be set again once several models are
 measured. They make the footprint weigh most, because the Pocket series
 must run on a small GPU or a CPU.
 
+### The verdict
+
+With a reference, the report ends with a verdict, which `wpt eval` also
+prints and which `report.json` holds under `verdict`. It says whether
+the model is better than the reference over the whole battery, by one
+rule that never sums the scores into one figure, so that a loss on one
+test cannot hide behind a gain on another.
+
+The cost-adjusted score is the primary score. Every other score that is
+no diagnostic and says which way is better is a guardrail. The bits per
+byte the cost-adjusted score starts from is neither, since the
+cost-adjusted score stands for it.
+
+A score moves when its gap stands beyond its noise, over the items and
+over the seeds. Over the items, the cost-adjusted gap has a p-value of
+0.05 or less, and a guardrail stays significant after the correction for
+the number of scores compared. Over the seeds, the gap is at least 3
+seed spreads of a difference of two runs. A report without `--seeds`
+often does not know the spread: a move then counts, and the verdict says
+that it rests on one seed.
+
+| verdict | when |
+| --- | --- |
+| better | a score gains and none loses |
+| trade-off | a score gains and another loses |
+| worse | a score loses and none gains |
+| not shown | no score moves beyond its noise |
+| not judged | the cost-adjusted score has no difference |
+
+Between models of other corpora or vocabularies, the verdict reads only
+the scores that still compare, and says so.
+
+The verdict names the scores gained and lost. A model of another usage
+footprint is judged the same way: the cost-adjusted score counts its
+footprint, and the guardrails are read as they are, so a smaller model
+that loses on a test is a trade-off.
+
 ## Writing a test
 
 A test is one Python file whose `run(context)` returns a `Result`. It

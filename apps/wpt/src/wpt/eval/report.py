@@ -3,7 +3,8 @@ evals/, and, beside a reference folder, the paired gaps and the end note
 of what differs without being controlled (docs/evaluation.md, "Results"
 and "Comparing two models").
 
-    write(folder, reference=None, seeds=())   the report in the folder's evals/report/: report.md and report.json
+    write(folder, reference=None, seeds=())   the report in the folder's evals/report/: report.md and report.json,
+                                              whose "verdict" is wpt.eval.verdict's, None without a reference
     rows(folder, reference=None, seeds=())    the report's rows, as write puts them in the JSON
     adjusted(folder, reference, rows)         the cost-adjusted scores and their difference, as the JSON holds them
     unmeasured(folder)                        the tests the folder's results say were not measured, by reason
@@ -34,6 +35,10 @@ After the scores comes the cost-adjusted score (wpt.eval.cost_adjusted) of
 the folder, and of the reference with their difference, its error the
 paired gap of fixed_written_texts' bits per byte; each with its three
 terms, or the reason it has none.
+
+With a reference, the report ends with the verdict (wpt.eval.verdict):
+whether the folder's model is better than the reference over every score
+compared, and the scores it gains and loses on.
 """
 
 import json
@@ -44,6 +49,7 @@ from pathlib import Path
 from wpt_model.notice import EVALS_NAME
 
 from . import cost_adjusted
+from . import verdict as verdicts
 from .differences import corpus_of, differences, held_key, records, vocabulary_of
 from .scores import AT_FLOOR, benjamini_hochberg, paired
 from .sets import p_value
@@ -204,7 +210,7 @@ def _value(row) -> str:
     return f"{_number(row['value'])}{error}"
 
 
-def markdown(folder, reference, found: list, note: list, seeds, scores: dict) -> str:
+def markdown(folder, reference, found: list, note: list, seeds, scores: dict, judged: dict | None = None) -> str:
     folder = Path(folder)
     lines = [f"# Report: {folder.name}", ""]
     missing = _unmeasured_lines(folder, folder.name) + (
@@ -246,6 +252,8 @@ def markdown(folder, reference, found: list, note: list, seeds, scores: dict) ->
         lines += ["", "## What differs without being controlled", ""]
         lines += [f"- {'**' if entry['invalid'] else ''}{entry['text']}{'**' if entry['invalid'] else ''}"
                   for entry in note] or ["- Nothing found."]
+    if judged:
+        lines += ["", "## Verdict", "", verdicts.line(judged, folder.name, Path(reference).name)]
     return "\n".join(lines) + "\n"
 
 
@@ -274,12 +282,14 @@ def write(folder, reference=None, seeds=()) -> tuple[Path, Path]:
     found = rows(folder, reference, seeds)
     note = differences(folder, Path(reference), seeds_known=bool(seeds)) if reference else []
     scores = adjusted(folder, reference, found)
+    invalid = any(entry["invalid"] for entry in note)
+    judged = verdicts.verdict(found, scores, invalid) if reference else None
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(markdown(folder, reference, found, note, seeds, scores), encoding="utf-8", newline="\n")
+    file.write_text(markdown(folder, reference, found, note, seeds, scores, judged), encoding="utf-8",
+                    newline="\n")
     data = {"model": folder.name, "reference": None if reference is None else Path(reference).name,
             "seeds": [Path(one).name for one in seeds], "rows": found, "cost_adjusted": scores, "differences": note,
-            "not_measured": unmeasured(folder),
-            "invalid": any(entry["invalid"] for entry in note)}
+            "not_measured": unmeasured(folder), "invalid": invalid, "verdict": judged}
     path = file.with_suffix(".json")
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     return file, path

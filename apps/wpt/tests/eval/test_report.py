@@ -232,6 +232,11 @@ def test_models_of_other_vocabularies_compare_on_the_fixed_texts_and_the_cost_ad
         (-0.25, 0.0, 0.02))
     assert difference["error"] == found[("fixed_written_texts", "bits_per_byte")]["gap_error"]
     assert "## Cost-adjusted score" in markdown.read_text()
+    # the verdict rests on the cost-adjusted score alone here, at one seed: the other score is not compared
+    judged = json.loads(data.read_text())["verdict"]
+    assert (judged["verdict"], judged["gains"], judged["losses"], judged["one_seed"], judged["partial"]) == (
+        "better", ["the cost-adjusted score"], [], True, True)
+    assert "## Verdict" in markdown.read_text() and "a is better than b" in markdown.read_text()
 
 
 def test_a_model_without_a_written_fixed_text_result_has_no_cost_adjusted_score_and_says_why(tmp_path):
