@@ -2797,3 +2797,80 @@ spread says which of them one run can show.
 5. Read `0276` to `0278`'s losses from the dock when each ends, for T.
 6. The four contradictions between knowledge pages listed above,
    settled where today's measures allow.
+
+### Three measures on the saved reference, written before they run (23:45)
+
+All three read one file: the loss of every token of the hand-written
+texts under the saved reference (`cobaye-0260`), each text read as the
+battery reads it (END, its tokens, END, in one window), on the training
+machine's processor so the GPU's runs are not touched. No training.
+Script `runs/hill/tokloss.py` there, not in git. The processor takes the
+PyTorch form of the attention, so its figures may sit a little off the
+battery's; each comparison below is made inside this one form.
+
+**A. The in-place update switched off at use (candidate 4).** The
+update changes the shared experts' down projection once per chunk of
+1,024 tokens, in two layers. Counted first: a token reads a changed
+matrix only past its text's first 1,024 tokens. About 35 to 45% of the
+hand-written texts' bytes lie there (median text 4,585 bytes). In
+training, the four stages of windows up to 1,024 tokens never read a
+change, and the five longer ones read one on at most 1/2, 3/4, 7/8,
+15/16 and 31/32 of their tokens, less wherever a document ends: at most
+45% of the tokens read.
+
+- Hypothesis: the update carries nothing the attention does not already
+  carry, because what a text's first chunk can teach about its later
+  tokens is what earlier tokens say, and 92% of the loss is on tokens
+  whose context never appeared before.
+- Predicted: with the update's rate at zero, bits per byte on the
+  tokens past position 1,024 rise by less than 0.005, and the tokens
+  before it do not move at all (they must not: that part is the
+  measure's own negative control).
+- Refuted: a rise of 0.02 or more past position 1,024. Then the fast
+  weights carry something, and making them last past one text
+  (candidate 4) has something to prolong.
+- What each changes: under 0.005, the update is written on the map as
+  carrying nothing in this regime, candidate 4 is closed here, and a
+  trial that removes the part at training (a footprint and compute
+  saving, small) joins the ready list. Above 0.02, candidate 4 gets its
+  first training trial. A model trained with a part can lean on it, so
+  this bounds what the part carries from above, not what a model
+  trained without it would lose.
+
+**B. The share of the loss on numbers and proper names (candidate 2).**
+From the same losses, each token classed by the text it spells: a token
+with a digit; a token inside a word that starts with a capital and does
+not open a sentence (Latin, Greek and Cyrillic scripts only; the texts
+in Arabic, Chinese, Japanese and Korean have no capitals and are left
+out of the share). A rough class, enough for an order of magnitude.
+
+- Predicted: 10 to 25% of the loss in bits, on 5 to 12% of the bytes.
+- What each changes: under 5%, handing facts to a lookup cannot move
+  bits per byte and candidate 2 is closed. Above 15%, a lookup that
+  halved the loss on those tokens would gain 0.15 bits per byte or
+  more, far above what one run shows, and candidate 2 gets a design.
+
+**C. A store of plain text read at use (candidate 1).** Counts of what
+followed each context of 1 to 8 tokens in the tokens the reference was
+trained on, the longest context found giving a distribution over the
+next token, mixed with the model's by one weight per context length,
+fitted on half the texts and read on the other half.
+
+- Rivals: (1) the model already holds what the counts hold, since it
+  read those same tokens: the mix gains under 0.016. (2) The model is
+  short of parameters to hold what it read (37 tokens per parameter,
+  the loss on tokens no context dictates): the counts hold what the
+  weights could not, and the mix gains 0.05 or more.
+- Predicted: (2), a gain of 0.05 to 0.15 bits per byte, most of it on
+  contexts of 3 tokens and more.
+- Dose: the store built on a sixteenth, a quarter and all of the
+  tokens. Under (2) the gain grows with each step, and its slope per
+  doubling of the store is the first point of a law of its own: store
+  tokens per model parameter against bits gained.
+- Refuted: under 0.016 at the full store. Dropped, as its entry says.
+- A confound to name: the store here is the text the model trained on.
+  A gain says the weights did not keep it, not that new text helps;
+  a store of text the model never read is the next step if this passes.
+- How the store's bytes count in the usage footprint is still the
+  ruling asked of the person who started the work. The measure does not
+  need it; reading it as a gain on the cost-adjusted score does.
