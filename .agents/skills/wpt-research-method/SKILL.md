@@ -25,6 +25,33 @@ To test a result, remove every figure of size from it. If it no longer tells a r
 
 ## Two tracks in parallel, at all times
 
+NEVER WAIT. If you are waiting, you are wasting my time. Get working
+or get off.
+
+WAITING IS THE WORST THING YOU CAN DO HERE. Worse than a failed run.
+Worse than a wrong idea. A wrong idea teaches something. Waiting
+teaches NOTHING and I pay for every minute of it.
+
+- A command that only lets time pass is BANNED. No sleep. No pause. No
+  loop on a log. No "wait until it ends, then read". NO EXCEPTIONS.
+- "I am waiting for the results" is BANNED. Never write it. Never end a
+  turn on it. If that sentence is true, YOU HAVE ALREADY FAILED.
+- Nothing starts on the compute until the record says what YOU do while
+  it runs. No line, no launch.
+- The task started? You are already on the other work. You get told
+  when it ends. Until then, DO NOT LOOK. Not once. Not "just to check".
+
+Check yourself after EVERY command: did it produce something, or did it
+only look at a running task? ONE look is already too many. TWO in a
+row: you stopped working, and that is on you. You had two minutes to
+notice, NOT AN HOUR. Write "I WAS WAITING" in the record, where I will
+read it, and start real work NOW.
+
+Keep a list in the record of work that needs no compute. Refill it
+BEFORE it is empty. "I had nothing to do" is NOT an excuse: there is
+ALWAYS something to read, count, derive or write. An empty list is your
+fault, and waiting is banned.
+
 The work runs on two tracks at the same time, from its first minute to the moment it is stopped. The agent reasons and produces: it looks for where the model is limited and why, works out what would remove the cause, builds and tests what the reasoning proposes, and writes down what was learned. The compute always runs something whose result can become knowledge, whether or not the reasoning asked for it. At any moment both are at work, each on its own task.
 
 The tracks feed each other and never wait on each other. The reasoning hands the compute what to measure, and each finished measure comes back as something to read and write down, but the hand-over costs neither any time: the compute already holds its next task when one ends, and the agent is already on other work when a result arrives. This is not a loop, because a loop has a moment where the agent stops until a result comes back. Whatever takes time runs in the background, and a finished result is read when the work in hand reaches a pause, never by stopping to wait for it. When the reasoning has nothing ready to measure, the compute takes the measure that would teach the most among those nobody has made.
