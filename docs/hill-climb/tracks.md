@@ -2765,3 +2765,35 @@ layers.
 The first and the fourth each start with a measure on a saved model,
 no training: they are the next pieces of work that need little or no
 GPU, after the instrument's own.
+
+### The session is taken over again (2026-12-08, 23:35)
+
+The agent that wrote the lines above ended its turn at 23:22 with the
+queue running. A new agent, given the same brief, goes on from this
+record. Nothing was lost on the training machine but the output of the
+timing of the corpus search, which was tied to the ended connection: it
+is started again, detached, with its output in a log.
+
+**What the compute runs** (queue `runs/hill/queue2.txt`, in order):
+`0276` (running, update 208 of 304), `0277`, `0278` for hypothesis T;
+the reference at seed 2 (`0270`) and a third time at its own seed
+(`0271`), each with the battery; the two verdicts of question 4. About
+two and a half hours. What comes after them is added to the end of the
+queue before it empties, from the list of ready trials above, once the
+spread says which of them one run can show.
+
+**What I do while it runs** (no GPU; refilled before it empties):
+
+1. Time the corpus search without the id (started again), and if it is
+   as predicted, drop the id from every later line of the queue.
+2. Candidate 4 of the mechanisms: the rate of the in-place update set to
+   zero on the saved reference, loss read by position. A measure on a
+   saved model, on a processor, no training.
+3. Candidate 1: counts of the longest matching context on the training
+   corpus, mixed with the saved reference's probabilities. On a
+   processor, no training.
+4. Candidate 2: the share of the loss on numbers and proper names in the
+   hand-written texts, from the same per-token losses.
+5. Read `0276` to `0278`'s losses from the dock when each ends, for T.
+6. The four contradictions between knowledge pages listed above,
+   settled where today's measures allow.
