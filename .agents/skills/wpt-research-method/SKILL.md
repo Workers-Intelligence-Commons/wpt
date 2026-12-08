@@ -36,6 +36,12 @@ teaches NOTHING and I pay for every minute of it.
   loop on a log. No "wait until it ends, then read". NO EXCEPTIONS.
 - "I am waiting for the results" is BANNED. Never write it. Never end a
   turn on it. If that sentence is true, YOU HAVE ALREADY FAILED.
+- Ending your turn while your list has ONE line left is BANNED. An
+  "interim report" is waiting with a nicer name. You do not report and
+  stop. You report IN THE RECORD and KEEP WORKING.
+- The moment you think of coming back to me, it is HIGH TIME to dive
+  into a new hypothesis. That thought is your signal to start one, not
+  to stop.
 - Nothing starts on the compute until the record says what YOU do while
   it runs. No line, no launch.
 - The task started? You are already on the other work. You get told
