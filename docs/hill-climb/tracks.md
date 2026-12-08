@@ -2766,7 +2766,7 @@ The first and the fourth each start with a measure on a saved model,
 no training: they are the next pieces of work that need little or no
 GPU, after the instrument's own.
 
-### The session is taken over again (2026-12-08, 23:35)
+### The session is taken over again (2026-12-08, 23:31)
 
 The agent that wrote the lines above ended its turn at 23:22 with the
 queue running. A new agent, given the same brief, goes on from this
@@ -2798,7 +2798,7 @@ spread says which of them one run can show.
 6. The four contradictions between knowledge pages listed above,
    settled where today's measures allow.
 
-### Three measures on the saved reference, written before they run (23:45)
+### Three measures on the saved reference, written before they run (23:33)
 
 All three read one file: the loss of every token of the hand-written
 texts under the saved reference (`cobaye-0260`), each text read as the
@@ -2874,3 +2874,37 @@ fitted on half the texts and read on the other half.
 - How the store's bytes count in the usage footprint is still the
   ruling asked of the person who started the work. The measure does not
   need it; reading it as a gain on the cost-adjusted score does.
+
+### The corpus search: the prediction fails, the minutes are the dock's delivery notes (23:38)
+
+Result of the timing (`runs/hill/tfind.py`, with a copy that prints
+where it stands every 45 seconds):
+
+- Without an id the search does not find the corpus at all. It fails
+  after about four minutes with "no fresh corpus of snapshot ... at the
+  size": the dock holds no corpus delivery under the key the order's
+  data part gives at this size. So the id stays in every line. The
+  prediction ("no id takes seconds and finds the same corpus") is
+  refuted on both counts.
+- Where the minutes go: listing the dock's deliveries reads every
+  delivery's note with one request each, one after another, and the
+  search asks for that list more than once (for the vocabulary's key,
+  then for the corpus). The time grows with the number of deliveries
+  the dock holds and not with the corpus.
+- What it changes: nothing a line of the queue can do. Keeping the list
+  for the length of one process, or beside the file cache, would give
+  back about five of a run's 22 minutes at the reference's width. That
+  is a change to the framework outside any trial, so it is written here
+  for the person who started the work and not made.
+- Read in the same logs: with the compile cache left on, a run spends
+  three more minutes fetching 60,817 files from the dock before its
+  first kernel. A width-32 run then trains for 5 of its 14 minutes.
+
+**The count of three variants fails at once.** `cobaye-0276`, the first
+run with the compile cache on, opens on a first loss of 12.8287563, a
+fourth value beside 12.8288536, 12.8290443 and 12.8291883. The entry
+above predicted that no fourth value would ever show at this width
+without compiled passes. Either the cache's tiles are a set no run of
+today timed for itself, or the count of forward tiles was a fit to
+seven runs and nothing more. Hypothesis T's own test is unchanged:
+`0277` against `0278`, which both read the cache `0276` filled.
