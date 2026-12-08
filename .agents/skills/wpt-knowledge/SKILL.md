@@ -21,7 +21,7 @@ statement belongs here when:
 - it spares a trial: someone choosing a model's settings or architecture
   can rely on it instead of running the trial again. It states its
   **regime of validity**, the range of conditions in which it was seen to
-  hold, such as the sizes, the amount of data and the kind of model,
+  hold, such as the data read per parameter and the kind of model,
   because outside that range it promises nothing;
 - it is a relation, a threshold or a law, not a reading of one machine: one
   thing needs more tokens than another for the same loss, one tool is
@@ -76,6 +76,46 @@ A derived mechanism is **proved**. One only suggested by the figures is a
 To test a statement, look in it for two quantities and how one moves with
 the other, or for the mechanism behind such a relation. If it names
 neither, it is a reading: write the relation it supports, or leave it out.
+
+## Said in terms that hold at every size
+
+A statement is written so that a model of any size can use it. So it
+says where it holds and what it does in terms that do not depend on the
+size it was measured at. The field has a word for each of these terms,
+and a statement uses those words, because they are also the words that
+find published work on the same question.
+
+- Its **regime** is the set of conditions under which it holds. Write it
+  as ratios between quantities, which have no unit, as **dimensional
+  analysis** does, for example the tokens read per parameter or the width
+  over the size of the vocabulary. A reader then places their own model
+  in those ratios, whatever its size.
+- Its **binding constraint** is the resource a model in that regime runs
+  short of first, for example parameters, compute, memory or data. The
+  **trade-off** a part makes is the constraint it relaxes and the one it
+  spends.
+- A part moves one term of the **scaling law**. In a loss written
+  E + A·N^(−α) + B·D^(−β), it can lower the floor E, which no size
+  passes. It can lower a coefficient, which shifts the curve by a
+  constant factor, its **compute multiplier**. Or it can change an
+  exponent, which changes the slope and leads to a **scaling crossover**,
+  the point where two curves meet and the better choice changes.
+- The way it helps is **expressivity**, what the model can represent,
+  **optimization**, how easily training finds it, or **sample
+  efficiency**, how much data it needs.
+- Why it does so is its **mechanistic explanation**, the mechanism
+  written in quantities that the section above asks for, with the part's
+  **inductive bias**.
+
+A model is set on all its axes at once, so knowledge also says how they
+act together. An **interaction effect** is the effect of one quantity
+that depends on another, and it is written as one relation over both.
+The relations of several axes together draw a **joint scaling law**, one
+relation over all of them, which is what lets a reader set a whole model
+and not one part of it.
+
+To test a statement, remove every figure of size from it. If it no
+longer tells a reader where it holds, write its regime.
 
 ## Every trial teaches something
 

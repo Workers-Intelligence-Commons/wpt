@@ -12,6 +12,11 @@ It is meant to be fully open: anyone can train it, fine-tune it, run it
 and change it, and understand how it works. Its parts are modular so that
 people can take what they need and do what they want with the model.
 
+WPT is trained at many sizes. The small models are products of their own,
+the Pocket series, made to run on a person's own hardware. They are also
+where the work measures what a model needs under each set of conditions,
+so that a model of any size can be set by reasoning.
+
 ## The parts
 
 Four parts make a model. Three of them, the depot, the freight and the

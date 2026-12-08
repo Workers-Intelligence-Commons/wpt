@@ -41,9 +41,10 @@ the reference trained at that seed, before anything is concluded from it.
   clearly worse. Their vocabulary table holds more than half of their
   parameters, so a change to the rest of the network weighs little there:
   no change is judged at these sizes alone.
-- Sizes 64, 96 and 128 judge a change and show how its effect moves with
-  the size. A result holds at all three, or its record says at which
-  sizes it holds.
+- Sizes 64, 96 and 128 are large enough for a change to the rest of the
+  network to show. A run is measured at one of them, and its record says
+  which, with the conditions that size stands for, said as skill
+  `wpt-research-method` asks.
 
 As an order of magnitude, on one recent consumer GPU, size 64 trains in
 about ten minutes and size 128 in about an hour.
