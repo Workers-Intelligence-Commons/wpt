@@ -176,6 +176,11 @@ def _bits(rows: int, width: int) -> int:
     return max(0, math.ceil(math.log2(max(rows * width * 8 / PARTITION_BYTES, 1))))
 
 
+def _index_type(total: int):
+    """The narrowest unsigned type that holds every index of total paragraphs: what the grouping's arrays hold."""
+    return np.uint32 if total <= 1 << 32 else np.uint64
+
+
 def _partition(keys: np.ndarray, bits: int) -> np.ndarray:
     return (keys >> np.uint64(64 - bits)).astype(np.int64) if bits else np.zeros(len(keys), dtype=np.int64)
 
@@ -239,8 +244,9 @@ class _Progress:
 
 
 def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(head, copy) of each exact copy, the head its set's first paragraph (the least index), and whether each
-    paragraph is one that does not go on (a copy)."""
+    """(head, copy) of each exact copy, in order of copy, the head its set's first paragraph (the least index), both
+    of the narrowest type that holds every index (_index_type), and whether each paragraph is one that does not go
+    on (a copy)."""
     bits = _bits(inputs.total, 3)
     spill = grouping.Spill(freight.put, freight.get, "exact", 1 << bits, 3)
     told = _Progress(freight, "exact: signatures read", len(inputs.names), "inputs")
@@ -270,8 +276,12 @@ def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarr
         dropped[rows[places, 2].astype(np.int64)] = True
         del rows
     told.end()
-    copies = np.concatenate(copies) if copies else np.zeros(0, dtype=np.uint64)
-    heads = np.concatenate(heads) if heads else np.zeros(0, dtype=np.uint64)
+    kind = _index_type(inputs.total)
+    copies = np.concatenate(copies).astype(kind) if copies else np.zeros(0, dtype=kind)
+    heads = np.concatenate(heads).astype(kind) if heads else np.zeros(0, dtype=kind)
+    order = np.argsort(copies, kind="stable")
+    copies, heads = copies[order], heads[order]
+    del order
     counts["exact_sets"] = sets
     counts["exact_copies"] = len(copies)
     return heads, copies, dropped
@@ -431,7 +441,8 @@ def _measured(freight, sets: grouping.Sets, part: np.ndarray, component: np.ndar
 
 def _checked(freight, inputs: _Inputs, pairs: grouping.Spill, counts: dict) -> tuple:
     """(first, second, similarity) of the pairs to check whose similarity is THRESHOLD or above, in order of (first,
-    second); counts gets how many were checked and the rows of their similarities."""
+    second), first and second of the narrowest type that holds every index (_index_type); counts gets how many were
+    checked and the rows of their similarities."""
     clock = time.monotonic()
     nodes, first, second = _gathered(freight, pairs, inputs.total)
     freight.log(f"check: {len(first):,} pairs of {len(nodes):,} paragraphs ({time.monotonic() - clock:.1f} s)")
@@ -476,14 +487,15 @@ def _checked(freight, inputs: _Inputs, pairs: grouping.Spill, counts: dict) -> t
     for taken, measured in _measured(freight, sets, part, component, first, second):
         rows_of += np.bincount(np.searchsorted(SIMILARITIES, measured, side="right") - 1, minlength=len(SIMILARITIES))
         kept = measured >= THRESHOLD
-        kept_first.append(nodes[first[taken[kept]]].astype(np.uint64))
-        kept_second.append(nodes[second[taken[kept]]].astype(np.uint64))
+        kept_first.append(nodes[first[taken[kept]]].astype(_index_type(inputs.total)))
+        kept_second.append(nodes[second[taken[kept]]].astype(_index_type(inputs.total)))
         kept_similarity.append(measured[kept])
         told.add(len(taken))
     told.end()
     counts["checked"], counts["similarities"] = len(first), [int(one) for one in rows_of]
     if not kept_first:
-        return np.zeros(0, dtype=np.uint64), np.zeros(0, dtype=np.uint64), np.zeros(0)
+        kind = _index_type(inputs.total)
+        return np.zeros(0, dtype=kind), np.zeros(0, dtype=kind), np.zeros(0)
     near_first, near_second = np.concatenate(kept_first), np.concatenate(kept_second)
     near_similarity = np.concatenate(kept_similarity)
     del kept_first, kept_second, kept_similarity
@@ -512,8 +524,15 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     pairs are sorted by group a partition at a time, in the job's store, and counted WRITE_PAIRS at a time."""
     head, copy = exact
     near_first, near_second, near_similarity = near
-    nodes, named, to_centre, alone = grouping.centred(near_first, near_second, near_similarity, copy, head)
-    lengths = np.zeros(len(nodes), dtype=np.int64)
+    told = _Progress(freight, "groups: paragraphs settled", 0, "paragraphs")
+
+    def settled(done: int, total: int):
+        told.total = total
+        told.add(done)
+
+    nodes, named, to_centre, alone = grouping.centred(near_first, near_second, near_similarity, copy, head, settled)
+    told.end()
+    lengths = np.zeros(len(nodes), dtype=np.uint32)  # a paragraph's characters: a run of a piece at most
     texts = {}  # each text, as a number
     owner = np.zeros(len(nodes), dtype=np.int32)  # each member's text
     freight.begin(MEMBERS)
@@ -535,13 +554,16 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     grouped_texts = len(texts)
     alone_owner = np.zeros(len(alone), dtype=np.int32)
     alone_characters = 0
+    told = _Progress(freight, "groups: paragraphs left alone placed", len(alone), "paragraphs")
     for place, (_, entry, start, end) in enumerate(inputs.located(alone)):
+        told.add()
         alone_owner[place] = texts.setdefault(entry[0], len(texts))
         alone_characters += end - start
     kept = len(head) + len(near_first)
     bits = _bits(kept, 5)
     inside = grouping.Spill(freight.put, freight.get, "grouped", 1 << bits, 5)
     within, across_groups = 0, 0
+    told = _Progress(freight, "groups: pairs sorted by group", kept, "pairs")
     for firsts, seconds, similarities, is_exact in ((head, copy, None, 1), (near_first, near_second, near_similarity,
                                                                             0)):
         for low in range(0, len(firsts), WRITE_PAIRS):
@@ -562,7 +584,9 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
             inside.add(_partition_of(group, inputs.total, bits),
                        np.column_stack([group, first[same], second[same], measured.view(np.uint64),
                                         np.full(len(group), is_exact, dtype=np.uint64)]))
+            told.add(len(first))
     inside.flush()
+    told.end()
     freight.begin(PAIRS)
     told = _Progress(freight, "groups: pairs written", inside.partitions, "partitions")
     for at in range(inside.partitions):
@@ -582,11 +606,14 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     sizes = np.zeros(len(names), dtype=np.int64)
     total = np.zeros(len(names), dtype=np.int64)
     largest = np.zeros(len(names), dtype=np.int64)
+    told = _Progress(freight, "groups: members counted", len(nodes), "members")
     for low in range(0, len(nodes), WRITE_PAIRS):
         slot = np.searchsorted(names, named[low:low + WRITE_PAIRS])
         np.add.at(sizes, slot, 1)
         np.add.at(total, slot, lengths[low:low + WRITE_PAIRS])
         np.maximum.at(largest, slot, lengths[low:low + WRITE_PAIRS])
+        told.add(len(slot))
+    told.end()
     counts.update({
         "kept_pairs": kept, "exact_pairs": len(head), "near_pairs": len(near_first),
         "pairs_within_a_text": within, "pairs_across_texts": kept - within, "pairs_across_groups": across_groups,

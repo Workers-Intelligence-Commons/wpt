@@ -28,6 +28,7 @@ from .paragraphs import similarity
 
 ALL_PAIRS = 16  # the most paragraphs of a bucket whose every pair is checked; a bigger one checks each to its first
 SPILL_BYTES = 64 << 20  # the bytes a Spill holds in memory before it puts them in the store
+COPIES = 1 << 24  # the exact copies merged into the members at once
 _U = np.uint64
 
 
@@ -108,8 +109,8 @@ def similarities(item: tuple) -> np.ndarray:
                      for one, two in zip(first.tolist(), second.tolist())], dtype=np.float64)
 
 
-def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy: np.ndarray, head: np.ndarray
-            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy: np.ndarray, head: np.ndarray,
+            settled=None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Groups around a centre, from the near pairs (first[n], second[n], similarity[n]) and the exact copies
     (copy[n] has the same words as head[n]; only heads are in near pairs): (the paragraphs in a group, sorted, the
     centre of each, which names its group, each one's similarity with its centre, the paragraphs of a near pair left
@@ -122,7 +123,10 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
 
     The heads are taken in the order of their first weight, one sorted array; a head whose weight fell since waits
     in a heap at its weight now, a number (weight and place in one) and not a Python tuple, so the memory follows
-    the arrays: a few 32-bit values per head and per pair."""
+    the arrays: a few 32-bit values per head and per pair. The copies are merged into the members COPIES at a
+    time, so beyond the members, their centres and similarities, the memory follows the heads: copy sorted (as the
+    groups job gives them) is not sorted again. settled(done, total), when given, hears of each paragraph that
+    found its group or was left alone, of total."""
     owners, copies = np.unique(head, return_counts=True)
     nodes = np.unique(np.concatenate([first, second, owners]))
     count = len(nodes)
@@ -192,6 +196,8 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
             key = heapq.heappop(waiting)
             place, weight_now = key & ((1 << shift) - 1), most - (key >> shift)
         if weight_now == 0:
+            if settled is not None:
+                settled(1, count)
             continue  # left alone
         low, high = offsets[place], offsets[place + 1]
         partners = target[low:high]
@@ -203,6 +209,8 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
         taken_by[taken] = pair[low:high][open_]
         for one in [place, *taken.tolist()]:
             np.subtract.at(free, target[offsets[one]:offsets[one + 1]], 1)
+        if settled is not None:
+            settled(1 + len(taken), count)
     del target, pair, offsets, free, first_order, first_weight
     grouped = centre >= 0
     alone = nodes[~grouped]
@@ -211,20 +219,22 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
     heads, centres, similarities = nodes[grouped], nodes[centre[grouped]], to_centre[grouped]
     if not len(copy):
         return heads, centres, similarities, alone
-    # the copies, sorted, merged into the heads (sorted, and never equal to a copy) straight into their places
-    order = np.argsort(copy, kind="stable")
-    copies = copy[order]
-    place = np.searchsorted(nodes, head[order])  # each copy's head among nodes: grouped, as it has a copy
-    del order
-    at_heads = np.arange(len(heads)) + np.searchsorted(copies, heads)
-    at_copies = np.arange(len(copies)) + np.searchsorted(heads, copies)
-    size = len(heads) + len(copies)
+    # the copies, sorted, merged into the heads (sorted, and never equal to a copy) straight into their places,
+    # COPIES at a time
+    if len(copy) > 1 and not (copy[1:] > copy[:-1]).all():
+        order = np.argsort(copy, kind="stable")
+        copy, head = copy[order], head[order]
+        del order
+    size = len(heads) + len(copy)
     members, centres_of, near = np.empty(size, dtype=nodes.dtype), np.empty(size, dtype=nodes.dtype), np.empty(size)
-    members[at_heads], members[at_copies] = heads, copies
-    del heads, copies
-    centres_of[at_heads], centres_of[at_copies] = centres, nodes[centre[place]]
-    del centres
-    near[at_heads], near[at_copies] = similarities, to_centre[place]
+    at_heads = np.arange(len(heads)) + np.searchsorted(copy, heads)
+    members[at_heads], centres_of[at_heads], near[at_heads] = heads, centres, similarities
+    del at_heads, centres, similarities
+    for low in range(0, len(copy), COPIES):
+        copies = copy[low:low + COPIES]
+        at = np.arange(low, low + len(copies)) + np.searchsorted(heads, copies)
+        place = np.searchsorted(nodes, head[low:low + COPIES])  # each copy's head among nodes: grouped, as it has one
+        members[at], centres_of[at], near[at] = copies, nodes[centre[place]], to_centre[place]
     return members, centres_of, near, alone
 
 
