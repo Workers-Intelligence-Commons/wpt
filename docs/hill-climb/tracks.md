@@ -3092,3 +3092,184 @@ the eleven runs now give. The first makes the instrument whole and may
 cost speed on every run; the second costs nothing and leaves every
 comparison read against a spread several times wider than a clean setup
 would need.
+
+### What the evening of 8/12 left, read at last (2026-12-11, 13:00)
+
+**Hypothesis T holds, and further than it predicted** (read from the
+runs' per-update losses on the dock, `runs/hill/cmp_t.py` on the
+training machine).
+
+- `cobaye-0277` and `cobaye-0278`, both reading the compile cache that
+  `0276` filled, give **equal losses on every update of the first two
+  stages** (updates 1 to 80, gap 0.0 to the last digit) and equal
+  values into the third stage, up to update 88. The first gap is at
+  update 89: 1.1e-4 on a loss of 9.26, that is 1.2e-5 of its value,
+  which is rounding seen after eight updates of the long-window stage.
+  From there 215 of the 224 remaining updates differ, up to 4.2e-2.
+- The prediction said "equal through updates 1 to 48, may part at the
+  second stage at rounding level". It holds for the first stage, holds
+  further across the second, and fails on where the third stage parts
+  by nine updates.
+- Two runs without the cache (`cobaye-0265`, `0266`) differ from update
+  1, by 1.9e-4 on the loss, which is the same order as the gap between
+  the three variants of the first loss counted on 8/12. So the cache is
+  what makes one run one variant, exactly as hypothesis T said.
+- The count of 8/12 that a fourth value of the first loss could never
+  show was therefore a fit to seven runs: `0276` opens on a fourth
+  value, and it is the value the cache's tiles give.
+- What it changes: the instrument's fault is localised. With the
+  compile cache read from the dock, a run repeats to the last bit
+  through two of its three stage lengths and parts only where more than
+  two blocks of keys add into one query's gradient. Outside a comparison
+  of two runs, nothing is lost by that; inside one, the third stage
+  carries the whole difference to the end.
+
+**Measure A, the in-place fast-weight update at use** (`runs/hill/tokloss.py`
+and `a-positions.py` on the saved `cobaye-0260`, processor only; the two
+files the measure reads were made on 8/12 at 23:55 and 23:57, after the
+record was written, and are the update at its trained rate 0.3 and at
+rate 0):
+
+| positions | share of bytes | rate 0.3 | rate 0 | gap, off minus on |
+| --- | --- | --- | --- | --- |
+| 1 to 1,024 | 46.7% | 2.43688 | 2.43688 | +0.000000 ± 0.000000 |
+| 1,025 to 2,048 | 27.4% | 2.31831 | 2.32275 | +0.004432 ± 0.000164 |
+| past 2,048 | 25.8% | 2.38675 | 2.39544 | +0.008690 ± 0.000578 |
+| past 1,024 | 53.3% | 2.35150 | 2.35800 | +0.006497 ± 0.000324 |
+| all tokens | 100% | 2.39139 | 2.39485 | +0.003462 ± 0.000193 |
+
+- Prediction: under 0.005 past position 1,024; refuted at 0.02 or more.
+  Measured 0.0065, thirty per cent above the prediction and a third of
+  the refutation, 4.6 times its own error. So the prediction failed and
+  the refutation did not: the update carries a little, not nothing and
+  not much. It is written on the map as "under a hundredth of a bit per
+  byte" and candidate 4 (fast weights made to outlive one text) stays
+  closed here: there is too little in it to prolong.
+- The negative control is exact in the aggregate and only there: 48% of
+  the tokens before position 1,024 move in their last digits (mean 8e-7
+  bits, 0.57 bits over all of them), because the arithmetic is the same
+  with a constant changed. The aggregate gap is 0.000000 ± 0.000000,
+  which is what the control asks.
+
+**Measure B, the share of the loss on numbers and on capitalised
+words.** Over the 707 hand-written texts (4.17M bytes):
+
+| texts | share of the bits | share of the bytes |
+| --- | --- | --- |
+| the five cased languages (en, fr, de, es, pt) | 8.6% | 7.3% |
+| numbers alone | 0.9% | 0.6% |
+| capitalised inside a sentence, those five | 7.7% | 6.7% |
+| en, fr, es, pt only | 4.9% | 3.9% |
+| German alone | 31.7% | 30.0% |
+
+- Prediction: 10 to 25% of the bits on 5 to 12% of the bytes; under 5%
+  closes candidate 2. Measured 8.6% on 7.3%: under the predicted share
+  of bits, inside the predicted share of bytes, and above the closing
+  line. Candidate 2 is not closed and does not open either: a lookup
+  that halved the loss on those tokens would gain 0.04 bits per byte.
+- The classifier cannot serve German: it capitalises its nouns, so 30%
+  of German bits land in the class. Any later version of this count
+  needs a part-of-speech test, not a capital.
+- A fault in the tool, found by the same run: `analyze_ab.py`'s B
+  section compares the stored language names ("English", "French") with
+  two-letter codes, so it printed nothing and a `nan`. A's section is
+  not affected. The tool stays as it is until someone needs B again.
+
+**Measure C, a store of plain text read at use, never trained.** Counts
+of what followed each context of 1 to 8 tokens over the tokens the
+reference trained on, mixed with the saved model's probabilities by a
+weight per context length, fitted on half the texts and read on the
+other half:
+
+| store | training tokens | mixed bits per byte | gain |
+| --- | --- | --- | --- |
+| 1/16 | 6,645,893 | 2.3863 | +0.0051 ± 0.0004 |
+| 1/4 | 26,583,573 | 2.3203 | +0.0711 ± 0.0019 |
+| 1/1 | 106,334,292 | 2.2591 | +0.1323 ± 0.0033 |
+
+- The model alone gives 2.3914 on the same tokens. The prediction was
+  two rivals: under 0.016 the model already holds what the counts hold,
+  0.05 and more that it does not. The sixteenth store lands on the
+  first, the quarter and the full one on the second, and the gain
+  between them is the first point of a dose: the slope per doubling of
+  the store is about 0.066 and 0.061 bits, not yet falling.
+- A confound, named before the measure: the store is the text the model
+  trained on. The gain says the weights did not keep what they read, not
+  that text the model never read helps. A store built from text outside
+  the corpus is the next step if this passes.
+- How the store's bytes count in the usage footprint is still a ruling
+  the person who started the work has not given, and it decides whether
+  a gain like this is a gain at all on the cost-adjusted score.
+
+**The two spreads, three runs each** (from the five kept reports; a
+standard deviation over n = 3 is known to about a factor of two):
+
+| score | between the three seeds | between the three runs at the family's seed | ratio |
+| --- | --- | --- | --- |
+| held-out bits per byte | 0.0322 | 0.0106 | 3.04 |
+| hand-written texts | 0.0093 | 0.0049 | 1.89 |
+| depot fixed texts | 0.0405 | 0.0151 | 2.69 |
+| cost-adjusted score | 0.0093 | 0.0049 | 1.89 |
+
+- The prediction of 8/12 (reruns two to five times tighter, on the
+  hand-written texts) holds at the edge of its band on that score (1.89,
+  just above the 1.8 the estimate could show) and holds inside it on the
+  other two scores.
+- Seeds 1 and 2 lie below the family's seed on all three measures of
+  bits, by 0.052 and 0.058 on the held-out part and by 0.014 and 0.018
+  on the hand-written texts, while the two reruns at the family's seed
+  lie 0.012 and 0.009 away. So a seed carries a level, and the family's
+  seed is the worse one, which the count on the old runs saw six times
+  in six for training-only settings.
+- The threshold this gives a trial: a gap of three times √2 times the
+  spread of one run, so 0.021 bits per byte on the hand-written texts
+  for one seed and a change that keeps every shape, and 0.039 for one
+  that changes a shape. The figures at the top of this file, 0.032 and
+  0.019, were read at the high rate and no longer describe this
+  reference.
+
+### Two decisions from the person who started the work (13:05)
+
+1. **The instrument: make a training repeat.** The framework is changed
+   so that the sums whose order the GPU picks go in a fixed order, and
+   so that the choice the autotuner makes by timing is fixed in the
+   code. The strictest negative control then has to pass again, bit for
+   bit, at one seed. If it cannot be had for a cost worth paying, the
+   fallback is the second way out: the control is "the reference
+   against itself stays inside the spread".
+2. **The rate: the reference moves to 0.032.** The family's reference
+   trains at an eighth of the best rate measured for it, and that
+   confounds every gain: a change that enlarges the effective step shows
+   part of the rate's 0.07 bits per byte as its own. The reference is
+   the rate 0.032 from here on, one rate per trial, and the noise it
+   brings (about 2.5 times the spread at 0.004) is read against more
+   seeds where a trial needs it.
+
+### What the work does next, and why six runs were stopped (13:10)
+
+The six runs queued at 11:30 (`cobaye-0279` to `0284`: seeds 3 and 4,
+and four reruns at the family's seed) measured the spread of a reference
+that these two decisions replace, and under the first decision the
+reruns' spread goes to zero. So they change nothing a decision rests on,
+and the queue is stopped after its first command.
+
+What runs instead, while the framework is changed by hand: the rate
+0.032 at seeds 1, 2 and 3 (`cobaye-0285`, `0286`, `0287`), which is the
+spread the new reference will have to be read against, and which no
+choice about the kernels changes, since a seed's level comes from the
+draw of its starting weights and its windows. `cobaye-0262` already
+gives the family's seed at that rate.
+
+Then, in this order:
+
+1. The framework: sums in a fixed order where more than two blocks add
+   into one place, and the tile and path chosen once in the code rather
+   than timed per process. Tests for both, and the speed measured
+   before and after on one step.
+2. The negative control again, bit for bit, at size 32 and then at 64,
+   each at a commit of the same files and another hash, and each read in
+   its log as trained rather than reused.
+3. The new reference: `cobaye` at the rate 0.032, trained at three
+   seeds, its spread measured, and the top of this file rewritten to
+   describe it.
+4. The trials, on the reference that results, at one rate.
