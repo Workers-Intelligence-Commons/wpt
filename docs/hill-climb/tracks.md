@@ -3273,3 +3273,113 @@ Then, in this order:
    seeds, its spread measured, and the top of this file rewritten to
    describe it.
 4. The trials, on the reference that results, at one rate.
+
+## Ideas from a talk with the user (2026-12-11)
+
+The user asked for changes that lower the bits per byte of one training
+without touching its settings, and for ideas large enough to matter. Nothing
+below is queued, predicted or run. Published figures were read from the
+abstracts alone, so they are unchecked.
+
+- **A tokenization that varies at each reading** (BPE-dropout, arXiv
+  1804.10959): one text gives several token sequences, so more distinct data
+  for the same bytes. It needs the corpus tokenized on the fly.
+- **An auxiliary loss that writes the next token**: its characters are
+  predicted from the hidden state by a head shared by every token, where the
+  table's rare rows learn little.
+- **The tied table started from vectors learned on the corpus's
+  co-occurrence counts**, before any update.
+- **Schedule-free optimization** (arXiv 2405.15668): the model read at any
+  point of the run is a mix of the averaged and the current weights.
+- Dropped by the user: masking attention between the texts of one window, as
+  too specific to what the battery measures.
+
+### The same question with endless text (2026-12-11)
+
+The user then asked the question at the ceiling: with more text than a size
+can read, what makes a size keep more of it? Nothing below is queued or run.
+
+- **A reading of the trials already made, not a new trial.** Every change
+  that added capacity led early and ended level on few tokens: Engram, the word
+  gram, DeltaNet at twice the tokens, the first layer's values, the memory
+  head, the four facets, the key memory. On few tokens that is what unfilled
+  capacity looks like. On endless text the same changes are the candidates for
+  a lower ceiling. The ceiling map above, never run, is what would tell.
+- **Plasticity over a long run.** A network trains for a long time loses part
+  of its ability to learn (*Weight Decay Improves Language Model Plasticity*,
+  2026, arXiv 2602.11137, read from its abstract: the effect is measured on
+  adaptation after pretraining, not on the pretraining loss). Whether a long
+  pretraining loses plasticity in its own loss is a hypothesis with no source
+  read. It cannot be measured at the lengths read here.
+- **The input table's size against the rate.** *Selective Weight Decay Opens
+  Two Mismatches Between a Language Model and its Embedding Table* (2026,
+  arXiv 2611.40743, abstract only): a table exempt from weight decay grows
+  during pretraining, so a fixed rate is a shrinking step relative to it. A
+  measure that trains nothing would read the tied table's norm across the
+  checkpoints of a saved run.
+- **The vocabulary's size, for its parameters.** The question of a vocabulary
+  under 16,384 was withdrawn because the head's rank does not bind. At the
+  ceiling the reason changes: the table holds about 36% of a cobaye at width
+  64, and a smaller one moves those parameters into the body. The choice is
+  the user's.
+
+### Ideas of the assistant's own, at the ceiling (2026-12-11)
+
+Reasoned from this file's measures, with no paper behind them. Hypotheses,
+nothing queued, predicted or run.
+
+- **A loss at every layer.** The tied head would read each layer's output and
+  predict the next token, the losses summed with equal weights, as the last
+  layer's loss is today. Mechanism: at 64 the first three layers carry most of
+  the loss removed (+1.50, +1.40, +0.85 nats) and the sixth +0.02, so part of
+  the later layers holds little; a loss on every layer asks each one to carry
+  what predicts the next token. No parameter; at width 64 the head takes most
+  of the compute, so training would cost two to three times more and use
+  nothing more. Rival: at 96 the sparse layers weigh +1.16, so the later
+  layers do work there and the gain should be smaller at 96 than at 64.
+- **How far each layer moves.** A measure that trains nothing: between two
+  checkpoints of a saved run, the norm of each layer's change over the norm of
+  its weights. A layer that barely moves gets little from its parameters, and
+  its rate relative to its weights is the quantity to set, by part and by
+  layer, where trial 5 set it by part.
+- **A plain feed-forward part against a gated one, at equal parameters.** At
+  a width of 32 an expert spends a matrix on its gate; whether the gate earns
+  what it holds is not measured at this width.
+- Imagined and dropped because the map already holds them: weights of a layer
+  made from the token (the hash-routed layers), a memory written by counting
+  (measure C's store), a wider stream between narrow layers (Attention
+  Residuals, the variable-width track), an untied head through one shared
+  matrix (low-rank heads lose, `docs/knowledge/layer-changes.md`).
+
+### More ideas of the assistant's own (2026-12-11)
+
+Same standing as the three above: hypotheses from this file's measures,
+nothing queued, predicted or run.
+
+- **Keys and queries that read the token's row.** In each attention the
+  queries and the keys would be computed from the stream joined to the token's
+  own row in the tied table, while the values keep reading the stream alone.
+  Mechanism: matching an earlier occurrence of a token needs its identity, and
+  by the fourth layer the stream has mixed it; the first layer's values gave
+  every layer that identity for the values, and this gives it for the matching.
+  It should show on the tokens whose pair with the token before appeared
+  earlier in the text (2.057 nats at 64, 1.830 at 96, where a size step gains
+  under half what it gains elsewhere). A gain elsewhere, or none there, says
+  the mechanism is wrong. About 0.4% more parameters at width 64 (my count:
+  the matrices of the queries and keys grow from 64 to 128 rows).
+- **The learned routers removed.** The token's id explains 87 to 99% of the
+  first expert a router chooses. This trial routes every routed layer by a
+  hash of the token, as the three hash-routed layers already are, and drops the
+  routers and the balancing loss. Rivals: the learned routers add nothing to
+  the token's identity at this size, and the loss stays level with less compute;
+  or they add a share by context, and the loss rises where the context
+  dictates the token. `0219` took the token's row out of what a router reads;
+  I did not find a trial that removes the routers. The gain, if any, is on the
+  cost-adjusted score.
+- **The word so far, given and not looked up.** To each token's input the sum
+  of the rows of the tokens since the last one that starts a word, with no
+  table and no parameter. Mechanism: 59% of the tokens sit inside a word and
+  take 71% of what a size step gains, and the model recomputes the word so far
+  at each of them through layers of width 64. Doubt: the spelling given to the
+  rows lost (`0240`, `0243`), and Engram's word gram added 0.003; the summed
+  rows differ from a hashed count, but the same result is likely.
