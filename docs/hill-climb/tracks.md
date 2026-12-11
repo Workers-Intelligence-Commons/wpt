@@ -2972,3 +2972,123 @@ interaction.
   code between them changed the windows (each now opens by END) and the
   machine's system changed, so the old table of the reference at the
   top of this file no longer describes the reference that trains now.
+
+## Session of 2026-12-11: the finished queue read, and the spread runs started (11:30)
+
+The queue `runs/hill/queue2.txt` ended on 2026-12-09 at 00:49 with all
+forty-three of its commands done and none failed. This record stopped at
+23:44 the evening before, so four results had been written nowhere and
+read by nobody. They are read now from the runs' logs on the training
+machine. Nothing had run there since: no process alive, the worktree
+clean at `45d926ca2a`, two commits of the evening on this branch not yet
+sent to it. They are pushed as `ac8bedf948`, so the machine now holds
+what this file says.
+
+**The two verdicts of question 4, read late.** Both were predicted at
+23:10 and 23:17, before either ran.
+
+- **Negative control, the repeat against the reference, with four runs
+  giving the spread: "worse than", losing on `probes.hidden_keys.level`
+  alone.** The counting predicted "not shown" 7 times in 10 and a false
+  move 3 times in 10, so this is the 3 in 10, and the control fails as
+  the counting said it would: a spread estimated from four runs lets a
+  run with no effect move about one score in ten. The verdict therefore
+  cannot judge a trial yet, and no trial has been kept or dropped.
+- **Positive control, the rate eight times higher (`cobaye-0262`): a
+  trade-off.** It gains on the cost-adjusted score, on the held-out and
+  depot bits per byte, and on the three context curves; it loses on
+  `continuations.openings.greedy.python` and on the two
+  `copying.sequence` scores, which the entry of 23:17 said might be real
+  losses of the higher rate. So the instrument finds a known effect
+  where there is one, and fails only at staying quiet where there is
+  none.
+
+**Question 3's three other runs, each a trade-off against the
+reference on its own** (`cobaye-0269` at seed 1, `cobaye-0270` at seed
+2, `cobaye-0271`, the reference again). A spread of this size makes
+that ordinary, and what matters is the numbers they carry, read below.
+
+**The spread runs, and why six more of them.** The negative control can
+only be "the reference against itself stays inside the spread", since
+two runs at one seed no longer repeat (the kernels' unordered sums, at
+least from the second stage on), so the spread is the instrument. The
+counting of 23:10 sized the cost of a spread estimated from few runs: a
+run with no effect passes the seeds' test 3.8 times in 100 with four
+runs, 0.75 with ten, 0.3 with twenty. The record then wrote the way to
+carry it inside the rules: every reference run made from now on is kept
+and named in `--seeds`, and the compute's idle slots go to more runs of
+the reference until there are ten.
+
+Queued now (`runs/hill/queue3.txt`), six runs of the reference at size
+64 with the pretraining battery each, the compile cache off as
+`cobaye-0260` had it, about four hours in all:
+
+- seed 3 and seed 4, never trained (`cobaye-0283`, `cobaye-0284`), which
+  bring the seeds to five;
+- four more runs at the family's own seed, each at a commit of the same
+  files and another hash (`cobaye-0279` to `0282` at `7175983ae4`,
+  `516f823b59`, `8a1ae46d5f` and `3713aaf443`), which bring the reruns
+  at one seed to six beside `0260`, `0261` and `0271`.
+
+With them the two spreads reach a size where each is known to about a
+third, and the total of reference runs to eleven.
+
+Written before they run:
+
+- **Hypothesis.** The reference's spread has two parts, and the seed's
+  level carries one of them: two runs at one seed share their starting
+  weights and their windows, so they differ only by what a training
+  amplifies at rounding level, while two seeds differ by the draw
+  itself.
+- **Predicted.** On the hand-written texts, the deviation of one run
+  over the five seeds lies between 0.003 and 0.012 bits per byte, and
+  the deviation over the six reruns at the family's seed is two to five
+  times smaller. The gap of the verdicts follows: a trial compared with
+  its reference at the same seed is read against the reruns' deviation
+  when it changes no shape, and against the seeds' when it changes one.
+- **Refuted.** The two deviations lie within a factor of two of each
+  other. Then the seed buys nothing, the smaller spread the earlier
+  count saw for training-only settings is a reading of few runs, and
+  every trial of any kind is read against the seeds' spread.
+- **What each result changes.** The threshold every later trial is read
+  against, which the top of this file still gives from the old spread:
+  0.032 bits per byte at one seed on the hand-written texts. Under the
+  prediction, a training-only trial at the reference's seed needs about
+  0.019, and an architecture trial the same 0.032.
+- **Known limit.** Six reruns give a deviation to within about a third,
+  so a ratio under about 1.8 will not show, and the answer is written as
+  "under 1.8, not shown" whatever the numbers.
+
+**What I do while they run** (no GPU, this session):
+
+1. Read hypothesis T's pair (`0277` against `0278`, and `0276` beside
+   them) from the runs' per-update losses on the dock, and write down
+   whether the compile cache makes a run repeat through the first stage.
+2. Read the three measures A, B and C taken on the saved reference on
+   8/12 at 23:33 (the in-place update at zero rate, the share of the
+   loss on numbers and names, the plain-text store) from what they left
+   on the training machine, and write what each gave, including the
+   ones that did not finish.
+3. Settle the four contradictions between knowledge pages listed on
+   8/12 as far as today's measures allow, and write the doubts where
+   they stay open.
+4. Find whether a verdict can be judged from the reports already kept,
+   without training or re-reading the battery: every verdict from now on
+   needs eleven runs in `--seeds`, and paying 17 minutes per run each
+   time would cost more than the runs themselves.
+5. Order the ready trials of 8/12 by what each teaches for the hours it
+   takes, and write the queue lines for the first three, so that trials
+   start the moment the instrument's question is answered.
+
+**Still a question for the person who started the work**, written on
+8/12 at 23:05 and unanswered since: the framework repeats nowhere past
+two blocks of keys adding into one query's gradient, so the strictest
+negative control can never pass again with the kernels as they are. Two
+ways out, and the choice is not mine. (1) Change the framework so a
+training repeats: sums in a fixed order, which the kernels' own notes
+cost as about 7 products per tile against 5. (2) Let the negative
+control be "the reference against itself stays inside the spread", which
+the eleven runs now give. The first makes the instrument whole and may
+cost speed on every run; the second costs nothing and leaves every
+comparison read against a spread several times wider than a clean setup
+would need.
