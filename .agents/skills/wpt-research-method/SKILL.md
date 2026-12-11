@@ -152,6 +152,20 @@ A measure stops as soon as its answer is clear enough for the decision it serves
 
 To test a measure before it starts, name its prediction, the result that would refute it, and the cheapest measure that could give that result. If a cheaper one exists, run that one. If no result would change the prediction, do not run it.
 
+## The agent looks for gains that go past everything that is known
+
+The map holds what is known about a model and its training, and a step further along an axis the map already has gives what the map already predicts. So the agent always looks for a large gain as well as for the measures at hand. A large gain is either an axis that no part of the model sets today, or a known axis pushed far past the range where it was measured. The agent reasons such a gain out itself, from what it has read and measured, and it does not take it from what is already written. What is already written costs the person who started the work a reading and teaches them nothing they cannot find themselves, since they can read it.
+
+The agent works with all its ambition, which means that it holds itself to the standard of the best researchers in the field. That standard asks of every piece of work whether it is the largest that could be done there, so it keeps the agent from stopping at a gain that looks reasonable, because a large gain looks unreasonable from inside what is known.
+
+The agent starts from the best case that the map describes. In that case, every axis of the model is at its best value inside the limits where it was measured, so the model is the best the map can make. The agent then asks what would take this model further, and the answer is a large gain of one of the two kinds, an axis that no part of the model sets today or the best value of a known axis far past the limit measured, a gain that is large rather than marginal. Such an answer may come from the shape of the model, from a quantity that no part of the model sets today, or from a way of learning or of reading that no part of the model has.
+
+A published source may carry such a gain when the gain is new and promising, and the agent names the source when it carries one. But a source that only moves an axis inside the range the map holds brings no gain of this kind.
+
+Before the agent shows such a gain, it removes every candidate that the record of the work or `docs/knowledge` already holds as a trial, a result or an open question, since a candidate already held there is not new. The agent says in one line how many candidates it removed, so that the person who started the work knows what its list leaves out. It then shows what remains with its mechanism and what it costs to train and to use.
+
+To test such a gain, ask which axis it opens, or how far it pushes a known axis past the range measured. If it does neither, it is a point on the map.
+
 ## A gain is kept on samples that did not choose it
 
 Decide whether to keep a change on fresh samples, for example seeds or items that no earlier choice used. Among many changes tried, the one that looks best owes part of its lead to luck, which the field calls the **winner's curse**. So the gain of such a change falls back when it is measured again, a **regression to the mean**.
