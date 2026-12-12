@@ -4087,3 +4087,34 @@ fixed before the queue reaches the builds: the build first counted the
 family's whole corpus (856M tokens) instead of the 40M the step read,
 and fitted on the processor, too slow; it now reads `prefix_tokens` from
 the provenance and fits on the GPU.
+
+### Cycle time: the same answers sooner, on the same GPU (2026-12-12)
+
+The person asked for the same information sooner without renting GPUs.
+Measured on queue 5: training a `32-t100` takes 28 min, the whole
+`pretraining` battery 21 min (the probes alone about 10), so the
+battery was half of the queue's 8 hours while the method gives sorting
+to the bits per byte. Ruled by the person: sort with
+`bits_per_byte fixed_depot_texts fixed_written_texts` (the cost-adjusted
+score follows from them; no test changes, only fewer run); the whole
+battery only for the reference and for a trial that passes the sort.
+Queue 5's later evaluations are cut that way (the reference `0309`
+keeps the whole battery).
+
+Training: stages 1 to 4 take about 75 s each for the same 12.6M tokens
+whether a window holds 128 or 1,024 tokens, about 168k tokens/s, about
+1 TFLOP/s of model compute on a GPU that does tens: the time is a fixed
+cost per update, not the model's arithmetic. Each stage also compiles
+anew (600 to 1,400 new compile files sent per stage). A profiled update
+(`--profile-update 50 --stop-after-updates 60`, stage 1) is queued right
+after `0310`.
+
+- Prediction: no single model kernel takes most of the update; the time
+  goes to many small kernels (layers × experts' dispatch, the optimizer's
+  per-matrix steps) and to the host between them. Refuted if one kernel
+  takes over half of the update's GPU time, or if the GPU is idle over
+  half of it.
+- What each result changes: many small kernels → fuse or batch them (the
+  optimizer over stacked matrices, the experts' dispatch), worth 2 to 5
+  times on every trial; one kernel → rewrite or replace that kernel; an
+  idle GPU → the host or the data loading, to overlap.
