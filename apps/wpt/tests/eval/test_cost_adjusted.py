@@ -3,11 +3,13 @@ known numbers, the usage footprint of a mixture-of-experts model, and the
 training compute counted through a start model."""
 
 import copy
+import json
 
 import pytest
 
 from wpt_orders import counts
-from wpt.eval.cost_adjusted import combined, training_compute, usage_footprint
+from wpt.eval.cost_adjusted import (PARAMETER_BYTES, STORAGE_RATE, STORE, combined, of_folder, training_compute,
+                                   usage_footprint)
 
 MODEL = {"vocab_size": 300, "block_size": 16, "window_layers": 1, "sparse_groups": 1, "sparse_layers": 1,
          "d_model": 16, "attention_heads": 2, "attention_head_dim": 64, "n_experts": 4, "top_k": 2, "expert_width": 8,
@@ -69,3 +71,21 @@ def test_the_training_compute_counts_the_start_model_s_and_each_update_run_once(
                                      "last_step": 2}], "updates": 2}
     flops, why = training_compute(provenance)
     assert flops is None and "step 1 of its start model pocket" in why
+
+
+def test_a_store_counts_its_bytes_among_the_parameters_held_at_the_storage_rate_and_none_per_token(tmp_path):
+    # a store of 2 MB on disk: held grows by its bytes x STORAGE_RATE / PARAMETER_BYTES, active not at all
+    base, stored = usage_footprint(MODEL), usage_footprint(MODEL, 2_000_000)
+    assert stored["held"] - base["held"] == pytest.approx(2_000_000 * STORAGE_RATE / PARAMETER_BYTES)
+    assert stored["active"] == base["active"] and stored["stored"] == 2_000_000
+    # of_folder reads the bytes of the folder's store
+    folder = tmp_path / "model"
+    (folder / "evals").mkdir(parents=True)
+    (folder / STORE / "part").mkdir(parents=True)
+    (folder / STORE / "part" / "table.bin").write_bytes(b"x" * 1000)
+    (folder / "config.json").write_text(json.dumps(MODEL), encoding="utf-8")
+    (folder / "provenance.json").write_text(json.dumps({"steps": [{"flops": 10 ** 12}], "model": MODEL}),
+                                            encoding="utf-8")
+    (folder / "evals" / "fixed_written_texts.json").write_text(
+        json.dumps({"scores": [{"name": "bits_per_byte", "value": 2.0, "error": 0.01}]}), encoding="utf-8")
+    assert of_folder(folder)["footprint"] == usage_footprint(MODEL, 1000)

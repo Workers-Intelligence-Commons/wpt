@@ -146,12 +146,16 @@ something: a model wins when its gain in bits per byte pays for 0.10 bit
 per byte per doubling of its usage footprint and 0.02 per doubling of its
 training compute. The usage footprint is the geometric mean of the
 parameters held in memory at use and of those one token computes with.
-The training compute is the FLOPs of every training step, the start
+What the model reads from a disk or flash by a few lookups per token, its
+folder's `store/`, counts among the parameters held at a hundredth of a
+byte of memory per byte, two bytes a parameter: memory being what the
+device computes from, a GPU's memory or the one memory of a device that
+shares it between its processors, system memory included. The training compute is the FLOPs of every training step, the start
 models' included. The difference's error is that of the paired bits per
 byte, as the size and the compute are counted, not sampled.
 
-The weights are provisional, to be set again once several models are
-measured. They make the footprint weigh most, because the Pocket series
+The weights, and the storage's rate, are provisional, to be set again
+once several models are measured and stores are run on real devices. They make the footprint weigh most, because the Pocket series
 must run on a small GPU or a CPU.
 
 ### The verdict
