@@ -11,7 +11,8 @@ size, FOOTPRINT_WEIGHT per doubling of the usage footprint and
 COMPUTE_WEIGHT per doubling of the training compute.
 
     combined(bits_per_byte, footprint, compute)   the score and its three terms
-    usage_footprint(model)       what running the model takes, from its numbers (config.json)
+    usage_footprint(model, stored) what running the model takes, from its numbers (config.json) and its
+                                 store's bytes
     training_compute(provenance) the FLOPs that trained the model, its start models' included
     of_folder(folder)            the score of a model folder, or why it has none
     gap(model, reference, bits_per_byte_gap, error)
@@ -24,6 +25,18 @@ computes with (counts.active_parameters, the routed experts it reaches
 only, plus the output head, which every generated token reads), so
 doubling both doubles it. The drafter, which only speeds writing, is not
 counted.
+
+Memory comes in two tiers. Memory is what the device computes from: a
+GPU's memory, or on a device of unified memory (a phone, many laptops) the
+one memory the processors share; system memory is counted here too, since
+on unified memory it is the same memory. Storage is a disk or flash, read
+by a few lookups per token rather than streamed through compute: a model
+folder's `store/` holds what the model reads that way. A byte of storage
+counts STORAGE_RATE of a byte of memory, a parameter PARAMETER_BYTES bytes,
+so a store adds stored x STORAGE_RATE / PARAMETER_BYTES to the parameters
+held and nothing to those one token computes with: a store small beside the
+model costs little, and one far larger than the model costs as a larger
+model would.
 
 The training compute is each training step's FLOPs, over the model and
 each start model it was trained from (wpt_model.provenance.lineage): the
@@ -48,6 +61,11 @@ TEST, SCORE = "fixed_written_texts", "bits_per_byte"  # the quality the score st
 # must run on a small GPU or a CPU, so the footprint weighs most.
 FOOTPRINT_WEIGHT = 0.10
 COMPUTE_WEIGHT = 0.02
+# Provisional too: what a byte of storage costs against a byte of memory, about their prices' ratio, and the bytes
+# of one parameter at use (16-bit weights).
+STORAGE_RATE = 0.01
+PARAMETER_BYTES = 2
+STORE = "store"  # the model folder's folder of what the model reads from storage
 
 
 def combined(bits_per_byte: float, footprint: float, compute: float) -> dict:
@@ -59,12 +77,19 @@ def combined(bits_per_byte: float, footprint: float, compute: float) -> dict:
             "footprint_term": footprint_term, "compute_term": compute_term}
 
 
-def usage_footprint(model: dict) -> dict:
-    """{held, active, footprint} of the model of these numbers (config.json, vocab_size among them): the
-    parameters held in memory at use, those one token computes with, and their geometric mean."""
-    held = counts.parameters(model, model["vocab_size"])[1]
+def usage_footprint(model: dict, stored: int = 0) -> dict:
+    """{held, active, stored, footprint} of the model of these numbers (config.json, vocab_size among them) with
+    stored bytes in its store: the parameters held at use, a store's bytes counted at STORAGE_RATE among them,
+    those one token computes with, the store's bytes, and the geometric mean of held and active."""
+    held = counts.parameters(model, model["vocab_size"])[1] + stored * STORAGE_RATE / PARAMETER_BYTES
     active = counts.active_parameters(model) + model["vocab_size"] * model["d_model"]  # with the output head
-    return {"held": held, "active": active, "footprint": math.sqrt(held * active)}
+    return {"held": held, "active": active, "stored": stored, "footprint": math.sqrt(held * active)}
+
+
+def stored_bytes(folder) -> int:
+    """The bytes of the files in a model folder's store (STORE), 0 without one."""
+    store = Path(folder) / STORE
+    return sum(one.stat().st_size for one in store.rglob("*") if one.is_file()) if store.is_dir() else 0
 
 
 def _step_flops(step: dict, model: dict, before: int) -> int | None:
@@ -129,7 +154,7 @@ def of_folder(folder) -> dict:
     compute, why = training_compute(provenance)
     if compute is None:
         return {"score": None, "reason": f"the training compute is not known: {why}"}
-    footprint = usage_footprint(model)
+    footprint = usage_footprint(model, stored_bytes(folder))
     return {**combined(quality["value"], footprint["footprint"], compute), "error": quality["error"],
             "footprint": footprint, "compute": compute}
 
