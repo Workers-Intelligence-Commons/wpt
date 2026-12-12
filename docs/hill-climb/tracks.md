@@ -3439,3 +3439,53 @@ itself go in a fixed order where more than two blocks of keys add into one
 query's gradient, and the tile and path the autotuner picks by timing are
 fixed in the code. Tests for both, then the speed of one step measured before
 and after on the training machine, between two runs of the queue.
+
+### The framework made to repeat, and its control written before it runs (2026-12-12)
+
+Done without the GPU while seeds 4 and 5 trained: `wpt train --repeat`, the
+default, tells PyTorch to use only operations that repeat, gives cuBLAS a
+fixed workspace and puts Inductor in its deterministic mode, which chooses
+kernels without timing them. The Triton attention kernels read the same
+switch: the queries' gradients of exact attention and of the sparse tiles are
+summed per tile of queries over the keys in their order instead of by atomic
+additions, the lists of each row's choosers are in the queries' order, the
+sparse path is chosen by a rule on the shape (tiles up to 8,192 rows of the
+table) instead of by timing, and each autotuned kernel takes its first config
+that fits. On the training machine's GPU, each pass in that mode gives the
+same bits three times running and the PyTorch form's result, at 2 and 4
+heads, exact and both sparse paths (`test_triton_kernels.py`, 6 passed).
+
+**The control, queued after seeds 4 and 5** (`runs/hill/queue5.txt`), every
+run without the dock's compile cache, so that Inductor compiles from nothing
+in each, which is the case that never repeated before:
+
+- `cobaye:32` twice with `--repeat` (`cobaye-0290`, `0291`) and once with
+  `--no-repeat` (`0292`), each at its own commit of the same files and another
+  hash, then their weights compared tensor by tensor
+  (`runs/hill/compare_weights.py`);
+- `cobaye:64-lr3.2e-2` twice with `--repeat` (`0293`, `0294`), the same way,
+  the first read by the battery against `0262` with the four other seeds.
+
+Written before they run:
+
+- **Hypothesis.** The sources that made two runs part were the four found in
+  the kernels and Inductor's timed choices, and no other.
+- **Predicted.** `0290` and `0291` are equal in every tensor, and `0293` and
+  `0294` too. `0292` differs from both. The repeat costs 5 to 25% of the
+  training time at size 32, read from the logs' tokens per second against
+  `0292`: the exact layers' backward pass does 7 tile products where it did 5,
+  and the configs are the first in each list rather than the fastest.
+- **Refuted.** Any tensor differs between two runs with `--repeat`: a source
+  is left. The runs are then trained again with `--points-every 2` to find the
+  first update where they part, as on 8/12.
+- **What each result changes.** Equal: the strictest negative control passes
+  again, the reference at 0.032 is trained with `--repeat` from here, and
+  `0293` is its run at the family's seed. A cost above 30%: the first config
+  of each list is replaced by the one Triton's cache shows this GPU chose,
+  which keeps the repeat and wins back the speed, and the cost goes to the
+  person who started the work as a question.
+
+**What I do while they run:** read the Triton cache on the training machine
+for the configs this GPU chose, to have the faster first configs ready; then
+order the trials of 8/12 and of the talk of 11/12 by what each teaches for
+its hours, and write the queue lines and predictions of the first ones.
