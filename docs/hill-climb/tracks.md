@@ -4177,3 +4177,48 @@ cost-adjusted +0.021 ± 0.001; verdict "worse" (bits per byte and end of
 text). Removing the shared expert's 71k parameters (6.5% of the model)
 costs more than they weigh in the footprint. Read against the routed
 removal (`0314`) for the prediction's second half.
+
+### Five parts taken out, at low priority (written before they run, 2026-12-12)
+
+The person recalls these removals as tried, each "much worse for as much
+compute"; no record, commit, issue or Notion page holds them, and the
+code had no switch for three of them, so none ran on the current model
+(since `ae41b10375`). Queued at the end of queue 5, after anything else
+added before they start. Each against `0309`, one seed, sorting tests.
+One seed's noise on the hand-written texts is about 0.024 (`0309`,
+`0311`, `0312`: 2.505, 2.552, 2.523), so a single run sees a loss of
+0.05 or more, which is what "much worse" means; smaller effects need
+seeds.
+
+- `32-t100-nottt`: In-Place TTT out of layers 1 and 7 (2,368 parameters,
+  0.2%). Mechanism: its update needs chunks of 1,000 tokens, so it acts
+  only on long windows, and a model this narrow has little to adapt.
+  Predicted: within ±0.02 on the hand-written texts. Refuted: worse by
+  0.05 or more.
+- `32-t100-oneresidual`: Attention Residuals with one group: each
+  sublayer reads a learned mix of the embedding and the running sum of
+  every output, the nearest the code has to a plain residual stream (a
+  confound: a two-source softmax mix, not a plain sum). Predicted: worse
+  by 0.01 to 0.05 (*DepthBench* finds depth pays less without the full
+  form). Refuted: better, or worse by more than 0.10.
+- `32-t100-constant`: the rate held to the end, no drops, the average
+  of the last states kept (issue #109's plan). Predicted: worse by 0.02
+  to 0.06, the average undoing part of the drops' work (trial 12).
+  Refuted: level or better, which would make the drops useless here.
+- `32-t100-muon`: NorMuon's row normalization out (plain Muon's update).
+  Predicted: within ±0.02. Refuted: worse by 0.05 or more.
+- `32-t100-plaindecay`: the decay everywhere instead of only where it
+  agrees with the update. Predicted: within ±0.02. Refuted: worse by
+  0.05 or more.
+
+What each changes: a part within its noise and cheaper without is a
+candidate to drop, measured then on seeds; a part much worse without
+confirms the person's memory and closes it on the map.
+
+The paper the person added (*MuonGS*, arXiv 2610.37647, read from its
+Notion note): Muon's update with its component along the weights taken
+out, no decay, the weights' norm then growing like √t; 7 to 15% fewer
+tokens for the same loss at 160M and 400M, extrapolated from a fitted
+curve. At this size 10% of the tokens is worth under 0.01 bits per byte
+(our size-and-tokens slope), under one seed's noise, and the optimizer
+measure above comes first; kept as a track, not queued.
