@@ -3993,3 +3993,38 @@ seeds, reading the reference's tokens:
 
 The 64 trials (`0295` to `0297`, `0308`) are taken out of the queue
 before they start.
+
+### The store as a part of the model (written before it runs)
+
+Built (`wpt_model/store.py`, `scripts/build_store.py`): a model folder
+gets a store of the (context, next token) pairs of 1 to 4 tokens seen at
+least twice in the tokens it trained on, in `store/ngram.safetensors`
+(16 bytes a context, 6 a continuation). Every scoring pass mixes the
+longest context's distribution into the model's, by one weight per order
+and bucket of the context's count, fitted on the first 2M tokens of the
+corpus's held-out part, never on the battery's texts. The usage
+footprint counts the file at the storage rate (0.01 of memory per byte).
+
+Trial `32-t100` + store against `32-t100` alone, at each of the four
+seeds (`0309` to `0312`, each read against its own model without a
+store): one store per trained model, so the gap is read on four seeds.
+
+- **Already known**: measure C and C2 here (gain 0.124 at size 64 and
+  37 tokens per parameter for contexts of 1 to 4 seen twice); published
+  work mixes counted N-grams with neural models and gains most where the
+  model is small (infini-gram, arXiv 2401.17377, from its abstract). Not
+  measured: a smaller model at 100 tokens per parameter, scored with its
+  footprint counted.
+- **Hypothesis**: a model of 1.1M parameters keeps less of the word
+  pairs and triples it read than one of 2.9M, even at 100 tokens per
+  parameter, so the store gives at least what it gave at 64.
+- **Predicted**: hand-written texts better by 0.12 to 0.20 bits per
+  byte; the store about 400 MB (some 12M contexts and 35M continuations),
+  the footprint times 1.7, a cost of about 0.08; so the cost-adjusted
+  score better by 0.04 to 0.12. Held-out and depot texts better too.
+- **Refuted**: a bits per byte gain under 0.06, or a cost-adjusted gain
+  under 0.022 on the paired seeds. Then the store does not pay at this
+  storage rate in this regime, and the next measure is the pruning that
+  maximizes the net (m = 4, 8).
+- **Confound**: the held-out score reads the corpus's held-out part, the
+  start of which fitted the ~25 mixing weights; it never decides alone.
