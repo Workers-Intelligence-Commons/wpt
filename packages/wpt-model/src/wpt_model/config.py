@@ -93,7 +93,7 @@ class ModelConfig:
     loop_losses: tuple | None = None  # each pass's weight in the next-token loss, one per pass (pass_weights);
                                       # None: the last pass's alone
     loop_layers: int | None = None  # the leading layers the loop runs on every pass, the rest once after the
-                                    # last (looped_layers); None: every layer
+                                    # last (looped_layers); None or 0: every layer
     loop_kv: bool = False  # each pass after the first starts from the embedding, and its attention layers read the
                            # earlier tokens through keys and values made of the pass before's output (Loop KV)
 
@@ -103,6 +103,8 @@ class ModelConfig:
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
+        if self.loop_layers == 0:  # 0 stands for every layer where a table cannot write None
+            object.__setattr__(self, "loop_layers", None)
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
             object.__setattr__(self, "loop_decay", None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
