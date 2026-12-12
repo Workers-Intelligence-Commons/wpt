@@ -28,6 +28,25 @@ loops at small sizes, and half against it.
   measure, the tokens (100M words at 97M) and, for the last, by experts,
   so they do not refute it either. One source training a grid of sizes by
   numbers of loops on one measure would settle it.
+- What a loop is compared with decides its verdict. Kept at the same
+  parameters and given more compute, one loop over every layer of a
+  2.9M model gained nothing beyond one seed's noise (-0.009, 1.82 times
+  the training compute). **measured here**, one run. Kept at the same
+  depth with fewer unique parameters, a model whose middle half loops 3
+  times beats a plain model of that depth with about half its
+  parameters, from 240M to 2B (*Hyperloop Transformers*, 2026, arXiv
+  2604.21254, read from summaries). **published, one source, unchecked**.
+  So a loop pays where parameters are the binding constraint and
+  compute is not, which is the regime of a model run at batch 1 on a
+  device whose weights do not fit in its caches. **hypothesis**
+- The premise that extra passes are free at use holds only while the
+  weights do not fit in the chip's last cache: writing a token at batch 1
+  does about 2 operations per weight read, far below the operations per
+  byte a device sustains, so a second pass over weights already read
+  costs little time. Once the weights fit in the cache, as a few-million
+  parameter model does, decoding is bound by compute and each pass costs
+  its full time; reading a prompt is compute-bound at any size, and each
+  loop repeats it. **proved**, from arithmetic intensity
 - At equal training compute, a model that loops with ordinary residual
   addition, each pass adding its change to what the passes before it
   left, loses to a deeper one, and loses more at small budgets. A loop is

@@ -4341,3 +4341,27 @@ Candidates from it, none built:
    and gated attention; *Gemma 4* E2B, per-layer embeddings kept off the
    accelerator): the hybrid with Gated DeltaNet is the common choice of
    2026; `32-t100-delta2` is queued and measures its first point here.
+
+**`32-t100-half` and `32-t100-hyperloop` (written before they run).**
+`half`: 6 layers instead of 11 (848,965 parameters against 1,093,754:
+the vocabulary table, 524k, stays whole), no loop. `hyperloop`: the same
+6 layers, its first 3 (window, exact, window) run 3 times and the other
+3 once, 12 layer applications against the reference's 11, so about the
+reference's compute for 78% of its parameters. Hyperloop's own shape
+has an unlooped first block, which the code cannot express yet; this is
+the nearest. `half` is the control that tells the loop's share from the
+depth removed.
+
+- Predicted: `half` worse than `0309` by 0.03 to 0.07 on the
+  hand-written texts (5 layers out of 11), its footprint term -0.04;
+  `hyperloop` gives back at least half of what `half` lost, so its
+  cost-adjusted score is level with `0309` or better.
+- Refuted: `hyperloop` no better than `half` (within 0.01), which says a
+  pass over the same weights does not stand in for a layer at this size,
+  as `0063` hinted; or `half` level with `0309`, which says the
+  reference's last layers add nothing (then the loop has nothing to
+  give back).
+- What it changes: a loop that gives back depth for its parameters opens
+  the shape the person asked for (dense weights refined by compute), and
+  the per-layer repeat (*MobileLLM*) is built next; a loop that gives
+  nothing closes it at this size.
