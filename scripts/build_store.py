@@ -1,6 +1,6 @@
 """Give a trained model folder a store of counted N-grams (wpt_model.store), as a new model folder.
 
-usage: uv run scripts/build_store.py MODEL OUT [--orders 4] [--min-count 2] [--held 2000000]
+usage: uv run scripts/build_store.py MODEL OUT [--orders 4] [--min-count 2] [--held 2000000] [--record FILE]
 
 The store counts the training tokens the model read: the first tokens of its corpus's plain text, as many as
 its order gives (data.total_tokens), the order and the corpus named by the model's provenance. Its mixing
@@ -60,6 +60,8 @@ def main():
     parser.add_argument("--orders", type=int, default=4)
     parser.add_argument("--min-count", type=int, default=2)
     parser.add_argument("--held", type=int, default=2_000_000)
+    parser.add_argument("--record", type=Path, help="the corpus's record (wpt.train.find_corpus's) saved as JSON: "
+                        "read instead of searching the dock, which takes minutes, when its id is the model's corpus")
     args = parser.parse_args()
     env()
     from dock import api as dock_api
@@ -74,7 +76,9 @@ def main():
     order = load_order(provenance["order_name"])
     total = order["data"]["total_tokens"]
     dock = dock_api.url(Path.cwd() / ".env")
-    record = find_corpus(dock, provenance["corpus"]["id"], load_data(provenance["order_name"]))
+    record = json.loads(args.record.read_text(encoding="utf-8")) if args.record else None
+    if record is None or record["id"] != provenance["corpus"]["id"]:
+        record = find_corpus(dock, provenance["corpus"]["id"], load_data(provenance["order_name"]))
     folder = args.out.parent / f".{args.out.name}-shards"
     folder.mkdir(parents=True, exist_ok=True)
     files = DockFiles(dock, folder, FileCache(cache_folder(), 10 ** 13))
