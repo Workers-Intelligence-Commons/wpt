@@ -3717,3 +3717,16 @@ times the reference's (counted). `--repeat`, read against `0293`.
 - **What a loss changes.** The idea closes for this regime, and the map gets
   that this model's later layers are not under-used for want of a signal: the
   small share of loss they remove is what they can remove.
+
+**The tied table from co-occurrence counts: the cheapest measure first.**
+Before building the counts, a bracket that bounds what any start of the
+table can give: the reference started with its table taken from a trained
+run of another seed (`0285`), every other weight drawn as usual. No start
+made from counts can beat a table already trained on the same corpus, so a
+gain under 0.022 for this oracle closes the idea in this regime, and a large
+one says the table's start is worth building. The way in is an order's start
+model (`wpt train --start` a local folder), which the family can only give
+per size through columns `start.model` and `start.sha256`; whether a column
+may be empty for the other sizes, and how the battery counts a start model
+that no training made, are to be read in the code before anything is built.
+Not queued.
