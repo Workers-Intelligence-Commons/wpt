@@ -4046,8 +4046,11 @@ between points, matrices only:
 - The tied table's mean square grows from 0.23 (update 50) to 0.56
   (650), then falls back to 0.54 as the rate drops (weight decay with
   smaller updates).
-- What it changes: the hypothesis behind the loss at every layer said
-  the later layers lack a signal; they get updates as large as the first
-  ones, so the signal reaches them. The trial stays queued (its result is
-  still open: moving is not the same as being useful), but its
-  hypothesis is weaker than written.
+- What it changes: nothing about the loss at every layer, against what
+  I first wrote here. The optimizer orthogonalizes each matrix's update
+  and scales it to a fixed size, so every matrix moves by about the rate
+  times its own scale whatever its gradient: equal motion across depth
+  follows from the optimizer (**proved**, by its definition) and says
+  nothing of how much signal a layer gets. A measure of the signal would
+  read the gradients' norms before the orthogonalization, which the kept
+  points do not hold.
