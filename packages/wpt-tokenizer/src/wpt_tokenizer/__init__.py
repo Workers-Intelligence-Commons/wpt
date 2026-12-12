@@ -12,6 +12,11 @@ bytes, and its sha256 identifies the vocabulary:
 
     {"format":"wpt-bpe","merges":[[a,b],...],"tokenizer_version":"0.3.0"}
 
+with "chunking":"classes" added when the vocabulary cuts text by the finer
+rule (CHUNKINGS; the Rust module's comment): a vocabulary without the key
+cuts by "words", so every vocabulary written before the key keeps its bytes
+and its sha256.
+
 A vocabulary file written by another tokenizer version is refused: its
 ids would mean other tokens.
 """
@@ -27,18 +32,23 @@ __version__ = VERSION
 FORMAT = "wpt-bpe"
 BASE_SIZE = FIRST_MERGE  # 256 bytes, END and the 256 reserved ids
 FIRST_RESERVED, LAST_RESERVED = END + 1, FIRST_MERGE - 1  # ids encoding never produces, for the formats to name
+CHUNKINGS = ("words", "classes")  # the rules that cut text into chunks before merging; the first is the default
 WATCH_SECONDS = 5  # how often train tells its watcher how many merges it learned
 
 
 class Tokenizer:
     END = END
 
-    def __init__(self, merges):
+    def __init__(self, merges, chunking: str = CHUNKINGS[0]):
+        if chunking not in CHUNKINGS:
+            raise ValueError(f"unknown chunking {chunking!r}: one of {', '.join(CHUNKINGS)}")
         self.merges = [tuple(m) for m in merges]
-        self._codec = Codec(self.merges)
+        self.chunking = chunking
+        self._codec = Codec(self.merges, chunking)
 
     @classmethod
-    def train(cls, documents: Iterable[bytes], vocab_size: int, slots: int = SLOTS, merged=None) -> "Tokenizer":
+    def train(cls, documents: Iterable[bytes], vocab_size: int, slots: int = SLOTS, merged=None,
+              chunking: str = CHUNKINGS[0]) -> "Tokenizer":
         """Learn up to vocab_size - 513 merges from the documents.
 
         Fewer merges are learned when no pair of tokens occurs twice anymore.
@@ -53,11 +63,13 @@ class Tokenizer:
         if vocab_size < BASE_SIZE:
             raise ValueError(f"vocab_size must be at least {BASE_SIZE} (256 bytes, END and 256 reserved ids), "
                              f"got {vocab_size}")
-        trainer = Trainer(slots)
+        if chunking not in CHUNKINGS:
+            raise ValueError(f"unknown chunking {chunking!r}: one of {', '.join(CHUNKINGS)}")
+        trainer = Trainer(slots, chunking)
         for document in documents:
             trainer.add(document)
         if merged is None:
-            return cls(trainer.train(vocab_size - BASE_SIZE))
+            return cls(trainer.train(vocab_size - BASE_SIZE), chunking)
         done = threading.Event()
 
         def watch():
@@ -67,7 +79,7 @@ class Tokenizer:
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
         try:
-            return cls(trainer.train(vocab_size - BASE_SIZE))
+            return cls(trainer.train(vocab_size - BASE_SIZE), chunking)
         finally:
             done.set()
             watcher.join()
@@ -85,6 +97,8 @@ class Tokenizer:
 
     def to_bytes(self) -> bytes:
         document = {"format": FORMAT, "merges": [list(m) for m in self.merges], "tokenizer_version": VERSION}
+        if self.chunking != CHUNKINGS[0]:
+            document["chunking"] = self.chunking
         return json.dumps(document, sort_keys=True, separators=(",", ":")).encode() + b"\n"
 
     @classmethod
@@ -96,7 +110,7 @@ class Tokenizer:
             raise ValueError(f"vocabulary written by tokenizer {document.get('tokenizer_version')}; this is tokenizer "
                              f"{VERSION}, whose ids differ: learn a new vocabulary (an order that "
                              "asks for one, `wpt build-resources`) and train a new model on it")
-        return cls(document["merges"])
+        return cls(document["merges"], document.get("chunking", CHUNKINGS[0]))
 
     def save(self, path):
         Path(path).write_bytes(self.to_bytes())

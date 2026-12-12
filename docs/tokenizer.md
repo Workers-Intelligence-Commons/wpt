@@ -12,7 +12,14 @@ conversation or a document becomes in tokens belongs to the chat format
   use ([chat-format.md](chat-format.md), "Tokens").
 - Each learned merge adds the next id from 513 on.
 - Text is cut into chunks by ASCII whitespace only, so the tokens never
-  depend on a Unicode version.
+  depend on a Unicode version. A vocabulary may name the finer rule
+  `classes` instead (`"chunking": "classes"` in its file and in the
+  order's learned vocabulary): runs of letters (ASCII letters and every
+  non-ASCII byte), each digit alone, runs of ASCII punctuation, runs of
+  line ends and runs of other whitespace, a single space joining the
+  letters or punctuation after it. It still reads bytes only. A
+  vocabulary file without the key cuts by whitespace, so every vocabulary
+  learned before the rule keeps its bytes and its sha256.
 - Learning a vocabulary counts chunks in a table of a fixed size, so its
   memory does not grow with the data. The table's size is set in the
   code, never measured from the machine, and ties are broken by the

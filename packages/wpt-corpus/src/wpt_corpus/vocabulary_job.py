@@ -22,10 +22,10 @@ def vocabulary():
 def vocabulary_job(freight) -> dict:
     """Learn a vocabulary from the sample and write vocabulary.json: what the job answers."""
     settings = freight.settings
-    checked(settings, SAMPLE | {"vocab_size"}, "a vocabulary")
+    checked(settings, SAMPLE | {"vocab_size", "chunking"}, "a vocabulary")
     if settings.get("vocab_size") is None:
         raise ValueError("a vocabulary has a vocab_size")
     chosen, said = sample(freight, settings)
-    data, result = learn(texts(freight, chosen), settings["vocab_size"])
+    data, result = learn(texts(freight, chosen), settings["vocab_size"], settings.get("chunking", "words"))
     freight.write(FILE, data)
     return {**result, "selection": said}

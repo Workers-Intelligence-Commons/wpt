@@ -4445,3 +4445,26 @@ their direction agrees with the prediction, none is shown. The doubt
 on the instrument is withdrawn. Lesson, also for every past reading in
 this record: the "±" of the cost-adjusted score is not the threshold a
 verdict uses; read the verdict's line, which counts the seed spread.
+
+### A tokenizer cut by classes (asked by the person, 12/12, built at once)
+
+The person asks for A (letters, single digits, punctuation apart) and B
+(formatting units: indentation, line ends, runs of marks such as `**`,
+`##`, `->`) together, ablations later. Built as the tokenizer rule
+`classes`, named in the vocabulary file, so every older vocabulary keeps
+its bytes. `32-t100-classes`: 16,384 entries learned by that rule from
+the same 10 GB sample, trained on the reference's texts (`--corpus`) at
+the reference's bytes, so it compares with `0309` directly.
+
+- Mechanism: under whitespace-only chunks, merges are spent on chunks
+  glued to punctuation ("word,", "word.", "foo(bar)") and on arbitrary
+  number pieces; cutting by class frees those entries for whole words
+  and gives numbers one consistent spelling.
+- Predicted: written texts -0.02 to -0.05 bits per byte; bytes per
+  token falls (single digits, punctuation apart), so compute per byte
+  rises a little, which the score counts.
+- Refuted: no gain beyond one seed spread of a difference (about 0.034)
+  at three seeds, or a loss.
+- What it changes: a gain makes `classes` the rule of the next
+  vocabularies, the vocabulary-size trials included; no gain closes the
+  pre-tokenizer as a lever at this size.

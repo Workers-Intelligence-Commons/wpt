@@ -146,9 +146,11 @@ def corpus_parts(data: dict, bytes_per_token: float) -> list[dict]:
 
 def vocabulary_settings(data: dict) -> dict:
     """The settings of the vocabulary job of the vocabulary a data section learns: sample_bytes bytes of the plain
-    texts of its snapshot, with its shares and alpha, learning size entries."""
+    texts of its snapshot, with its shares and alpha, learning size entries; chunking only when the vocabulary
+    names a rule other than the default, so the requests of every vocabulary learned before it keep their keys."""
+    chunking = data["vocabulary"].get("chunking", "words")
     return {"shares": data.get("shares") or [], "alpha": alpha_of(data), "bytes": data["vocabulary"]["sample_bytes"],
-            "vocab_size": data["vocabulary"]["size"]}
+            "vocab_size": data["vocabulary"]["size"], **({} if chunking == "words" else {"chunking": chunking})}
 
 
 def measure_settings(data: dict) -> dict:

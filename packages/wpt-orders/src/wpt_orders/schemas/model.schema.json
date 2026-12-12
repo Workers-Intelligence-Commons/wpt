@@ -58,7 +58,8 @@
           "required": ["size", "sample_bytes"],
           "properties": {
             "size": {"type": "integer", "minimum": 513, "description": "the vocabulary's size in tokens, at least 513: the 256 bytes, END and the 256 reserved ids"},
-            "sample_bytes": {"type": "integer", "minimum": 1, "description": "the bytes of the plain texts it learns from, chosen in the data section's snapshot with its shares"}
+            "sample_bytes": {"type": "integer", "minimum": 1, "description": "the bytes of the plain texts it learns from, chosen in the data section's snapshot with its shares"},
+            "chunking": {"enum": ["words", "classes"], "description": "how text is cut into chunks before merging (docs/tokenizer.md): words, at ASCII whitespace, the default; classes, letters, single digits, punctuation, line ends and other whitespace apart"}
           }
         }
       ]
