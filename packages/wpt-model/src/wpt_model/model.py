@@ -108,6 +108,7 @@ from .carry import Fold
 from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
 from .engram import Engram, MemoryHead
+from .store import Store
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
@@ -456,6 +457,7 @@ class WPT(nn.Module):
                              config.head_facets)
         with drawn_as("memory-head"):
             self.memory_head = MemoryHead(config) if config.memory_head else None
+        self.store = Store(config) if config.store_orders else None  # buffers only, filled when it loads
         with drawn_as("embedding"):
             self.embedding = (TiedEmbedding(self.head) if config.tied_tables
                               else nn.Embedding(config.vocab_size, config.d_model))
@@ -587,7 +589,10 @@ class WPT(nn.Module):
                 read = self.final_norm(hidden)
                 if head_input and self.memory_head is not None:
                     raise ValueError("head_input: a model with a memory head scores through its ids too (memory_head)")
-                outputs = [read if head_input else self.head(read).float() + self._memory(idx, sequence)]
+                if head_input and self.store is not None:
+                    raise ValueError("head_input: a model with a store scores through its ids too (store.py)")
+                outputs = [read if head_input else self._stored(self.head(read).float() + self._memory(idx, sequence),
+                                                                 idx, sequence)]
                 if next_tokens is not None:
                     mtp = self._running(self.mtp, sequence)
                     outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
@@ -925,8 +930,12 @@ class WPT(nn.Module):
         the tokens read."""
         with reading_precision(ids):
             hidden, found, _ = self._hidden(ids, record, None, reading, features)
-            scores = self.head(self.final_norm(hidden)).float() + self._memory(ids, reading)
+            scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading), ids, reading)
         return (scores, hidden, found) if features else (scores, hidden)
+
+    def _stored(self, scores, ids, sequence):
+        """scores mixed with the store's distribution (store.Store.mix), or as they are without a store."""
+        return scores if self.store is None else self.store.mix(scores, ids, sequence)
 
     def _read_one_by_one(self, ids, cache, counts, undoable, features):
         """extend for a loop KV model: each of the call's tokens in turn, one

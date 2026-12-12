@@ -39,6 +39,7 @@ from wic_utils.files import sha256_file
 
 from .config import ModelConfig
 from .model import WPT
+from .store import FILE as STORE_FILE
 from .notice import DRAFTER_NAME
 
 CONFIG_NAME = "config.json"
@@ -77,9 +78,14 @@ def save_model(model: WPT, directory, tokenizer: bytes, tokenizer_name: str, max
     directory.mkdir(parents=True, exist_ok=True)
     _remove_model(directory)
     state = {k: v.detach().cpu().contiguous() for k, v in model.state_dict().items()}
+    stored = {k: state.pop(k) for k in [k for k in state if k.startswith("store.")]}  # its own file, in storage
     metadata = {**(metadata or {}), "tokenizer": tokenizer_name,
                 "tokenizer_sha256": hashlib.sha256(tokenizer).hexdigest(), **METADATA}
     (directory / TOKENIZER_NAME).write_bytes(tokenizer)
+    (directory / STORE_FILE).unlink(missing_ok=True)
+    if stored:
+        (directory / STORE_FILE).parent.mkdir(exist_ok=True)
+        save_file(stored, directory / STORE_FILE, metadata=metadata)
 
     shards = _split(state, max_shard_bytes)
     if len(shards) == 1:
@@ -184,13 +190,15 @@ def load_tokenizer(directory) -> bytes:
 
 def weight_files(directory) -> list[str]:
     """The names of a model folder's weight files, sorted: model.safetensors,
-    or the shards its index names. What "the weights" of a folder are,
-    wherever they are hashed or read."""
+    or the shards its index names, then its store's file when it has one
+    (store.FILE). What "the weights" of a folder are, wherever they are
+    hashed or read."""
     directory = Path(directory)
     index_path = directory / INDEX_NAME
+    store = [STORE_FILE] if (directory / STORE_FILE).exists() else []
     if index_path.exists():
-        return sorted(set(json.loads(index_path.read_text(encoding="utf-8"))["weight_map"].values()))
-    return [SINGLE_NAME]
+        return sorted(set(json.loads(index_path.read_text(encoding="utf-8"))["weight_map"].values())) + store
+    return [SINGLE_NAME] + store
 
 
 def weight_hashes(directory) -> dict[str, str]:
