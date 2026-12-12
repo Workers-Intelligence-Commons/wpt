@@ -26,11 +26,7 @@
         "tag": "encyclopedia",
         "share": 0.4
       }
-    ],
-    "vocabulary": {
-      "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
-      "size": 16384
-    }
+    ]
   },
   "model": {
     "engram_heads": 8,
