@@ -4491,3 +4491,14 @@ fused head and loss 7%; the rest are small kernels of the layers.
   this run reached its first update 4 minutes after start because its
   compile cache was unpacked for the first time; later runs read it
   locally.
+
+### The classes rule reads non-ASCII punctuation before its vocabulary is built
+
+Read against the papers, the first `classes` rule counted every non-ASCII
+byte as a letter, so `’`, `«`, `»`, `“`, `—` and the no-break space stuck
+to the words beside them (`l’homme` one chunk), unlike the Unicode-class
+rule of GPT-4 the papers measure. The rule now reads a fixed list of UTF-8
+sequences as punctuation or spaces: the no-break space, `¡ § « ¶ · » ¿`,
+U+2000 to U+206F and U+3000 to U+303F. The vocabulary of `32-t100-classes`
+had not been built yet, so the trial keeps its prediction and is built from
+this commit. Decided alone: the list, and keeping the name `classes`.

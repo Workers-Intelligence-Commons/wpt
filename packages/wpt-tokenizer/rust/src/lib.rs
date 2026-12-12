@@ -12,11 +12,15 @@
 //! results never depend on a Unicode version.
 //!
 //! A vocabulary learned with the rule `classes` cuts finer, still on bytes
-//! only (classes_chunks): runs of letters (ASCII letters and every byte from
-//! 0x80, so any non-ASCII character counts as a letter), each digit alone,
-//! runs of ASCII punctuation (so formatting marks such as `**`, `##`, `->`
-//! or `) {` stay units), runs of line ends, and runs of other whitespace
-//! (indentation); a single space joins the letters or punctuation after it.
+//! only (classes_chunks): runs of letters, each digit alone, runs of
+//! punctuation (so formatting marks such as `**`, `##`, `->` or `) {` stay
+//! units), runs of line ends, and runs of other whitespace (indentation); a
+//! single space joins the letters or punctuation after it. A non-ASCII
+//! character counts as a letter, except the punctuation and spaces of a fixed
+//! list of UTF-8 sequences (unit): the no-break space, `¡ § « ¶ · » ¿`, the
+//! General Punctuation block U+2000 to U+206F (so `’ “ ” — …` and the wide
+//! spaces) and the CJK punctuation U+3000 to U+303F. Unicode never moves a
+//! code point once assigned, so the list holds in every Unicode version.
 //!
 //! Training is deterministic: the merges are the same on any machine and with any number of threads, and
 //! when two pairs are equally frequent the pair with the smaller (left, right) ids wins. Chunks
@@ -98,11 +102,28 @@ fn class(b: u8) -> Class {
     }
 }
 
+/// The class of the character that starts at `data[i]`, and its length in bytes (module comment).
+fn unit(data: &[u8], i: usize) -> (Class, usize) {
+    if data[i] < 0x80 {
+        return (class(data[i]), 1);
+    }
+    match &data[i..] {
+        [0xC2, 0xA0, ..] => (Class::Space, 2),                                   // no-break space
+        [0xC2, 0xA1 | 0xA7 | 0xAB | 0xB6 | 0xB7 | 0xBB | 0xBF, ..] => (Class::Punct, 2), // ¡ § « ¶ · » ¿
+        [0xE2, 0x80, 0x80..=0x8A | 0xAF, ..] => (Class::Space, 3),               // U+2000..200A, U+202F
+        [0xE2, 0x80, 0xA8 | 0xA9, ..] => (Class::LineEnd, 3),                    // U+2028, U+2029
+        [0xE2, 0x80, 0x80..=0xBF, ..] | [0xE2, 0x81, 0x80..=0xAF, ..] => (Class::Punct, 3), // U+2000..206F
+        [0xE3, 0x80, 0x80, ..] => (Class::Space, 3),                             // U+3000
+        [0xE3, 0x80, 0x81..=0xBF, ..] => (Class::Punct, 3),                      // U+3001..303F
+        _ => (Class::Letter, 1),
+    }
+}
+
 /// Cut `data` by the rule `classes` (module comment).
 fn classes_chunks(data: &[u8]) -> Vec<&[u8]> {
     let n = data.len();
     // a space directly followed by letters or punctuation starts their chunk
-    let joins = |i: usize| data[i] == b' ' && i + 1 < n && matches!(class(data[i + 1]), Class::Letter | Class::Punct);
+    let joins = |i: usize| data[i] == b' ' && i + 1 < n && matches!(unit(data, i + 1).0, Class::Letter | Class::Punct);
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
@@ -110,19 +131,15 @@ fn classes_chunks(data: &[u8]) -> Vec<&[u8]> {
         if joins(i) {
             i += 1;
         }
-        let kind = class(data[i]);
-        i += 1;
-        match kind {
-            Class::Digit => {}
-            Class::Letter | Class::Punct | Class::LineEnd => {
-                while i < n && class(data[i]) == kind {
-                    i += 1;
+        let (kind, len) = unit(data, i);
+        i += len;
+        if kind != Class::Digit {
+            while i < n && !(kind == Class::Space && joins(i)) {
+                let (next, len) = unit(data, i);
+                if next != kind {
+                    break;
                 }
-            }
-            Class::Space => {
-                while i < n && class(data[i]) == Class::Space && !joins(i) {
-                    i += 1;
-                }
+                i += len;
             }
         }
         out.push(&data[start..i]);
@@ -723,6 +740,15 @@ mod tests {
         let shown: Vec<&str> = classes_chunks(text).iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
         assert_eq!(shown, vec![" ", " if", " (", "x", " ==", " ", "2", "0", "2", "4", ")", " {", "\n\n", "   ",
                                " **", "été", "**", " ok", ";", "\r\n", "\t", "-", " a", "->", "b", " "]);
+    }
+
+    #[test]
+    fn classes_read_non_ascii_punctuation_and_spaces_as_such() {
+        let text = "l’homme dit\u{a0}: «\u{202f}oui\u{202f}» — “ok”… ¿qué?".as_bytes();
+        assert_eq!(classes_chunks(text).concat(), text);
+        let shown: Vec<&str> = classes_chunks(text).iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
+        assert_eq!(shown, vec!["l", "’", "homme", " dit", "\u{a0}", ":", " «", "\u{202f}", "oui", "\u{202f}", "»",
+                               " —", " “", "ok", "”…", " ¿", "qué", "?"]);
     }
 
     fn counted(slots: usize, chunks: &[&str]) -> Vec<(String, u64, u64)> {
