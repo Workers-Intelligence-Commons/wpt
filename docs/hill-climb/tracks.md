@@ -4398,3 +4398,15 @@ on the cost-adjusted score through the footprint (1.09M to 0.70M
 parameters, about -0.06) and loses less than that in bits per byte;
 65,536 loses on both. Refuted if 4,096 loses more than 0.06 in bits per
 byte.
+
+**`32-t100-v4k` and `32-t100-v64k`, how they run (the person agreed, 12/12).**
+Each learns its vocabulary from the same snapshot, shares and 10 GB
+sample as the family's 16,384 (`wpt build-resources`, queued after the
+loops). Each then trains on the reference's own corpus delivery
+(`wpt train --corpus c5f8360e`), its extracted texts made into the new
+tokens, so all three read the same texts in the same order. Their
+`total_tokens` (140M and 95M now, guesses) is set from each vocabulary's
+measured bytes per token, so each reads the reference's bytes: the
+compute per byte changes with the vocabulary, which the cost-adjusted
+score counts. The fixed texts are scored per byte, so the three compare
+directly. Predictions as written above.
