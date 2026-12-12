@@ -40,7 +40,8 @@ def test_the_purity_job_counts_each_plain_text_and_piece_and_writes_the_passages
                                                                ("d-3", 0), ("d-3", 1)]
     by = {(one["id"], one["piece"]): one for one in counted}
     assert by["d-2", None]["noise"] == by["d-2", None]["cut"] == 0
-    assert set(by["d-0", None]["rules"]) >= {"pmc-citation", "pandoc-anchor", "pandoc-subscript"}
+    assert set(by["d-0", None]["rules"]) >= {"pmc-citation", "pandoc-anchor"}
+    assert "pandoc-subscript" not in by["d-0", None]["rules"]  # a measure cuts nothing: purity does not read it
     assert by["d-0", None]["rules"]["pmc-citation"] == [1, len(" \\[[@B5],[@B6]\\]")]
     assert by["d-3", 1]["rules"]["irc-nick-change"] == [1, len("=== a is now known as b\n")]
     # a passage is named by its text, revision and piece, its places counted from that piece's start
@@ -54,7 +55,6 @@ def test_the_purity_job_counts_each_plain_text_and_piece_and_writes_the_passages
             assert contents[one["id"], one["piece"]][start:end]
     pandoc = [contents["d-0", None][start:end] for rule, start, end in cut[0]["passages"] if rule == "pandoc-anchor"]
     assert pandoc == [" {#sec1}"]
-    assert not any(rule == "pandoc-subscript" for line in cut for rule, _, _ in line["passages"])  # counted only
     assert result["texts"] == 3 and result["long_texts"] == 1 and result["items"] == 1
     assert result["characters"] == sum(one["characters"] for one in counted)
 
@@ -273,3 +273,39 @@ def test_a_passage_a_rule_cuts_ends_a_paragraph_and_never_lies_in_one():
     cut = [(start, end) for one in lines(done["files"][PASSAGES]) for _, start, end in one["passages"]]
     spans = [span for one in lines(done["files"][LOCATIONS]) for span in one["spans"]]
     assert all(end <= low or start >= high for start, end in spans for low, high in cut)
+
+
+def test_the_rules_read_without_the_patches_find_what_they_find_on_the_whole_text_outside_the_patches():
+    """Every rule that cuts, read on the whole text, then each passage kept outside the patches: the same passages."""
+    from wpt_corpus.noise.regions import Text, merged
+    from wpt_corpus.noise.rules import BY_NAME, RULES
+    from wpt_corpus.purity.slice import PATCH, WHOLE, found
+
+    noisy = "Line with a trailing space   \n\n\n\n\nAn {#anchor} here.\n"
+    commit = ("=== .git/history/c1\nFrom c1 Mon Sep 17 00:00:00 2001\nFrom: A <a@example.org>\n"
+              "Date: Mon, 6 Jan 2020 10:00:00 +0000\nSubject: [PATCH] Fix   \n\n" + noisy +
+              "---\ndiff --git a/a.txt b/a.txt\n+" + noisy + "\n\n\n\n+more   \n")
+    for text in ["=== README.md\n" + noisy + commit + "=== b.txt\n" + noisy, commit + commit, noisy]:
+        held = Text(text)
+        patches = merged(BY_NAME[PATCH].find(held))
+        expected = {}
+        for rule in RULES:
+            if not rule.cut:
+                continue
+            spans = rule.find(Text(text))
+            if rule.name not in WHOLE:
+                spans = [(low, high) for start, end in spans for low, high in _outside(start, end, patches)]
+            if spans:
+                expected[rule.name] = spans
+        assert found(held) == expected
+
+
+def _outside(start: int, end: int, patches: list) -> list:
+    parts = []
+    for low, high in patches:
+        if low > start:
+            parts.append((start, min(end, low)))
+        start = max(start, high)
+        if start >= end:
+            return [part for part in parts if part[0] < part[1]]
+    return [part for part in [*parts, (start, end)] if part[0] < part[1]]

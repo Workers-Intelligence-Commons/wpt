@@ -19,14 +19,67 @@ import json
 from bisect import bisect_right
 
 from ..duplicates.paragraphs import empty_counts, signed_one
-from ..noise.detect import counts, found_in, passages
+from ..noise.detect import counts, passages
 from ..noise.regions import Text, merged, size
-from ..noise.rules import BY_NAME
+from ..noise.rules import BY_NAME, RULES
 from ..noise.summary import Summary
 from .history import facts
 
 GENRES = ("repository", "research-paper", "encyclopedia", "other")
 PATCH = "git-patch"
+WHOLE = (PATCH, "git-header")  # the rules read on the whole text: every other reads it without its patches
+OUTSIDE = tuple(rule for rule in RULES if rule.cut and rule.name not in WHOLE)
+
+
+def _without(text: str, patches: list) -> tuple[str, list[int], list[int]]:
+    """(text without the patches (sorted, not overlapping), where each part kept begins in it, and in text)."""
+    parts, here, there, at, length = [], [], [], 0, 0
+    for start, end in [*patches, (len(text), len(text))]:
+        if start > at:
+            parts.append(text[at:start])
+            here.append(length)
+            there.append(at)
+            length += start - at
+        at = max(at, end)
+    return "".join(parts), here, there
+
+
+def _placed(spans: list, here: list[int], there: list[int], length: int) -> list:
+    """spans of the text without its patches, as places of the whole text: a span over a patch's place cut in two."""
+    found, ends = [], [*here[1:], length]
+    for start, end in spans:
+        at = bisect_right(here, start) - 1
+        while at < len(here) and here[at] < end:
+            low, high = max(start, here[at]), min(end, ends[at])
+            if low < high:
+                found.append((there[at] + low - here[at], there[at] + high - here[at]))
+            at += 1
+    return found
+
+
+def found(held: Text) -> dict:
+    """{rule name: its passages} of the rules that cut and found any. A patch is kept whole or removed whole, so no
+    rule but the patch's and the header's reads inside one: each other rule reads the text without its patches,
+    where the lines around a patch stay as they were, since a patch begins at a line's start and ends at its file's
+    end. The measures, which cut nothing, are not read."""
+    spans = {}
+    for name in WHOLE:
+        one = BY_NAME[name].find(held)
+        if one:
+            spans[name] = one
+    patches = merged(spans.get(PATCH, []))
+    if patches:
+        text, here, there = _without(held.text, patches)
+        rest = Text(text, held.opening)
+    else:
+        rest, here = held, None
+    for rule in OUTSIDE:
+        one = rule.find(rest)
+        if one and here is not None:
+            one = _placed(one, here, there, len(rest.text))
+        if one:
+            spans[rule.name] = one
+    return spans
 
 
 def genre(tags) -> str:
@@ -86,8 +139,8 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
     for entry, content, opening in item:
         text = content.decode("utf-8")
         held = Text(text, opening)
-        spans, tallies = found_in(held)
-        line = counts(entry, text, spans, tallies)
+        spans = found(held)
+        line = counts(entry, text, spans)
         counted.append(line)
         summary.add(line, pieced=entry["piece"] is not None)
         one = passages(entry, spans)
