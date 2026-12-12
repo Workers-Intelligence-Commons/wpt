@@ -28,16 +28,25 @@ each setting off at its default:
   The windows, their tokens and the text read are the same as without it:
   only which rows are free changes. A step resumed in that span ties the
   rows again; one resumed after it leaves them free.
+
+grow_at: for a model grown in depth (ModelConfig.grow_from), the share of
+the step's updates it trains on its shallow layers; after that many
+updates (rounded half up, at least 1) it grows (WPT.grow) and every later
+update trains the whole model. 0: no growth, refused for a model with
+grow_from; a model without it, or grown already, ignores it.
 """
+
+import math
 
 import torch
 
-from wpt_training import WINDOWS, TextMethod
+from wpt_training import WINDOWS, StepFailed, TextMethod
 from wpt_training.plugins import PluginError
 
 READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
-            "through_store_min_count": 2, "parts_start": False, "parts_rows": 0, "parts_free": 0.3}
+            "through_store_min_count": 2, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
+            "grow_at": 0.0}
 
 
 def check(settings):
@@ -69,6 +78,12 @@ class NextToken(TextMethod):
         super().begin(model, environment, run, segment, strategy)
         self.steps, self.model, self._started = run.steps, model, False
         self._weigh_mtp()
+        share = self.settings["grow_at"]
+        if not 0 <= share < 1:
+            raise StepFailed(f"grow_at {share}: a share of the updates, from 0 to less than 1")
+        if not share and not getattr(model, "grown", True):
+            raise StepFailed("the model has grow_from and grow_at is 0: it would train its shallow layers alone "
+                             "to the end; give grow_at the share of the updates before it grows")
         orders = self.settings["through_store"]
         if orders and self.store is None:
             from wpt_training.through_store import ThroughStore
@@ -137,6 +152,11 @@ class NextToken(TextMethod):
         """The last update with rows made from their parts."""
         return round(self.settings["parts_free"] * self.steps)
 
+    def _grows_after(self):
+        """The update after which the model grows, or None."""
+        share = self.settings["grow_at"]
+        return max(1, math.floor(share * self.steps + 0.5)) if share else None
+
     def after_update(self, step):
         self.next_step = step + 1
         self._weigh_mtp()
@@ -145,6 +165,8 @@ class NextToken(TextMethod):
             self.store.update(lambda sums: strategy.reduce(sums.to(strategy.device)).cpu())
         if self.model is not None and getattr(self.model, "tied_rows", None) is not None and step >= self._tied_until():
             self.model.free_table()
+        if step == self._grows_after() and not self.model.grown:
+            self.model.grow()
 
     def _weigh_mtp(self):
         s = self.settings
@@ -158,6 +180,9 @@ class NextToken(TextMethod):
         if self.store is not None and "store" in state:
             self.store.load_state_dict(state["store"])
         self._weigh_mtp()
+        grows = self._grows_after()
+        if grows is not None and self.next_step > grows and not self.model.grown:
+            self.model.set_grown()  # the checkpoint's weights are the grown model's
 
 
 def start(settings):

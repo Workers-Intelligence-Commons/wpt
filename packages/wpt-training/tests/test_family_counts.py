@@ -52,13 +52,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         assert one_table == everything - built.head.weight.numel(), size  # the embedding table is gone
         # a loop over the first half: the loop's output and the coda's first sublayer take the sums of one
         # boundary, and nothing else changes
-        looping = {**model, "loops": 1, "loop_layers": config.first_half, "layer_losses": 0.0}  # no loss of its own
+        looping = {**model, "loops": 1, "loop_layers": config.first_half, "layer_losses": 0.0, "grow_from": {}}  # no loss of its own
         with torch.device("meta"):
             coda = WPT(ModelConfig(vocab_size=32768, block_size=32768, **looping))
         assert sum(p.numel() for p in coda.parameters()) == everything, size
         assert counts.parameters(looping, 32768) == (everything - tables, everything), size
         # loop KV: each window and exact layer's Memory
-        recalling = {**model, "loops": 1, "loop_layers": None, "loop_kv": True, "value_residual": False, "loop_decay": 1, "layer_losses": 0.0,
+        recalling = {**model, "loops": 1, "loop_layers": None, "loop_kv": True, "value_residual": False, "loop_decay": 1, "layer_losses": 0.0, "grow_from": {},
                      "memory_head": 0, "delta_layers": []}  # Loop KV excludes these
         with torch.device("meta"):
             kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())
