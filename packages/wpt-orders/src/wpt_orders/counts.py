@@ -34,7 +34,7 @@ import math
 
 # what wpt_model fixes for every model
 SHARED_EXPERTS = 2
-HASH_LAYERS = 3                  # the first 3 layers' experts are hash-routed, without a router
+HASH_LAYERS = 3                  # unless the order says (hash_layers): the first 3 layers' experts are hash-routed
 CONV_KERNEL = 4                  # Engram's short convolution
 KEY_MEMORY_HEADS = 4             # a memory of product keys' queries per token (wpt_model.key_memory)
 KEY_MEMORY_TOP = 16              # the rows each of its heads reads
@@ -143,7 +143,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     layers = []
     for number, kind in enumerate(layer_kinds(model), start=1):
         own = attention["delta" if number in model.get("delta_layers", ()) else kind]
-        count = own + experts(number <= HASH_LAYERS) + 2 * norm + 2 * mix
+        count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix
         count += memory(model) if kind != "sparse" else 0
         count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
         count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights

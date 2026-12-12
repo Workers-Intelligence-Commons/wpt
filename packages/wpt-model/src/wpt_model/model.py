@@ -120,7 +120,6 @@ from .residuals import Residuals, group_ends
 from .sequence import WHOLE, Carried, Split
 from .ttt import changes
 
-HASH_LAYERS = 3   # the first 3 layers' experts are hash-routed
 CHUNK = 4096  # tokens whose scores a summed loss holds at once: the 32,768 scores of each take most of a pass's memory
 COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of layer, times window lengths, times steps
 
@@ -175,7 +174,7 @@ class Layer(nn.Module):
             else:
                 self.attention = WindowAttention(config, mixes=mixes, number=number)
         with drawn_as("experts"):
-            self.experts = Experts(config, hashed=number <= HASH_LAYERS, ttt=changes(number), pool=pool)
+            self.experts = Experts(config, hashed=number <= config.hash_layers, ttt=changes(number), pool=pool)
         with drawn_as("engram"):
             self.engram = Engram(config) if number in config.engram_layers else None
         with drawn_as("key-memory"):
@@ -426,7 +425,7 @@ class WPT(nn.Module):
         P, pools = config.expert_pool, {}
         if P > 1:  # the router-balanced layers, P after P, share a pool of their routed experts
             pooled = []
-            for first in range(HASH_LAYERS + 1, config.n_layer + 1, P):
+            for first in range(config.hash_layers + 1, config.n_layer + 1, P):
                 with drawn_as("pool", first):
                     pooled.append(ExpertPool(config, P))
                 pools.update((number, pooled[-1]) for number in range(first, first + P))

@@ -5,8 +5,8 @@ space,
     z = W_down x;  u = sum over chosen experts i of p_i E_i(z)
     y = sum of the shared experts(x) + W_up RMSNorm(u)
 
-chosen by a fixed hash of the token id in the first 3 layers, and by a
-router balanced with Quantile Balancing after. With expert_groups G above
+chosen by a fixed hash of the token id in the first hash_layers layers
+(ModelConfig), and by a router balanced with Quantile Balancing after. With expert_groups G above
 1 (Grouped Mixture-of-Experts, arXiv 2611.36205), the latent z is cut
 into G slices, each with n experts of its own working on it and its own
 choice of k of them, the router scoring the n experts of every slice and

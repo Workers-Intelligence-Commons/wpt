@@ -56,6 +56,8 @@ class ModelConfig:
     null_experts: int = 0   # router choices that compute nothing, beside each group's n_experts: a token that picks
                             # some uses fewer experts, top_k * n / (n + null) on average under balancing (experts.py)
     context_routing: bool = False  # the routers read their input less the token's embedding (experts.Experts)
+    hash_layers: int = 3    # the first layers whose experts are chosen by a fixed hash of the token id, without a
+                            # router (experts.py); 0: every layer routed; n_layer or more: none routed
     delta_layers: tuple = ()  # window layers (numbered from 1) whose attention is a Gated DeltaNet (delta.py)
     key_memory_layers: tuple = ()  # layers (numbered from 1) whose experts sublayer reads a memory of product keys
     key_memory_rows: int = 0  # that memory's rows, a square (key_memory.KeyMemory)
@@ -95,7 +97,7 @@ class ModelConfig:
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
             object.__setattr__(self, "loop_decay", None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -129,8 +131,10 @@ class ModelConfig:
             problems.append("engram_word must be 0 (no word) or at least 2")
         if not 0 < self.shared_capacity <= 1:
             problems.append("shared_capacity must be above 0 and at most 1")
-        if self.expert_pool > 1 and (self.n_layer - 3) % self.expert_pool:  # model.HASH_LAYERS: 3
-            problems.append("expert_pool must divide the router-balanced layers, all but the first 3")
+        if self.hash_layers < 0:
+            problems.append("hash_layers must be at least 0")
+        if self.expert_pool > 1 and max(self.n_layer - self.hash_layers, 0) % self.expert_pool:
+            problems.append("expert_pool must divide the router-balanced layers, all but the first hash_layers")
         if self.expert_pool > 1 and self.expert_groups > 1:
             problems.append("expert_pool and expert_groups cannot be set together")
         if self.differential and self.attention_heads % 2:

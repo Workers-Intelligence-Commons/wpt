@@ -940,3 +940,19 @@ def test_segments_carry_a_gated_deltanet_s_state_and_convolutions():
             out.append(layer(x[:, start:start + size], place))
             carried, start = place.passed, start + size
     assert torch.allclose(torch.cat(out, 1), expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("hash_layers", [0, 2, 99])
+def test_the_layers_hash_layers_names_route_by_the_token_and_the_others_by_a_router(few_chosen, hash_layers):
+    # the first hash_layers layers choose their experts by a hash of the token id and hold no router, the others
+    # hold one; the parameters are those wpt_orders.counts counts, and an update reaches every router there is
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300, "hash_layers": hash_layers}
+    model = WPT(ModelConfig(**config))
+    hashed = [layer.experts.hashed for layer in model.layers]
+    assert hashed == [number <= hash_layers for number in range(1, len(hashed) + 1)]
+    assert counts.parameters(config, config["vocab_size"])[1] == sum(p.numel() for p in model.parameters())
+    model(torch.randint(50, (2, 300))).float().logsumexp(-1).mean().backward()
+    routers = [p for name, p in model.named_parameters() if ".router" in name]
+    assert len(routers) == sum(not h for h in hashed) and all(p.grad is not None for p in routers)

@@ -149,6 +149,8 @@
                         "description": "above 1, each run of this many router-balanced layers shares one pool of their routed experts, n_experts for each of them, every layer choosing among the whole pool with its own router (Mixture of Reused Experts); must divide the router-balanced layers; absent or 1: every layer has its own"},
         "differential": {"type": "boolean",
                          "description": "the attention heads go in pairs, each pair's output RMSNorm(o_a - lambda o_b) (1 - lambda_init) with a learned lambda, the difference of two attention maps over the same values (Differential Transformer); attention_heads must be even; absent or false: every head on its own"},
+        "hash_layers": {"type": "integer", "minimum": 0,
+                        "description": "the first layers whose experts are chosen by a fixed hash of the token id, with no router; 0: every layer routed; the number of layers or more: none routed; absent: 3"},
         "null_experts": {"type": "integer", "minimum": 0,
                          "description": "router choices beside each group's n_experts that compute nothing: a token that picks some uses fewer experts, top_k x n_experts / (n_experts + null_experts) on average once balanced (MoE++); hash-routed layers have none; absent or 0: none"},
         "sigsoftmax": {"type": "boolean",
