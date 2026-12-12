@@ -4054,3 +4054,24 @@ between points, matrices only:
   nothing of how much signal a layer gets. A measure of the signal would
   read the gradients' norms before the orthogonalization, which the kept
   points do not hold.
+
+### Next to build: the counts as soft targets (no store at use)
+
+The store built before training (same counts, contexts of 1 to 4 seen
+twice, each context's continuations cut to its 16 most frequent), read by
+the training method: at each place whose context the store holds, the
+loss adds β times the cross-entropy against the store's distribution,
+Σₑ qₑ (log Σ exp s − sₑ) over the context's continuations e. That needs
+the scores at the continuations only (the hidden state times each
+continuation's row of the tied table) and the log-sum-exp the next-token
+loss already computes, so the scores of the whole vocabulary are never
+held. The store is dropped when the model is saved: footprint unchanged,
+training compute up by the sparse products (16 per token, small against
+the head's 16,384).
+
+- **Already known**: distillation from a teacher helps most when the
+  student reads few tokens (`teachers-and-specialists.md`); an N-gram
+  teacher is the cheapest teacher there is, with no training compute of
+  its own. Nothing here measures it.
+- To write before it runs: the prediction against `32-t100` and β at both
+  ends (0.1 and 1), as a dose.
