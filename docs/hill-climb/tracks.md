@@ -3804,3 +3804,30 @@ store of measure C is 106M tokens; kept as the tokens and a suffix array,
 My recommendation: 3 for the store itself, and 4 as the next trial, since
 it turns the finding into a change of the objective that the score
 already knows how to judge.
+
+### Where the store's gain sits, and the store pruned (written before it runs)
+
+From measure C's own output (`ngram-0260.json`), full store: 70% of the
+gain comes from tokens whose longest context found is 2 or 3 tokens
+(37% and 34%; median counts of those contexts 25 and 4), 15% from 4
+tokens, 3% from 1 token, 11% from 5 to 8. So what the weights did not
+keep is mostly word pairs and triples seen a few times, not long
+passages.
+
+**Measure C2** (`runs/hill/ngram_prune.py`, on the Windows processor,
+beside the queue): contexts of 1 to 4 tokens over the whole store, only
+the (context, next token) pairs seen at least m times kept, m = 1, 2, 4,
+8, 32; gain per m with the same fitting on half the texts, and the
+entries kept.
+
+- Predicted: at m = 1, about 0.11 (the 88% of the gain that contexts of
+  1 to 4 carry), with some 150M entries; at m = 8, under 0.04 with some
+  10M. Under the strict count (an entry at 8 bytes, 4 parameters' worth
+  at 2 bytes each), the store costs 0.05 × log2(1 + 4E / 2.9M) bits, so
+  no m pays: 0.19 at E = 10M.
+- Refuted: an m whose gain beats that cost. Then strict counting is
+  enough for a pruned store to win, and solution 1 needs no ruling of
+  value, only the bytes of a real store.
+- What it changes either way: the gain against the entries is the curve
+  any ruling of the person would be applied to, so it is measured before
+  they rule.
