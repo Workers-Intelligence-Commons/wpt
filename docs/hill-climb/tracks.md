@@ -3621,3 +3621,39 @@ queued after the update sizes.
   gives it at a lower cost (a product into a smaller space, or the queries
   only). Not shown: the stream keeps the identity well enough at this depth,
   and the idea is written closed for this regime, open for deeper models.
+
+### The first four commands failed, two faults of mine (2026-12-12, 14:40)
+
+Read from the queue's record once seeds 4 and 5 should have ended:
+
+- **Seed 4 (`cobaye-0288`) crashed in stage 8, twice** (the job restarts
+  once by itself). Its worker started five minutes after the command, after
+  the repeat mode was pushed, so it trained with `--repeat` on. In stage 8
+  (windows of 16,384 tokens) the sparse layers take the path by rows, whose
+  ordered lists of choosers I had built with a boolean mask and a
+  `bincount`; both wait on the host, which a pass recorded as a CUDA graph
+  forbids ("operation not permitted when stream is capturing"). The six
+  kernel tests had passed because none recorded a graph. Fixed at
+  `b6e4a76ffb`: the pairs are sorted with the empty ones past every row, and
+  each list's start is found by `searchsorted`, with nothing read back; a
+  test now records the lists in a CUDA graph and compares them with the
+  queries' order.
+- **Seed 5 (`cobaye-0289`) was refused** by the order: the ablation rows I
+  had written twice. Fixed earlier (`83d1b16308`).
+- Both evaluations failed for want of their model.
+- A lesson for the queue: a push to the branch changes what a queued command
+  runs as soon as its worker starts, which can be minutes after the command.
+  From here, a change of code reaches the queue only through commands that
+  name a commit.
+
+The control runs `0290` to `0292` were made from commits with the fault and
+are replaced; the queue from its line 7 is rewritten on commits of the fixed
+code. New numbers, so no folder is reused: the control at size 32 is
+`0303` and `0304` (`--repeat`) and `0305` (`--no-repeat`); the control at 64
+keeps `0293` and `0294`; seeds 4 and 5 are trained again with `--repeat` as
+`0306` and `0307`, since the reference trains in that mode from now on;
+then `0293` is read against `0262` with the five seeds, and the trials
+`0295` to `0302` follow as written above, each read against `0293` with
+seeds 1 to 5. The spread mixes three seeds trained without the repeat and
+two with it; the mode changes only roundings, so it should not move a
+seed's level, a guess that the two groups' levels will test.
