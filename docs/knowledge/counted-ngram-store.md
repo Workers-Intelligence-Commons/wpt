@@ -1,0 +1,85 @@
+# Does a store of counted N-grams, mixed into a small model's prediction, pay for its size?
+
+This file asks one question: whether counts of what followed each short
+context in the training text, kept beside a trained model and mixed into
+its next-token probabilities at use, make the model better once the
+store's size is counted. The store is never trained: it is counted from
+the tokens the model read. Learned tables read by the last tokens, as in
+*Engram*, are another question ([lookup-memory.md](lookup-memory.md)).
+
+## Answer
+
+- **A small model does not keep what its own training text holds about
+  word pairs and triples.** Counts over the same tokens it trained on,
+  mixed into its prediction, lower its bits per byte on hand-written
+  texts it never read by 0.16 to 0.17 when the model holds about 1M
+  parameters and has read 100 tokens per parameter. **measured here**,
+  three seeds; the spread between seeds (0.008) is a twentieth of the
+  gain.
+- **The gain pays for the store under a storage rate.** The store, 230
+  times the model's own weights in bytes, counts at a hundredth of a
+  byte of memory per byte stored (the store is read by a few lookups per
+  token, from a disk or flash): the cost-adjusted score gains 0.079 to
+  0.086 with an error of 0.004. Counted as memory, byte for byte, no
+  store size pays. **measured here**, three seeds; the rate is a ruling of
+  value, not a measure ([docs/evaluation.md](../evaluation.md)).
+- **The gain comes from short contexts seen a few times.** 70% of it
+  comes from tokens whose longest known context is 2 or 3 tokens (median
+  counts 25 and 4), 15% from 4 tokens, 11% from 5 to 8. **measured
+  here**, one model. The mechanism, a **hypothesis**: a model whose width
+  is small against its vocabulary cannot hold a distinct next-token
+  distribution for each of the millions of pairs and triples it read,
+  while the store holds each one exactly. Its inductive bias is the
+  N-gram's: what follows a short context depends on that context alone.
+- **The gain grows with the logarithm of the store.** Each doubling of
+  the tokens counted adds about 0.032 bits per byte between a sixteenth
+  and the whole of the text, without yet falling. **measured here**, one
+  model, three store sizes. Keeping only the continuations seen at least
+  m times shrinks the store faster than the gain: m = 2 keeps 21% of the
+  entries and 92% of the gain, m = 4 keeps 7% and 75%, m = 8 keeps 3%
+  and 58%. **measured here**, one model.
+- **The gain should shrink as the model grows**, since a wider model
+  holds more of the pairs and triples itself. **hypothesis**: nothing here
+  measures it at a second size. Published interpolations of N-gram counts
+  with large language models still lower their perplexity (*Infini-gram*,
+  2024, arXiv 2401.17377; *kNN-LM*, 2019, arXiv 1911.00172, with stored
+  hidden states instead of counts), so the gain does not vanish at once.
+
+## Evidence
+
+- **The store as a model part** (cobaye `32-t100`: about 1.09M
+  parameters, 100 tokens per parameter, vocabulary 16,384, width 32;
+  orders `0309`, `0311`, `0312`, seeds 0, 2, 3; RTX 5080 Laptop; commit
+  ea9d87f60a for the store). Contexts of 1 to 4 tokens, continuations
+  seen at least twice: 17.6M contexts and 36.0M continuations, 498 MB.
+  At each token the longest context the store holds is mixed with the
+  model by a weight per context length and per bucket of the context's
+  count, fitted on 2M held-out tokens no step trained on. Hand-written
+  texts: -0.165, -0.172, -0.164 bits per byte; held-out texts: -0.230,
+  -0.239, -0.217; cost-adjusted score -0.079, -0.086, -0.079 (the
+  footprint term +0.086). The prediction written before was +0.12 to
+  +0.20 bits per byte and +0.04 to +0.12 net.
+- **The store before it was a part** (cobaye `64-lr3.2e-2`, 2.9M
+  parameters, 37 tokens per parameter, one model, measured outside the
+  model on the processor). Stores of 1/16, 1/4 and all of the 106M
+  tokens, contexts of 1 to 8: gains 0.005, 0.071 and 0.132 bits per byte
+  on held-out text. Contexts of 1 to 4 with continuations seen at least
+  m = 1, 2, 4, 8, 32 times: 170M, 35.0M, 11.8M, 5.0M and 1.07M entries,
+  gains 0.134, 0.124, 0.101, 0.078 and 0.034.
+- A confound named before every measure: the store is counted from the
+  model's own training text. The gain says what the weights did not
+  keep; on a text far from the corpus the store finds fewer contexts,
+  and the hand-written texts, which the corpus never held, are where the
+  gain was read for that reason.
+
+## Open
+
+- The whole `pretraining` battery on a model with a store: its
+  guardrails, recall and copying above all, which a store could help or
+  harm.
+- A second size, to see how fast the gain falls as the model widens.
+- The store read during training, as soft targets for the next token,
+  then dropped: whether the weights learn what the store holds, which
+  would bring part of the gain at no cost of use.
+- The pruned store as a model part: m = 4 or 8 against m = 2 under the
+  storage rate.

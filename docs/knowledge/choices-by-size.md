@@ -99,6 +99,13 @@ direction for most choices and a value for few.
 
 ### What a small model must do differently
 
+- **A store of counted N-grams beside it.** At about 1M parameters and
+  100 tokens per parameter, counts of 1 to 4 tokens over its own training
+  text, mixed into its prediction, gain 0.16 to 0.17 bits per byte on
+  hand-written texts and 0.08 on the cost-adjusted score with the store
+  counted as storage ([counted-ngram-store.md](counted-ngram-store.md)).
+  **measured here**, three seeds, one size; the gain should shrink as
+  the model widens.
 - **A rate of its own.** A model of 2.9M parameters with NorMuon trains
   best at a peak rate near 0.026 to 0.032, eight times the rate it took
   from a model 4 to 16 times wider, and gains 0.07 bits per byte from it
