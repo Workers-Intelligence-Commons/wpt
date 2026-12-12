@@ -3559,3 +3559,28 @@ against `0293` with the five seeds. Queued after the ablations, 80 minutes.
   same pair at width 96 to see whether it pays more as the model widens. All
   routers better than three hashed layers: the 3 fixed in the code was wrong
   for this regime.
+
+### The size of an update at both extremes (written before they run)
+
+Ready trial 2 of 8/12, rows already in the family: `64-b32k-lr3.2e-2` (a
+quarter of the tokens per update, four times the updates, `cobaye-0300`) and
+`64-b524k-lr3.2e-2` (four times the tokens, a quarter of the updates,
+`cobaye-0301`), at the rate 0.032, with `--repeat`, read against `0293` with
+the five seeds. Queued after the routers, 80 minutes.
+
+- **Rival hypotheses.** (a) The number of updates binds: the reference makes
+  about 811, and a quarter of them (about 200) leaves the matrices short of
+  steps. (b) The windows per update bind in the last stages, where the
+  reference has 4 windows of 32,768 tokens per update; the small update
+  takes 1, and its gradient over one text is noisier.
+- **Predicted.** Under (a) the large update loses 0.05 or more on the
+  hand-written texts and the small one gains up to 0.03. Under (b) the small
+  update loses and the large one does not. Under both, the reference sits
+  near the best and both lose.
+- **Refuted.** Both within 0.022: the update's size is not a lever in this
+  regime, and the batch's question leaves the map's open list for this size.
+- **What each result changes.** (a) holds: the regime is short of steps, the
+  map gets the number of updates as the binding constraint at 37 tokens per
+  parameter, and the next trial halves the update with the rate set by the
+  square-root rule. (b) holds: the stages, not the update, set the noise, and
+  the next trial keeps the update and gives the long stages more windows.
