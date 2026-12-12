@@ -150,6 +150,20 @@ The autotuner keeps its choices in Triton's cache on disk (cache_results),
 by kernel, GPU architecture and key: a later process on the machine reads
 them instead of timing every config again, and keeps the same tiles, so
 the rounding that depends on them does not change from run to run.
+
+When PyTorch is told to use only operations that repeat
+(torch.use_deterministic_algorithms), every pass gives the same bits from
+run to run, at some cost in speed (_ordered). The queries' gradients of
+exact attention and of the sparse path by tiles are then summed by one
+program per tile of queries over its blocks of keys, in their order, in
+place of the atomic additions: 7 tile products per tile against 5. The
+lists of the queries that chose each row are in the order of the queries
+(a stable sort), and the chosen rows' key and value gradients always take
+those lists, never the atomic additions of more than GATHER_HEADS heads.
+Each sparse pass takes its path by a rule on the shape (ORDERED_TILES)
+instead of by timing, and every autotuned kernel takes the first of its
+configs that fits instead of the fastest, since a tile's size changes the
+order of its sums.
 """
 
 import math
@@ -170,6 +184,13 @@ SPAN = 8.0  # the first counting pass's bins span about this many bits (base-2 l
 CANDIDATES = 512  # the most rows a query's last bin may hold to be ordered exactly between them
 LEVELS = 16  # the most counting passes
 GATHER_HEADS = 2  # the most heads for which each chosen row gathers its queries; above, the queries scatter
+ORDERED_TILES = 8192  # with ordered sums, the sparse passes take the tiles up to this many table rows, the rows above
+
+
+def _ordered():
+    """Whether every sum must add in the same order on every run: PyTorch
+    told to use only operations that repeat (torch.use_deterministic_algorithms)."""
+    return torch.are_deterministic_algorithms_enabled()
 
 
 def _configs(shapes):
@@ -178,9 +199,12 @@ def _configs(shapes):
 
 
 def _fits(configs, _arguments, **constants):
-    """The configs whose tile of rows holds at least one query's heads."""
-    kept = [config for config in configs if config.kwargs["ROWS"] >= constants["HP"]]
-    return kept or configs[:1]
+    """The configs whose tile of rows holds at least one query's heads;
+    with ordered sums, the first of them alone, which the autotuner then
+    runs without timing."""
+    kept = [config for config in configs if config.kwargs.get("ROWS", constants["HP"]) >= constants["HP"]]
+    kept = kept or configs[:1]
+    return kept[:1] if _ordered() else kept
 
 
 _PRUNE = {"early_config_prune": _fits}
@@ -315,10 +339,14 @@ def _exact_backward(q, k, v, positions, lse, delta, d_out, scale, share=None):
     dq = torch.zeros(B, T, H, c, dtype=torch.float32, device=q.device)  # FP32, the atomic additions' sum
     dk = torch.empty(B, N, c, dtype=k.dtype, device=k.device)
     dv = torch.empty(B, N, c, dtype=v.dtype, device=v.device)
-    shape, qk_scale = _heads(H, c), scale * LOG2E.value
+    shape, qk_scale, ordered = _heads(H, c), scale * LOG2E.value, _ordered()
+    strides = (k.stride(0), k.stride(1), v.stride(0), v.stride(1))
     _exact_backward_kernel[lambda meta: (triton.cdiv(N, meta["KEYS"]), B)](
-        q, k, v, d_out, lse, delta, positions, reach, dq, dk, dv, qk_scale, scale, T, N, k.stride(0),
-        k.stride(1), v.stride(0), v.stride(1), _size_class(T), **shape)
+        q, k, v, d_out, lse, delta, positions, reach, dq, dk, dv, qk_scale, scale, T, N, *strides, _size_class(T),
+        SHARE_DQ=not ordered, **shape)
+    if ordered:  # each tile of queries sums its dq over every row, as the window's does over its window
+        _window_queries_backward_kernel[lambda meta: (triton.cdiv(T, meta["ROWS"] // shape["HP"]), B)](
+            q, k, v, d_out, lse, delta, positions, dq, qk_scale, T, N, N + 1, *strides, **shape)
     return (_with_share(dq, share) * scale).to(q.dtype), dk, dv
 
 
@@ -613,10 +641,11 @@ def _first_at_least(ptr, T, value):
 
 @triton.jit
 def _exact_tile(dk, dv, k, v, n, q_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, dq_ptr, b, t0, T, N, qk_scale,
-                H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr):
-    """One tile of queries' share of a block's dk and dv, and the block's
-    share of the tile's dq, added into dq_ptr in FP32 by atomic additions.
-    Every tile is masked (_window_keys_tile says why)."""
+                H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr,
+                SHARE_DQ: tl.constexpr):
+    """One tile of queries' share of a block's dk and dv, and with SHARE_DQ
+    the block's share of the tile's dq, added into dq_ptr in FP32 by atomic
+    additions. Every tile is masked (_window_keys_tile says why)."""
     t, h, valid, p = _query_rows(pos_ptr, b, t0, T, T, H, HP, ROWS)
     q = _load_rows(q_ptr, b, t, h, valid, T, H, C, CP)
     do = _load_rows(do_ptr, b, t, h, valid, T, H, C, CP)
@@ -627,9 +656,10 @@ def _exact_tile(dk, dv, k, v, n, q_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, dq_
     w = tl.where(seen, tl.exp2(tl.dot(k, tl.trans(q)) * qk_scale - lse[None, :]), 0.0)  # (KEYS, ROWS)
     dv += tl.dot(w.to(do.dtype), do)
     ds = (w * (tl.dot(v, tl.trans(do)) - delta[None, :])).to(q.dtype)
-    d = tl.arange(0, CP)
-    tl.atomic_add(dq_ptr + rows[:, None] * C + d[None, :], tl.dot(tl.trans(ds), k),
-                  mask=valid[:, None] & (d[None, :] < C), sem="relaxed")
+    if SHARE_DQ:
+        d = tl.arange(0, CP)
+        tl.atomic_add(dq_ptr + rows[:, None] * C + d[None, :], tl.dot(tl.trans(ds), k),
+                      mask=valid[:, None] & (d[None, :] < C), sem="relaxed")
     return dk + tl.dot(ds, q), dv
 
 
@@ -639,11 +669,11 @@ def _exact_tile(dk, dv, k, v, n, q_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, dq_
 def _exact_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, reach_ptr, dq_ptr, dk_ptr, dv_ptr,
                            qk_scale, scale, T, N, stride_kb, stride_kn, stride_vb, stride_vn, size, H: tl.constexpr,
                            HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr,
-                           KEYS: tl.constexpr):
+                           KEYS: tl.constexpr, SHARE_DQ: tl.constexpr):
     """dk and dv of one block of KEYS rows, over every query that sees one
     of them (those from the first whose reach, the largest position up to
-    it, gets to the block), and the block's share of those queries' dq
-    (FP32, without the scale)."""
+    it, gets to the block), and with SHARE_DQ the block's share of those
+    queries' dq (FP32, without the scale)."""
     QT: tl.constexpr = ROWS // HP
     b = tl.program_id(1).to(tl.int64)
     n = tl.program_id(0) * KEYS + tl.arange(0, KEYS)
@@ -654,7 +684,7 @@ def _exact_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_
     first = _first_at_least(reach_ptr + b * T, T, tl.program_id(0) * KEYS)  # the first query that sees the block
     for t0 in range(first // QT * QT, T, QT):
         dk, dv = _exact_tile(dk, dv, k, v, n, q_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, dq_ptr, b, t0, T, N, qk_scale,
-                             H, HP, C, CP, ROWS)
+                             H, HP, C, CP, ROWS, SHARE_DQ)
     d = tl.arange(0, CP)
     there = (n[:, None] < N) & (d[None, :] < C)
     offsets = (b * N + n)[:, None] * C + d[None, :]
@@ -746,7 +776,7 @@ def _by_rows(q, k, v, d_out, idx, positions, lse, delta, scale, window, share):
     if share is not None:
         near_dq += share
     dq = torch.empty_like(q)
-    scatter = H > GATHER_HEADS  # near_dk and near_dv then receive the chosen rows' shares too
+    scatter = H > GATHER_HEADS and not _ordered()  # near_dk and near_dv then receive the chosen rows' shares too
     _sparse_queries_backward_kernel[(B * T,)](q, k, v, d_out, idx, lse, delta, near_dq, dq, near_dk, near_dv,
                                               qk_scale, scale, T, N, idx.shape[-1], *strides,
                                               SCATTER=scatter, **_heads(H, c, 16 if scatter else 8))
@@ -773,9 +803,14 @@ def _by_tiles(q, k, v, d_out, idx, positions, lse, delta, scale, window, share):
     dq = torch.zeros(B, T, H, c, dtype=torch.float32, device=q.device)  # FP32, the atomic additions' sum
     dk = torch.empty(B, N, c, dtype=k.dtype, device=q.device)
     dv = torch.empty(B, N, c, dtype=v.dtype, device=q.device)
+    ordered, strides = _ordered(), (k.stride(0), k.stride(1), v.stride(0), v.stride(1))
     _tile_backward_kernel[lambda meta: (triton.cdiv(N, meta["KEYS"]), B)](
         q, k, v, d_out, lse, delta, positions, reach, mask, dq, dk, dv, qk_scale, scale, T, N, triton.cdiv(N, 32),
-        window, k.stride(0), k.stride(1), v.stride(0), v.stride(1), _size_class(max(T, N)), **shape)
+        window, *strides, _size_class(max(T, N)), SHARE_DQ=not ordered, **shape)
+    if ordered:
+        _tile_queries_backward_kernel[lambda meta: (triton.cdiv(T, meta["ROWS"] // shape["HP"]), B)](
+            q, k, v, d_out, lse, delta, positions, mask, dq, qk_scale, T, N, triton.cdiv(N, 32), window, *strides,
+            _size_class(max(T, N)), **shape)
     return (_with_share(dq, share) * scale).to(q.dtype), dk, dv
 
 
@@ -799,6 +834,8 @@ def _faster(paths, q, k, idx, inputs):
         return paths[0]
     if torch.version.hip:  # the tiles' backward kernels aborted the process on an AMD GPU
         return paths[0]
+    if _ordered():  # a timing differs from process to process, and each path rounds its own way
+        return paths[1] if k.shape[1] <= ORDERED_TILES else paths[0]
     # the powers of 2 themselves: the autotuner's size classes stop at 8,192, and the faster path changes past it
     key = (paths, q.device, H, c, _rows_class(B * T), _rows_class(k.shape[1]), _rows_class(idx.shape[-1]))
     path = _CHOSEN.get(key)
@@ -846,9 +883,18 @@ def _choosers(idx, N):
     """The inverse of the chosen rows idx (B, T, K) of a table of N rows:
     (starts (B N + 1,) int64, choosers int32), where row n of batch row b
     was chosen by the queries choosers[starts[b N + n]:starts[b N + n + 1]],
-    each b T + t, in no particular order."""
+    each b T + t, in no particular order, or in their order with ordered
+    sums (_ordered)."""
     B, T, K = idx.shape
     starts = torch.zeros(B * N + 1, dtype=torch.int64, device=idx.device)
+    if K and _ordered():  # each list in the order of its queries, by a stable sort of the pairs by row
+        there = idx >= 0
+        rows = (idx + N * torch.arange(B, device=idx.device)[:, None, None])[there]
+        queries = torch.arange(B * T, dtype=torch.int32, device=idx.device).view(B, T, 1).expand(B, T, K)[there]
+        choosers = torch.empty(max(1, rows.numel()), dtype=torch.int32, device=idx.device)
+        choosers[:rows.numel()] = queries[torch.sort(rows, stable=True).indices]
+        starts[1:] = torch.bincount(rows, minlength=B * N).cumsum(0)
+        return starts, choosers
     choosers = torch.empty(max(1, B * T * K), dtype=torch.int32, device=idx.device)
     if K:
         counts = torch.zeros(B * N, dtype=torch.int32, device=idx.device)
@@ -892,7 +938,7 @@ def _query_columns(ptr, row, H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr,
                    other=0.0)
 
 
-@triton.autotune(configs=_SPARSE, key=["H", "C", "rows"], cache_results=True)
+@triton.autotune(configs=_SPARSE, key=["H", "C", "rows"], prune_configs_by=_PRUNE, cache_results=True)
 @triton.jit(do_not_specialize=["rows"])
 def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, own_k_ptr, own_v_ptr, idx_ptr, pos_ptr, out_ptr, lse_ptr,
                            qk_scale, T, N, K, window, stride_kb, stride_kn, stride_vb, stride_vn, rows,
@@ -941,8 +987,8 @@ def _sparse_forward_kernel(q_ptr, k_ptr, v_ptr, sink_ptr, own_k_ptr, own_v_ptr, 
     tl.store(lse_ptr + row * H + heads, (top + tl.log2(total)) * LN2, mask=heads < H)
 
 
-@triton.autotune(configs=_SPARSE_BACKWARD, key=["H", "C", "K"], restore_value=["dk_ptr", "dv_ptr"],
-                 cache_results=True)
+@triton.autotune(configs=_SPARSE_BACKWARD, key=["H", "C", "K"], prune_configs_by=_PRUNE,
+                 restore_value=["dk_ptr", "dv_ptr"], cache_results=True)
 @triton.jit
 def _sparse_queries_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, idx_ptr, lse_ptr, delta_ptr, near_dq_ptr, dq_ptr,
                                     dk_ptr, dv_ptr, qk_scale, scale, T, N, K, stride_kb, stride_kn, stride_vb,
@@ -983,7 +1029,7 @@ def _sparse_queries_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, idx_ptr, lse_pt
     tl.store(dq_ptr + rows, (dq * scale).to(dq_ptr.dtype.element_ty), mask=there_q)
 
 
-@triton.autotune(configs=_SPARSE_KEYS_BACKWARD, key=["H", "C"], cache_results=True)
+@triton.autotune(configs=_SPARSE_KEYS_BACKWARD, key=["H", "C"], prune_configs_by=_PRUNE, cache_results=True)
 @triton.jit
 def _sparse_keys_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, starts_ptr, choosers_ptr,
                                  near_dk_ptr, near_dv_ptr, dk_ptr, dv_ptr, qk_scale, scale, N, stride_kb, stride_kn,
@@ -1165,11 +1211,11 @@ def _by_heads(x, QT: tl.constexpr, HP: tl.constexpr, KEYS: tl.constexpr):
 def _tile_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, reach_ptr, mask_ptr, dq_ptr, dk_ptr,
                           dv_ptr, qk_scale, scale, T, N, W, window, stride_kb, stride_kn, stride_vb, stride_vn, size,
                           H: tl.constexpr, HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr,
-                          KEYS: tl.constexpr):
+                          KEYS: tl.constexpr, SHARE_DQ: tl.constexpr):
     """A sparse layer's dk and dv for one block of KEYS rows, written once in
-    the table's dtype, and the block's share of the queries' dq (FP32,
-    without the scale) added by atomic additions, as _exact_backward_kernel
-    does: every tile of queries from the first whose reach gets to the
+    the table's dtype, and with SHARE_DQ the block's share of the queries'
+    dq (FP32, without the scale) added by atomic additions, as
+    _exact_backward_kernel does: every tile of queries from the first whose reach gets to the
     block, the pairs it does not read masked (_seen_bits), a tile whose
     pairs are all masked computed all the same."""
     QT: tl.constexpr = ROWS // HP
@@ -1194,13 +1240,48 @@ def _tile_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_p
         w = tl.where(seen, tl.exp2(tl.dot(k, tl.trans(q)) * qk_scale - lse[None, :]), 0.0)
         dv += tl.dot(w.to(do.dtype), do)
         ds = (w * (tl.dot(v, tl.trans(do)) - delta[None, :])).to(q.dtype)
-        tl.atomic_add(dq_ptr + rows[:, None] * C + d[None, :], tl.dot(tl.trans(ds), k),
-                      mask=valid[:, None] & (d[None, :] < C), sem="relaxed")
+        if SHARE_DQ:
+            tl.atomic_add(dq_ptr + rows[:, None] * C + d[None, :], tl.dot(tl.trans(ds), k),
+                          mask=valid[:, None] & (d[None, :] < C), sem="relaxed")
         dk += tl.dot(ds, q)
     there = (n[:, None] < N) & (d[None, :] < C)
     offsets = (b * N + n)[:, None] * C + d[None, :]
     tl.store(dk_ptr + offsets, (dk * scale).to(dk_ptr.dtype.element_ty), mask=there)
     tl.store(dv_ptr + offsets, dv.to(dv_ptr.dtype.element_ty), mask=there)
+
+
+@triton.autotune(configs=_TILE_QUERIES, key=["H", "C", "size"], prune_configs_by=_PRUNE, cache_results=True)
+@triton.jit
+def _tile_queries_backward_kernel(q_ptr, k_ptr, v_ptr, do_ptr, lse_ptr, delta_ptr, pos_ptr, mask_ptr, dq_ptr, qk_scale,
+                                  T, N, W, window, stride_kb, stride_kn, stride_vb, stride_vn, size, H: tl.constexpr,
+                                  HP: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, ROWS: tl.constexpr,
+                                  KEYS: tl.constexpr):
+    """A sparse layer's dq for one tile of queries, in FP32 and without the
+    scale, over every block of keys up to its latest query in their order,
+    the pairs it does not read masked (_seen_bits): with ordered sums, in
+    place of _tile_backward_kernel's atomic additions."""
+    QT: tl.constexpr = ROWS // HP
+    b = tl.program_id(1).to(tl.int64)
+    t0 = tl.program_id(0) * QT
+    t, h, valid, p = _query_rows(pos_ptr, b, t0, T, T, H, HP, ROWS)
+    q = _load_rows(q_ptr, b, t, h, valid, T, H, C, CP)
+    do = _load_rows(do_ptr, b, t, h, valid, T, H, C, CP)
+    rows = (b * T + t) * H + h
+    lse = tl.load(lse_ptr + rows, mask=valid, other=0.0) * LOG2E
+    delta = tl.load(delta_ptr + rows, mask=valid, other=0.0)
+    end = tl.minimum(tl.max(tl.where(valid, p, 0)) + 1, N)
+    dq = tl.zeros([ROWS, CP], tl.float32)
+    for n0 in range(0, end, KEYS):
+        n = n0 + tl.arange(0, KEYS)
+        seen = _by_heads(_seen_bits(mask_ptr, pos_ptr, b, t0, n0, T, N, W, window, QT, KEYS), QT, HP, KEYS)
+        seen = seen & valid[:, None]
+        k = _load_keys(k_ptr, b, n, N, stride_kb, stride_kn, C, CP)
+        v = _load_keys(v_ptr, b, n, N, stride_vb, stride_vn, C, CP)
+        w = tl.where(seen, tl.exp2(tl.dot(q, tl.trans(k)) * qk_scale - lse[:, None]), 0.0)
+        ds = w * (tl.dot(do, tl.trans(v)) - delta[:, None])
+        dq += tl.dot(ds.to(k.dtype), k)
+    d = tl.arange(0, CP)
+    tl.store(dq_ptr + rows[:, None] * C + d[None, :], dq, mask=valid[:, None] & (d[None, :] < C))
 
 
 @triton.autotune(configs=_TILE_QUERIES, key=["H", "C", "size"], prune_configs_by=_PRUNE, cache_results=True)

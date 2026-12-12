@@ -192,6 +192,55 @@ def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H
     assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own)
 
 
+@pytest.fixture
+def ordered(monkeypatch):
+    """PyTorch told to use only operations that repeat, as wpt train --repeat tells it, for one test."""
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    before = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    yield
+    torch.use_deterministic_algorithms(before)
+
+
+@needs_triton
+@pytest.mark.parametrize("layer", ["exact", "rows", pytest.param("tiles", marks=needs_tiles)])
+@pytest.mark.parametrize("H", [2, 4])
+def test_with_ordered_sums_each_pass_repeats_bit_for_bit_and_gives_the_pytorch_result(monkeypatch, ordered, layer,
+                                                                                       H):
+    # more blocks of keys than two add into each late query's gradient, the case where atomic additions round
+    # their own way from run to run; at 4 heads the chosen rows' gradients would otherwise be scattered by them
+    device = select_device()
+    generator = torch.Generator().manual_seed(6)
+    B, T, c, top_k, window = 2, 700, 128, 64, 128
+
+    def rand(*shape):
+        return torch.randn(*shape, generator=generator).to(device, torch.bfloat16).requires_grad_()
+
+    q, k, v = rand(B, T, H, c), rand(B, T, c), rand(B, T, c)
+    sink = torch.randn(H, generator=generator).to(device).requires_grad_()
+    positions = torch.arange(T, device=device).expand(B, T)
+    if layer == "exact":
+        weights = torch.randn(q.shape, generator=generator).to(device)
+        results = []
+        for form in (KERNELS, KERNELS, KERNELS, pytorch_kernels):
+            out, _ = form.exact_attention(q, k, v, positions, c ** -0.5, top_k, window)
+            results.append((out, *torch.autograd.grad((out.float() * weights).sum(), (q, k, v))))
+        errors = [relative_error(a, b) for a, b in zip(results[0], results[3])]
+        assert max(errors) < 1e-2, errors
+    else:
+        only(monkeypatch, layer)
+        assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator)
+        with torch.no_grad():
+            _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window)
+        weights = torch.randn(q.shape, generator=generator).to(device)
+        results = []
+        for _ in range(3):
+            out = KERNELS.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window)
+            results.append((out, *torch.autograd.grad((out.float() * weights).sum(), (q, k, v, sink))))
+    for again in results[1:3]:
+        assert all(torch.equal(a, b) for a, b in zip(results[0], again))
+
+
 @needs_triton
 @needs_tiles
 def test_a_generation_pass_gets_the_pytorch_result_through_the_tiles(monkeypatch):

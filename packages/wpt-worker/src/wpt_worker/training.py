@@ -100,7 +100,7 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
 from wpt_training.launch import REFUSED, STOPPED, launch
 from wpt_training.plugins import part_view
 from wpt_utils import build_tools
-from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32
+from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32, train_repeatably
 from wic_utils.lines import ERROR, WARNING, say
 
 from .compile_cache import FOLDER as CACHE_FOLDER
@@ -373,6 +373,10 @@ def _train(spec, link, dock, work, strategy, telemetry):
     if model_config.spelling:  # each token's byte n-grams, from the vocabulary
         model.set_spelling(torch.tensor(spec["spelling"], dtype=torch.long))
     model.recompute = options["recompute"] is True  # None: each stage chooses (wpt_training.memory)
+    if options.get("repeat", True):
+        train_repeatably()
+        log("repeat: every sum adds in a fixed order, so this training repeats bit for bit on this machine "
+            "(--no-repeat lets the GPU order them, faster)")
     named = options["kernels"]
     if strategy.device.type == "cuda" or named:  # decided once, before training
         try:

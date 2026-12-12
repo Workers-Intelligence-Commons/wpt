@@ -430,6 +430,12 @@ def parse_args(argv=None, environ=None):
                              "those it compiles (the default); "
                              "--no-compile-cache compiles everything and sends nothing, the same training "
                              "(WPT_COMPILE_CACHE=1 or 0)")
+    parser.add_argument("--repeat", action=argparse.BooleanOptionalAction,
+                        default=switch(parser, environ, "WPT_REPEAT") is not False,
+                        help="every operation takes a form whose sums add in a fixed order, so the same order, seed "
+                             "and code on the same machine give the same weights bit for bit (the default); "
+                             "--no-repeat lets the GPU order them as it likes, faster, each run then rounding its "
+                             "own way (WPT_REPEAT=1 or 0)")
     parser.add_argument("--drafter", action=argparse.BooleanOptionalAction,
                         default=switch(parser, environ, "WPT_DRAFTER") is not False,
                         help="end the run by training the model's drafter for speculative decoding (the default); "
@@ -1431,6 +1437,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
                         "segment": args.segment, "stream": args.stream, "stream_shards": args.stream_shards,
                         "recompute": args.recompute, "recompute_from": args.recompute_from,
                         "compile": args.compile, "compile_cache": args.compile_cache, "resume": args.resume,
+                        "repeat": args.repeat,
                         "drafter": args.drafter,
                         "scheduler_costs": args.scheduler_costs, "kernels": args.kernels,
                         "stop_after_minutes": args.stop_after_minutes,
