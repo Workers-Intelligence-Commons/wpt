@@ -3193,6 +3193,9 @@ other half:
   first, the quarter and the full one on the second, and the gain
   between them is the first point of a dose: the slope per doubling of
   the store is about 0.066 and 0.061 bits, not yet falling.
+  **Correction (12/12):** the stores differ by a factor of four, not
+  two, so those are slopes per quadrupling; per doubling the slope is
+  about 0.033 and 0.031 bits.
 - A confound, named before the measure: the store is the text the model
   trained on. The gain says the weights did not keep what they read, not
   that text the model never read helps. A store built from text outside
@@ -3730,3 +3733,74 @@ per size through columns `start.model` and `start.sha256`; whether a column
 may be empty for the other sizes, and how the battery counts a start model
 that no training made, are to be read in the code before anything is built.
 Not queued.
+
+
+### The control passes: two whole trainings give the same weights (15:05)
+
+`0303` and `0304` (`cobaye:32`, `--repeat`, two commits of the same files,
+both logs show they trained) give the same 307 tensors bit for bit, and the
+same losses at every evaluation. `0305` (`--no-repeat`) parts from them at
+the first evaluation (train loss 10.1137 against 10.1104) and ends 0.0056
+above them in validation loss, inside the spread. The strictest negative
+control holds again, as the decision of 11/12 asked.
+
+The speed, against the prediction (repeat costs 5 to 25% of tokens/s):
+
+- Over the whole run, repeat is **faster**: 576 and 574 s against 620 s.
+  The first three stages take 159 s against 229 s, because the run
+  without repeat times every candidate kernel (`--no-compile-cache`)
+  and the ordered one takes the first. So the prediction fails on the
+  whole run, for a reason it did not name: timing the candidates costs
+  more than it saves in a run this short.
+- At long windows the ordered sums cost what was predicted and more:
+  stage 8 (16,384 tokens) 93 s against 68 s, +37%; stage 9 (32,768)
+  108 s against 89 s, +21%; stages 5 to 7 within 3 s of each other. The
+  cost sits in the attention's backward pass, where a tile of queries
+  now loops over every block of keys instead of each block adding into
+  the queries.
+- What it changes: repeat stays on by default. At this size a run is
+  shorter with it, and every comparison gets a control that is exact. At
+  sizes where the long-window stages dominate, the cost is up to a third
+  of those stages; `--no-repeat` is there for runs that are not compared.
+
+### The tokenization that varies at each reading: kept as a track
+
+The person who started the work rules (12/12): BPE-dropout is kept as a
+track, not run now. Written here so a later session finds it: it changes
+the tokens a run reads, so it is measured against a reference that reads
+the same varied tokens, or as a change of the corpus the person decides.
+
+### The store of plain text: ways to count it, asked of the person
+
+The person asked for solutions to how the store counts in the usage
+footprint. The reference holds 2,903,914 parameters and computes with
+1,957,738 per token (footprint 2.38M, their geometric mean). The full
+store of measure C is 106M tokens; kept as the tokens and a suffix array,
+6 bytes a token, it is 638 MB, about 319M parameters at 2 bytes each.
+
+1. **Counted as held parameters, at their bytes.** The held count grows
+   111 times, the footprint 10.5 times, which costs 0.34 bits per byte
+   against a gain of 0.13: a loss of 0.21. Since the footprint is a
+   geometric mean, once the store dominates, each doubling of it costs
+   0.05 and gains about 0.032 (the corrected slope), so no store size
+   pays. It would pay only at about 0.3 bytes per corpus token, a
+   compression no known store reaches with its gain intact.
+2. **A term of its own for what sits on disk.** The Pocket series runs
+   short of memory and compute, not of disk, and a store read by a few
+   lookups per token can stay on disk. It would get its own weight per
+   doubling of its bytes, set by the person, and its lookups would count
+   in the time to use. This is a ruling on value, not a measure.
+3. **Not fused at all.** The model is judged without the store, as now,
+   and the store is written on the map as a trade-off of its own: bits
+   gained against bytes on disk and lookups per token. The instrument
+   does not change.
+4. **The store as a teacher in training, gone at use.** Measure C says the
+   weights did not keep what they read. The counts can instead be given to
+   training as soft targets mixed into the next-token loss, so the model
+   is pushed to keep them and nothing is added at use: the footprint is
+   unchanged and only the training compute grows. This needs no ruling,
+   and it is a trial like any other.
+
+My recommendation: 3 for the store itself, and 4 as the next trial, since
+it turns the finding into a change of the objective that the score
+already knows how to judge.
