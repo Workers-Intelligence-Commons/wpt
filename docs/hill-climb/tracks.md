@@ -4287,3 +4287,57 @@ Weighed and dropped: hidden states of every training token kept for a
 nearest-neighbour read (*kNN-LM*): at width 32 and 109M tokens, 7 GB,
 whose footprint cost (about 0.25 bits per byte at the storage rate) is
 above any gain published.
+
+### The person's premise: dense parameters refined by more compute (2026-12-12, evening)
+
+The person rules out memory-based ideas for now and proposes: on today's
+hardware a small model is limited by memory bandwidth and by its size,
+so each parameter must do the most, for example through compute steps
+that refine on top of the same weights. Read against the premise:
+
+- **Where it holds.** Writing one token at batch 1 reads every active
+  weight once for about 2 operations per weight, while devices sustain
+  tens to hundreds of operations per byte, so extra passes over weights
+  already read are nearly free in time (**proved**, arithmetic
+  intensity). This holds once the weights do not fit in the chip's
+  caches.
+- **Where it fails.** (1) The smallest Pocket models fit in a chip's last
+  cache (a 15M model at 4 bits is 7.5 MB; phones' system caches hold 8 to
+  32 MB, a laptop GPU's L2 64 MB), where decoding is bound by compute and
+  launch costs, so extra passes cost time in full. (2) Reading a prompt is
+  compute-bound, and each loop repeats it; a looped model also repeats
+  its attention's keys and values per loop unless they are shared
+  (*Nanbeige 4.2 on Apple Silicon*, arXiv 2608.13987, from its abstract;
+  `loop_kv` here shares them). (3) At equal training compute a loop is
+  worth about half a layer of its own (`experts-and-loops.md`,
+  published, agreed), so the gain is bought with training compute. (4)
+  The usage footprint does not count compute at use at all, so the score
+  already rewards this direction, through the bits per byte only.
+- **Measured here.** One loop over all 11 layers at 2.9M (`0063`), same
+  parameters, 1.82 times the training compute: -0.009 at one seed,
+  inside noise. That framing kept the parameters and added compute; the
+  published framing that wins halves the parameters at the same depth.
+- **Published.** *Hyperloop Transformers* (2026, arXiv 2604.21254, from
+  summaries): unshared first and last quarters, the middle half looped 3
+  times with hyper-connections, beats a Transformer of the same depth
+  with about half its parameters, at 240M to 2B, through weight
+  quantization. *MobileLLM* (2024, arXiv 2402.14905): each block run
+  twice in a row, the weights still in cache, so the second pass reads no
+  new weight; gains at 125M and 350M (`experts-and-loops.md`).
+
+Candidates from it, none built:
+
+1. **Hyperloop's shape on the cobaye**: first and last layers unshared,
+   the middle looped, at the reference's depth and about half its
+   parameters. Attention Residuals already give the hyper-connections'
+   role. Axis: the ratio of depth to unique parameters at fixed depth.
+   Footprint about halved, so the score pays it 0.10 if bits per byte
+   hold. Needs a loop of middle layers (the code loops leading layers).
+2. **Each layer run twice in a row** (*MobileLLM*): the purest form of
+   the premise, no new weight read on the second pass. Same parameters,
+   twice the compute. Needs a per-layer repeat.
+3. **Small models released in 2026** (*Olmicro*, Ai2, 275M to 2.7B,
+   Gated DeltaNet to attention 4 to 1; *Qwen3.5* small, Gated DeltaNet
+   and gated attention; *Gemma 4* E2B, per-layer embeddings kept off the
+   accelerator): the hybrid with Gated DeltaNet is the common choice of
+   2026; `32-t100-delta2` is queued and measures its first point here.
