@@ -83,7 +83,7 @@ and which gap between two models one run of each can show.
   read the same kernels and tiles gave equal losses to the last digit
   through windows of two blocks and parted, at rounding level, at the
   first update of windows of four, nine updates later growing to 4e-2.
-  **measured here**, one pair at 0.9M parameters.
+  **measured here**, one pair at 1.1M parameters.
 - A training repeats bit for bit only when every choice the hardware
   could make differently is taken out: each sum done in a fixed order
   (one program per tile of queries summing over the keys, 7 tile products
