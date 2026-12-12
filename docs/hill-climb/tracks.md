@@ -4602,3 +4602,46 @@ runs two more seeds of `32-t100-half` (`0326`, `0327`), so the half depth's
 trade-off (+0.046 bits per byte for -0.031 of footprint, one seed) is read
 on three seeds: a cost-adjusted gap that stays within 0.02 of zero says
 the reference's last five layers are worth about what they weigh.
+
+### Three training methods being built, asked for by the person (12/12, near midnight)
+
+Kept from a search for large changes, after about twenty candidates were
+removed as already held here or in `docs/knowledge` (distillation,
+multi-token prediction, Rho-1, the counts as soft targets, a loss at every
+layer, optimizer variants, rate schedules, BPE-dropout, among others). The
+person chose all three; each is built on a branch of its own (`hill-through`,
+`hill-vocab`, `hill-grow`, from `hill-climb`), tested on the processor, then
+merged here. Each trial's prediction is written below before it runs.
+
+0. **The model trained through the store** (`hill-through`; candidate 1 of
+   "Large architecture changes", held but never built). The training loss
+   is the loss of the mix of store and model, -log((1 - λ) p_model(y) +
+   λ q_store(y)), so the weights learn only what the counts miss. Since the
+   store counts the very tokens trained on, each place's own occurrence is
+   left out of its counts (leave-one-out); λ per order and bucket fixed
+   from the store built for `0309`. Compared with `0309` + its store
+   (-0.165 on hand-written texts). Axis: the division of labour between
+   counted storage and weights.
+1. **A vocabulary that grows during training** (`hill-vocab`). From
+   tonight's count: the rarest half of the entries holds about a quarter
+   of the parameters for 8.7% of the tokens, each such row seen at most
+   about 1,000 times. First the cheap test, `32-t100-parts`: each learned
+   row starts from the rows of the two tokens its merge joins. Then the
+   curriculum, `32-t100-vocabgrow`: the first 4,096 entries for about 30%
+   of the updates (larger tokens unmerged into them, the inactive rows
+   kept out of the softmax), then all 16,384, each new row made from its
+   parts' current rows; the same bytes read as `0309`. Axis: the
+   vocabulary's size as a function of training time (*Scaling LLM
+   Pre-training with Vocabulary Curriculum*, 2025, arXiv 2502.17910, cited
+   from memory, unchecked).
+2. **A model grown in depth during training** (`hill-grow`,
+   `32-t100-grow`): fewer layers for the first share of the updates, then
+   copied to the reference's 11 (*Stacking your transformers*, 2024, arXiv
+   2405.15319). Expected to move speed rather than the ceiling, so its gain
+   should be small at 100 tokens per parameter (a guess, to be written as
+   a prediction before it runs).
+
+State at 23:50: queue 6 on the PC runs the removals (`0317` to `0319`
+done, `0320` running), then the `0322` delta2 evaluation, `0325`
+hyperloop-decay, `0326` and `0327` half seeds, about 01:00. The three
+vocabulary trials wait for the depot's server.
