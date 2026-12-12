@@ -4240,3 +4240,50 @@ footprint, compute a little lower). Refuted: worse by 0.02 or more,
 which would close DeltaNet at this size whatever the tokens. Queued
 before the five removals, by the person's choice; version 2 is built
 only if this gains.
+
+### Large architecture changes, asked for by the person (2026-12-12, evening)
+
+The person's aim from the start is the architecture. Reasoned from what
+this record measured: half of a `32-t100`'s parameters are the tied
+vocabulary table; counts of 2- and 3-token contexts mixed in at use gain
+0.16 bits per byte, so the weights do not keep what short contexts
+dictate; the routed experts route by the token's id (87 to 99%); and
+the usage footprint now counts what a model reads from storage at a
+hundredth. Eleven candidates removed as already held here or in
+`docs/knowledge` (Engram as built, hash-routed layers, the vocabulary's
+size, compute where tokens are hard, loops, the counts as soft targets,
+a longer store, hierarchical output, learned chunking, a memory read by
+meaning, width folded at use). What remains, none built, predicted or
+run:
+
+1. **The model trained through the store.** Training's loss reads the
+   mix of the store and the model (the mix the store already computes at
+   use), so the model's gradient is only what the counts fail to
+   predict, and its weights are free for what short contexts do not
+   dictate. Axis: the division of labour between counted storage and
+   weights, which no part sets (today the weights learn everything, then
+   the counts are added on top). Opposite to the soft targets, which push
+   the weights to copy the counts. Published near it: residual learning
+   of a neural model over an N-gram model (2022, arXiv 2210.14431,
+   unchecked). Cost: the store built before training, its lookups in
+   every training pass; use as the store model. Expected: on top of the
+   store's 0.16, 0.03 to 0.08 more on the hand-written texts.
+2. **The store's prediction given to the model as input.** Each token's
+   input also receives the rows of the store's likeliest continuations,
+   weighted by their counts, through the tied table and a gate starting
+   at zero, so every layer knows what the counts predict and computes the
+   correction. Axis: counted storage reaching the computation, not only
+   the output. Cost: a few row reads per token, nothing held but the
+   store. Expected: 0.02 to 0.06 beyond the store mixed at the output.
+3. **Tables keyed by the last tokens' ids, moved to storage and grown
+   about 100 times.** Engram's rows are known before the model runs
+   (`lookup-memory.md`, proved), so they can live where the store does
+   and count at the storage rate; the gain grows with the logarithm of
+   the rows (published, agreed), and no measure went past a few
+   million rows. A known axis pushed far past its range. Expected:
+   0.02 to 0.05, the least sure of the three.
+
+Weighed and dropped: hidden states of every training token kept for a
+nearest-neighbour read (*kNN-LM*): at width 32 and 109M tokens, 7 GB,
+whose footprint cost (about 0.25 bits per byte at the storage rate) is
+above any gain published.
