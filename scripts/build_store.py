@@ -3,7 +3,7 @@
 usage: uv run scripts/build_store.py MODEL OUT [--orders 4] [--min-count 2] [--held 2000000] [--record FILE]
 
 The store counts the training tokens the model read: the first tokens of its corpus's plain text, as many as
-its order gives (data.total_tokens), the order and the corpus named by the model's provenance. Its mixing
+its first step read (its settings' prefix_tokens), the corpus named by the model's provenance. Its mixing
 weights, one per order of the longest context found and bucket of that context's count, are fitted on the
 first --held tokens of the corpus's held-out part, which no step trained on, never on an evaluation's texts:
 for each, the weight of a grid that gives those tokens the lowest loss. The model reads the held-out tokens on
@@ -65,7 +65,7 @@ def main():
     args = parser.parse_args()
     env()
     from dock import api as dock_api
-    from wpt.train import find_corpus, load_data, load_order
+    from wpt.train import find_corpus, load_data
     from wpt_corpus.files import DockFiles, FileCache, cache_folder
     from wpt_model import ModelConfig, WPT, load_model, load_tokenizer, save_model
     from wpt_model.sequence import WHOLE
@@ -73,8 +73,7 @@ def main():
 
     started = time.time()
     provenance = json.loads((args.model / "provenance.json").read_text(encoding="utf-8"))
-    order = load_order(provenance["order_name"])
-    total = order["data"]["total_tokens"]
+    total = provenance["steps"][0]["settings"]["prefix_tokens"]  # the start of the corpus the step read
     dock = dock_api.url(Path.cwd() / ".env")
     record = json.loads(args.record.read_text(encoding="utf-8")) if args.record else None
     if record is None or record["id"] != provenance["corpus"]["id"]:
