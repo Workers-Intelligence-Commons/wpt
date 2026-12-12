@@ -61,7 +61,7 @@ class Run:
 def dock(tmp_path):
     folder = tmp_path / "dock"
     folder.mkdir()
-    return f"file://{folder.as_posix()}"
+    return folder.as_uri()
 
 
 def archives(dock):
