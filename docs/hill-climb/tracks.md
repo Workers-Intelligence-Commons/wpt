@@ -3831,3 +3831,53 @@ entries kept.
 - What it changes either way: the gain against the entries is the curve
   any ruling of the person would be applied to, so it is measured before
   they rule.
+
+### The store against the weights, per doubling of the footprint
+
+The size step 64 to 96 (the curve of 12/5) gains 0.231 bits per byte on
+the hand-written texts for about twice the parameters, the step's tokens
+growing with them. The full store gains 0.132 for about 10.5 times the
+footprint under the strict count, about 0.04 per doubling. So per
+doubling of the footprint the weights give about six times what the
+store gives (**inferred** from two measures; confound: the size step
+also reads twice the tokens, the store reads none). Whatever ruling
+counts the store's bytes, it loses to a larger model of the same bytes.
+Its worth lies in what weights lack: it can change after training, it
+holds rare sequences exactly from one reading, and it can hold text the
+model never read. That is what solution 3 would judge it on.
+
+### New candidates (12/12), after removing what is held
+
+Seven candidates removed because the record or `docs/knowledge` holds
+them: Engram's rows at another rate (`table_lr_factor`, written 12/5,
+never run), the memory head, coarse weights at an equal number of bytes
+(`bits-and-parameters.md`), a larger teacher (`teachers-and-specialists.md`),
+repeated readings (`reading-scarce-text.md`), early exit at use (a
+follow-up of `0308`, if the losses at every layer cost little), and the
+store itself. What remains:
+
+1. **The share of the vocabulary a generated token scores.** The tied
+   output head is 1,048,576 of the reference's 1,957,738 parameters one
+   token computes with: more than half the active count. A head that
+   scores a group of tokens first, then the tokens of one group (a
+   hierarchical or adaptive output, Grave et al. 2017, arXiv 1609.04309),
+   reads 2,048 frequent tokens and one group of the rest, about 250K
+   parameters instead of 1.05M. Active falls to about 1.15M, the
+   footprint by a factor 0.77: 0.038 bits on the cost-adjusted score if
+   the bits per byte cost nothing, and the published result is a small
+   loss or none. Axis: the share of the vocabulary read per generated
+   token. **Needs a ruling**: the score adds the whole head to the active
+   count in the evaluation code, which a trial may not change.
+2. **Width in training only, folded at use.** Each matrix trained as a
+   product of two (inner width four times), multiplied back into one
+   matrix when the model is saved (linear over-parameterization,
+   ExpandNets, arXiv 1811.10495). Footprint unchanged; training compute
+   about four times the layers'. Axis: the training-only width ratio.
+   The published gains are on image models trained by SGD; an optimizer
+   that orthogonalizes each update, as here, may remove the acceleration
+   a product gives, so predicted: within the spread.
+3. **The counts as soft targets in training** (solution 4 above). Axis:
+   how much of each token's target comes from counts. Predicted 0.01 to
+   0.03, since at 37 tokens per parameter the data term weighs as much as
+   the size term (12/6), and a full distribution per token is more signal
+   per token.
