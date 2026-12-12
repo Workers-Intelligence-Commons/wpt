@@ -246,6 +246,22 @@ def test_undoing_rejected_draft_tokens_leaves_the_cache_as_if_only_the_kept_ones
             assert all(len(chosen) == place[row] for chosen in cache.routes[row].chosen.values())
 
 
+def test_a_pass_undone_whole_leaves_a_gated_deltanet_as_if_it_was_never_read():
+    # a matrix state cannot be taken back to an earlier token, but a pass
+    # undone whole gives back the state before it (the pass times wpt eval
+    # measures do this)
+    wpt = model(delta_layers=[1])
+    generator = torch.Generator().manual_seed(0)
+    text = torch.randint(50, (1, 40), generator=generator)
+    with torch.no_grad():
+        cache = wpt.new_cache(1)
+        wpt.extend(text[:, :30], cache)
+        wpt.extend(torch.randint(50, (1, 4), generator=generator), cache, undoable=True)
+        wpt.undo(cache, [0])
+        scores, _ = wpt.extend(text[:, 30:], cache)
+    assert close(scores[0], by_itself(wpt, text[0].tolist())[30:])
+
+
 def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
     """The word gram's row depends on the tokens since the last that starts a word, at most engram_word of them."""
     engram = Engram(dataclasses.replace(CONFIG, engram_word=3))

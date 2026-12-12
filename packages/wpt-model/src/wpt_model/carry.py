@@ -163,16 +163,18 @@ class State:
 
     def undo(self, before, new, kept):
         """The value once row b's first kept[b] tokens are read: only when
-        every row read all the pass's tokens. Inside a CUDA graph's capture,
-        where the host cannot read the GPU, the check is an assertion on the
-        device."""
-        whole = (kept.to(new.device) == new[:, -1, -1]).all()
+        each row keeps all the pass's tokens, or none (then the value before
+        the pass). Inside a CUDA graph's capture, where the host cannot read
+        the GPU, the check is an assertion on the device."""
+        kept = kept.to(new.device)
+        none = kept == 0
+        whole = ((kept == new[:, -1, -1]) | none).all()
         if new.is_cuda and torch.cuda.is_current_stream_capturing():
             torch._assert_async(whole, "a value every token rewrites cannot be taken back to an earlier token")
         elif not bool(whole):
             raise ValueError("a value every token rewrites cannot be taken back to an earlier token: read every "
-                             "row's tokens in full, one length per pass")
-        return self.follow(before, new)
+                             "row's tokens in full, one length per pass, or undo the whole pass")
+        return torch.where(none[:, None], before, self.follow(before, new))
 
 
 def described(module, name):

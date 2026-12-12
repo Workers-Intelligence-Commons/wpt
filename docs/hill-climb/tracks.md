@@ -4502,3 +4502,70 @@ sequences as punctuation or spaces: the no-break space, `¡ § « ¶ · » ¿`,
 U+2000 to U+206F and U+3000 to U+303F. The vocabulary of `32-t100-classes`
 had not been built yet, so the trial keeps its prediction and is built from
 this commit. Decided alone: the list, and keeping the name `classes`.
+
+## Night of 12/12: what queue 5 gave, and three faults of mine (22:40)
+
+**The GPU stood idle from 20:53 to 22:41, by my fault.** The line `uv sync`
+I put in the queue to rebuild the tokenizer installs no torch (torch comes
+with a group, `uv sync --group cuda` on this machine), so it removed torch,
+and every training after it failed in one second. The vocabulary builds
+also failed: `wpt build-resources` learns a vocabulary through the freight
+from the depot, and this machine has neither a freight home nor the depot.
+Torch is back (`2.14.1+cu130`, CUDA seen) and the five removals run again
+in queue 6 from 22:41. The vocabularies go to the machine that holds the
+depot. Any later `uv sync` in a queue is written `uv sync --group cuda`.
+
+**`0316` layerloss: worse, far past its prediction.** Hand-written texts
++0.407 bits per byte against `0309` (2.9115 against 2.5047), held-out
++0.452, verdict "worse" on the cost-adjusted score and every bits per byte.
+The rival hypothesis held in sign and missed its size eight times (+0.01 to
++0.05 written). A loss at weight 1 at every layer of an 11-layer model of
+width 32 asks each layer to be read by the tied head as a finished
+prediction, which leaves the layers no room for intermediate features.
+Closed in this regime; a light weight (the published range) was not
+measured and is not worth a run here, since the trial's premise (later
+layers starved of signal) has nothing left to stand on.
+
+**`0310` + store: the store's gain on its fourth seed.** Against `0310`
+alone: hand-written -0.163, held-out -0.223, depot -0.087, cost-adjusted
+-0.077, verdict "better" on every score. With seeds 0, 2 and 3 (-0.165,
+-0.172, -0.164), four seeds within 0.009 of each other.
+
+**`0323` half: as predicted.** Hand-written +0.046 against `0309`
+(predicted +0.03 to +0.07), footprint term -0.031, cost-adjusted +0.001;
+verdict "not shown" at one seed. Five of eleven layers removed cost about
+what their footprint saves.
+
+**`0324` hyperloop: refuted, and by my own design.** Hand-written +0.112
+against `0309`, +0.066 against `half` (about 2 seed spreads of a
+difference, one seed), so the loop over the first 3 layers did not give
+back depth: it lost. But the trial ran a plain loop (`loop_decay` 1),
+and `docs/knowledge/experts-and-loops.md` already said that every looped
+model that wins in published work decays each pass toward the loop's
+input (1/4) and has unshared layers before the loop, and that a plain
+loop's extra passes see inputs outside the range its shared layers learned
+(loss +0.25 to +0.45 past training, against +0.03 to +0.07 with the decay).
+I read that file before and did not carry it into the row: the refutation
+holds for a plain loop over the first layers, not for Hyperloop's shape.
+
+**`32-t100-hyperloop-decay` (written before it runs).** The same 6 layers
+and loop, each pass after the first starting from h0 + 0.25 (out - h0).
+- Mechanism: the decay keeps the drift of a pass's input under D/3 for any
+  number of passes, so the second and third passes read inputs like the
+  first's, and the shared weights serve all three.
+- Predicted: hand-written texts better than `0324` by 0.05 to 0.10, so
+  level with `half` or better (2.50 to 2.55).
+- Refuted: no better than `0324` by one seed spread of a difference
+  (0.033): then the loop's loss here does not come from drift, and the
+  next suspects are the looped first layer (the published shape keeps it
+  unshared) and the shared weights' learning rate.
+- What it changes: a gain reopens the loop at this size and sends the
+  unshared first block to be built; no gain closes the loop over leading
+  layers here.
+
+**`0322` delta2: its evaluation failed, a fault of the trial's own
+layers.** `wpt eval` times a pass and undoes it whole; a Gated DeltaNet's
+matrix state could not be taken back at all, not even a whole pass. It
+now gives back the value before the pass when a row keeps none of it
+(`carry.State.undo`, with a test that fails without the change). The
+evaluation runs again on the trained model.
