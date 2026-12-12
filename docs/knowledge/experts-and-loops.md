@@ -32,8 +32,12 @@ loops at small sizes, and half against it.
   routed experts (26% of the parameters) costs 0.045 bits per byte and
   removing the shared expert (about 7%) 0.033, so the shared expert is
   worth about 1.7 times more per parameter; removing both costs 0.070,
-  close to the sum. Both pay for their footprint under a score that
-  charges 0.10 per halving of it. **measured here**, three seeds each.
+  close to the sum. **measured here**, one seed of each trial against a
+  reference of three seeds. Doubt: the seed spread of the reference on
+  these texts is about 0.024, so a difference of two runs spreads by
+  about 0.034, and these gaps are 1.0 to 2.1 times that: their direction
+  agrees with every removal measured at larger sizes, but none is shown
+  beyond seed noise. Two more seeds of each trial would settle it.
 - What a loop is compared with decides its verdict. Kept at the same
   parameters and given more compute, one loop over every layer of a
   2.9M model gained nothing beyond one seed's noise (-0.009, 1.82 times

@@ -4433,3 +4433,15 @@ parts removed), against `0309` with seeds `0311` and `0312`.**
   verdict without reading its figures.
 - What it changes: at 100 tokens per parameter both feed-forward parts
   pay for their footprint at this size; no removal is kept.
+
+**Correction to the reading of `0314` and `0315` (same evening).** The
+"±" written above is the error over the texts scored, not the spread
+between seeds. Each trial ran one seed; `wpt eval`'s verdict counts a
+gap only past three seed spreads of a difference (`SPREADS` in
+`verdict.py`), and "not shown" for `0315` is correct, not a fault of the
+instrument. With a seed spread of about 0.024 on the written texts, the
+gaps (+0.033, +0.045, +0.070) are 1.0 to 2.1 spreads of a difference:
+their direction agrees with the prediction, none is shown. The doubt
+on the instrument is withdrawn. Lesson, also for every past reading in
+this record: the "±" of the cost-adjusted score is not the threshold a
+verdict uses; read the verdict's line, which counts the seed spread.
