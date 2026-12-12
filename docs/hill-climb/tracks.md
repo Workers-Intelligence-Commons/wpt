@@ -3489,3 +3489,35 @@ Written before they run:
 for the configs this GPU chose, to have the faster first configs ready; then
 order the trials of 8/12 and of the talk of 11/12 by what each teaches for
 its hours, and write the queue lines and predictions of the first ones.
+
+### First trials on the reference at 0.032: the feed-forward parts removed (written before they run)
+
+Ready trial 1 of 8/12, moved to the new reference's rate: `64-noshared-lr3.2e-2`
+(the shared expert emptied, 2,613,610 parameters, 10% fewer),
+`64-norouted-lr3.2e-2` (the routed experts emptied, 1,763,287, 39% fewer) and
+`64-noffn-lr3.2e-2` (both, 1,472,983). Each is `cobaye-0295` to `0297`, with
+`--repeat`, read by the battery against `0293`, the reference at the family's
+seed in the same mode, with the five other seeds as the spread. They read the
+reference's tokens, so the tokens per parameter rise from 37 to 41, 60 and 72,
+written beside each gap. Queued after the control, about two hours in all.
+
+- **Hypothesis.** A parameter at work on every token is worth more than one at
+  work on 1 token in 8, so per parameter the shared expert carries several
+  times what the routed ones carry.
+- **Predicted** (hand-written texts, bits per byte, worse by): without the
+  shared expert 0.04 to 0.12; without the routed experts 0.02 to 0.06, though
+  they hold four times the parameters; without both, about the sum. On the
+  cost-adjusted score, the routed experts' removal comes out ahead of the
+  reference by its footprint (about 0.04 by footprint alone, less its loss).
+- **Refuted.** The routed experts cost more than the shared one to remove:
+  then the routed parameters are worth at least as much each, and the reason
+  to keep the experts is their capacity, not their compute.
+- **What each result changes.** Routed removal under 0.03: the experts are
+  footprint the regime does not use, the cost-adjusted score gains, and the
+  next trial gives their parameters to width or depth. Above 0.06: they carry
+  knowledge the dense part cannot, and the map gets a first point for their
+  worth per parameter against tokens per parameter. A sum of the two removals
+  far from the both-removed gap is an interaction between the parts, to place
+  on the map.
+- **Known limit.** One seed each: a gap under 0.022 on the hand-written texts
+  is not shown.
