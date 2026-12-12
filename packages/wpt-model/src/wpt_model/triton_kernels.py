@@ -835,7 +835,7 @@ def _faster(paths, q, k, idx, inputs):
     if torch.version.hip:  # the tiles' backward kernels aborted the process on an AMD GPU
         return paths[0]
     if _ordered():  # a timing differs from process to process, and each path rounds its own way
-        return paths[1] if k.shape[1] <= ORDERED_TILES else paths[0]
+        return paths[-1] if k.shape[1] <= ORDERED_TILES else paths[0]  # the tiles are the last
     # the powers of 2 themselves: the autotuner's size classes stop at 8,192, and the faster path changes past it
     key = (paths, q.device, H, c, _rows_class(B * T), _rows_class(k.shape[1]), _rows_class(idx.shape[-1]))
     path = _CHOSEN.get(key)
