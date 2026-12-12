@@ -108,7 +108,7 @@ def main():
             p_model.append(torch.softmax(model(x).float()[0], -1).gather(1, y[:, None])[:, 0])
             order_found, number = stored.store.found(x, WHOLE)
             share = stored.store.distribution(order_found, number, config.vocab_size)[0].gather(1, y[:, None])[:, 0]
-            bucket = torch.bucketize(stored.store.totals[number[0]], stored.store.edges, right=True)
+            bucket = torch.bucketize(stored.store.totals[number[0]].long(), stored.store.edges, right=True)
             p_store.append(share)
             cell.append(order_found[0] * buckets + bucket)
     p_model, p_store = torch.cat(p_model).double().numpy(), torch.cat(p_store).double().numpy()

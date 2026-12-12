@@ -10,9 +10,10 @@ context is found, λ is 0 and the scores are the model's own.
 
 The store is built from tokens (build), the pairs of a context and its next
 token seen fewer than min_count times left out. It is laid out by context:
-the contexts' keys sorted (keys), where each one's continuations start in
-next_tokens and next_counts (starts, one more than the contexts), and their
-total (totals). A context's key is a 64-bit hash of its tokens and order
+the contexts' keys sorted (keys, 64 bits), where each one's continuations
+start in next_tokens (16 bits, so a vocabulary of at most 32,767 ids) and
+next_counts (starts, one more than the contexts), and their total (totals):
+16 bytes a context and 6 a continuation. A context's key is a 64-bit hash of its tokens and order
 (context_hashes), the same in numpy and in torch, whose integer products
 wrap around alike. Two contexts may share a key: a 64-bit hash makes that
 rare enough to leave.
@@ -95,8 +96,8 @@ def build(tokens, orders: int, min_count: int) -> dict:
             nexts.append(pair_next)
             counts.append(pair_count)
     if not keys:
-        return {"keys": np.zeros(0, np.int64), "starts": np.zeros(1, np.int64), "totals": np.zeros(0, np.int64),
-                "next_tokens": np.zeros(0, np.int32), "next_counts": np.zeros(0, np.int32)}
+        return {"keys": np.zeros(0, np.int64), "starts": np.zeros(1, np.int32), "totals": np.zeros(0, np.int32),
+                "next_tokens": np.zeros(0, np.int16), "next_counts": np.zeros(0, np.int32)}
     keys, lengths = np.concatenate(keys), np.concatenate(lengths)
     nexts, counts = np.concatenate(nexts), np.concatenate(counts)
     starts = np.r_[0, np.cumsum(lengths)][:-1]
@@ -106,8 +107,8 @@ def build(tokens, orders: int, min_count: int) -> dict:
     entries = np.repeat(starts - new_starts[:-1], lengths) + np.arange(new_starts[-1])
     nexts, counts = nexts[entries], counts[entries]
     totals = np.add.reduceat(counts, new_starts[:-1]) if len(keys) else np.zeros(0, np.int64)
-    return {"keys": keys, "starts": new_starts.astype(np.int64), "totals": totals.astype(np.int64),
-            "next_tokens": nexts.astype(np.int32), "next_counts": counts.astype(np.int32)}
+    return {"keys": keys, "starts": new_starts.astype(np.int32), "totals": totals.astype(np.int32),
+            "next_tokens": nexts.astype(np.int16), "next_counts": counts.astype(np.int32)}
 
 
 class Store(nn.Module):
@@ -119,9 +120,9 @@ class Store(nn.Module):
         super().__init__()
         self.orders, C, P = config.store_orders, config.store_contexts, config.store_entries
         self.register_buffer("keys", torch.zeros(C, dtype=torch.int64))
-        self.register_buffer("starts", torch.zeros(C + 1, dtype=torch.int64))
-        self.register_buffer("totals", torch.zeros(C, dtype=torch.int64))
-        self.register_buffer("next_tokens", torch.zeros(P, dtype=torch.int32))
+        self.register_buffer("starts", torch.zeros(C + 1, dtype=torch.int32))
+        self.register_buffer("totals", torch.zeros(C, dtype=torch.int32))
+        self.register_buffer("next_tokens", torch.zeros(P, dtype=torch.int16))
         self.register_buffer("next_counts", torch.zeros(P, dtype=torch.int32))
         self.register_buffer("lambdas", torch.zeros(self.orders + 1, len(BUCKETS) + 1))
         self.register_buffer("edges", torch.tensor(BUCKETS, dtype=torch.int64))
@@ -155,7 +156,8 @@ class Store(nn.Module):
         places = torch.nonzero(flat_order > 0).squeeze(1)
         if places.numel():
             context = flat_number[places]
-            begin, lengths = self.starts[context], self.starts[context + 1] - self.starts[context]
+            begin = self.starts[context].long()
+            lengths = self.starts[context + 1].long() - begin
             place = torch.repeat_interleave(places, lengths)
             before = torch.cumsum(lengths, 0) - lengths
             entry = torch.repeat_interleave(begin - before, lengths) + torch.arange(int(lengths.sum()),
@@ -168,7 +170,7 @@ class Store(nn.Module):
         """scores (B, T, V) of ids (B, T) at their place -> the mixed
         log-probabilities, in FP32 (the module's docstring)."""
         order, number = self.found(ids, sequence)
-        bucket = torch.bucketize(self.totals[number], self.edges, right=True) if self.keys.numel() else order
+        bucket = torch.bucketize(self.totals[number].long(), self.edges, right=True) if self.keys.numel() else order
         weight = torch.where(order > 0, self.lambdas[order, bucket], 0.0)[..., None]
         logs = torch.log_softmax(scores.float(), -1)
         store = self.distribution(order, number, scores.shape[-1])

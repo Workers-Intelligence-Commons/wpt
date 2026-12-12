@@ -141,6 +141,8 @@ class ModelConfig:
             problems.append("shared_capacity must be above 0 and at most 1")
         if self.store_orders == 1 or self.store_orders < 0:
             problems.append("store_orders is 0, without a store, or at least 2")
+        if self.store_orders and self.vocab_size > 32767:
+            problems.append("a store keeps its ids in 16 bits: a vocabulary of at most 32,767 ids")
         if min(self.store_contexts, self.store_entries) < 0:
             problems.append("store_contexts and store_entries must be at least 0")
         if self.layer_losses < 0:
