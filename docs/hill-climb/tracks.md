@@ -4468,3 +4468,26 @@ the reference's bytes, so it compares with `0309` directly.
 - What it changes: a gain makes `classes` the rule of the next
   vocabularies, the vocabulary-size trials included; no gain closes the
   pre-tokenizer as a lever at this size.
+
+**The profile, read (`profile-32-t100b`, update 50 of stage 1, run record
+`20261212T165338Z-wpt-train-130415e9-7bd8358a`, `profile.txt`).** One
+update: 0.369 s of wall time, 0.295 s of GPU time, so the GPU is busy
+about 80% of the update; the forward pass 0.18 s and the backward 0.11 s
+run as recorded CUDA graphs, the optimizer step 0.046 s. The largest
+single kernel is the deterministic backward of an index (the vocabulary
+table's gradient, `indexing_backward_kernel`, with its radix sort and
+gather): about 23% of the GPU time together; the optimizer 15%; the
+fused head and loss 7%; the rest are small kernels of the layers.
+
+- Prediction checked: no kernel takes half the update and the GPU is
+  not idle half of it. Not refuted.
+- What it gives: the table's gradient in repeat mode sorts the 131,072
+  token ids of each update to add their rows in a fixed order. A dense
+  product (the one-hot of the ids against the gradient, 131,072 × 16,384
+  × 32, about 0.07 TFLOP) would give the same sum in a fixed order with
+  no sort, in a few milliseconds: about a fifth of the update to win, at
+  every size where the table is large against the layers. Not built.
+- The startup cost seen earlier (compile cache, corpus search) is gone:
+  this run reached its first update 4 minutes after start because its
+  compile cache was unpacked for the first time; later runs read it
+  locally.
