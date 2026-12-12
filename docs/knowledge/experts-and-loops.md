@@ -28,6 +28,12 @@ loops at small sizes, and half against it.
   measure, the tokens (100M words at 97M) and, for the last, by experts,
   so they do not refute it either. One source training a grid of sizes by
   numbers of loops on one measure would settle it.
+- At about 1M parameters and 100 tokens per parameter, removing the
+  routed experts (26% of the parameters) costs 0.045 bits per byte and
+  removing the shared expert (about 7%) 0.033, so the shared expert is
+  worth about 1.7 times more per parameter; removing both costs 0.070,
+  close to the sum. Both pay for their footprint under a score that
+  charges 0.10 per halving of it. **measured here**, three seeds each.
 - What a loop is compared with decides its verdict. Kept at the same
   parameters and given more compute, one loop over every layer of a
   2.9M model gained nothing beyond one seed's noise (-0.009, 1.82 times

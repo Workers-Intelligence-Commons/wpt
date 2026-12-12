@@ -4410,3 +4410,26 @@ measured bytes per token, so each reads the reference's bytes: the
 compute per byte changes with the vocabulary, which the cost-adjusted
 score counts. The fixed texts are scored per byte, so the three compare
 directly. Predictions as written above.
+
+**Results of `0314` (routed experts removed) and `0315` (both feed-forward
+parts removed), against `0309` with seeds `0311` and `0312`.**
+
+- `0314`: bits per byte +0.045, footprint term -0.027 (805,079
+  parameters, -26%), cost-adjusted +0.018 ± 0.0014: worse. Inside the
+  prediction (0.03 to 0.08); not refuted (the routed removal costs more
+  than 0.02).
+- Per share of the footprint removed, the shared expert (`0313`: +0.033
+  for about 7% of the footprint) costs about 0.45 bits per byte per unit
+  share, the routed experts (+0.045 for 17%) about 0.27: the shared one
+  is worth more per parameter, as predicted.
+- `0315`: bits per byte +0.070, footprint term -0.040 (733,655, -33%),
+  cost-adjusted +0.030 ± 0.0026: worse. The two removals alone add to
+  +0.078, so the parts act nearly additively (sub-additive by about
+  0.008, near one seed's spread).
+- Doubt on the instrument: `wpt eval` gives `0315` the verdict "not
+  shown" with no loss listed, while its cost-adjusted score is worse
+  beyond its error by ten times and `0314`'s smaller gap is "worse".
+  Check how the verdict reads the cost-adjusted row before relying on a
+  verdict without reading its figures.
+- What it changes: at 100 tokens per parameter both feed-forward parts
+  pay for their footprint at this size; no removal is kept.
