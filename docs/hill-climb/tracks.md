@@ -3584,3 +3584,40 @@ the five seeds. Queued after the routers, 80 minutes.
   parameter, and the next trial halves the update with the rate set by the
   square-root rule. (b) holds: the stages, not the update, set the noise, and
   the next trial keeps the update and gives the long stages more windows.
+
+### Queries and keys that read the token's row (written before it runs)
+
+Built today, a model setting `token_matching`: in every window, exact and
+sparse layer, the queries (and the keys where the layer makes them) add a
+product of the token's own row of the tied table, RMS-normalized, to what
+they read of the stream. The products start at zero, so the model starts as
+the reference (`test_model.py`, and the cache reads it as the whole text
+does, `test_cache.py`). The idea of 11/12 gave it "about 0.4% more
+parameters"; the count is 139,264, 4.8% (`64-qkrow-lr3.2e-2`: 3,043,178
+against 2,903,914), because the heads are 128 wide on a stream of 64, so
+each query or key product of the row is as large as the layer's own.
+
+`cobaye-0302`, one seed, `--repeat`, read against `0293` with the five seeds,
+queued after the update sizes.
+
+- **Hypothesis.** Matching an earlier occurrence of a token needs its
+  identity, which by the fourth layer the stream has mixed away; the first
+  layer's values gave every layer that identity for what is read, and this
+  gives it for where to look.
+- **Predicted.** The gain sits on what is read from the context: the copying
+  scores and the context curves past 128 tokens move most, the first 16
+  tokens' curve least. On the hand-written texts about 0.015 bits per byte
+  (my count: the tokens whose pair with the token before appeared earlier
+  in the text, at 2.06 nats each, losing a tenth of their loss), which is
+  under the 0.022 one seed can show. So this run only sorts: it says
+  whether the gain shows where the mechanism puts it, and three seeds
+  follow only if it does.
+- **Refuted.** A gain spread evenly over the context curves, or none on
+  copying: the identity was not what the matching lacked. A loss on the
+  cost-adjusted score is expected either way, from 4.8% more footprint, and
+  is not the refutation.
+- **What each result changes.** Shown where predicted: the map gets an axis,
+  how much of the token's identity the matching keeps, and the next trial
+  gives it at a lower cost (a product into a smaller space, or the queries
+  only). Not shown: the stream keeps the identity well enough at this depth,
+  and the idea is written closed for this regime, open for deeper models.
