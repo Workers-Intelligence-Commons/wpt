@@ -4118,3 +4118,22 @@ after `0310`.
   optimizer over stacked matrices, the experts' dispatch), worth 2 to 5
   times on every trial; one kernel → rewrite or replace that kernel; an
   idle GPU → the host or the data loading, to overlap.
+
+**Where a run's time went, and two faults of mine (2026-12-12).** A
+`32-t100` run of 28 min spends about 6 min finding its corpus (the
+freight read the dock's 1,192 delivery notes one after the other) and
+3 to 4 min unpacking the compile cache (70k to 79k files from 17 to 25
+archives, one more archive per run), so about 17 min train. The notes are
+now read 16 at a time: 12 s for the 1,192 (b430d82a83, and on the
+queue's pin as 5c17feec2d, which is `85ba851169` plus that change only,
+so the seeds and trials keep the reference's training code). The freight
+tests fail the same 3 on Windows with and without it.
+
+Faults: the test evaluation of the store ran on the GPU beside the
+training of `0310`; its first stage took 924 s against 75 s for
+`0309`'s, likely from the GPU's memory spilling into the machine's
+memory, and the run then went silent 20 min in its third stage until the
+queue stopped it (checkpoint at update 284, resumed later in the queue).
+Nothing else runs on the GPU beside a training from now on. Then I took
+the profile run's 4 silent minutes of start for a hang and stopped it;
+it is queued again after `0311`.
