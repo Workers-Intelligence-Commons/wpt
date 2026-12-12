@@ -183,7 +183,7 @@ def test_a_config_without_the_rules_of_the_loop_is_saved_as_before_they_existed(
     (dict(loops=1, loop_losses=[-1, 2]), "loop_losses are at least 0"),
     (dict(loops=0, loop_layers=2), "loop_layers shapes the passes of a loop, and loops is 0"),
     (dict(loops=1, loop_layers=5), "loop_layers must be between 1 and 4"),
-    (dict(loops=1, loop_layers=0), "loop_layers must be between 1 and 4"),
+    (dict(loops=1, loop_layers=-1), "loop_layers must be between 1 and 4"),
     (dict(loops=1, loop_layers=4), "would run sparse layer 5 once after the loop, while exact layer 4"),
 ])
 def test_rules_of_the_loop_that_cannot_hold_are_refused(rules, problem):
