@@ -122,6 +122,10 @@ from .sequence import WHOLE, Carried, Split
 from .ttt import changes
 
 CHUNK = 4096  # tokens whose scores a summed loss holds at once: the 32,768 scores of each take most of a pass's memory
+# tokens a mixed loss (forward's mix) holds the scores of at once: its chunks keep their scores, their
+# log-softmax and their gradient, where the fused kernel keeps none, and the memory measures foresee a pass
+# through that kernel, so a quarter of CHUNK keeps what they did not foresee small
+MIX_CHUNK = CHUNK // 4
 COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of layer, times window lengths, times steps
 
 # the model's parts, by the names a training step locks them by: every parameter
@@ -346,9 +350,15 @@ class Head(nn.Linear):
         return torch.logsumexp(scores + prior[..., None], -2)
 
 
-def _chunk_loss(head, hidden, targets, memory=None, code=None):
+def _chunk_loss(head, hidden, targets, memory=None, code=None, weights=None, shares=None):
+    """The chunk's summed cross-entropy; with weights and shares (each
+    (n,)), each token's ce mixed first: -log((1 - w) e^-ce + w s)."""
     scores = head(hidden).float()
-    return F.cross_entropy(scores if memory is None else scores + memory.scores(code), targets, reduction="sum")
+    scores = scores if memory is None else scores + memory.scores(code)
+    if weights is None:
+        return F.cross_entropy(scores, targets, reduction="sum")
+    ce = F.cross_entropy(scores, targets, reduction="none")
+    return -torch.logaddexp(torch.log1p(-weights) - ce, torch.log(weights) + torch.log(shares)).sum()
 
 
 def _first_run_collects(feed, sequence, record, replay, loop):
@@ -536,7 +546,7 @@ class WPT(nn.Module):
                 grams.starts.copy_(starts)
 
     def forward(self, idx, next_tokens=None, *, record: Routes | None = None, replay: Routes | None = None,
-                sequence=None, features=(), targets=None, by_pass=False, head_input=False):
+                sequence=None, features=(), targets=None, by_pass=False, head_input=False, mix=None):
         """(B, T) token ids -> (B, T, vocab_size) next-token scores. With
         next_tokens, the (B, T) tokens that follow idx, also returns the
         multi-token prediction block's scores for the token after each next
@@ -551,7 +561,14 @@ class WPT(nn.Module):
         pass computing each chunk's scores again; see _summed). targets may
         also be (tokens,) alone, with or without next_tokens: the tuple then
         starts with the next-token cross-entropy alone, and the multi-token
-        prediction block does not run. With record
+        prediction block does not run. With targets, mix may be a pair
+        (weights, shares) of (B, t) FP32 tensors: each next-token cross-
+        entropy ce is then read as -log((1 - w) e^-ce + w s), the model's
+        probability of its target mixed with another distribution's
+        probability s of it at weight w (a counted store's, the training
+        method's), through the plain chunks of _summed rather than the
+        fused kernel; w = 0 gives ce. The multi-token prediction loss stays
+        the model's own. With record
         or replay (B = 1), the routed layers record their choices into it,
         or route as it holds. sequence: where idx sits in a longer window
         (carried, split), the whole window when None. features: layer
@@ -578,7 +595,7 @@ class WPT(nn.Module):
             raise ValueError("targets after next need next_tokens")
         self.replayed = (targets is not None and len(targets) > 1 and self.graphs is not None and idx.is_cuda
                          and self._whole(sequence) and record is None and replay is None and not features
-                         and not self.recompute and not self.config.loop_kv)
+                         and not self.recompute and not self.config.loop_kv and mix is None)
         if self.replayed:
             return self.graphs.losses(idx, next_tokens, targets, by_pass)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
@@ -599,7 +616,7 @@ class WPT(nn.Module):
                     outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
             else:
                 outputs = list(self._sums(hidden, next_tokens, targets, sequence, exited, by_pass,
-                                          self._code(idx, sequence), states))
+                                          self._code(idx, sequence), states, mix))
             if features:
                 outputs.append(found)
             return outputs[0] if len(outputs) == 1 else tuple(outputs)
@@ -648,7 +665,7 @@ class WPT(nn.Module):
         """The scores the memory head adds for idx at its place, or 0 without a memory head."""
         return 0 if self.memory_head is None else self.memory_head.scores(self._code(idx, sequence))
 
-    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass, code=None, states=()):
+    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass, code=None, states=(), mix=None):
         """The summed cross-entropies from the final hidden states and the
         exits (_hidden), inside forward's autocast: the next-token one, then
         the multi-token prediction one unless targets is (tokens,), then
@@ -656,14 +673,16 @@ class WPT(nn.Module):
         head's (_code), which the next-token scores add. states: the hidden
         states of the layers before the last (_layered), whose next-token
         cross-entropies the next-token one adds at the weight
-        ModelConfig.layer_losses."""
+        ModelConfig.layer_losses. mix: forward's, applied to each pass's
+        next-token cross-entropy, not to the layers' nor the multi-token
+        prediction one."""
         if len(targets) > 1:
             ahead = self._running(self.mtp, sequence)(hidden, self._embed(next_tokens), sequence)
         if exited is None:
-            each = [self._summed(self.final_norm(hidden), targets[0], code)]
+            each = [self._summed(self.final_norm(hidden), targets[0], code, mix)]
             found = [each[0]]
         else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
-            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0], code)
+            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0], code, mix)
                     for exit in exited]
             weights = [weight for weight in self.config.pass_weights if weight > 0]
             found = [sum(weight * one for weight, one in zip(weights, each))]
@@ -676,7 +695,7 @@ class WPT(nn.Module):
             found.append(torch.stack([torch.as_tensor(one).detach().float() for one in each]))
         return tuple(found)
 
-    def _summed(self, hidden, targets, code=None):
+    def _summed(self, hidden, targets, code=None, mix=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)
         against targets (B, t), summed, CHUNK tokens at a time. With
         gradients on a GPU where Triton imports, the fused head and loss
@@ -689,11 +708,23 @@ class WPT(nn.Module):
         states, and the backward pass computes its
         scores again, in the same autocast, through the one head weight,
         whose gradient adds up over the chunks. A chunk holds only the head
-        and the loss: no routing, statistic or random draw runs twice."""
+        and the loss: no routing, statistic or random draw runs twice.
+        mix (forward's) takes the plain chunks, each chunk's cross-entropies
+        mixed before they are summed (_chunk_loss)."""
         hidden, targets = hidden.reshape(-1, hidden.shape[-1]), targets.reshape(-1)
+        if mix is not None:
+            weights, shares = (one.reshape(-1).float() for one in mix)
         code = None if code is None else code[:, :len(targets) // code.shape[0]].reshape(len(targets), -1)
         grads = torch.is_grad_enabled()
         total = 0
+        if mix is not None:
+            for a in range(0, len(targets), MIX_CHUNK):
+                b = a + MIX_CHUNK
+                args = (self.head, hidden[a:b], targets[a:b],
+                        *((self.memory_head, code[a:b]) if code is not None else (None, None)),
+                        weights[a:b], shares[a:b])
+                total = total + (checkpoint(_chunk_loss, *args, use_reentrant=False) if grads else _chunk_loss(*args))
+            return total
         if grads and hidden.is_cuda and self.head.n_facets > 1 and code is None and (fused := _fused_loss()):
             # the mixture's facets and log-weights by autograd, their loss and its gradients fused, a chunk
             # holding CHUNK rows of scores

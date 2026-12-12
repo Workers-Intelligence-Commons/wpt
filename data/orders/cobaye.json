@@ -1,5 +1,5 @@
 {
-  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution. 32-t100-delta2 makes window layers 2 and 5 Gated DeltaNets, at 100 tokens per parameter. 32-t100-half has 6 layers (1 window layer on each side of the first exact layer, then an exact layer and 2 sparse layers), about half the parameters; 32-t100-hyperloop runs its first 3 layers 3 times and the other 3 once, 12 layer applications against the reference's 11 (Hyperloop's shape, arXiv 2604.21254, without its unlooped first block); 32-t100-hyperloop-decay is the same with each pass after the first starting from h0 + 0.25 (out - h0), the decay the published looped models use. 32-t100-v4k and 32-t100-v64k learn vocabularies of 4,096 and 65,536 entries from the same snapshot and sample as the family's 16,384; they train on the reference's corpus delivery (wpt train --corpus), its texts made into their own tokens, and their total_tokens is set so they read the reference's bytes. 32-t100-classes learns a vocabulary of 16,384 entries cut by the rule classes (letters, single digits, punctuation runs, line ends and other whitespace apart; docs/tokenizer.md) from the same sample, and reads the reference's texts and bytes like the vocabulary trials.",
+  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution. 32-t100-delta2 makes window layers 2 and 5 Gated DeltaNets, at 100 tokens per parameter. 32-t100-half has 6 layers (1 window layer on each side of the first exact layer, then an exact layer and 2 sparse layers), about half the parameters; 32-t100-hyperloop runs its first 3 layers 3 times and the other 3 once, 12 layer applications against the reference's 11 (Hyperloop's shape, arXiv 2604.21254, without its unlooped first block); 32-t100-hyperloop-decay is the same with each pass after the first starting from h0 + 0.25 (out - h0), the decay the published looped models use. 32-t100-v4k and 32-t100-v64k learn vocabularies of 4,096 and 65,536 entries from the same snapshot and sample as the family's 16,384; they train on the reference's corpus delivery (wpt train --corpus), its texts made into their own tokens, and their total_tokens is set so they read the reference's bytes. 32-t100-classes learns a vocabulary of 16,384 entries cut by the rule classes (letters, single digits, punctuation runs, line ends and other whitespace apart; docs/tokenizer.md) from the same sample, and reads the reference's texts and bytes like the vocabulary trials. 32-t100-through trains through a store of counted N-grams of 1 to 4 tokens, counted from its own training tokens (continuations seen at least twice, as scripts/build_store.py counts them): each place's next-token loss is the model's mixed with the store's, read without the place itself (wpt_training.through_store).",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-03T20-51-44Z",
@@ -119,7 +119,8 @@
       "steps.1.optimizer.settings.neurons",
       "steps.1.optimizer.settings.cautious",
       "model.loop_layers",
-      "data.vocabulary"
+      "data.vocabulary",
+      "steps.1.settings.through_store"
     ],
     "rows": [
       [
@@ -223,7 +224,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "48",
@@ -326,7 +328,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64",
@@ -429,7 +432,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96",
@@ -532,7 +536,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128",
@@ -635,7 +640,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr8e-3",
@@ -738,7 +744,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr2e-3",
@@ -841,7 +848,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b32k",
@@ -944,7 +952,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b32k-lr2e-3",
@@ -1047,7 +1056,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-beta2-0.99",
@@ -1150,7 +1160,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-head64",
@@ -1253,7 +1264,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-head64-deep",
@@ -1356,7 +1368,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-e16k2",
@@ -1459,7 +1472,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-head64",
@@ -1562,7 +1576,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-head64-deep",
@@ -1665,7 +1680,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-e16k2",
@@ -1768,7 +1784,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr1.6e-2",
@@ -1871,7 +1888,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2",
@@ -1974,7 +1992,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr6.4e-2",
@@ -2077,7 +2096,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-lr1.6e-2",
@@ -2180,7 +2200,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-lr3.2e-2",
@@ -2283,7 +2304,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-lr1.6e-2",
@@ -2386,7 +2408,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-lr3.2e-2",
@@ -2489,7 +2512,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-head64-lr3.2e-2",
@@ -2592,7 +2616,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-head64-deep-lr3.2e-2",
@@ -2695,7 +2720,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-e16k2-lr3.2e-2",
@@ -2798,7 +2824,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b32k-lr1.6e-2",
@@ -2901,7 +2928,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-beta2-0.99-lr3.2e-2",
@@ -3004,7 +3032,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-linear-lr3.2e-2",
@@ -3107,7 +3136,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-linear-lr6.4e-2",
@@ -3210,7 +3240,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr3.2e-2",
@@ -3313,7 +3344,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2-vectors4e-3",
@@ -3416,7 +3448,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr4e-3-vectors3.2e-2",
@@ -3519,7 +3552,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2-wd1.25e-2",
@@ -3622,7 +3656,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2-wd0.2",
@@ -3725,7 +3760,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-nomtp-lr3.2e-2",
@@ -3828,7 +3864,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-h2x64-lr3.2e-2",
@@ -3931,7 +3968,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-shallow-h4x64-lr3.2e-2",
@@ -4034,7 +4072,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-e8k2-lr3.2e-2",
@@ -4137,7 +4176,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-e2k1-lr3.2e-2",
@@ -4240,7 +4280,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-shallow-ew48-lr3.2e-2",
@@ -4343,7 +4384,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-sparse3-h2x64-ew48-lr3.2e-2",
@@ -4446,7 +4488,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-short-lr3.2e-2",
@@ -4537,7 +4580,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-dense-sw176-lr3.2e-2",
@@ -4640,7 +4684,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-combo-a-lr3.2e-2",
@@ -4743,7 +4788,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-groups2-lr3.2e-2",
@@ -4846,7 +4892,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-loop1-lr3.2e-2",
@@ -4949,7 +4996,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-linear-lr1.28e-1",
@@ -5052,7 +5100,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-linear-lr6.4e-2",
@@ -5155,7 +5204,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-linear-lr6.4e-2",
@@ -5258,7 +5308,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres-lr3.2e-2",
@@ -5361,7 +5412,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-linear-lr6.4e-2-noavg",
@@ -5464,7 +5516,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2-noavg",
@@ -5567,7 +5620,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr6.4e-2",
@@ -5670,7 +5724,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd0.8-lr3.2e-2",
@@ -5773,7 +5828,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-canon-lr3.2e-2",
@@ -5876,7 +5932,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr3.2e-2-mom0.9",
@@ -5979,7 +6036,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr3.2e-2-mom0.98",
@@ -6082,7 +6140,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr3.2e-2-warm0.01",
@@ -6185,7 +6244,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-wsd-lr3.2e-2-warm0.1",
@@ -6288,7 +6348,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-cap15-lr3.2e-2",
@@ -6391,7 +6452,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-lr3.2e-2-avg20",
@@ -6494,7 +6556,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w80-l8-lr3.2e-2",
@@ -6597,7 +6660,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w80h96-l9-lr3.2e-2",
@@ -6700,7 +6764,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w96h96-l7-lr3.2e-2",
@@ -6803,7 +6868,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w96h64-l8-lr3.2e-2",
@@ -6906,7 +6972,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w112-l7-lr3.2e-2",
@@ -7009,7 +7076,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-w120-l8-lr3.2e-2",
@@ -7112,7 +7180,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w80-l8-lr1.6e-2",
@@ -7215,7 +7284,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-w80-l8-lr6.4e-2",
@@ -7318,7 +7388,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-w160-l8-lr3.2e-2",
@@ -7421,7 +7492,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-vres-lr3.2e-2",
@@ -7524,7 +7596,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres-lr1.6e-2",
@@ -7627,7 +7700,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres-lr6.4e-2",
@@ -7730,7 +7804,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres-groups2-lr3.2e-2",
@@ -7833,7 +7908,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-sigsoft-lr3.2e-2",
@@ -7936,7 +8012,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres-noavg-lr3.2e-2",
@@ -8039,7 +8116,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-vres-noavg-lr3.2e-2",
@@ -8142,7 +8220,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-noavg-lr3.2e-2",
@@ -8245,7 +8324,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-groups-of-experts-lr3.2e-2",
@@ -8348,7 +8428,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-groups-of-experts-lr3.2e-2",
@@ -8451,7 +8532,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-groups-of-experts-lr3.2e-2",
@@ -8554,7 +8636,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-nulls-lr3.2e-2",
@@ -8657,7 +8740,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-nulls-lr1.6e-2",
@@ -8760,7 +8844,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-nulls-lr6.4e-2",
@@ -8863,7 +8948,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-diff-lr3.2e-2",
@@ -8966,7 +9052,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-diff-lr1.6e-2",
@@ -9069,7 +9156,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-diff-lr6.4e-2",
@@ -9172,7 +9260,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-diff1pair-lr3.2e-2",
@@ -9275,7 +9364,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-vres-lr3.2e-2",
@@ -9378,7 +9468,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-nulls-lr3.2e-2",
@@ -9481,7 +9572,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128-nulls-lr3.2e-2",
@@ -9584,7 +9676,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-depth-lr3.2e-2",
@@ -9687,7 +9780,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-depth-lr1.6e-2",
@@ -9790,7 +9884,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-depth-lr6.4e-2",
@@ -9893,7 +9988,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-pool2-lr3.2e-2",
@@ -9996,7 +10092,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-pool2-lr1.6e-2",
@@ -10099,7 +10196,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-pool2-lr6.4e-2",
@@ -10202,7 +10300,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-pool4-lr3.2e-2",
@@ -10305,7 +10404,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-pool8-lr3.2e-2",
@@ -10408,7 +10508,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-deep17-lr3.2e-2",
@@ -10511,7 +10612,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-deep17-lr1.6e-2",
@@ -10614,7 +10716,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-deep17-lr6.4e-2",
@@ -10717,7 +10820,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-deep23-lr3.2e-2",
@@ -10820,7 +10924,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-shallow7-lr3.2e-2",
@@ -10923,7 +11028,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-loop1-decay-lr3.2e-2",
@@ -11026,7 +11132,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-loop3-decay-lr3.2e-2",
@@ -11129,7 +11236,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-lr3.2e-2",
@@ -11232,7 +11340,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-vres-lr3.2e-2",
@@ -11335,7 +11444,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-latent96-lr3.2e-2",
@@ -11438,7 +11548,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-lr3.2e-2",
@@ -11543,7 +11654,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-pool2-lr3.2e-2",
@@ -11646,7 +11758,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-deep17-lr3.2e-2",
@@ -11749,7 +11862,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-loop1-decay-lr3.2e-2",
@@ -11852,7 +11966,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-big-lr3.2e-2",
@@ -11957,7 +12072,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-l1-lr3.2e-2",
@@ -12062,7 +12178,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-e16w96-lr3.2e-2",
@@ -12165,7 +12282,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-lr3.2e-2",
@@ -12270,7 +12388,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-big-lr3.2e-2",
@@ -12375,7 +12494,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-2layers-lr3.2e-2",
@@ -12481,7 +12601,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-o4-lr3.2e-2",
@@ -12586,7 +12707,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-sigsoft-lr3.2e-2",
@@ -12689,7 +12811,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-mos4-lr3.2e-2",
@@ -12792,7 +12915,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-memhead32-lr3.2e-2",
@@ -12895,7 +13019,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-e16-engram10k-lr3.2e-2",
@@ -13000,7 +13125,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-ctxroute-lr3.2e-2",
@@ -13103,7 +13229,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-mos2-lr3.2e-2",
@@ -13206,7 +13333,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-e16-keymem10k-lr3.2e-2",
@@ -13311,7 +13439,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-tlr1.6-lr3.2e-2",
@@ -13416,7 +13545,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-tlr16-lr3.2e-2",
@@ -13521,7 +13651,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-ctxroute-lr3.2e-2",
@@ -13626,7 +13757,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-engram-word-e16-keymem10k-lr3.2e-2",
@@ -13733,7 +13865,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-e16-keymem10k-l3-lr3.2e-2",
@@ -13838,7 +13971,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-keymem10k-lr3.2e-2",
@@ -13943,7 +14077,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-e8-keymem16k-lr3.2e-2",
@@ -14048,7 +14183,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-ctxroute-lr3.2e-2",
@@ -14151,7 +14287,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-engram-word-lr3.2e-2",
@@ -14256,7 +14393,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-e16-keymem6400-lr3.2e-2",
@@ -14361,7 +14499,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-keymem10k-tlr1-lr3.2e-2",
@@ -14466,7 +14605,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-w3s3-lr3.2e-2",
@@ -14569,7 +14709,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-w4s1-lr3.2e-2",
@@ -14672,7 +14813,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-spell-input-lr3.2e-2",
@@ -14775,7 +14917,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96h-spell-both-lr3.2e-2",
@@ -14878,7 +15021,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-spell-input-lr3.2e-2",
@@ -14981,7 +15125,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-w3s3-lr3.2e-2",
@@ -15084,7 +15229,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-w4s1-lr3.2e-2",
@@ -15187,7 +15333,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-spell-both-lr3.2e-2",
@@ -15290,7 +15437,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x4-lr3.2e-2",
@@ -15393,7 +15541,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x8-lr3.2e-2",
@@ -15496,7 +15645,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x4-engram-lr3.2e-2",
@@ -15601,7 +15751,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x4-engram-word-lr3.2e-2",
@@ -15706,7 +15857,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x4-delta2-lr3.2e-2",
@@ -15812,7 +15964,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64x2-lr3.2e-2",
@@ -15915,7 +16068,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64x4-lr3.2e-2",
@@ -16018,7 +16172,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "128x2-lr3.2e-2",
@@ -16121,7 +16276,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96x16-lr3.2e-2",
@@ -16224,7 +16380,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-delta2-lr3.2e-2",
@@ -16330,7 +16487,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "96-delta4-lr3.2e-2",
@@ -16438,7 +16596,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-noshared",
@@ -16541,7 +16700,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-norouted",
@@ -16644,7 +16804,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-noffn",
@@ -16747,7 +16908,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-noshared-lr3.2e-2",
@@ -16850,7 +17012,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-norouted-lr3.2e-2",
@@ -16953,7 +17116,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-noffn-lr3.2e-2",
@@ -17056,7 +17220,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b524k",
@@ -17159,7 +17324,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b524k-lr3.2e-2",
@@ -17262,7 +17428,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-vres",
@@ -17365,7 +17532,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-b32k-lr3.2e-2",
@@ -17468,7 +17636,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-hash0-lr3.2e-2",
@@ -17571,7 +17740,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-hashall-lr3.2e-2",
@@ -17674,7 +17844,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-qkrow-lr3.2e-2",
@@ -17777,7 +17948,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "64-layerloss-lr3.2e-2",
@@ -17880,7 +18052,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100",
@@ -17983,7 +18156,112 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
+      ],
+      [
+        "32-t100-through",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true,
+        0,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        4
       ],
       [
         "32-t100-noshared",
@@ -18086,7 +18364,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-norouted",
@@ -18189,7 +18468,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-noffn",
@@ -18292,7 +18572,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-layerloss",
@@ -18395,7 +18676,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-nottt",
@@ -18498,7 +18780,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-oneresidual",
@@ -18601,7 +18884,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-constant",
@@ -18704,7 +18988,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-muon",
@@ -18807,7 +19092,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-plaindecay",
@@ -18910,7 +19196,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-delta2",
@@ -19016,7 +19303,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-half",
@@ -19119,7 +19407,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-hyperloop",
@@ -19222,7 +19511,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-hyperloop-decay",
@@ -19325,7 +19615,8 @@
         {
           "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
           "size": 16384
-        }
+        },
+        0
       ],
       [
         "32-t100-v4k",
@@ -19428,7 +19719,8 @@
         {
           "size": 4096,
           "sample_bytes": 10000000000
-        }
+        },
+        0
       ],
       [
         "32-t100-v64k",
@@ -19531,7 +19823,8 @@
         {
           "size": 65536,
           "sample_bytes": 10000000000
-        }
+        },
+        0
       ],
       [
         "32-t100-classes",
@@ -19635,7 +19928,8 @@
           "size": 16384,
           "sample_bytes": 10000000000,
           "chunking": "classes"
-        }
+        },
+        0
       ]
     ]
   }
