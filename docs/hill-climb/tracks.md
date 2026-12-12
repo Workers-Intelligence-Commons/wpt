@@ -3916,3 +3916,20 @@ its own weight, and the lookups counted in the time per token.
   rate. At a disk rate of 1/100 of fast memory, m = 2 to 4 nets about
   +0.09 on the cost-adjusted score; at a system-memory rate of 1/4,
   only m = 32 nets anything (+0.011). The tier decides.
+
+### The instrument changes: a storage tier in the footprint (15:20)
+
+Ruled by the person who started the work (12/12), on main as
+`77647c5939` and here as `da9b5aa74f`: what a model reads from storage
+by a few lookups per token, its folder's `store/`, counts among the
+parameters held at 0.01 of a byte of memory per byte, two bytes a
+parameter, and nothing per token. System memory counts as memory, since
+on unified memory (phones, many laptops) it is the one memory the
+processors share. A model without a store scores as before to the last
+digit, so no control is run again for it. Rates provisional, to be set
+again against real devices.
+
+Next, built on this branch: the pruned store as a part of the model
+folder, built from the tokens a step trained on, its mixing weights
+fitted on the corpus's held-out part (never on the battery's texts), and
+read by the battery like any model.
