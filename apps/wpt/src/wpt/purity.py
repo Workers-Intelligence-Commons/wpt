@@ -2,7 +2,7 @@
 snapshot of the depot, and why (wpt_corpus.purity_job, purity_groups_job),
 and print what stays of each genre.
 
-    wpt purity [SNAPSHOT] [--part F] [--slices N] [--run-words W]
+    wpt purity [SNAPSHOT] [--part F] [--slices N] [--run-words W] [--share K/M]
 
 SNAPSHOT is the name of a snapshot of the depot the freight reads; without
 it, the snapshot the depot made last. The freight resolves it once into
@@ -23,6 +23,13 @@ beside members.jsonl, pairs.jsonl, summary.json and summary.md. Two
 copies, or two pieces of a repository, can lie in different slices, so
 the groups job always runs, even after one slice. It prints each
 delivery's key, then the tables.
+
+A freight runs one job at a time. With --share K/M, the command makes
+only the slices whose number (from 1) leaves K when divided by M, the
+remainder M counted as 0, and no groups job: so M commands run at once,
+each against a freight home of its own (FREIGHT_HOME) and the same
+snapshot, named, and dock, share the slices. The same command without
+--share then finds every slice on the dock and runs the groups job.
 
 A slice the dock holds already is not made again, and a job a stopped run
 left queued or running is the one waited for, so running the same command
@@ -67,24 +74,39 @@ def groups_request(made: list[dict]) -> dict:
             "settings": {}, "inputs": {f"slice-{at:05d}": note["key"] for at, (_, note) in enumerate(made)}}
 
 
-def run(snapshot: str | None, part: float, count: int, run_words: int = RUN_WORDS) -> str:
+def run(snapshot: str | None, part: float, count: int, run_words: int = RUN_WORDS,
+        share: tuple[int, int] | None = None) -> str:
     """Send the requests on the snapshot called snapshot (None: the depot's latest), and wait for each: the
-    tables."""
+    tables; with share (K, M), only the slices of that share, and what was made."""
     if not 0 < part <= 1 or count < 1:
         raise ValueError(f"--part is above 0 and at most 1, --slices 1 at least: {part}, {count}")
+    if share is not None and not 1 <= share[0] <= share[1]:
+        raise ValueError(f"--share K/M names K from 1 to M: {share[0]}/{share[1]}")
     made = []
     sent = requests(snapshot, part, count, run_words)
     said = sent[0]["snapshot"]
     say(f"snapshot {said['name']}: change {said['change']}, digest {said['digest']}")
     for at, request in enumerate(sent):
+        if share is not None and (at + 1 - share[0]) % share[1]:
+            continue
         note = asked(request, api.key(request), f"slice {at + 1} of {count} {request['settings']['slice']}")
         say(f"slice {at + 1} of {count}: delivery {note['key']}")
         made.append((request, note))
+    if share is not None:
+        return f"share {share[0]}/{share[1]}: {len(made)} slices made; run the command without --share for the groups"
     request = groups_request(made)
     note = asked(request, api.key(request), "groups")
     say(f"groups: delivery {note['key']}")
     (table,) = [one for one in note["files"] if one["path"] == TABLE]
     return dock_api.fetch(api.settings_dock(None), table["key"], table["sha256"]).decode("utf-8")
+
+
+def _share(given: str) -> tuple[int, int]:
+    try:
+        first, second = (int(one) for one in given.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"K/M, two whole numbers: {given}") from None
+    return first, second
 
 
 def main(argv=None) -> int:
@@ -95,9 +117,11 @@ def main(argv=None) -> int:
     parser.add_argument("--slices", type=int, default=1, help="how many slices the part is cut into (1)")
     parser.add_argument("--run-words", type=int, default=RUN_WORDS,
                         help=f"about the words of each run a long block is cut into ({RUN_WORDS})")
+    parser.add_argument("--share", type=_share, help="K/M: make only the K-th share of M of the slices, and no "
+                                                     "groups job, beside M-1 other commands on freights of their own")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        table = run(args.snapshot, args.part, args.slices, args.run_words)
+        table = run(args.snapshot, args.part, args.slices, args.run_words, args.share)
     except Exception as error:  # noqa: BLE001 a refusal of the freight, the depot or the dock, said once
         say(f"wpt purity {args.snapshot or '(latest)'}: {type(error).__name__}: {error}", ERROR)
         return 1

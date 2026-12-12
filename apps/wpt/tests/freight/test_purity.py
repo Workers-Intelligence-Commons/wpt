@@ -123,3 +123,19 @@ def test_a_groups_job_cut_short_resumes_to_the_same_delivery(copied, built, tmp_
     monkeypatch.setattr(freight_job.Journal, "step", step)
     note = Job(request, built.depot.address, cut_dock, tmp_path / "c", resume=True, readers=1).run()
     assert (note["key"], note["id"], note["reads"]["sha256"]) == (whole["key"], whole["id"], whole["reads"]["sha256"])
+
+
+def test_shares_of_the_slices_made_apart_leave_the_groups_to_the_command_without_a_share(copied, capsys):
+    name, dock = copied
+    before = len(api.deliveries_on(dock=dock))
+    assert purity([name, "--slices", "3", "--share", "2/2"]) == 0
+    assert "1 slices made" in capsys.readouterr().out
+    made = [one for one in api.deliveries_on(dock=dock)][before:]
+    assert [one["result"]["slice"] for one in made] == [[1 / 3, 2 / 3]] and not any("groups" in one["result"]
+                                                                                  for one in made)
+    assert purity([name, "--slices", "3", "--share", "1/2"]) == 0
+    assert "2 slices made" in capsys.readouterr().out
+    assert purity([name, "--slices", "3"]) == 0
+    assert "# Purity" in capsys.readouterr().out
+    assert len(api.deliveries_on(dock=dock)) == before + 4  # three slices and the groups, each made once
+    assert purity([name, "--share", "3/2"]) == 1
