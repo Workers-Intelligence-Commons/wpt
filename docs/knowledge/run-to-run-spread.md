@@ -73,6 +73,28 @@ and which gap between two models one run of each can show.
   pass by chance, when both draw the same variant, so it takes several
   runs, or the first losses compared to the last digit. And the first
   loss of a run, kept to full precision, names its variant at no cost.
+- An unordered sum repeats while it has at most two terms besides a zero
+  start: floating-point addition is commutative, so a + b and b + a give
+  the same bits, and it is not associative, so from three terms on the
+  order of the additions sets the rounding. **proved**. So a gradient that
+  blocks of keys add into one query's place by atomic additions repeats
+  while a window holds at most two blocks of the backward pass's tile,
+  and stops repeating once it holds more, whatever the GPU. Two runs that
+  read the same kernels and tiles gave equal losses to the last digit
+  through windows of two blocks and parted, at rounding level, at the
+  first update of windows of four, nine updates later growing to 4e-2.
+  **measured here**, one pair at 0.9M parameters.
+- A training repeats bit for bit only when every choice the hardware
+  could make differently is taken out: each sum done in a fixed order
+  (one program per tile of queries summing over the keys, 7 tile products
+  of attention's backward pass against 5 with atomic additions), each
+  path and tile size chosen by a rule rather than by timing, and the
+  compiler's own kernels chosen without timing. A wait on the host is
+  also forbidden wherever the pass is recorded as a graph, so the ordered
+  forms must be built from sorts and searches, not from masks whose size
+  the host reads. **proved** for what each form computes; that nothing
+  else parts two runs is to be **measured here**, by two runs of the
+  ordered form at another commit of the same files.
 - A rule that asks a gap for k spreads means what it says only when the
   spread is known. With the spread estimated from n runs, the gap over
   the estimate follows Student's t with n - 1 degrees of freedom, whose
