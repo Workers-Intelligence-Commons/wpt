@@ -956,3 +956,22 @@ def test_the_layers_hash_layers_names_route_by_the_token_and_the_others_by_a_rou
     model(torch.randint(50, (2, 300))).float().logsumexp(-1).mean().backward()
     routers = [p for name, p in model.named_parameters() if ".router" in name]
     assert len(routers) == sum(not h for h in hashed) and all(p.grad is not None for p in routers)
+
+
+def test_queries_and_keys_that_match_tokens_start_as_the_model_without_them_and_learn(few_chosen):
+    # with token_matching, each attention's queries and keys also read the token's row through products that start
+    # at zero: the scores are those of the same weights without them, the parameters are those wpt_orders.counts
+    # counts, and an update reaches every one of the new products
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, matching = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, token_matching=True)).eval()
+    assert counts.parameters({**config, "token_matching": True}, 50)[1] == sum(p.numel() for p in matching.parameters())
+    matching.load_state_dict(plain.state_dict(), strict=False)
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert torch.allclose(plain(ids), matching(ids), atol=1e-5)
+    matching.train()
+    matching(ids).float().logsumexp(-1).mean().backward()
+    products = [p for name, p in matching.named_parameters() if ".matching." in name]
+    assert products and all(p.grad is not None and p.grad.abs().sum() > 0 for p in products)

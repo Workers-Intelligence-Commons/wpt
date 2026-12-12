@@ -193,7 +193,7 @@ class Layer(nn.Module):
         or x without Canon layers (canon None)."""
         return x if canon is None else x + canon(x, sequence.before(canon, "inputs", x))
 
-    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None):
+    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None, rows=None):
         """The attention sublayer: its input h -> (its output, what an exact
         layer hands the sparse layers after it, None from another kind).
         sequence: where these tokens sit in the window. bridge: what a
@@ -203,7 +203,10 @@ class Layer(nn.Module):
         pass before's output, which a window or exact layer reads the
         earlier tokens through (attention.py). first: the first layer's
         values at these tokens, which a layer that mixes mixes into its own
-        (ModelConfig.value_residual). Engram's Y is added to h
+        (ModelConfig.value_residual). rows: the tokens' rows of the
+        vocabulary table, which the attention's queries and keys read too
+        when the model matches tokens (ModelConfig.token_matching), else
+        None. Engram's Y is added to h
         before the attention reads it, and is part of the output, as a
         residual sum would hold it."""
         added = None
@@ -214,9 +217,11 @@ class Layer(nn.Module):
         given = None
         if self.kind == EXACT:
             out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory,
-                                        first)
+                                        first, rows)
         elif self.kind == SPARSE:
-            out = self.attention(x, handoff, sequence)
+            out = self.attention(x, handoff, sequence, rows)
+        elif isinstance(self.attention, WindowAttention):
+            out = self.attention(x, sequence, memory, first, rows)
         else:
             out = self.attention(x, sequence, memory, first)
         return (out if added is None else out + added), given
@@ -381,7 +386,8 @@ class MultiTokenPrediction(nn.Module):
         D = config.d_model
         self.hidden_norm, self.embedding_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
         self.join = nn.Linear(2 * D, D, bias=False)
-        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1)
+        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1,
+                                                                             matches=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
         self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
         self.final_norm = nn.RMSNorm(D, eps=EPS)
@@ -809,6 +815,8 @@ class WPT(nn.Module):
                 first = layer.attention.v(layer.attention_norm(h))
             args = (h, canonical, sequence, bridge, handoff) + (() if memory is None and first is None else (memory,))
             args += () if first is None or number == 1 else (first,)
+            if self.config.token_matching:  # the tokens' rows, read by the queries and keys too
+                args = (h, canonical, sequence, bridge, handoff, memory, None if number == 1 else first, embedding)
             if recompute and layer.kind not in (EXACT, SPARSE):
                 out, given = checkpoint(attend, *args, use_reentrant=False)
             else:  # an exact or sparse layer's kernels keep little for their backward pass: it runs once

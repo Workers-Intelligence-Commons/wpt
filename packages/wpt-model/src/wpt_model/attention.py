@@ -209,14 +209,52 @@ def _mixed(mix, values, first):
     return mix[0] * values + mix[1] * first
 
 
+class Matching(nn.Module):
+    """What a layer's queries and keys read of each token's own row of the
+    vocabulary table (ModelConfig.token_matching), added to what they read
+    of the stream: the row, RMS-normalized, through a product of its own.
+    Both products start at zero, so the layer starts as it would without
+    them."""
+
+    def __init__(self, D, H, c, keys=True):
+        super().__init__()
+        self.q = nn.Linear(D, H * c, bias=False)
+        self.k = nn.Linear(D, c, bias=False) if keys else None
+        for product in (self.q, self.k):
+            if product is not None:
+                nn.init.zeros_(product.weight)
+
+    @staticmethod
+    def _rows(rows):
+        return F.rms_norm(rows, (rows.shape[-1],), eps=EPS)
+
+    def queries(self, rows):
+        return self.q(self._rows(rows))
+
+    def keys(self, rows):
+        return self.k(self._rows(rows))
+
+
+def _matching(config, D, H, c, keys=True, matches=True):
+    return Matching(D, H, c, keys) if matches and config.token_matching else None
+
+
+def _plus(made, matching, rows, part):
+    """made, plus what matching's part (queries or keys) reads of rows when
+    the layer matches tokens and rows are given."""
+    return made if matching is None or rows is None else made + getattr(matching, part)(rows).to(made.dtype)
+
+
 class WindowAttention(nn.Module):
     """A window layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, memory=True, mixes=False, number=1):
+    def __init__(self, config, memory=True, mixes=False, number=1, matches=True):
         """memory: whether it has a Memory in a loop KV model (the
         multi-token prediction block's has none). mixes: whether its values
         mix in the first layer's (ModelConfig.value_residual). number: its
-        layer's, which sets a differential pair's lambda_init."""
+        layer's, which sets a differential pair's lambda_init. matches:
+        whether its queries and keys read the token's row when the model
+        matches tokens (ModelConfig.token_matching)."""
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
@@ -231,21 +269,26 @@ class WindowAttention(nn.Module):
         self.out = nn.Linear(read * c, D, bias=False)
         self.memory = _memory(config) if memory else None
         self.mix = _mix() if mixes else None
+        self.matching = _matching(config, D, H, c, matches=matches)
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
         in a loop KV model, also those its Memory made of them."""
         return {"window": Tail(WINDOW - 1), **({} if self.memory is None else {"memory": Tail(WINDOW - 1)})}
 
-    def queries(self, x, positions):
+    def queries(self, x, positions, rows=None):
+        """rows: the tokens' rows of the vocabulary table (B, T, D), which a
+        layer that matches tokens reads too, or None."""
         B, T, _ = x.shape
-        return rotate(self.q_norm(self.q(x).view(B, T, self.heads, self.head_dim)), positions)
+        q = _plus(self.q(x), self.matching, rows, "queries")
+        return rotate(self.q_norm(q.view(B, T, self.heads, self.head_dim)), positions)
 
-    def entries(self, x, positions, first=None):
+    def entries(self, x, positions, first=None, rows=None):
         """Each token's key and value, side by side (B, T, 2c). first: the
         first layer's values at these tokens, which a layer that mixes
-        mixes in."""
-        return torch.cat([rotate(self.k_norm(self.k(x)), positions), _mixed(self.mix, self.v(x), first)], -1)
+        mixes in. rows: as queries'."""
+        k = _plus(self.k(x), self.matching, rows, "keys")
+        return torch.cat([rotate(self.k_norm(k), positions), _mixed(self.mix, self.v(x), first)], -1)
 
     def output(self, o, x):
         """The gated heads o (B, T, H, c), paired when differential,
@@ -254,22 +297,23 @@ class WindowAttention(nn.Module):
             o = self.differential(o)
         return self.out((o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
-    def forward(self, x, sequence=WHOLE, memory=None, first=None):
+    def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None):
         """(B, T, D) -> (B, T, D). first: the first layer's values at these
-        tokens (entries). sequence: where these tokens sit in the
+        tokens (entries). rows: the tokens' rows of the vocabulary table, or
+        None (queries). sequence: where these tokens sit in the
         window (sequence.py). memory: in a pass after the first of a loop KV
         model, the pass before's output at these tokens (B, T, D): each query
         then reads the keys and values the Memory makes of it at its WINDOW -
         1 tokens before, and its own key and value, made of x, in place of its
         own row."""
         positions = sequence.positions(x.shape[1], x.device)
-        entries = self.entries(x, positions, first)
+        entries = self.entries(x, positions, first, rows)
         if memory is None:
             name, made, own = "window", entries, None
         else:  # Loop KV: the Memory's keys and values before, its own at the token
             name, made, own = "memory", self.memory(memory, positions), entries
         c = self.head_dim
-        q = self.queries(x, positions)
+        q = self.queries(x, positions, rows)
         start = sequence.start
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda
                 and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
@@ -310,13 +354,14 @@ class ExactAttention(nn.Module):
         self.out = nn.Linear(read * c, D, bias=False)
         self.memory = _memory(config)
         self.mix = _mix() if mixes else None
+        self.matching = _matching(config, D, H, c)
 
     def passes_on(self):
         """The key and value of every token, side by side; in a loop KV
         model, also those its Memory made."""
         return {"entries": Entries(), **({} if self.memory is None else {"memory": Entries()})}
 
-    def forward(self, x, source, sequence=WHOLE, memory=None, first=None):
+    def forward(self, x, source, sequence=WHOLE, memory=None, first=None, rows=None):
         """x (B, T, D), the queries' input, and source (B, T, D), the keys'
         and values' (first: the first layer's values at these tokens, which
         it mixes in when it mixes) -> (output (B, T, D), (keys, values, chosen)): every
@@ -327,12 +372,15 @@ class ExactAttention(nn.Module):
         keys and values the Memory makes of it at the tokens before its own,
         and its own key and value, made of source, in place of its own row,
         and hands the sparse layers after it that key and value too
-        (keys, values, chosen, own)."""
+        (keys, values, chosen, own). rows: the tokens' rows of the
+        vocabulary table, which its queries and keys read too when the model
+        matches tokens, or None."""
         B, T, _ = x.shape
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
-        q = self.q_norm(self.q(x).view(B, T, H, c))
-        new = torch.cat([self.k_norm(self.k(source)), _mixed(self.mix, self.v(source), first)], -1)
+        q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
+        k = _plus(self.k(source), self.matching, rows, "keys")
+        new = torch.cat([self.k_norm(k), _mixed(self.mix, self.v(source), first)], -1)
         if memory is not None:
             o, handoff = sequence.outside(self._attend, q, self.memory(memory), positions, new)
         else:
@@ -366,17 +414,20 @@ class SparseAttention(nn.Module):
         self.gate = nn.Linear(D, read * c, bias=False)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
         self.out = nn.Linear(read * c, D, bias=False)
+        self.matching = _matching(config, D, H, c, keys=False)  # its keys are the exact layer's
 
     def passes_on(self):
         return {}
 
-    def forward(self, x, handoff, sequence=WHOLE):
+    def forward(self, x, handoff, sequence=WHOLE, rows=None):
         """x (B, T, D), handoff: what the exact layer before it gave
-        (ExactAttention.forward) -> (B, T, D)."""
+        (ExactAttention.forward) -> (B, T, D). rows: the tokens' rows of the
+        vocabulary table, which its queries read too when the model matches
+        tokens, or None."""
         B, T, _ = x.shape
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
-        q = self.q_norm(self.q(x).view(B, T, H, c))
+        q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
         o, _ = sequence.outside(self._attend, q, handoff, positions)
         if self.differential is not None:
             o = self.differential(o)

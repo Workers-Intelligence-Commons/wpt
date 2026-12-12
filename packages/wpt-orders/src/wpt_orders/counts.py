@@ -106,9 +106,10 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # a Gated DeltaNet: q, k, v, gate and output, the convolutions of q, k and v, b and a with a's two vectors,
     # and the norm of its heads
     delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
-    attention = {"window": queries + keys + D * c + gated + read * c * D + paired,
-                 "exact": queries + keys + D * c + read * c * D + paired,
-                 "sparse": queries + gated + read * c * D + paired, "delta": delta}
+    matching = (D * H * c, D * c) if model.get("token_matching") else (0, 0)  # the token's row, read by q and k
+    attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching),
+                 "exact": queries + keys + D * c + read * c * D + paired + sum(matching),
+                 "sparse": queries + gated + read * c * D + paired + matching[0], "delta": delta}
 
     def feed_forward(width, hidden):
         return 3 * width * hidden
@@ -151,7 +152,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count += key_memory() if number in model.get("key_memory_layers", ()) else 0
         count += ttt if _changes(number) else 0
         layers.append(count)
-    multi_token = (2 * norm + 2 * D * D + norm + attention["window"] + norm
+    multi_token = (2 * norm + 2 * D * D + norm + attention["window"] - sum(matching) + norm
                    + feed_forward(D, SHARED_EXPERTS * model["shared_width"]) + norm)
     # the first sublayer reads the embedding without a sum, and the output head reads one: 2 sums per layer (with
     # loop_layers, the loop's output and the coda's first sublayer stand for them)

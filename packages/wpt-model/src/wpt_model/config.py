@@ -56,6 +56,8 @@ class ModelConfig:
     null_experts: int = 0   # router choices that compute nothing, beside each group's n_experts: a token that picks
                             # some uses fewer experts, top_k * n / (n + null) on average under balancing (experts.py)
     context_routing: bool = False  # the routers read their input less the token's embedding (experts.Experts)
+    token_matching: bool = False  # each attention's queries and keys also read the token's own row of the
+                                  # vocabulary table, through products that start at zero (attention.Matching)
     hash_layers: int = 3    # the first layers whose experts are chosen by a fixed hash of the token id, without a
                             # router (experts.py); 0: every layer routed; n_layer or more: none routed
     delta_layers: tuple = ()  # window layers (numbered from 1) whose attention is a Gated DeltaNet (delta.py)
@@ -97,7 +99,7 @@ class ModelConfig:
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
             object.__setattr__(self, "loop_decay", None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
