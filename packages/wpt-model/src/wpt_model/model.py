@@ -579,7 +579,10 @@ class WPT(nn.Module):
         if self.replayed:
             return self.graphs.losses(idx, next_tokens, targets, by_pass)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
-            hidden, found, exited = self._hidden(idx, record, replay, sequence, features, targets is not None)
+            layered = self._layered(targets)
+            hidden, found, exited = self._hidden(idx, record, replay, sequence, tuple(features) + layered,
+                                                 targets is not None)
+            found, states = self._apart(found, features, layered)
             if targets is None:
                 read = self.final_norm(hidden)
                 if head_input and self.memory_head is not None:
@@ -590,7 +593,7 @@ class WPT(nn.Module):
                     outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
             else:
                 outputs = list(self._sums(hidden, next_tokens, targets, sequence, exited, by_pass,
-                                          self._code(idx, sequence)))
+                                          self._code(idx, sequence), states))
             if features:
                 outputs.append(found)
             return outputs[0] if len(outputs) == 1 else tuple(outputs)
@@ -606,8 +609,30 @@ class WPT(nn.Module):
         """forward's summed cross-entropies, computed as they are (no
         recorded graph): what a recorded pass records (graphs.py)."""
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
-            hidden, _, exited = self._hidden(idx, record, replay, sequence, (), True)
-            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass, self._code(idx, sequence))
+            layered = self._layered(targets)
+            hidden, found, exited = self._hidden(idx, record, replay, sequence, layered, True)
+            _, states = self._apart(found, (), layered)
+            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass, self._code(idx, sequence),
+                              states)
+
+    def _layered(self, targets):
+        """The layers before the last whose hidden states the training loss
+        reads too (ModelConfig.layer_losses): every one of them when a
+        training loss is asked (targets with the tokens after next), none
+        otherwise, so that a validation loss is the last layer's alone."""
+        if self.config.layer_losses and targets is not None and len(targets) > 1:
+            return tuple(range(1, len(self.layers)))
+        return ()
+
+    def _apart(self, found, features, layered):
+        """(the features' hidden states side by side, or None; the layered
+        layers' hidden states, one (B, T, d_model) each): _hidden's found,
+        which holds the features' then the layered layers'."""
+        if not layered:
+            return found, ()
+        D = self.config.d_model
+        asked = found[..., :len(features) * D] if features else None
+        return asked, found[..., len(features) * D:].split(D, -1)
 
     def _code(self, idx, sequence):
         """The memory head's code of idx at its place (engram.MemoryHead), or None without a memory head."""
@@ -617,12 +642,15 @@ class WPT(nn.Module):
         """The scores the memory head adds for idx at its place, or 0 without a memory head."""
         return 0 if self.memory_head is None else self.memory_head.scores(self._code(idx, sequence))
 
-    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass, code=None):
+    def _sums(self, hidden, next_tokens, targets, sequence, exited, by_pass, code=None, states=()):
         """The summed cross-entropies from the final hidden states and the
         exits (_hidden), inside forward's autocast: the next-token one, then
         the multi-token prediction one unless targets is (tokens,), then
         with by_pass each weighted pass's next-token one. code: the memory
-        head's (_code), which the next-token scores add."""
+        head's (_code), which the next-token scores add. states: the hidden
+        states of the layers before the last (_layered), whose next-token
+        cross-entropies the next-token one adds at the weight
+        ModelConfig.layer_losses."""
         if len(targets) > 1:
             ahead = self._running(self.mtp, sequence)(hidden, self._embed(next_tokens), sequence)
         if exited is None:
@@ -633,6 +661,9 @@ class WPT(nn.Module):
                     for exit in exited]
             weights = [weight for weight in self.config.pass_weights if weight > 0]
             found = [sum(weight * one for weight, one in zip(weights, each))]
+        if states:
+            found[0] = found[0] + self.config.layer_losses * sum(
+                self._summed(self.final_norm(state.to(hidden.dtype)), targets[0], code) for state in states)
         if len(targets) > 1:
             found.append(self._summed(ahead[:, :targets[1].shape[1]], targets[1]))
         if by_pass:

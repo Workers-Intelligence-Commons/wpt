@@ -194,9 +194,11 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     (layers_compute_per_token), the final norm's and the multi-token
     prediction block's 6 x their parameters, and the output head's, 6 x
     vocab_size x d_model each time it reads a token, once for each pass
-    the loss weighs and once for the multi-token prediction block."""
+    the loss weighs, once for the multi-token prediction block, and with
+    layer_losses once for each layer before the last."""
     _, rest = _counts(model, active=True)
-    heads = ((weighed_passes(model) + MTP_HEADS) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
+    layered = layer_count(model) - 1 if model.get("layer_losses") else 0  # each layer before the last read too
+    heads = ((weighed_passes(model) + MTP_HEADS + layered) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
              * model.get("head_facets", 1)  # each facet reads the table of rows
              + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
     return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads

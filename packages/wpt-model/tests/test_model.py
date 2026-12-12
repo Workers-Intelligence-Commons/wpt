@@ -975,3 +975,25 @@ def test_queries_and_keys_that_match_tokens_start_as_the_model_without_them_and_
     matching(ids).float().logsumexp(-1).mean().backward()
     products = [p for name, p in matching.named_parameters() if ".matching." in name]
     assert products and all(p.grad is not None and p.grad.abs().sum() > 0 for p in products)
+
+
+def test_a_training_loss_read_at_every_layer_adds_each_layers_cross_entropy_and_a_validation_loss_does_not():
+    # with layer_losses, the next-token sum a training pass returns is the last layer's plus, at that weight, each
+    # earlier layer's, read through the final norm and the output head; a validation pass, targets (tokens,), reads
+    # the last layer alone; and wpt_orders.counts counts the head once more for each earlier layer
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**TINY, layer_losses=0.5)).eval()
+    ids, y = torch.randint(50, (2, 16)), torch.randint(50, (2, 16))
+    with torch.no_grad():
+        trained, _ = model(ids, next_tokens=y, targets=(y, y[:, 1:]))
+        validated = model(ids, targets=(y,))
+        layers = len(model.layers)
+        _, found = model(ids, features=tuple(range(1, layers + 1)))
+        each = [torch.nn.functional.cross_entropy(model.head(model.final_norm(h)).float().flatten(0, 1), y.flatten(),
+                                                  reduction="sum") for h in found.split(TINY["d_model"], -1)]
+    assert torch.allclose(validated[0] if isinstance(validated, tuple) else validated, each[-1], rtol=1e-4)
+    assert torch.allclose(trained, each[-1] + 0.5 * sum(each[:-1]), rtol=1e-4)
+    numbers = {**TINY, "layer_losses": 0.5}
+    plain = counts.compute_per_token(TINY, 50, 16)
+    assert counts.compute_per_token(numbers, 50, 16) - plain == (layers - 1) * 6 * 50 * TINY["d_model"]
