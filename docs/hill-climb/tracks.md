@@ -4588,3 +4588,17 @@ Written into `docs/knowledge/vocabulary-tables.md`, with the layer loss
 (`training-recipe.md`), the plain loop and the half depth
 (`experts-and-loops.md`) and the store's fourth seed
 (`counted-ngram-store.md`).
+
+### The vocabularies wait for the depot's machine (12/12, 23:38)
+
+The person ruled: nothing of this work runs on the depot's server while
+its own job runs there. The vocabulary job started there was stopped at
+once (the first start had failed on a `six.py` in the home folder that
+shadowed the module; the second ran two minutes). Learning a vocabulary
+reads the depot, which only that server holds, so the three vocabulary
+trials wait for the person's word that the server is free. The checkout
+`~/wpt-hill` and `~/freight-home-hill` stay there, idle. Meanwhile the GPU
+runs two more seeds of `32-t100-half` (`0326`, `0327`), so the half depth's
+trade-off (+0.046 bits per byte for -0.031 of footprint, one seed) is read
+on three seeds: a cost-adjusted gap that stays within 0.02 of zero says
+the reference's last five layers are worth about what they weigh.
