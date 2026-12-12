@@ -4028,3 +4028,26 @@ store): one store per trained model, so the gap is read on four seeds.
   maximizes the net (m = 4, 8).
 - **Confound**: the held-out score reads the corpus's held-out part, the
   start of which fitted the ~25 mixing weights; it never decides alone.
+
+### How far each layer moves, and the table's norm (seed 4's kept points)
+
+`runs/hill/motion.py` on `0306` (64 at 0.032, points every 50 updates),
+the relative change |ΔW|/|W| of each layer's attention and experts
+between points, matrices only:
+
+- Every layer moves about as much as every other, at every point: 1.1
+  to 1.3 over updates 50 to 100, 0.28 to 0.33 per 50 updates from 400 to
+  650, 0.11 after the rate's first drop, 0.04 after the second. No layer
+  settles before the others; the later layers, which remove a few
+  hundredths of a nat of loss, change as fast as the first ones.
+- At update 650, under the full rate, the weights still change by about
+  30% of their norm every 50 updates: the high-rate phase ends before the
+  weights settle, and the drops of the rate do the settling.
+- The tied table's mean square grows from 0.23 (update 50) to 0.56
+  (650), then falls back to 0.54 as the rate drops (weight decay with
+  smaller updates).
+- What it changes: the hypothesis behind the loss at every layer said
+  the later layers lack a signal; they get updates as large as the first
+  ones, so the signal reaches them. The trial stays queued (its result is
+  still open: moving is not the same as being useful), but its
+  hypothesis is weaker than written.
