@@ -3657,3 +3657,63 @@ then `0293` is read against `0262` with the five seeds, and the trials
 seeds 1 to 5. The spread mixes three seeds trained without the repeat and
 two with it; the mode changes only roundings, so it should not move a
 seed's level, a guess that the two groups' levels will test.
+
+## Ideas of the talk of 11/12, built (2026-12-12, afternoon)
+
+The person who started the work asked to go on with the ideas of the talk.
+Where each stands:
+
+- **How far each layer moves, and the tied table's norm**: measures that
+  train nothing, on points of a saved run. The rerun of seed 4 (`0306`) now
+  keeps its weights every 50 updates (`--points-every 50`, an option that
+  changes nothing computed), so both are read from it once it ends. Not put
+  on `0293`, whose weights the control compares bit for bit.
+- **A loss at every layer**: built (`layer_losses`), queued below.
+- **A tokenization that varies at each reading (BPE-dropout)**: not built.
+  It changes the tokens a run reads, which the rules of a trial forbid; it
+  is a change to the corpus, the person's to decide. Question written for
+  them.
+- **The tied table started from the corpus's co-occurrence counts**: not
+  built yet. The way in is an order's start model, but a start model made by
+  a script carries no training compute in its provenance, so the battery
+  would give it no cost-adjusted score; the count of what the init costs
+  has to be written first.
+- **Schedule-free optimization**: not built; its published results put it
+  level with a schedule that holds then falls, which the old journal
+  measured level here too, so its expected gain is under what one seed shows.
+- **The word so far, given as a sum of rows**: not built; the spelling given
+  to the rows lost twice and Engram's word gram gained 0.003, so the same
+  result is likely.
+
+**Still a question for the person who started the work, the largest gain
+measured so far**: the store of plain text read at use (measure C of 8/12)
+lowers the bits per byte by 0.13 with the whole corpus as its store, ten
+times any trial's gap. Whether it counts depends on how its bytes count in
+the usage footprint, which only they can rule.
+
+### A loss at every layer (written before it runs)
+
+`64-layerloss-lr3.2e-2` (`cobaye-0308`): in training, the next-token loss is
+also read at each of the ten layers before the last, through the final norm
+and the tied head, each at weight 1, as the last layer's; validation and the
+battery read the last layer alone. No parameter added; the head is read
+eleven times per token in training, so its training compute is about five
+times the reference's (counted). `--repeat`, read against `0293`.
+
+- **My hypothesis.** At width 64 the first three layers remove most of the
+  loss (+1.50, +1.40, +0.85 nats) and the sixth +0.02, so later layers hold
+  capacity no signal asks them to use; a loss at each one asks every layer
+  to carry what predicts the next token.
+- **The rival, from published work** (deep supervision and early exits in
+  language models, e.g. LayerSkip, arXiv 2404.16710, read from its abstract
+  only): pulling every layer's output toward the vocabulary leaves less room
+  for what later layers need, and the last layer's loss gets a little worse.
+- **Predicted, by the rival, which I hold the likelier:** the hand-written
+  texts worse by 0.01 to 0.05 bits per byte, the cost-adjusted score worse
+  still by the compute.
+- **Refuted.** A gain of 0.022 or more on the hand-written texts: then the
+  later layers were short of a signal, and the next trial brackets the weight
+  (0.1 and 3) and reads where along the depth the gain comes from.
+- **What a loss changes.** The idea closes for this regime, and the map gets
+  that this model's later layers are not under-used for want of a signal: the
+  small share of loss they remove is what they can remove.
