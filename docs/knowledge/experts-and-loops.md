@@ -284,6 +284,27 @@ loops at small sizes, and half against it.
   twice the width; going from 32 experts to 8 takes 32% off the body at
   256 and 42% at 512. **proved**, by counting, for those shapes
 
+- **A plain loop over a model's first layers, at half its depth, loses
+  to no loop at all.** A model of 6 layers whose first 3 run 3 times
+  without decay (12 layer applications, 78% of the reference's
+  parameters) read hand-written texts 0.066 bits per byte worse than the
+  same 6 layers run once, and 0.112 worse than the 11-layer reference, at
+  about 1M parameters, width 32 and 100 tokens per parameter. **measured
+  here**, one seed each; the gap to the 6 layers run once is about 2 seed
+  spreads of a difference, so its sign is likely and its size not
+  settled. It agrees with the drift bound above: with no decay, the
+  second and third passes see inputs the shared layers never saw in the
+  first, and the extra compute harms instead of helping. It does not
+  test Hyperloop's shape, which decays each pass and keeps its first
+  block unshared; that trial (the same loop with a decay of 1/4) is
+  under Open. **hypothesis** for the cause.
+- **Half the depth of a small model costs about what its footprint
+  saves.** Removing 5 of 11 layers (43% of the parameters outside the
+  vocabulary table, which stays) raised hand-written bits per byte by 0.046
+  and lowered the footprint term by 0.031, so the cost-adjusted score
+  moved by 0.001, at about 1M parameters and 100 tokens per parameter.
+  **measured here**, one seed.
+
 ## Evidence
 
 ### Counted from the model
@@ -652,7 +673,20 @@ of at least t + 2 passes needs no assumption about the passes' keys and
 values. What remains measured is how far that unrolled loop is from the 2
 passes trained, 0.0002 to 0.0014 nats at 113M.
 
+- **The loops at half depth** (cobaye `32-t100`, `-half` and `-hyperloop`,
+  orders `0309`, `0323`, `0324`, seed 0, RTX 5080 Laptop, commit
+  3b6e8979af): hand-written texts 2.5047, 2.5505 and 2.6168 bits per
+  byte; held-out 1.810, 1.862 and 1.948; footprint terms 1.989, 1.958
+  and 1.958.
+
 ## Open
+
+- **Hyperloop's decay at this size.** The same 6 layers looping their
+  first 3 with each pass after the first starting from h0 + 0.25 (out -
+  h0) (cobaye `32-t100-hyperloop-decay`): better than the plain loop by
+  0.05 or more says the drift was the cause; no better says the looped
+  first layer or the shared weights' learning rate is, and the unshared
+  first block is the next build.
 
 - **Sharing keys and values between passes on the tokens written.** A
   measure reads the prompt with each pass's own keys and values and the

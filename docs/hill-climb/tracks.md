@@ -4569,3 +4569,22 @@ matrix state could not be taken back at all, not even a whole pass. It
 now gives back the value before the pass when a row keeps none of it
 (`carry.State.undo`, with a test that fails without the change). The
 evaluation runs again on the trained model.
+
+### How the reference vocabulary's entries are used (counted, no training)
+
+Counted on the 109M tokens `0309` trained on: 30 learned entries never
+seen, 296 (1.9%) seen at most 100 times; the rarest half of the learned
+entries carries 8.7% of the tokens. Pruning dead entries and merge
+stepping stones (*Picky BPE*) would free about 2% of the table, a
+footprint gain near 0.001 on the cost-adjusted score: under any seed
+spread, so not run. The lever is the size (the `v4k` trial). Among the
+never-seen entries are `\r\n` line ends: the vocabulary's sample holds
+them and the corpus texts do not, so the vocabulary job and the corpus do
+not read line ends alike (a doubt on the pipeline, not checked further).
+The bytes per token on the training texts is 3.359; the vocabulary
+trials' total_tokens will be set from each new vocabulary's bytes per
+token on these same texts, so they read 367,423,007 bytes as `0309` did.
+Written into `docs/knowledge/vocabulary-tables.md`, with the layer loss
+(`training-recipe.md`), the plain loop and the half depth
+(`experts-and-loops.md`) and the store's fourth seed
+(`counted-ngram-store.md`).

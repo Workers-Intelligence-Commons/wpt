@@ -82,6 +82,23 @@ is one run of the model with two tables and two of the model with one.
   its rank, and a wider model raises that rank
   ([width-and-vocabulary.md](width-and-vocabulary.md)). **hypothesis**
 
+- **Half of a byte-pair vocabulary's entries carry under a tenth of the
+  tokens, and few entries are dead.** A vocabulary of 16,384 entries
+  learned on a sample of the same sources, read over 109M training
+  tokens: the rarest half of the learned entries carries 8.7% of the
+  tokens, the rarest quarter 2.7%; 0.2% are never seen and 1.9% are seen
+  at most 100 times. **measured here**, one vocabulary. Mechanism,
+  **proved** from how the vocabulary is learned: each merge joins the
+  most frequent pair left, so each later entry is rarer than the ones
+  before it, and the counts fall along the entries' order. So in a model
+  whose table holds half its parameters, the rare half of the entries
+  holds about a quarter of the parameters for a tenth of the text, each
+  of its rows trained by about 1,000 occurrences or fewer, against about
+  7,000 for an average row. Removing only the dead entries and the
+  merge stepping stones (*Picky BPE*, 2024, cited from memory) frees at
+  most about 2% of the table: the lever is the vocabulary's size, not
+  its cleaning.
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
@@ -191,6 +208,14 @@ second seed copies 82% of the tokens, writes the stated number in 45% and
 The gap in copying, 34 points at the weaker seed, is larger than the 13
 points the two seeds differ by. One run of the model with two tables
 cannot settle the gap in loss, 0.06.
+
+- **How the entries of a vocabulary are used** (the reference vocabulary
+  of the cobaye family, 16,384 entries, 15,871 learned, read on the
+  109,375,400 tokens order `0309` trained on): 30 learned entries never
+  seen, 112 at most 10 times, 296 at most 100, 2,736 at most 1,000; the
+  never-seen ones include line ends written `\r\n` that the corpus texts
+  do not hold, and mid-word pieces such as ` toget`; 3.359 bytes per token
+  on these texts.
 
 ## Open
 

@@ -141,6 +141,22 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   is meant to teach both places; that it does is a **hypothesis** until
   a model trained so reads both within the spread.
 
+- **A next-token loss at every layer, at full weight, costs a small model
+  far more than it gives.** Read through the final norm and the tied head
+  at each of the 10 layers before the last, each at the last layer's
+  weight, it raised the bits per byte of hand-written texts by 0.41 (2.91
+  against 2.50) and of held-out text by 0.45, at about 1M parameters,
+  width 32, 11 layers and 100 tokens per parameter. **measured here**, one
+  seed, a gap of 17 seed spreads. Mechanism, a **hypothesis**: the tied
+  head reads every layer's state as a finished prediction, so every layer
+  is pulled toward the vocabulary's directions and none keeps room for
+  the intermediate features later layers build on; with a width of 32
+  there is no spare room to hold both. Published early-exit training
+  weighs the layers' losses lightly and finds the last layer level or
+  slightly worse (*LayerSkip*, 2024, arXiv 2404.16710, from its
+  abstract), so the harm grows with the weight given to early layers;
+  the weight at which it vanishes is not measured.
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
@@ -231,6 +247,13 @@ exists under the id or address given.
 - The contest's reports (arXiv 2504.08165, arXiv 2412.05149). An order of
   the text from easy to hard mostly failed; methods built on linguistic
   rules lost; the score follows the compute spent.
+
+- **A loss at every layer** (cobaye `32-t100-layerloss`, order `0316`,
+  seed 0, against `0309`; RTX 5080 Laptop; its commit in the model
+  folder's provenance):
+  hand-written texts 2.9115 against 2.5047, held-out 2.262 against 1.810,
+  end of text 2.861 against 2.768; the head is read 11 times per token in
+  training.
 
 ## Open
 

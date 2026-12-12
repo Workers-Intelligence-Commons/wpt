@@ -14,14 +14,14 @@ the tokens the model read. Learned tables read by the last tokens, as in
   mixed into its prediction, lower its bits per byte on hand-written
   texts it never read by 0.16 to 0.17 when the model holds about 1M
   parameters and has read 100 tokens per parameter. **measured here**,
-  three seeds; the spread between seeds (0.008) is a twentieth of the
-  gain.
+  four seeds (-0.163 to -0.172); the spread between seeds (0.009) is a
+  twentieth of the gain.
 - **The gain pays for the store under a storage rate.** The store, 230
   times the model's own weights in bytes, counts at a hundredth of a
   byte of memory per byte stored (the store is read by a few lookups per
-  token, from a disk or flash): the cost-adjusted score gains 0.079 to
+  token, from a disk or flash): the cost-adjusted score gains 0.077 to
   0.086 with an error of 0.004. Counted as memory, byte for byte, no
-  store size pays. **measured here**, three seeds; the rate is a ruling of
+  store size pays. **measured here**, four seeds; the rate is a ruling of
   value, not a measure ([docs/evaluation.md](../evaluation.md)).
 - **The gain comes from short contexts seen a few times.** 70% of it
   comes from tokens whose longest known context is 2 or 3 tokens (median
@@ -49,7 +49,7 @@ the tokens the model read. Learned tables read by the last tokens, as in
 
 - **The store as a model part** (cobaye `32-t100`: about 1.09M
   parameters, 100 tokens per parameter, vocabulary 16,384, width 32;
-  orders `0309`, `0311`, `0312`, seeds 0, 2, 3; RTX 5080 Laptop; commit
+  orders `0309`, `0310`, `0311`, `0312`, seeds 0 to 3; RTX 5080 Laptop; commit
   ea9d87f60a for the store). Contexts of 1 to 4 tokens, continuations
   seen at least twice: 17.6M contexts and 36.0M continuations, 498 MB.
   At each token the longest context the store holds is mixed with the
