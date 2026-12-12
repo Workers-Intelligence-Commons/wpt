@@ -3951,3 +3951,45 @@ the hierarchical output, as each is built.
 The control at the reference's size passes too: `0293` and `0294`
 (`cobaye:64-lr3.2e-2`, two commits of the same files) give the same 307
 tensors bit for bit, each run trained in about 22 minutes.
+
+## The reference moves to size 32 at 100 tokens per parameter (ruled 12/12, 16:00)
+
+Ruled by the person who started the work: every track starts at size 32,
+and a run reads at least 100 tokens per parameter, since the corpus is
+Pocket's and Pocket's models read that many and more. The rate is 0.032,
+carried from size 64 by the optimizer's rule (updates orthogonalized, so
+the best rate moves little with the width), not searched.
+
+`32-t100`: `cobaye:32` (1,093,754 parameters) on 109,375,400 tokens, about
+26 minutes a run. Reference `0309` at the family's seed, seeds 1 to 3
+(`0310` to `0312`) for the spread, all with `--repeat`. No repeat control
+is run for it: the code is the one whose control passed at sizes 32 and
+64 today, and only the order's numbers change.
+
+The four trials moved from size 64, each against `0309` with the three
+seeds, reading the reference's tokens:
+
+- `32-t100-noshared` (`0313`), `32-t100-norouted` (`0314`),
+  `32-t100-noffn` (`0315`): the parts removed whole.
+  **Already known**: a small mixture of experts at best ties a dense model
+  of equal parameters and needs E/k times the tokens before it pays
+  (`experts-and-loops.md`, published, agreed, measured from 44M up); with
+  32 experts and 4 per token here, each routed expert reads an eighth of
+  the tokens, so 12.5 per parameter of its own. Nothing measures removing
+  either part at fixed tokens under 44M parameters, so the question is
+  open in this regime.
+  **Predicted**: the same signs as written for size 64, the shared
+  expert's removal costing more per parameter than the routed ones'; at
+  100 tokens per parameter the routed experts read more each, so their
+  removal costs more than it would at 37: 0.03 to 0.08 on the
+  hand-written texts. **Refuted**: the routed removal under 0.02, which
+  would say they are footprint this regime does not use, or the shared
+  removal costing less than the routed one.
+- `32-t100-layerloss` (`0316`): the loss at every layer, prediction as
+  written for `0308`. **Already known**: published early-exit training
+  (LayerSkip) weighs the layers' losses lightly and reports the last
+  layer's loss level or slightly worse; nothing at this size. Kept as a
+  trial since weight 1 at every layer is far past the published range.
+
+The 64 trials (`0295` to `0297`, `0308`) are taken out of the queue
+before they start.
