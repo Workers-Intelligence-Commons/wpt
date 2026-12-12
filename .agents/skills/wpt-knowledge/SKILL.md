@@ -172,6 +172,15 @@ with the source's own text.
   number of runs. Remove from Open what it measured, and add what it calls
   for.
 - When a measure refutes a hypothesis, replace the hypothesis.
+- A wrong turn is knowledge too. When a trial, a reading or a
+  comparison turns out wrong, for example a measure that compared the
+  wrong things or a premise a later source overturns, write what made
+  it wrong as a principle a reader can use elsewhere, in the file of
+  its question, with its mark like any other statement.
+- When a paper or a line of reasoning changes how a result already
+  written here reads, correct that result's file in the same step. Only
+  a source that bears on that result's question counts: one on another
+  question changes nothing there.
 - A doubt is written where it bears, beside the statement or figure it
   questions: what does not fit, and the check that would settle it. A
   statement keeps its mark under a doubt, since the doubt says only that
