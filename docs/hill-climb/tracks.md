@@ -4170,3 +4170,10 @@ battery on a store model (its guardrails, recall and copying above
 all), the store's size against its gain (min count 4 or 8 halves the
 disk for part of the gain, measure C2), and whether a store read during
 training (counts as soft targets) adds to it.
+
+**`0313` (no shared expert), sorted on one seed: worse.** Hand-written
+texts +0.033 bits per byte against `0309`, footprint term -0.011,
+cost-adjusted +0.021 ± 0.001; verdict "worse" (bits per byte and end of
+text). Removing the shared expert's 71k parameters (6.5% of the model)
+costs more than they weigh in the footprint. Read against the routed
+removal (`0314`) for the prediction's second half.
