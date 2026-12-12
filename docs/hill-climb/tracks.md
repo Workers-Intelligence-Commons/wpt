@@ -4075,3 +4075,15 @@ the head's 16,384).
   its own. Nothing here measures it.
 - To write before it runs: the prediction against `32-t100` and β at both
   ends (0.1 and 1), as a dose.
+
+The build checked end to end on `0303` (size 32, 40M tokens, a control
+run): 6,842,587 contexts and 13,270,067 continuations, counted in 58 s;
+on the 2M held-out tokens the fitted mix gives 7.40 bits per token
+against 9.05 for the model alone; `wpt eval` loads the folder with its
+store, ships the store's file to the GPU's process and reads every test
+(hand-written texts 3.19 with the store; `0303` alone was never
+evaluated, so no gap from this check). Two faults of mine found by it and
+fixed before the queue reaches the builds: the build first counted the
+family's whole corpus (856M tokens) instead of the 40M the step read,
+and fitted on the processor, too slow; it now reads `prefix_tokens` from
+the provenance and fits on the GPU.
