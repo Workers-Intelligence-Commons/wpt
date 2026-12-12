@@ -74,7 +74,7 @@ Speed is what the work learns per hour of its scarcest resource. A system moves 
 
 The bottleneck never does what a more plentiful resource can do. Reasoning is plentiful and compute is scarce, so reasoning is spent freely to make every use of compute worth its cost. Whatever reasoning, counting or published work can settle is settled by them, and the compute gets only what is left.
 
-So the reasoning goes as far as it can before a measure reaches the compute. It sets rival hypotheses against each other and designs the measure that tells them apart, which the field calls **strong inference**. A measure costs about the same compute whether it tests a detail or a whole part, so it tests the largest question the reasoning can make it carry. That means one bold change at a time. Such a change is a whole part added, a part removed entirely, as an **ablation** or a **knockout** removes it, or a setting pushed to both of its extremes before any value between them, which is **bracketing**. It is a **bold conjecture**, one that risks being refuted, and it teaches more than a careful one whether it stands or falls. It is also easier to read, because a large **effect size**, the gap a change opens in the result, shows at once where a small one hides in the noise.
+So the reasoning goes as far as it can before a measure reaches the compute. It sets rival hypotheses against each other and designs the measure that tells them apart, which the field calls **strong inference**. A measure costs about the same compute whether it tests a detail or a whole part, so it tests the largest question the reasoning can make it carry. That means one bold change at a time. Such a change is a whole part added, a part removed entirely, as an **ablation** or a **knockout** removes it, or a setting whose range the map has not measured, pushed to both of its extremes before any value between them, which is **bracketing**. A setting moved inside a range the map already holds is not a bold change, since the map already predicts what it gives. It is a **bold conjecture**, one that risks being refuted, and it teaches more than a careful one whether it stands or falls. It is also easier to read, because a large **effect size**, the gap a change opens in the result, shows at once where a small one hides in the noise.
 
 What goes through the bottleneck is cut as short as it can be, because each result redirects what comes after it. A short **cycle time**, the time between a question and its answer, corrects the direction more often. For example, ten measures of six minutes correct it ten times, while one measure of an hour corrects it once. Every hour of compute given to one measure is also taken from another, which is its **opportunity cost**.
 
@@ -101,6 +101,14 @@ Before a measure starts, write in the record of the work what it changes, the hy
 A prediction written after the result fits any result, so it teaches nothing, while a prediction that fails shows where the understanding is wrong, and how far the result lands from it is what the measure taught.
 
 To test an entry, read only what was written before the measure ran. If it names no result that would refute the hypothesis, it was written too late or too vaguely.
+
+The entry also says what is already known about its question: what the record of the work, `docs/knowledge` and published work say of it, in the regime the measure would run in. Finding the answer already written is the cheapest measure there is: it costs no compute and settles the question at once. So the idea is dropped without regret and the next one taken. An idea that turns out to be known is a measure that went well.
+
+To test that the question is still open, write the result the known sources predict for this measure. If they predict it, drop the measure. If they disagree with each other, or stop short of this regime, the entry names where, and the measure is aimed there.
+
+The compute takes large changes: a part added, a part removed whole, an axis no part of the model sets today, or a known setting pushed far past the range where it was measured. A control, another seed, or a setting moved inside its measured range goes to the compute only when a large change waits on its result.
+
+To test what an entry sends to the compute, find in it the kind of large change it is. If it names none, find the large change that waits on it. If it names neither, it does not go to the compute.
 
 ## A measure runs only when it can see what it predicts
 
