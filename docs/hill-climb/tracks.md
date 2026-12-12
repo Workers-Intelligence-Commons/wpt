@@ -4713,3 +4713,13 @@ about 1.75 in non-table parameters, under the paper's 2 to 4.
   11-layer model here), or better by 0.05 or more (growth lowers the
   ceiling, not only the time to reach it). Under one seed's minimum gap,
   so 3 seeds are needed for a verdict.
+
+**The three methods merged and queued (13/12, 00:35).** Merge commit
+c6e488dcbb; the training, model, worker and app suites pass on the
+processor (854 passed, 100 skipped for want of a GPU). The family count
+test, failing on `hill-climb` before the merges, now skips the variants a
+size cannot have (a removal's latent width of 1 split into groups, a pool
+or null experts on a model with no router, a loop on a model with layer
+losses or growth). Queue 6 runs `0328` through (train, its store, eval
+against `0309`'s store), `0329` parts, `0330` vocabgrow, `0331` grow, each
+evaluated against `0309` with seeds 2 and 3, from about 00:40.
