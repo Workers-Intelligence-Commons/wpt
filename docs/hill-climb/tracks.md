@@ -3891,3 +3891,28 @@ not as parameters held. This answers the comparison above: weights and
 store do not cost the same kind of bytes, so "per doubling of the
 footprint" compares two currencies. Being worked out: a disk term with
 its own weight, and the lookups counted in the time per token.
+
+### Measure C2: the store pruned keeps most of its gain (15:12)
+
+| pairs kept | entries | gain (bits per byte) |
+| --- | --- | --- |
+| all (m = 1) | 170,331,871 | 0.1342 ± 0.0034 |
+| seen 2+ times | 34,996,640 | 0.1236 ± 0.0032 |
+| 4+ | 11,825,894 | 0.1012 ± 0.0028 |
+| 8+ | 5,030,408 | 0.0775 ± 0.0022 |
+| 32+ | 1,072,021 | 0.0342 ± 0.0010 |
+
+- The prediction fails on the gain: at m = 8 it predicted under 0.04
+  and the store keeps 0.078; a fifth of the entries (m = 2) keeps 92%
+  of the gain. The entries matched the prediction (170M at m = 1). So
+  the pairs seen once carry little: what the weights miss is pairs seen
+  a few times, not once.
+- Under the strict count (an entry as 4 parameters held) every m still
+  loses: at m = 32, 0.065 of cost against 0.034. As predicted.
+- The person proposes (12/12) to split the footprint into tiers: what
+  must sit in fast memory for compute (attention, experts), and what is
+  read by a few slower lookups (system memory, disk). With a rate per
+  tier, from what a byte of each costs, the store counts at its tier's
+  rate. At a disk rate of 1/100 of fast memory, m = 2 to 4 nets about
+  +0.09 on the cost-adjusted score; at a system-memory rate of 1/4,
+  only m = 32 nets anything (+0.011). The tier decides.
