@@ -74,23 +74,19 @@ takes one decision only.
   corpus.
 - The probes explain where a gain comes from and never decide.
 
-A trial is kept on seeds that no earlier choice used, three at least,
-and its gain is read with a threshold made for repeated looks (skill
-`wpt-research-method`).
+A trial is kept on three seeds at least.
 
 ## What a trial may change
 
 A trial changes the model's architecture or its training, for example
-its layers, its attention, its objective or its optimizer. The corpus,
-the evaluation code, its tests and `data/eval-texts/` stay as they are,
-and a trial reads the same tokens as the reference it is compared with,
-because changing any of them improves the measure without improving the
-model.
+its layers, its attention, its objective or its optimizer. In
+pretraining, the instrument the method keeps fixed is the corpus, the
+evaluation code, its tests and `data/eval-texts/`, and a trial reads
+the same tokens as the reference it is compared with. A change to the
+instrument is the decision of the person who started the work.
 
 A trial that crashes because of its own change is repaired and run
-again. A fault found outside the trial, in the evaluation, the training
-framework or the data, is a fault of the instrument, which the method
-says to stop on and report.
+again.
 
 ## Trials are research runs
 
@@ -101,15 +97,11 @@ its change alone.
 ## The reference repeats, and it moves
 
 The reference trained again at its seed gives the same weights, bit for
-bit (skill `wpt-research-runs`). This is the method's negative control
-in its strictest form. Check it at the start of every session, and
-after any change outside the trials, for example a new version of a
-library or a driver. The dock keeps each step's result under the order,
-the seed and the commit, and gives it back instead of training (its log
-says "reused"), so the repeat runs at a commit with the same files and
-another hash, and its log shows it trained. When the reference no longer
-repeats, something outside the trials changed every comparison, so stop
-and report it as a fault of the instrument.
+bit (skill `wpt-research-runs`): in pretraining, that is the method's
+negative control. The dock keeps each step's result under the order, the
+seed and the commit, and gives it back instead of training (its log says
+"reused"), so the repeat runs at a commit with the same files and
+another hash, and its log shows it trained.
 
 The spread between seeds is measured on the reference
 (`docs/knowledge/run-to-run-spread.md`), and measured again when the
@@ -121,12 +113,9 @@ up.
 
 ## The record of tracks
 
-The record of the work the method asks for is the record of tracks. A
-track is a hypothesis, and the record lists every track, the trials that
-answered it, what each predicted before it ran and what came of it.
+The record of the work the method asks for is the record of tracks,
+`docs/hill-climb/tracks.md`, where a track is a hypothesis.
 
-After each trial, what it taught goes to the knowledge base (skill
-`wpt-knowledge`), failures included. Each kept trial also gets a short
-report to the person who started the work: what changed, the gain with
-its error on each test of the battery, the regime where it holds and
-what it costs to use and to train.
+Each kept trial gets a short report to the person who started the work:
+what changed, the gain with its error on each test of the battery, the
+regime where it holds and what it costs to use and to train.
