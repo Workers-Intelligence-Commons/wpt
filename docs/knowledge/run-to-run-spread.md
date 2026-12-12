@@ -34,7 +34,16 @@ and which gap between two models one run of each can show.
   steps leave the weights in places that differ more from seed to seed,
   so a gap read at a well-tuned rate needs more seeds than one read at a
   low rate. **hypothesis**. So the spread has to be measured again each
-  time the learning rate moves.
+  time the learning rate moves. Doubt: a later model of the same size and regime
+  (2.9M parameters, 37 tokens per parameter, one attention head, routed
+  experts) shows the reverse: from 0.004 to 0.032 the deviation of one run
+  falls from 0.0093 to 0.0053 bits per byte on hand-written texts, from
+  0.032 to 0.0016 on the corpus's held-out part and from 0.041 to 0.012 on
+  other fixed texts, over three seeds at the low rate and four at the high
+  one. So the rate alone does not set the spread's direction; a guess, not
+  measured, is that a rate far below the best leaves each run further from
+  where its loss would settle, so the draw matters more. Six seeds at the
+  high rate, then the same at the old model's settings, would settle it.
 - The error of a gap paired over the items of a test measures the noise
   of the texts drawn, not the noise of training, so it cannot say whether
   two single runs differ by more than a second run of either would. Two
