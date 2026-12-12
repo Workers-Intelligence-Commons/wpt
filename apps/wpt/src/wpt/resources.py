@@ -74,7 +74,7 @@ an input.
     corpus_tokens(dock, corpus, vocabulary)   each part of a corpus delivery as tokens of the vocabulary's
     corpus_record(corpus, vocabulary, tokens)  a corpus delivery as training reads a corpus, part by part
     held_out(corpus, tokens)            the held-out part of a corpus delivery, None without one
-    asked(request, key, what)           the delivery note of a request, its job run to its end (wpt noise too)
+    asked(request, key, what)           the delivery note of a request, its job run to its end (wpt purity too)
 """
 
 import argparse

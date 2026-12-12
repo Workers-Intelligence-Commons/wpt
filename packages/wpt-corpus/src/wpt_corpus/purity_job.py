@@ -1,7 +1,11 @@
-"""The noise jobs (wpt_corpus.jobs): the noise every rule finds in the
-plain texts of a slice of a snapshot (wpt_corpus.noise), and the summary of
-several slices' deliveries. Its module imports only what the jobs need, so
-the code a request sends for them, and the delivery key, covers that code
+"""The purity job (wpt_corpus.jobs): of a slice of a snapshot's plain
+texts, what every rule of noise finds (wpt_corpus.noise), what each
+repository's history says of its commits (wpt_corpus.purity.history), and
+where each paragraph that stays once the rules that cut have cut lies,
+with its signature (wpt_corpus.purity.slice). The purity groups job
+(wpt_corpus.purity_groups_job) gathers the deliveries of every slice and
+decides what to remove. Its module imports only what the job needs, so
+the code a request sends for it, and the delivery key, covers that code
 alone (wpt_corpus.code).
 
 A slice is a part of the listing's export keys, `slice: [start, end]`,
@@ -30,62 +34,62 @@ readers. When it asks is fixed by what it read, never by how fast an
 answer came, so the job makes the same calls in the same order in every
 run, as a resume needs.
 
-The noise job writes:
+The job's settings are {slice, run_words}: run_words, about the words of
+each run a long block is cut into (paragraphs.RUN_WORDS by default). It
+writes:
 
     counts.jsonl        one line per plain text or piece read (wpt_corpus.noise.detect.counts)
     passages.jsonl      one line per text or piece that a rule that cuts found something in: its passages
-    summary.json        {rules, summary}: each rule's name and action, the summary's state (wpt_corpus.noise.summary)
-    summary.md          the summary as tables
+    history.jsonl       one line per text or piece of a repository: {id, revision, piece, files, commits}
+                        (wpt_corpus.purity.history.facts)
+    locations.jsonl     one line per text or piece with a kept paragraph: {id, revision, piece, genre, spans
+                        [[start, end], ...], files [[first, last], ...]}: files, the runs of its paragraphs that
+                        begin in a file of a repository's last state
+    signatures.bin      one row per kept paragraph, in the order of the spans: paragraphs.COLUMNS 64-bit values
+    summary.json        {rules, parameters, noise, paragraphs, genres}: each rule's name and action, what decides
+                        the signatures, the noise summary's state (wpt_corpus.noise.summary), the paragraphs'
+                        counts, and for each genre [characters, cut outside the patches, patches]
 
-The dock compresses each file as it stores it.
+The dock compresses each file as it stores it. The lines of counts,
+passages, history and locations come in the same order of entries.
 
-The summary job reads the summary.json of each of its inputs, deliveries
-of the noise job made by the same rules, and writes the summary.json and
-summary.md of them all.
-
-    noise, summary            the programs' entries
-    noise_job, summary_job    what each job answers
+    purity        the program's entry
+    purity_job    what the job answers
 """
 
 import json
 import math
 import sys
-import time
 from collections import deque
-from concurrent.futures import FIRST_COMPLETED, wait
-
-from wic_utils.parallel import POLL, SETTLE, Sizing, process_pool
+from functools import partial
 
 from . import exchange
-from .noise.detect import detected
+from .duplicates.paragraphs import MIN_WORDS, RUN_WORDS, empty_counts, parameters
 from .noise.regions import FILE, GIT_PARTS, last_file
 from .noise.rules import RULES, git_part
 from .noise.summary import Summary
+from .purity.slice import GENRES, purified
 from .sampling import checked
+from .slices import worked
 
 PLAIN = "plain"
 BATCH_TEXTS = 4096  # the most entries one batch reads, which is the most one contents call names
 BATCH_BYTES = 8 << 20  # the most bytes of content of a batch, one entry alone past it
 BATCHES_AHEAD = 8  # the batches whose contents are asked before the first of them is read: read side by side
 WORK_BYTES = 4 << 20  # the most bytes of content of one worker's item, one entry alone past it
-AHEAD = 32  # the items read and handed to the workers before the first one's lines are written
 KEYS = 1 << 64  # how many export keys there are, from -2**63 on
 LAST = ["\U0010ffff", 1 << 62, 1 << 62]  # an owner, number and piece after every entry's of the same key
 PAGE = 65_536  # the most entries one listing call gives
 HEAD = 1024  # the characters of a long text read to tell whether it is a repository: its first `=== path` line
 BACK = 8  # the most pieces read back to find the file a piece begins in
 FOUND_BY = 4096  # the first characters of a piece by which it is found in the span read around it
-COUNTS, PASSAGES, SUMMARY, TABLE = "counts.jsonl", "passages.jsonl", "summary.json", "summary.md"
+COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY = (
+    "counts.jsonl", "passages.jsonl", "history.jsonl", "locations.jsonl", "signatures.bin", "summary.json")
 
 
-def noise():
-    """The noise job."""
-    sys.exit(exchange.run(noise_job))
-
-
-def summary():
-    """The summary job."""
-    sys.exit(exchange.run(summary_job))
+def purity():
+    """The purity job."""
+    sys.exit(exchange.run(purity_job))
 
 
 def rules() -> list[dict]:
@@ -326,103 +330,51 @@ def _items(batches):
         yield item
 
 
-def _detected(items, threads: int):
-    """detected of each item, in order, on worker processes when threads > 1. The lines of an item are given once
-    AHEAD more were read, whatever the workers' pace: so the job's calls come in the same order in every run, as a
-    resume needs, and the freight reads on while the workers work. An item Sizing does not let start yet is held,
-    and the job reads on: it waits for a worker only when the first of the AHEAD items it holds has not started."""
-    pending = deque()
-    if threads <= 1:
-        for item in items:
-            pending.append(detected(item))
-            while len(pending) > AHEAD:
-                yield pending.popleft()
-        yield from pending
-        return
-    sizing = Sizing("noise workers")
-    count = min(sizing.limit, threads)
-    pool, started = process_pool(sizing, count), {}  # started: each submitted item's future, when it was submitted
-    held = deque()  # the items read and not yet submitted, in order: each a [None] in pending until it is
-
-    def start():
-        """Submit the held items, in order, while Sizing lets one more start; behind count running, each waits its
-        turn in the pool."""
-        while held:
-            busy = [one for one in started if not one.done()]
-            unseen = sum(time.monotonic() - started[one] < SETTLE for one in busy)
-            if len(busy) < count and not sizing.may_start(len(busy), unseen):
-                return
-            place, item = held.popleft()
-            place[0] = pool.submit(detected, item)
-            started[place[0]] = time.monotonic()
-
-    def first():
-        """The lines of the first item, once it ran: it waits for a worker while Sizing holds it back."""
-        place = pending.popleft()
-        while place[0] is None:
-            wait([one for one in started if not one.done()], timeout=POLL, return_when=FIRST_COMPLETED)
-            start()
-        del started[place[0]]
-        return place[0].result()
-
-    try:
-        for item in items:
-            place = [None]
-            pending.append(place)
-            held.append((place, item))
-            start()
-            while len(pending) > AHEAD:
-                yield first()
-        while pending:
-            yield first()
-    finally:
-        pool.shutdown(cancel_futures=True)
+def _merged_paragraphs(into: dict, counts: dict):
+    for name in ("entries", "characters", "paragraphs", "kept", "kept_characters"):
+        into[name] += counts[name]
+    for row, (paragraphs_, characters) in enumerate(counts["sizes"]):
+        into["sizes"][row][0] += paragraphs_
+        into["sizes"][row][1] += characters
 
 
-def noise_job(freight) -> dict:
-    """Run every rule on the plain texts of the slice of the settings, and write what they found: what the job
-    answers, {slice, texts, long_texts, characters, items, rules}."""
+def purity_job(freight) -> dict:
+    """Run every rule of noise, read each repository's history and sign each paragraph that stays, on the plain
+    texts of the slice of the settings, and write what was found: what the job answers, {slice, texts, long_texts,
+    characters, paragraphs, kept, items, rules, parameters}."""
     settings = freight.settings
-    checked(settings, {"slice"}, "the noise job")
+    checked(settings, {"slice", "run_words"}, "the purity job")
     chosen = settings.get("slice", [0, 1])
+    run_words = settings.get("run_words", RUN_WORDS)
+    if not isinstance(run_words, int) or isinstance(run_words, bool) or run_words < MIN_WORDS:
+        raise ValueError(f"run_words is a whole number of words, {MIN_WORDS} at least: {run_words!r}")
+    made_with = parameters(run_words)
     low, high = bounds(chosen)
-    left, made = [0], Summary()
+    left, noise, paragraphs = [0], Summary(), empty_counts()
+    genres = {name: [0, 0, 0] for name in GENRES}
     size = freight.depot("listing_size")
-    freight.begin(COUNTS)
-    freight.begin(PASSAGES)
+    names = (COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES)
+    for name in names:
+        freight.begin(name)
     entries = _entries(freight, low, high, size["entries"], left)
-    for counted, cut, state in _detected(_items(_batches(freight, entries, size.get("piece_characters"))),
-                                         freight.threads):
-        freight.append(COUNTS, counted)
-        freight.append(PASSAGES, cut)
-        made.merge(state)
-    freight.end(COUNTS)
-    freight.end(PASSAGES)
-    every = made.groups.get("(all)", {"texts": 0, "pieced": set(), "characters": 0})
-    _write_summary(freight, made)
+    for *made, state in worked(partial(purified, run_words=run_words),
+                               _items(_batches(freight, entries, size.get("piece_characters"))), freight.threads,
+                               "purity workers"):
+        for name, data in zip(names, made):
+            freight.append(name, data)
+        noise.merge(state["noise"])
+        _merged_paragraphs(paragraphs, state["paragraphs"])
+        for name, tally in state["genres"].items():
+            genres[name] = [held + one for held, one in zip(genres[name], tally)]
+    for name in names:
+        freight.end(name)
+    freight.write(SUMMARY, json.dumps({"rules": rules(), "parameters": made_with, "noise": noise.state(),
+                                       "paragraphs": paragraphs, "genres": genres},
+                                      ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    every = noise.groups.get("(all)", {"texts": 0, "pieced": set(), "characters": 0})
     freight.log(f"slice {chosen}: {every['texts']:,} whole texts and pieces of {len(every['pieced']):,} long ones, "
-                f"{every['characters']:,} characters; {left[0]:,} items left out")
+                f"{every['characters']:,} characters, {paragraphs['kept']:,} paragraphs kept; "
+                f"{left[0]:,} items left out")
     return {"slice": chosen, "texts": every["texts"], "long_texts": len(every["pieced"]),
-            "characters": every["characters"], "items": left[0], "rules": rules()}
-
-
-def _write_summary(freight, made: Summary):
-    freight.write(SUMMARY, json.dumps({"rules": rules(), "summary": made.state()}, ensure_ascii=False,
-                                      sort_keys=True).encode("utf-8"))
-    freight.write(TABLE, made.table().encode("utf-8"))
-
-
-def summary_job(freight) -> dict:
-    """Add up the summaries of the inputs, each a noise job's delivery, and write them: what the job answers,
-    {inputs, rules}. ValueError without an input, or for an input made by other rules."""
-    checked(freight.settings, set(), "the summary job")
-    if not freight.inputs:
-        raise ValueError("the summary job adds up the summaries of its inputs, and the request names none")
-    made = Summary()
-    for name in sorted(freight.inputs):
-        held = json.loads(freight.input(name, SUMMARY))
-        if held["rules"] != rules():
-            raise ValueError(f"the input {name} was made by other rules than this summary's: make it again")
-        made.merge(held["summary"])
-    _write_summary(freight, made)
-    return {"inputs": sorted(freight.inputs), "rules": rules()}
+            "characters": every["characters"], "paragraphs": paragraphs["paragraphs"], "kept": paragraphs["kept"],
+            "items": left[0], "rules": rules(), "parameters": made_with}

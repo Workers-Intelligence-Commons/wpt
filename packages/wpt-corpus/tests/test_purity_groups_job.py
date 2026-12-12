@@ -1,6 +1,7 @@
-"""The duplicates jobs (wpt_corpus.duplicates_job, duplicate_groups_job) run over the exchange,
-against a stand-in of the freight's side (freight_stand_in): the
-paragraphs of each slice, and the groups their deliveries make. Every
+"""The purity jobs (wpt_corpus.purity_job, purity_groups_job) run over the
+exchange, against a stand-in of the freight's side (freight_stand_in):
+the paragraphs of each slice, the groups their deliveries make, the
+commits each repository keeps whole, and what each text loses. Every
 text is made up here. The expected similarities are measured by this
 file's own reading of the rule (words, shingles, Jaccard), never by the
 job's code."""
@@ -12,11 +13,12 @@ import re
 import pytest
 from freight_stand_in import Failed, Snapshot, run
 
-from wpt_corpus import duplicate_groups_job, jobs
+from wpt_corpus import purity_groups_job, jobs
 from wpt_corpus.duplicates import groups as grouping
+from wpt_corpus.purity import commits as kept_commits
 from wpt_corpus.duplicates.paragraphs import MIN_WORDS, RUN_WORDS, SHINGLE, THRESHOLD
-from wpt_corpus.duplicate_groups_job import MEMBERS, PAIRS, TABLE
-from wpt_corpus.duplicates_job import LOCATIONS, SIGNATURES, SUMMARY
+from wpt_corpus.purity_groups_job import MEMBERS, PAIRS, REMOVE, TABLE
+from wpt_corpus.purity_job import LOCATIONS, SIGNATURES, SUMMARY
 
 WORDS = [f"{a}{b}" for a in ("ka", "lo", "mi", "nu", "po", "ra", "si", "tu") for b in
          ("bel", "cor", "dan", "fin", "gal", "hem", "jor", "kel", "lum", "mor")]
@@ -71,7 +73,7 @@ def _texts() -> list[dict]:
 
 def _groups(snapshots: list, settings: dict | None = None) -> dict:
     """The groups job's delivery over the paragraphs jobs' deliveries of each snapshot."""
-    made = {f"slice-{at}": run(jobs.paragraphs_job, one, settings or {})["files"] for at, one in enumerate(snapshots)}
+    made = {f"slice-{at}": run(jobs.purity_job, one, settings or {})["files"] for at, one in enumerate(snapshots)}
     return run(jobs.groups_job, Snapshot([one for held in snapshots for one in held.texts.values()]), {}, made)
 
 
@@ -85,16 +87,16 @@ def _by_group(files: dict, contents: dict) -> dict:
 
 def test_a_slice_writes_where_each_kept_paragraph_lies_and_its_signature():
     held = Snapshot(_texts())
-    done = run(jobs.paragraphs_job, held, {})
+    done = run(jobs.purity_job, held, {})
     files = done["files"]
-    assert sorted(files) == sorted([LOCATIONS, SIGNATURES, SUMMARY])
+    assert {LOCATIONS, SIGNATURES, SUMMARY} <= set(files)
     located = lines(files[LOCATIONS])
     texts = {one["id"]: one["content"] for one in _texts()}
     spans = [texts[one["id"]][start:end] for one in located for start, end in one["spans"]]
     loud = "  ".join(word.upper() for word in BASE.split(" "))
     assert spans == [BASE, OTHER, OTHER, NEAR, loud, FAR, _paragraph(5), _paragraph(6)]  # no short line
     assert len(files[SIGNATURES]) == len(spans) * 18 * 8
-    counts = json.loads(files[SUMMARY])["counts"]
+    counts = json.loads(files[SUMMARY])["paragraphs"]
     assert (counts["entries"], counts["paragraphs"], counts["kept"]) == (4, 10, 8)
     assert done["result"]["items"] == 1
 
@@ -139,10 +141,11 @@ def test_a_repository_is_cut_at_its_files_and_a_long_block_into_runs_at_line_end
     content = ("=== src/a.py\n" + "\n".join(lines[:5]) + "\n=== src/b.py\n" + "\n".join(lines[5:10])
                + "\n\n=== ann is now known as ann_away\n" + "\n".join(lines[10:13]) + "\n\n" + "\n".join(lines)
                + "\n\n" + one_line + "\n")
-    files = run(jobs.paragraphs_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]), {})["files"]
+    files = run(jobs.purity_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]), {})["files"]
     spans = [content[start:end] for start, end in lines_of(files)]
     assert spans[0] == "\n".join(lines[:5]) and spans[1] == "\n".join(lines[5:10])  # no file line in either
-    assert spans[2].startswith("=== ann is now known as")  # an IRC line is no file's
+    # an IRC line is no file's: the rule of nick changes cuts it, and the paragraph after it begins past it
+    assert spans[2] == "\n".join(lines[10:13])
     block = [one for one in spans[3:] if "\n" in one or one in lines]
     long_line = spans[3 + len(block):]
     assert len(block) >= 2 and "\n".join(block) == "\n".join(lines)  # runs, each cut at a line end
@@ -155,7 +158,7 @@ def lines_of(files: dict) -> list:
 
 
 def _cut(content: str, settings: dict | None = None) -> list[str]:
-    files = run(jobs.paragraphs_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]),
+    files = run(jobs.purity_job, Snapshot([{"id": "r", "kind": "plain", "content": content}]),
                 settings or {})["files"]
     return [content[start:end] for start, end in lines_of(files)]
 
@@ -190,12 +193,12 @@ def test_a_block_of_one_line_again_and_again_still_gets_runs_of_sane_size():
 def test_runs_take_the_words_the_settings_say_and_the_groups_job_compares_only_alike_runs():
     content = "\n".join(_paragraph(400 + at, words=10) for at in range(40)) + "\n"  # 400 words
     held = Snapshot([{"id": "r", "kind": "plain", "content": content}])
-    files = run(jobs.paragraphs_job, held, {"run_words": 100})["files"]
+    files = run(jobs.purity_job, held, {"run_words": 100})["files"]
     sizes = [_words(content[start:end]) for start, end in lines_of(files)]
     assert len(sizes) >= 2 and sum(sizes) == 400 and all(25 <= one <= 300 for one in sizes)
     with pytest.raises(Failed, match="run_words"):
-        run(jobs.paragraphs_job, held, {"run_words": 5})
-    other = run(jobs.paragraphs_job, held, {})["files"]
+        run(jobs.purity_job, held, {"run_words": 5})
+    other = run(jobs.purity_job, held, {})["files"]
     with pytest.raises(Failed, match="inputs before it"):
         run(jobs.groups_job, held, {}, {"a": files, "b": other})
 
@@ -284,10 +287,10 @@ def test_the_groups_are_the_same_sorted_in_many_partitions_and_checked_a_few_pai
                         for at in range(grouping.ALL_PAIRS + 4)]  # a bucket past ALL_PAIRS
     texts += [{"id": f"f-{at}", "kind": "plain", "content": _changed(OTHER, 80 + at, 1) + "\n"} for at in range(3)]
     whole = _groups([Snapshot(texts)])["files"]
-    monkeypatch.setattr(duplicate_groups_job, "PARTITION_BYTES", 64)
-    monkeypatch.setattr(duplicate_groups_job, "CHECK_PAIRS", 3)
-    monkeypatch.setattr(duplicate_groups_job, "WRITE_PAIRS", 2)
-    monkeypatch.setattr(duplicate_groups_job, "SET_BYTES", 100)
+    monkeypatch.setattr(purity_groups_job, "PARTITION_BYTES", 64)
+    monkeypatch.setattr(purity_groups_job, "CHECK_PAIRS", 3)
+    monkeypatch.setattr(purity_groups_job, "WRITE_PAIRS", 2)
+    monkeypatch.setattr(purity_groups_job, "SET_BYTES", 100)
     monkeypatch.setattr(grouping, "SPILL_BYTES", 100)
     monkeypatch.setattr(grouping, "COPIES", 1)
     done = _groups([Snapshot(texts)])
@@ -321,7 +324,7 @@ def test_the_clock_tells_the_log_how_far_a_step_is_and_decides_no_call(monkeypat
     """Lines of progress each time a step goes on, or none: the same calls of the job, and the same files."""
     texts = _texts()
     quiet = _groups([Snapshot(texts)])
-    monkeypatch.setattr(duplicate_groups_job, "LOG_SECONDS", 0.0)
+    monkeypatch.setattr(purity_groups_job, "LOG_SECONDS", 0.0)
     told = _groups([Snapshot(texts)])
     assert told["files"] == quiet["files"]
     assert ([one for one in told["calls"] if one["type"] != "log"]
@@ -391,3 +394,66 @@ def test_sets_give_back_each_paragraphs_shingles_by_place_and_their_pairs_simila
             for (one, two), found in zip(zip(first.tolist(), second.tolist()), measured):
                 a, b = set(held[int(places[one])].tolist()), set(held[int(places[two])].tolist())
                 assert found == (len(a & b) / len(a | b) if a | b else found)
+
+
+def _commit(sha: str, day: int, message: str, diffs: dict) -> str:
+    """A history file of a repository: a commit of the day of January 2020, changing each path of diffs."""
+    patch = "".join(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n{body}"
+                    for path, body in diffs.items())
+    return (f"=== .git/history/{sha}\nFrom {sha} Mon Sep 17 00:00:00 2001\nFrom: A <a@example.org>\n"
+            f"Date: Mon, {day} Jan 2020 10:00:00 +0000\nSubject: [PATCH] {message}\n\n{message}\n"
+            f"---\n{patch}")
+
+
+def _repository() -> tuple[str, dict]:
+    """A repository of two files, a.txt and b.txt, whose history holds three commits: the first changed both, the
+    second a.txt again, the third c.txt, which is no longer there. Its readme is BASE."""
+    commits = {"c1": _commit("c1", 6, "Write both", {"a.txt": "+one\n", "b.txt": "+two\n"}),
+               "c2": _commit("c2", 7, "Grow a", {"a.txt": "-one\n+one more\n"}),
+               "c3": _commit("c3", 8, "Write c", {"c.txt": "+three\n"})}
+    text = ("=== README.md\n" + BASE + "\n=== a.txt\none more\n=== b.txt\ntwo\n" + "".join(commits.values()))
+    return text, commits
+
+
+def test_a_repository_keeps_whole_the_commit_that_last_changed_each_of_its_files_and_loses_the_other_patches():
+    text, commits = _repository()
+    held = Snapshot([{"id": "w-9", "kind": "plain", "tags": ["code"], "content": text}])
+    files = _groups([held])["files"]
+    (entry,) = lines(files[REMOVE])
+    gone = [(text[start:end], reason) for start, end, reason in entry["remove"]]
+    history = [part for part, reason in gone if reason == "history"]
+    assert len(history) == 1 and history[0].startswith("---\ndiff --git a/c.txt")  # c3's patch alone
+    assert not any("a.txt b/a.txt" in part for part, _ in gone)  # c1 and c2 stay whole: last of b.txt and a.txt
+    assert all("Write c" not in part for part, _ in gone)  # every message stays
+    counts = json.loads(files[SUMMARY])["counts"]
+    patches = [commits[sha][commits[sha].index("---\n"):] for sha in commits]
+    assert counts["patches"] == sum(len(one) for one in patches)
+    assert counts["kept_patches"] == len(patches[0]) + len(patches[1])
+
+
+def test_a_group_keeps_the_copy_in_a_repository_s_last_state_then_the_oldest_text_then_the_longest():
+    text, _ = _repository()
+    held = Snapshot([
+        {"id": "w-1", "kind": "plain", "tags": ["encyclopedia"], "content": BASE + "\n"},  # oldest, but no file
+        {"id": "w-9", "kind": "plain", "tags": ["code"], "content": text},
+        {"id": "w-2", "kind": "plain", "tags": ["encyclopedia"], "content": OTHER + "\n"},
+        {"id": "w-5", "kind": "plain", "tags": ["encyclopedia"], "content": OTHER + "\n"}])
+    files = _groups([held])["files"]
+    removed = {(one["id"], text_start) for one in lines(files[REMOVE])
+               for text_start, _, reason in one["remove"] if reason == "duplicate"}
+    assert removed == {("w-1", 0), ("w-5", 0)}  # BASE stays in the readme, OTHER in w-2, the older of the two
+    genres = json.loads(files[SUMMARY])["genres"]
+    assert genres["encyclopedia"]["removed"]["duplicate"] == len(BASE) + len(OTHER)
+    assert genres["encyclopedia"]["kept"] == genres["encyclopedia"]["characters"] - len(BASE) - len(OTHER)
+    assert "| encyclopedia |" in files[TABLE].decode()
+
+
+def test_the_commits_kept_are_the_same_with_the_repositories_in_many_partitions(monkeypatch):
+    text, _ = _repository()
+    texts = [{"id": f"w-{at}", "kind": "plain", "tags": ["code"], "content": text.replace("c1", f"c1{at}")}
+             for at in range(6)]
+    whole = _groups([Snapshot(texts)])["files"]
+    monkeypatch.setattr(kept_commits, "PARTITION_ROWS", 1)
+    cut = _groups([Snapshot(texts[:3]), Snapshot(texts[3:])])["files"]
+    assert lines(cut[REMOVE]) == lines(whole[REMOVE]) and len(lines(whole[REMOVE])) == 6
+    assert json.loads(cut[SUMMARY])["counts"]["kept_patches"] == json.loads(whole[SUMMARY])["counts"]["kept_patches"]

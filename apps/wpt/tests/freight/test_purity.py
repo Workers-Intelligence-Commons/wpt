@@ -1,8 +1,8 @@
-"""wpt duplicates run by the real freight (its queue, its sandbox, its
-readers, its store and the jobs of wpt_corpus.duplicates_job and
-duplicate_groups_job) on a
-snapshot named by its name: slices whose paragraphs the groups job
-gathers, a copy found across two slices, the same command run again
+"""wpt purity run by the real freight (its queue, its sandbox, its
+readers, its store and the jobs of wpt_corpus.purity_job and
+purity_groups_job) on a snapshot named by its name: slices whose
+paragraphs the groups job gathers, a copy found across two slices and
+removed from all but one text, the same command run again
 finding every delivery on the dock; and a groups job cut short resuming to
 the same delivery. Every text is made up. The stand-in of the freight
 builds the fixture's corpora (conftest.py); these runs go to the real
@@ -18,11 +18,11 @@ from freight import api
 from freight import job as freight_job
 from freight import sandbox as sandboxes
 from freight.job import Job
-from wpt.duplicates import main as duplicates
+from wpt.purity import main as purity
 from wpt_corpus import jobs
 from wpt_corpus.code import code
-from wpt_corpus.duplicate_groups_job import MEMBERS, PAIRS
-from wpt_corpus.duplicates_job import LOCATIONS
+from wpt_corpus.purity_groups_job import MEMBERS, PAIRS, REMOVE
+from wpt_corpus.purity_job import LOCATIONS
 
 REAL = {name: getattr(api, name) for name in ("request", "wait", "jobs", "key", "delivery", "deliveries_on")}
 WORDS = ("amber basil cedar dune ember fjord grove heron iris juniper kelp lichen moss nettle oak pine quartz reed "
@@ -53,12 +53,12 @@ def copied(built, tmp_path, monkeypatch):
     return built.names["copied"], built.dock
 
 
-def test_wpt_duplicates_groups_copies_across_slices_and_finds_its_deliveries_again(copied, capsys):
+def test_wpt_purity_removes_copies_across_slices_and_finds_its_deliveries_again(copied, capsys):
     name, dock = copied
     before = len(api.deliveries_on(dock=dock))
-    assert duplicates([name, "--slices", "3"]) == 0
+    assert purity([name, "--slices", "3"]) == 0
     table = capsys.readouterr().out
-    assert "# Near-duplicate paragraphs" in table
+    assert "# Purity" in table and "# Near-duplicate paragraphs" in table
     notes = api.deliveries_on(dock=dock)
     (groups,) = [one for one in notes if "groups" in one["result"]]
     slices = [one for one in notes if "slice" in one["result"]]
@@ -74,10 +74,14 @@ def test_wpt_duplicates_groups_copies_across_slices_and_finds_its_deliveries_aga
     holding = [one for one in slices
                if {json.loads(line)["id"] for line in _file(dock, one, LOCATIONS).decode().splitlines()} & set(texts)]
     assert len(holding) >= 2  # the copies lie in different slices
+    removed = [json.loads(line) for line in _file(dock, groups, REMOVE).decode().splitlines()]
+    copies = {one["id"] for one in removed for start, end, reason in one["remove"]
+              if reason == "duplicate" and one["id"] in texts and end - start in (len(PARAGRAPH), len(COPY))}
+    assert len(copies) == 2  # one text keeps the paragraph
     # the same command again finds every delivery on the dock and makes none
-    assert duplicates([name, "--slices", "3"]) == 0
+    assert purity([name, "--slices", "3"]) == 0
     again = capsys.readouterr().out
-    assert again[again.index("# Near"):] == table[table.index("# Near"):]
+    assert again[again.index("# Purity"):] == table[table.index("# Purity"):]
     assert len(api.deliveries_on(dock=dock)) == len(notes) == before + 4
 
 
@@ -91,11 +95,11 @@ def test_a_groups_job_cut_short_resumes_to_the_same_delivery(copied, built, tmp_
     row = built.depot.snapshot(name)
     sliced = {"depot": built.depot.name(), "snapshot": {"name": name, "change": row["at_change"],
                                                         "digest": row["digest"]},
-              "code": code(jobs.DUPLICATES), "settings": {"slice": [0, 1]}, "inputs": {}}
+              "code": code(jobs.PURITY), "settings": {"slice": [0, 1]}, "inputs": {}}
 
     def groups_request(dock: str, work: str) -> dict:
         made = Job(sliced, built.depot.address, dock, tmp_path / work, readers=1).run()
-        return {**sliced, "code": code(jobs.DUPLICATE_GROUPS), "settings": {}, "inputs": {"slice-00000": made["key"]}}
+        return {**sliced, "code": code(jobs.PURITY_GROUPS), "settings": {}, "inputs": {"slice-00000": made["key"]}}
 
     whole_dock, cut_dock = (tmp_path / "whole").as_uri(), (tmp_path / "cut").as_uri()
     request = groups_request(whole_dock, "ws")

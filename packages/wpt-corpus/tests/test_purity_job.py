@@ -1,6 +1,5 @@
-"""The noise jobs (wpt_corpus.noise_job) run over the exchange, against a
-stand-in of the freight's side (freight_stand_in): what the delivery holds,
-and the summary of several deliveries."""
+"""The purity job (wpt_corpus.purity_job) run over the exchange, against a
+stand-in of the freight's side (freight_stand_in): what the delivery holds."""
 
 import json
 
@@ -8,8 +7,8 @@ import freight_stand_in
 import pytest
 from freight_stand_in import Failed, Snapshot, run
 
-from wpt_corpus import jobs, noise_job
-from wpt_corpus.noise_job import BACK, COUNTS, PASSAGES, SUMMARY, TABLE, bounds
+from wpt_corpus import jobs, purity_job, slices
+from wpt_corpus.purity_job import BACK, COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, bounds
 
 PMC = "Cells grow \\[[@B5],[@B6]\\] fast.\n\n1. Introduction {#sec1}\n\nCO~2~ rises.\n"
 WIKI = "| a |  |\n|  |  |\n\nRead [the facts](<https://www.example.org/x>).\n"
@@ -32,10 +31,10 @@ def lines(data: bytes) -> list[dict]:
     return [json.loads(one) for one in data.decode("utf-8").splitlines()]
 
 
-def test_the_noise_job_counts_each_plain_text_and_piece_and_writes_the_passages_to_cut():
-    done = run(jobs.noise_job, snapshot(), {})
+def test_the_purity_job_counts_each_plain_text_and_piece_and_writes_the_passages_to_cut():
+    done = run(jobs.purity_job, snapshot(), {})
     files, result = done["files"], done["result"]
-    assert sorted(files) == sorted([COUNTS, PASSAGES, SUMMARY, TABLE])
+    assert sorted(files) == sorted([COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY])
     counted = lines(files[COUNTS])
     assert [(one["id"], one["piece"]) for one in counted] == [("d-0", None), ("d-1", None), ("d-2", None),
                                                                ("d-3", 0), ("d-3", 1)]
@@ -61,38 +60,12 @@ def test_the_noise_job_counts_each_plain_text_and_piece_and_writes_the_passages_
 
 
 def test_the_summary_counts_a_long_text_once_and_says_each_rule_by_tag():
-    done = run(jobs.noise_job, snapshot(), {})
+    done = run(jobs.purity_job, snapshot(), {})
     summary = json.loads(done["files"][SUMMARY])
-    every = summary["summary"]["(all)"]
+    every = summary["noise"]["(all)"]
     assert (every["texts"], every["pieced"]) == (3, ["d-3"])
     assert every["rules"]["irc-nick-change"]["pieced"] == ["d-3"]
-    assert summary["summary"]["research-paper"]["rules"]["pmc-citation"]["texts"] == 1
-    table = done["files"][TABLE].decode()
-    assert "| pmc-citation | cut | 1 | 4 |" in table
-    assert "| research-paper | pmc-citation | cut | 1 | 1 |" in table
-
-
-def test_the_summary_job_adds_up_slices_as_one_run_would():
-    whole = run(jobs.noise_job, snapshot(), {})["files"][SUMMARY]
-    first, second = (Snapshot([one for one in snapshot().texts.values() if one["id"] in chosen])
-                     for chosen in ({"d-0", "d-3"}, {"d-1", "d-2", "d-3", "d-4"}))
-    halves = {name: {SUMMARY: run(jobs.noise_job, held, {})["files"][SUMMARY]}
-              for name, held in (("a", first), ("b", second))}
-    added = run(jobs.summary_job, Snapshot([]), {}, halves)
-    merged = json.loads(added["files"][SUMMARY])["summary"]["(all)"]
-    one = json.loads(whole)["summary"]["(all)"]
-    # d-3's two pieces were read in both halves: the long text counts once, its characters twice
-    assert (merged["texts"], merged["pieced"]) == (one["texts"], one["pieced"])
-    assert merged["rules"]["pmc-citation"] == one["rules"]["pmc-citation"]
-    assert added["result"]["inputs"] == ["a", "b"]
-
-
-def test_the_summary_job_refuses_no_input_and_an_input_of_other_rules():
-    with pytest.raises(Failed, match="names none"):
-        run(jobs.summary_job, Snapshot([]), {})
-    other = {"x": {SUMMARY: json.dumps({"rules": [{"name": "old", "action": "cut"}], "summary": {}}).encode()}}
-    with pytest.raises(Failed, match="other rules"):
-        run(jobs.summary_job, Snapshot([]), {}, other)
+    assert summary["noise"]["research-paper"]["rules"]["pmc-citation"]["texts"] == 1
 
 
 @pytest.mark.parametrize("chosen", [[0.5, 0.5], [-0.1, 1], [0, 2], "all", [0, True]])
@@ -100,7 +73,7 @@ def test_a_slice_is_a_part_of_zero_to_one(chosen):
     with pytest.raises(ValueError, match="a slice is"):
         bounds(chosen)
     with pytest.raises(Failed, match="a slice is"):
-        run(jobs.noise_job, snapshot(), {"slice": chosen})
+        run(jobs.purity_job, snapshot(), {"slice": chosen})
 
 
 def test_slices_cut_the_keys_into_parts_that_touch():
@@ -135,7 +108,7 @@ def test_a_slice_lists_few_entries_past_its_end():
     """The listing goes on page after page from the slice's start: its pages ask for about the entries the slice
     holds, not for as many as a page may hold."""
     held = Spread(2000)
-    result = run(jobs.noise_job, held, {"slice": [0.25, 0.5]})["result"]
+    result = run(jobs.purity_job, held, {"slice": [0.25, 0.5]})["result"]
     assert result["texts"] == 500
     assert held.listed <= 500 + 100
 
@@ -162,7 +135,7 @@ def _repository(pieces: list[str]) -> Snapshot:
 def test_a_piece_that_begins_in_a_git_patch_is_read_as_that_patch():
     """Pieces 1 and 2 hold diff lines alone, the `=== .git/history/<sha>` line one or two pieces before: each is
     patch whole, and the rules that leave code alone find nothing in it."""
-    done = run(jobs.noise_job, _repository([HEAD + MESSAGE + PATCH, IN_PATCH, MORE_PATCH]), {})
+    done = run(jobs.purity_job, _repository([HEAD + MESSAGE + PATCH, IN_PATCH, MORE_PATCH]), {})
     by = {one["piece"]: one for one in lines(done["files"][COUNTS])}
     assert by[1]["rules"]["git-patch"] == [1, len(IN_PATCH)]
     assert by[2]["rules"]["git-patch"] == [1, len(MORE_PATCH)]
@@ -170,47 +143,50 @@ def test_a_piece_that_begins_in_a_git_patch_is_read_as_that_patch():
 
 
 def test_a_piece_that_begins_in_a_commit_message_keeps_the_message_and_cuts_the_patch():
-    done = run(jobs.noise_job, _repository([HEAD + MESSAGE, IN_MESSAGE + REST]), {})
+    done = run(jobs.purity_job, _repository([HEAD + MESSAGE, IN_MESSAGE + REST]), {})
     by = {one["piece"]: one for one in lines(done["files"][COUNTS])}
     assert by[1]["rules"]["git-patch"] == [1, len(REST)]
     assert "table-padding" not in by[1]["rules"]  # the message is a repository's file: code
 
 
 def test_a_piece_whose_file_begins_too_far_back_is_read_as_code_and_a_book_piece_as_writing():
-    far = run(jobs.noise_job, _repository([HEAD + MESSAGE + PATCH] + [IN_PATCH] * (BACK + 1)), {})
+    far = run(jobs.purity_job, _repository([HEAD + MESSAGE + PATCH] + [IN_PATCH] * (BACK + 1)), {})
     last = max(lines(far["files"][COUNTS]), key=lambda one: one["piece"])
     assert last["piece"] == BACK + 1 and not {"git-patch", "table-padding"} & set(last["rules"])
-    heads = [one for one in far["calls"] if one.get("call") == "content" and one["args"]["span"] == [0, noise_job.HEAD]]
+    heads = [one for one in far["calls"]
+             if one.get("call") == "content" and one["args"]["span"] == [0, purity_job.HEAD]]
     assert len(heads) == 1  # whether the text is a repository is asked once, whatever how many of its pieces are read
     book = Snapshot([{"id": "b-0", "kind": "plain", "content": CLEAN + IN_MESSAGE,
                       "pieces": [len(CLEAN), len(IN_MESSAGE)]}])
-    done = run(jobs.noise_job, book, {})
+    done = run(jobs.purity_job, book, {})
     assert "table-padding" in lines(done["files"][COUNTS])[1]["rules"]
     assert [one["call"] for one in done["calls"] if one["type"] == "depot"].count("contents") == 1
 
 
 def test_the_job_asks_the_same_calls_in_the_same_order_on_workers_as_alone(monkeypatch):
     """What a resume needs: the calls do not depend on how many workers there are nor on their pace."""
-    monkeypatch.setattr(noise_job, "WORK_BYTES", 100)  # an item a text
-    monkeypatch.setattr(noise_job, "AHEAD", 2)
+    monkeypatch.setattr(purity_job, "WORK_BYTES", 100)  # an item a text
+    monkeypatch.setattr(slices, "HELD", 2)
     held = Snapshot([{"id": f"d-{n}", "kind": "plain", "content": (PMC, WIKI, CLEAN)[n % 3] * (1 + n)}
                      for n in range(12)])
-    alone = run(jobs.noise_job, held, {})
+    alone = run(jobs.purity_job, held, {})
     start = freight_stand_in._start
     monkeypatch.setattr(freight_stand_in, "_start", lambda *given: {**start(*given), "threads": 3})
-    workers = run(jobs.noise_job, held, {})
+    workers = run(jobs.purity_job, held, {})
     assert workers["calls"] == alone["calls"] and workers["files"] == alone["files"]
-    assert sum(one["type"] == "append" for one in alone["calls"]) == 12 + 8  # each text's counts, and the passages of 8
+    appended = [one["path"] for one in alone["calls"] if one["type"] == "append"]
+    # each text's counts, the passages of 8, and where the paragraphs of the 3 long enough lie, with their signatures
+    assert [appended.count(name) for name in (COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES)] == [12, 8, 0, 3, 3]
 
 
 def test_the_contents_asked_ahead_are_those_asked_one_batch_at_a_time(monkeypatch):
-    monkeypatch.setattr(noise_job, "BATCH_TEXTS", 2)
+    monkeypatch.setattr(purity_job, "BATCH_TEXTS", 2)
     held = Snapshot([{"id": f"d-{n}", "kind": "plain", "content": (PMC, WIKI, CLEAN)[n % 3] * (1 + n)}
                      for n in range(12)])
-    monkeypatch.setattr(noise_job, "BATCHES_AHEAD", 0)
-    alone = run(jobs.noise_job, held, {})
-    monkeypatch.setattr(noise_job, "BATCHES_AHEAD", 3)
-    ahead = run(jobs.noise_job, held, {})
+    monkeypatch.setattr(purity_job, "BATCHES_AHEAD", 0)
+    alone = run(jobs.purity_job, held, {})
+    monkeypatch.setattr(purity_job, "BATCHES_AHEAD", 3)
+    ahead = run(jobs.purity_job, held, {})
     assert ahead["files"] == alone["files"]
     asked = [one for one in ahead["calls"] if one.get("call") == "contents"]
     assert asked == [one for one in alone["calls"] if one.get("call") == "contents"] and len(asked) == 6
@@ -243,7 +219,7 @@ def test_the_openings_read_as_one_span_are_those_the_pieces_read_one_at_a_time_g
         cuts.append(text.find("\n", n * length - 1) + 1 or len(text))
     pieces = [end - start for start, end in zip(cuts, [*cuts[1:], len(text)]) if end > start]
     texts = [{"id": "r-0", "kind": "plain", "tags": ["repository"], "content": text, "pieces": pieces}]
-    walked, spanned = (run(jobs.noise_job, Sized(texts, given), {}) for given in (None, length))
+    walked, spanned = (run(jobs.purity_job, Sized(texts, given), {}) for given in (None, length))
     assert spanned["files"] == walked["files"]
     asked = [one["args"].get("span") is not None for one in spanned["calls"] if one.get("call") == "content"]
     assert [one["call"] for one in spanned["calls"] if one["type"] == "depot"].count("contents") == 1
@@ -254,3 +230,46 @@ def test_the_openings_read_as_one_span_are_those_the_pieces_read_one_at_a_time_g
         "git-patch", [0, 0])[1] < one["characters"]]
     far = [n for n in by if text[starts[n]:].startswith("1,2,3") and starts[n] - text.index(big) > (BACK + 1) * length]
     assert whole and kept and far and all(asked)
+
+
+WORDS = " ".join(f"word{n}" for n in range(40))  # a paragraph long enough to be signed
+REPOSITORY = ("=== README.md\n" + WORDS + "\n\n" + WORDS.upper() + "\n"
+              "=== .git/history/aaaa\nFrom aaaa Mon Sep 17 00:00:00 2001\nFrom: A <a@example.org>\n"
+              "Date: Mon, 6 Jan 2020 10:00:00 +0100\nSubject: [PATCH] Write the readme\n\n" + WORDS + "\n"
+              "---\n README.md | 1 +\n\ndiff --git a/README.md b/README.md\n+" + WORDS + "\n"
+              "=== .git/history/bbbb\nFrom bbbb Mon Sep 17 00:00:00 2001\n"
+              "Date: Tue, 7 Jan 2020 10:00:00 +0100\nSubject: [PATCH] Move\n\n"
+              "---\ndiff --git a/old.txt b/new.txt\n-x\n+y\n")
+
+
+def test_a_repository_says_its_files_and_each_commit_with_its_date_its_files_and_its_patch():
+    done = run(jobs.purity_job, Snapshot([{"id": "r-1", "kind": "plain", "tags": ["code"], "content": REPOSITORY}]),
+               {})
+    (history,) = lines(done["files"][HISTORY])
+    assert history["files"] == ["README.md"]
+    (first, second) = history["commits"]
+    assert first[:3] == ["aaaa", 1578301200, ["README.md"]] and second[:3] == ["bbbb", 1578387600, ["new.txt"]]
+    assert REPOSITORY[first[3]:first[4]].startswith("---\n README.md") and REPOSITORY[second[3]:].startswith("---")
+
+
+def test_the_paragraphs_are_those_left_once_the_rules_cut_and_a_patch_holds_none():
+    done = run(jobs.purity_job, Snapshot([{"id": "r-1", "kind": "plain", "tags": ["code"], "content": REPOSITORY}]),
+               {})
+    (located,) = lines(done["files"][LOCATIONS])
+    found = [REPOSITORY[start:end] for start, end in located["spans"]]
+    # the readme's two paragraphs, then the first commit's message: none in a patch
+    assert found == [WORDS, WORDS.upper(), WORDS] and located["genre"] == "repository"
+    assert located["files"] == [[0, 1]]  # the readme's: the repository's last state
+    assert len(done["files"][SIGNATURES]) == 3 * 18 * 8
+    genres = json.loads(done["files"][SUMMARY])["genres"]
+    patches = sum(end - start for _, _, _, start, end in lines(done["files"][HISTORY])[0]["commits"])
+    assert genres["repository"][0] == len(REPOSITORY) and genres["repository"][2] == patches
+
+
+def test_a_passage_a_rule_cuts_ends_a_paragraph_and_never_lies_in_one():
+    text = WORDS + " [[File:x.png|thumb]] " + WORDS.replace("word", "term") + "\n"
+    held = Snapshot([{"id": "w-1", "kind": "plain", "tags": ["encyclopedia"], "content": text}])
+    done = run(jobs.purity_job, held, {})
+    cut = [(start, end) for one in lines(done["files"][PASSAGES]) for _, start, end in one["passages"]]
+    spans = [span for one in lines(done["files"][LOCATIONS]) for span in one["spans"]]
+    assert all(end <= low or start >= high for start, end in spans for low, high in cut)

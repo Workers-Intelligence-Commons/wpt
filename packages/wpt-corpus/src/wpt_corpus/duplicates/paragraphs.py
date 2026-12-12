@@ -319,36 +319,49 @@ def signed(item: list[tuple[dict, bytes]], run_words: int = RUN_WORDS) -> tuple[
     """(the locations lines, the signature rows, the counts) of the entries of an item, each with its content. A
     locations line is {id, revision, piece, spans [[start, end], ...]}, for an entry with a kept paragraph; the
     signature rows are COLUMNS 64-bit values each (little-endian), one a kept paragraph, in the order of the lines'
-    spans. The counts: {entries, characters, paragraphs, kept, kept_characters, sizes}."""
+    spans. The counts: empty_counts()."""
     lines, rows = [], []
-    counts = {"entries": 0, "characters": 0, "paragraphs": 0, "kept": 0, "kept_characters": 0,
-              "sizes": sizes_table()}
+    counts = empty_counts()
     for entry, content in item:
-        cut = _Cut(content, run_words)
-        counts["entries"] += 1
-        counts["characters"] += cut.length
-        lengths = cut.ends - cut.starts
-        rows_of = np.searchsorted(SIZES, cut.words, side="right") - 1
-        paragraphs = np.bincount(rows_of, minlength=len(SIZES))
-        characters = np.bincount(rows_of, weights=lengths, minlength=len(SIZES))
-        for row in np.flatnonzero(paragraphs):
-            counts["sizes"][row][0] += int(paragraphs[row])
-            counts["sizes"][row][1] += int(characters[row])
-        counts["paragraphs"] += len(cut.starts)
-        kept = np.flatnonzero(cut.words >= MIN_WORDS)
-        if not len(kept):
+        starts, ends, made = signed_one(content, run_words, counts)
+        if not len(starts):
             continue
-        counts["kept"] += len(kept)
-        counts["kept_characters"] += int(lengths[kept].sum())
-        shingled, offsets = _shingled(cut, kept)
-        made = np.empty((len(kept), COLUMNS), dtype="<u8")
-        made[:, :2] = _exact(cut, kept)
-        made[:, 2:] = _bands(_signatures(shingled, offsets))
-        rows.append(made.tobytes())
+        rows.append(made)
         lines.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"],
-                      "spans": [[int(start), int(end)] for start, end in zip(cut.starts[kept], cut.ends[kept])]})
+                      "spans": [[int(start), int(end)] for start, end in zip(starts, ends)]})
     text = "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in lines)
     return text.encode("utf-8"), b"".join(rows), counts
+
+
+def empty_counts() -> dict:
+    """{entries, characters, paragraphs, kept, kept_characters, sizes}, all nought."""
+    return {"entries": 0, "characters": 0, "paragraphs": 0, "kept": 0, "kept_characters": 0, "sizes": sizes_table()}
+
+
+def signed_one(content: bytes, run_words: int, counts: dict) -> tuple[np.ndarray, np.ndarray, bytes]:
+    """(the starts, the ends, the signature rows) of the kept paragraphs of one content (UTF-8 bytes), places in
+    characters; counts (empty_counts) gets the content's."""
+    cut = _Cut(content, run_words)
+    counts["entries"] += 1
+    counts["characters"] += cut.length
+    lengths = cut.ends - cut.starts
+    rows_of = np.searchsorted(SIZES, cut.words, side="right") - 1
+    paragraphs = np.bincount(rows_of, minlength=len(SIZES))
+    characters = np.bincount(rows_of, weights=lengths, minlength=len(SIZES))
+    for row in np.flatnonzero(paragraphs):
+        counts["sizes"][row][0] += int(paragraphs[row])
+        counts["sizes"][row][1] += int(characters[row])
+    counts["paragraphs"] += len(cut.starts)
+    kept = np.flatnonzero(cut.words >= MIN_WORDS)
+    if not len(kept):
+        return kept, kept, b""
+    counts["kept"] += len(kept)
+    counts["kept_characters"] += int(lengths[kept].sum())
+    shingled, offsets = _shingled(cut, kept)
+    made = np.empty((len(kept), COLUMNS), dtype="<u8")
+    made[:, :2] = _exact(cut, kept)
+    made[:, 2:] = _bands(_signatures(shingled, offsets))
+    return cut.starts[kept], cut.ends[kept], made.tobytes()
 
 
 def span_shingles(data: bytes) -> np.ndarray:

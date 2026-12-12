@@ -12,7 +12,7 @@ listing page as soon as it read one, and the contents of AHEAD batches
 before it reads the first, so the freight reads side by side on its
 readers. When it asks is fixed by what it read, never by how fast an
 answer came, so a job makes the same calls in the same order in every run,
-as a resume needs. The noise job (wpt_corpus.noise_job) reads its slices
+as a resume needs. The purity job (wpt_corpus.purity_job) reads its slices
 the same way with code of its own, which also reads a piece's opening.
 
     checked(settings, allowed, what)    ValueError for a setting not allowed

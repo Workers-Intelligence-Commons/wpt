@@ -22,7 +22,11 @@ from .summary import Summary
 
 
 def found(text: str, opening: list | None = None) -> tuple[dict, dict]:
-    held = Text(text, opening)
+    return found_in(Text(text, opening))
+
+
+def found_in(held: Text) -> tuple[dict, dict]:
+    """found of a text already held as a regions.Text, whose regions its caller reads too."""
     spans, tallies = {}, {}
     for rule in RULES:
         if rule.tally is not None:

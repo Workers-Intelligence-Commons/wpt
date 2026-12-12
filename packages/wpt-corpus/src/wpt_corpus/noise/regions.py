@@ -14,7 +14,7 @@ pairs with end excluded, and the regions some rules leave alone.
 A piece of a long repository text that begins inside a file has no `===
 path` line at its start. Its opening, [path, part], says which file it
 begins in and, for a `.git/history/<sha>` file, in which part of it: the
-noise job (wpt_corpus.noise_job) reads them in the pieces before it. That
+purity job (wpt_corpus.purity_job) reads them in the pieces before it. That
 file is the piece's first section. A path None says the piece is a
 repository's but its file was not found: it is read as code up to its
 first `=== ` line.

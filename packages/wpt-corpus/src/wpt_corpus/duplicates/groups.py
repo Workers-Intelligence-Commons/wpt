@@ -214,7 +214,8 @@ def centred(first: np.ndarray, second: np.ndarray, similarity: np.ndarray, copy:
     del target, pair, offsets, free, first_order, first_weight
     grouped = centre >= 0
     alone = nodes[~grouped]
-    to_centre = np.where(taken_by >= 0, similarity[np.maximum(taken_by, 0)], 1.0)  # each head's, if grouped
+    to_centre = (np.where(taken_by >= 0, similarity[np.maximum(taken_by, 0)], 1.0) if len(similarity)
+                 else np.ones(len(taken_by)))  # each head's, if grouped
     del taken_by
     heads, centres, similarities = nodes[grouped], nodes[centre[grouped]], to_centre[grouped]
     if not len(copy):

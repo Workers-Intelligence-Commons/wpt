@@ -1,7 +1,7 @@
 """The noise of plain texts: the rules that find it (rules), each text
 read by every rule (detect), and what was found added up by rule and tag
-(summary). The noise job (wpt_corpus.noise_job) runs them on a slice of a
-snapshot.
+(summary). The purity job (wpt_corpus.purity_job) runs them on a slice of
+a snapshot.
 
 The delivery says where the noise is; it changes nothing. A passage is
 named by the text's id, the revision the snapshot reads, the piece (None

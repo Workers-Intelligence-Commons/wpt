@@ -1,9 +1,12 @@
-"""The duplicates groups job (wpt_corpus.jobs): the groups of
-near-duplicate paragraphs found among the deliveries of the paragraphs
-job (wpt_corpus.duplicates_job), its inputs. Its module imports only what
-the job needs, so the code a request sends for it, and the delivery key,
-covers that code alone (wpt_corpus.code). Nothing it finds is written to
-the depot:
+"""The purity groups job (wpt_corpus.jobs): what to remove from every
+plain text, from the deliveries of the purity job (wpt_corpus.purity_job)
+on each slice, its inputs. Its module imports only what the job needs, so
+the code a request sends for it, and the delivery key, covers that code
+alone (wpt_corpus.code). Nothing it finds is written to the depot: the
+removal is made later, as changes of the texts' content.
+
+Steps 1 to 4 group the near-duplicate paragraphs; 5 and 6 decide what
+goes:
 
 1. Exact: the paragraphs whose words are the same share an exact key;
    only each set's first paragraph (the least index) goes on, and the
@@ -31,7 +34,16 @@ the depot:
    more with its centre (its exact copies at 1), and no chain of pairs
    joins paragraphs far apart. A paragraph whose partners all went to
    other groups, with no copy, is left in no group, and counted. Each
-   group is named by its centre's index.
+   group is named by its centre's index, and keeps one member: one of a
+   file of a repository's last state first, then one of the oldest text
+   (the least number of its id), then the longest, then the least index
+   (_priority). Every other member goes, as `duplicate`.
+5. Commits (wpt_corpus.purity.commits): of each file of a repository's
+   last state, the commit that last changed it is kept whole; the patch of
+   every other commit goes, as `history`. Every message stays.
+6. Removal: each input's passages, history and locations read again side
+   by side, entry by entry: what the rules cut goes under the rule's name,
+   except inside a kept commit's patch, and each character goes once.
 
 A paragraph's index is its place among the kept paragraphs of every
 input, the inputs taken in the order of their names. Steps 1 and 2 sort
@@ -54,13 +66,17 @@ parameters (paragraphs.parameters). It writes:
     pairs.jsonl       one line per kept pair whose two paragraphs are in one group, by group: {group, first, second,
                       similarity, exact}; first and second are indexes of members.jsonl, exact when their words
                       are the same
-    summary.json      {parameters, threshold, counts}
-    summary.md        the counts as tables
+    remove.jsonl      one line per entry with something to remove, in the inputs' order: {id, revision, piece,
+                      remove [[start, end, reason]]}, sorted, the characters from the start of the piece or text
+    summary.json      {parameters, threshold, counts, genres}; genres: {genre: {characters, removed {reason:
+                      characters}, kept}}
+    summary.md        what stays of each genre, then the counts as tables
 
     groups        the program's entry
     groups_job    what the job answers
 """
 
+import io
 import json
 import math
 import sys
@@ -72,8 +88,10 @@ import numpy as np
 
 from . import exchange
 from .duplicates import groups as grouping
-from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, parameters, wanted_shingles
-from .duplicates_job import LOCATIONS, SIGNATURES, SUMMARY, empty_counts, merged
+from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, empty_counts, parameters, wanted_shingles
+from .purity import commits as kept_commits
+from .purity.slice import GENRES
+from .purity_job import COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, _merged_paragraphs as merged
 from .slices import checked, items, worked
 
 try:
@@ -81,7 +99,7 @@ try:
 except ImportError:  # Windows: the peak memory goes unsaid
     resource = None
 
-TABLE, MEMBERS, PAIRS = "summary.md", "members.jsonl", "pairs.jsonl"
+TABLE, MEMBERS, PAIRS, REMOVE = "summary.md", "members.jsonl", "pairs.jsonl", "remove.jsonl"
 PARTITION_BYTES = 256 << 20  # about the bytes of rows a partition holds, which the job sorts at once
 BANDS_AT_ONCE = 4  # the bands whose rows are bucketed in one pass over the inputs
 CHECK_PAIRS = 1 << 17  # the pairs one worker's item of the check measures, with the shingles of their paragraphs
@@ -91,10 +109,12 @@ READ_AHEAD = 64  # the reads of the check asked before the first is read
 SIMILARITIES = (0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0)  # the least similarity of each row of the checked pairs
 GROUP_SIZES = (2, 3, 10, 100, 1000)  # the least paragraphs of each row of the groups' sizes
 WRITE_PAIRS = 1 << 23  # the pairs, or members, counted at once when the groups are written
+FILED = 1  # the flag of a paragraph of a file of a repository's last state
+LENGTHS = (1 << 29) - 1  # the longest length a priority tells apart
 
 
 def groups():
-    """The groups job."""
+    """The purity groups job."""
     sys.exit(exchange.run(groups_job))
 
 
@@ -106,6 +126,7 @@ class _Inputs:
         if not self.names:
             raise ValueError("the groups job gathers the paragraphs of its inputs, and the request names none")
         self.summaries, self.parameters, self._indexed = [], None, set()
+        self.genres = {name: [0, 0, 0] for name in GENRES}
         told = _Progress(freight, "inputs: summaries read", len(self.names), "inputs")
         for name in self.names:
             told.add()
@@ -116,7 +137,9 @@ class _Inputs:
             if self.parameters not in (None, made_with):
                 raise ValueError(f"the input {name} was made with other parameters than the inputs before it")
             self.parameters = made_with
-            self.summaries.append(held["counts"])
+            self.summaries.append(held["paragraphs"])
+            for name_, tally in held["genres"].items():
+                self.genres[name_] = [have + one for have, one in zip(self.genres[name_], tally)]
         told.end()
         self.offsets = np.concatenate([[0], np.cumsum([one["kept"] for one in self.summaries])]).astype(np.int64)
         self.total = int(self.offsets[-1])
@@ -136,24 +159,36 @@ class _Inputs:
         store, so each later chunk of the check reads numbers, not JSON."""
         name = f"where.{at}"
         if at not in self._indexed:
-            owner, spans, lines = [], [], []
+            owner, spans, lines, flags = [], [], [], []
             for number, line in enumerate(self.freight.input(self.names[at], LOCATIONS).decode("utf-8").splitlines()):
                 held = json.loads(line)
                 owner += [number] * len(held["spans"])
                 spans += held["spans"]
                 lines.append(json.dumps([held["id"], held["revision"], held["piece"]], ensure_ascii=False))
+                flag = [GENRES.index(held["genre"]) << 1] * len(held["spans"])
+                for first, last in held["files"]:
+                    for place in range(first, last + 1):
+                        flag[place] |= FILED
+                flags += flag
             entries = [one.encode("utf-8") + b"\n" for one in lines]
             offsets = np.concatenate([[0], np.cumsum([len(one) for one in entries])]).astype("<i8")
             numbers = np.concatenate([[len(owner), len(entries)], owner, np.array(spans, dtype="<i8").reshape(-1, 2)
                                       .T.ravel() if spans else [], offsets]).astype("<i8")
             self.freight.put(name, data=numbers.tobytes())
             self.freight.put(name + ".entries", data=b"".join(entries))
+            self.freight.put(name + ".flags", data=np.array(flags, dtype=np.uint8).tobytes())
             self._indexed.add(at)
         numbers = np.frombuffer(self.freight.get(name), dtype="<i8")
         count, entries = int(numbers[0]), int(numbers[1])
         owner, starts, ends = (numbers[2 + part * count:2 + (part + 1) * count] for part in range(3))
         offsets = numbers[2 + 3 * count:2 + 3 * count + entries + 1]
         return owner, starts, ends, self.freight.get(name + ".entries"), offsets
+
+    def flags(self, at: int) -> np.ndarray:
+        """The flags of each paragraph of the input at: FILED for one of a repository's last state, and its genre's
+        place in GENRES shifted by one."""
+        self._where(at)
+        return np.frombuffer(self.freight.get(f"where.{at}.flags"), dtype=np.uint8)
 
     def located(self, wanted: np.ndarray):
         """(index, (id, revision, piece), start, end) of each index of wanted (sorted, distinct), in order."""
@@ -535,22 +570,30 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     lengths = np.zeros(len(nodes), dtype=np.uint32)  # a paragraph's characters: a run of a piece at most
     texts = {}  # each text, as a number
     owner = np.zeros(len(nodes), dtype=np.int32)  # each member's text
+    flags = _node_flags(inputs, nodes)
+    names = nodes[named == nodes]  # the centres, sorted: each names its group
+    best = np.full(len(names), np.iinfo(np.uint64).max, dtype=np.uint64)  # each group's least priority
     freight.begin(MEMBERS)
-    held = []
+    held, priorities, chunks = [], [], 0
     told = _Progress(freight, "groups: members written", len(nodes), "members")
     for place, (index, entry, start, end) in enumerate(inputs.located(nodes)):
         told.add()
         lengths[place] = end - start
         owner[place] = texts.setdefault(entry[0], len(texts))
+        priorities.append(_priority(int(flags[place]), entry[0], end - start))
         held.append({"group": int(named[place]), "index": index, "id": entry[0], "revision": entry[1],
                      "piece": entry[2], "start": start, "end": end, "similarity": round(float(to_centre[place]), 4)})
         if len(held) >= 65_536:
             freight.append(MEMBERS, _lines(held))
-            held = []
+            chunks = _bested(freight, best, names, named, priorities, chunks)
+            held, priorities = [], []
     freight.append(MEMBERS, _lines(held))
+    chunks = _bested(freight, best, names, named, priorities, chunks)
     freight.end(MEMBERS)
     told.end()
     del to_centre
+    removed, duplicates = _removed(freight, inputs.total, nodes, named, names, best, flags, lengths, chunks)
+    del flags, best
     grouped_texts = len(texts)
     alone_owner = np.zeros(len(alone), dtype=np.int32)
     alone_characters = 0
@@ -602,7 +645,6 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     freight.end(PAIRS)
     told.end()
     inside.reset()
-    names = nodes[named == nodes]  # the centres, sorted: each names its group
     sizes = np.zeros(len(names), dtype=np.int64)
     total = np.zeros(len(names), dtype=np.int64)
     largest = np.zeros(len(names), dtype=np.int64)
@@ -622,7 +664,202 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
         "left_alone": len(alone), "left_alone_characters": int(alone_characters),
         "group_sizes": [int(((sizes >= low) & (sizes < high)).sum())
                         for low, high in zip(GROUP_SIZES, [*GROUP_SIZES[1:], 1 << 62])],
-        "texts_with_a_grouped_paragraph": grouped_texts})
+        "texts_with_a_grouped_paragraph": grouped_texts, "duplicates_removed": duplicates})
+    return removed
+
+
+def _node_flags(inputs: _Inputs, nodes: np.ndarray) -> np.ndarray:
+    """The flags (FILED, the genre) of each paragraph of nodes (sorted indexes)."""
+    flags = np.zeros(len(nodes), dtype=np.uint8)
+    for at in range(len(inputs.names)):
+        begin, end = np.searchsorted(nodes, [inputs.offsets[at], inputs.offsets[at + 1]])
+        if begin < end:
+            flags[begin:end] = inputs.flags(at)[(nodes[begin:end] - inputs.offsets[at]).astype(np.int64)]
+    return flags
+
+
+def _priority(flag: int, text: str, length: int) -> int:
+    """A member's place in the choice of the one its group keeps, the least kept: a paragraph of a repository's last
+    state first, then the oldest text (the least number of its id), then the longest; its genre in the last bits."""
+    number = int(text.rsplit("-", 1)[1]) if text.rsplit("-", 1)[-1].isdigit() else (1 << 32) - 1
+    return (((0 if flag & FILED else 1) << 63) | (min(number, (1 << 32) - 1) << 31)
+            | ((LENGTHS - min(length, LENGTHS)) << 2) | (flag >> 1))
+
+
+def _bested(freight, best, names, named, priorities: list, chunks: int) -> int:
+    """Lower each group's least priority by a chunk of members' (in order of index), put in the job's store as chunk
+    number chunks: the number of the next."""
+    if not priorities:
+        return chunks
+    held = np.array(priorities, dtype=np.uint64)
+    start = chunks * 65_536
+    slot = np.searchsorted(names, named[start:start + len(held)])
+    np.minimum.at(best, slot, held)
+    freight.put(f"priority.{chunks}", data=held.astype("<u8").tobytes())
+    return chunks + 1
+
+
+def _removed(freight, total: int, nodes, named, names, best, flags, lengths, chunks: int) -> tuple[np.ndarray, dict]:
+    """(a bit for each paragraph of the inputs, set for one its group does not keep; the characters removed by
+    genre): each group keeps its member of least priority, the least index among those of the same."""
+    keeper = np.full(len(names), np.iinfo(np.int64).max, dtype=np.int64)
+    for number in range(chunks):
+        held = np.frombuffer(freight.get(f"priority.{number}"), dtype="<u8")
+        start = number * 65_536
+        slot = np.searchsorted(names, named[start:start + len(held)])
+        least = held == best[slot]
+        np.minimum.at(keeper, slot[least], nodes[start:start + len(held)][least].astype(np.int64))
+    removed = np.zeros((total + 7) // 8, dtype=np.uint8)
+    duplicates = {name: 0 for name in GENRES}
+    told = _Progress(freight, "groups: copies to remove marked", len(nodes), "members")
+    for start in range(0, len(nodes), WRITE_PAIRS):
+        part = nodes[start:start + WRITE_PAIRS].astype(np.int64)
+        going = part != keeper[np.searchsorted(names, named[start:start + WRITE_PAIRS])]
+        gone = part[going]
+        np.bitwise_or.at(removed, gone >> 3, (1 << (gone & 7)).astype(np.uint8))
+        genre = flags[start:start + WRITE_PAIRS][going] >> 1
+        sizes = np.bincount(genre, weights=lengths[start:start + WRITE_PAIRS][going], minlength=len(GENRES))
+        for at, name in enumerate(GENRES):
+            duplicates[name] += int(sizes[at])
+        told.add(len(part))
+    told.end()
+    return removed, duplicates
+
+
+def _kept_commits(freight, inputs: _Inputs) -> tuple[np.ndarray, int, int]:
+    """(the keys of the commits kept whole, sorted; the characters of their patches; of every patch), from the
+    history lines of every input (wpt_corpus.purity.commits)."""
+    rows = kept_commits.Rows(freight.put, freight.get, sum(one["entries"] for one in inputs.summaries))
+    told = _Progress(freight, "commits: histories read", len(inputs.names), "inputs")
+    for name in inputs.names:
+        for line in io.BytesIO(freight.input(name, HISTORY)):  # line by line: no list of every line
+            rows.add(json.loads(line))
+        told.add()
+    rows.flush()
+    told.end()
+    told = _Progress(freight, "commits: chosen", rows.partitions, "partitions")
+    found = kept_commits.kept(rows, told)
+    told.end()
+    rows.reset()
+    return found
+
+
+def _entry_key(line: dict) -> tuple:
+    return line["id"], line["revision"], line["piece"]
+
+
+def _inside(start: int, end: int, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of [start, end) outside every span of spans (sorted, not overlapping)."""
+    found = []
+    for low, high in spans:
+        if high <= start or low >= end:
+            continue
+        if low > start:
+            found.append((start, low))
+        start = max(start, high)
+        if start >= end:
+            return found
+    if start < end:
+        found.append((start, end))
+    return found
+
+
+def _write_removal(freight, inputs: _Inputs, removed: np.ndarray, kept: np.ndarray) -> dict:
+    """Write, for each entry of every input with something to remove, the passages it loses with their reasons: a
+    rule's name, `history` for a patch whose commit is not kept, `duplicate` for a paragraph its group does not
+    keep. Nothing of a kept commit's patch is removed. Gives {reason: characters} by genre."""
+    from .purity.slice import genre as genre_of
+
+    def is_kept(text: str, sha: str) -> bool:
+        commit = np.uint64(kept_commits.key(text, sha))
+        place = int(np.searchsorted(kept, commit))
+        return place < len(kept) and kept[place] == commit
+
+    tally = {name: {} for name in GENRES}
+    freight.begin(REMOVE)
+    told = _Progress(freight, "removal: inputs written", len(inputs.names), "inputs")
+    for at, name in enumerate(inputs.names):
+        streams = {one: iter(io.BytesIO(freight.input(name, one)))  # line by line: no list of every line
+                   for one in (PASSAGES, HISTORY, LOCATIONS)}
+        ahead = {one: next(streams[one], None) for one in streams}
+        ahead = {one: (json.loads(line) if line is not None else None) for one, line in ahead.items()}
+        index = int(inputs.offsets[at])
+        held = []
+        for counted in io.BytesIO(freight.input(name, COUNTS)):
+            entry = json.loads(counted)
+            mine = {}
+            for one in streams:
+                if ahead[one] is not None and _entry_key(ahead[one]) == _entry_key(entry):
+                    mine[one] = ahead[one]
+                    line = next(streams[one], None)
+                    ahead[one] = json.loads(line) if line is not None else None
+            protected = []
+            for sha, _, _, start, end in (mine[HISTORY]["commits"] if HISTORY in mine else []):
+                if start is not None and is_kept(entry["id"], sha):
+                    protected.append((start, end))
+            protected.sort()
+            passages = mine[PASSAGES]["passages"] if PASSAGES in mine else []
+            spans = [[start, end, "history"] for rule, start, end in passages
+                     if rule == "git-patch" and (start, end) not in protected]
+            taken = sorted([*protected, *((start, end) for start, end, _ in spans)])
+            reach = 0  # the end of the rules' passages so far: two rules over the same characters remove them once
+            for rule, start, end in passages:
+                if rule == "git-patch":
+                    continue
+                for low, high in _inside(max(start, reach), end, taken):
+                    spans.append([low, high, rule])
+                reach = max(reach, end)
+            if LOCATIONS in mine:
+                for start, end in mine[LOCATIONS]["spans"]:
+                    if removed[index >> 3] & (1 << (index & 7)):
+                        spans.append([start, end, "duplicate"])
+                    index += 1
+            if not spans:
+                continue
+            spans.sort()
+            genre = tally[genre_of(entry["tags"])]
+            for start, end, reason in spans:
+                genre[reason] = genre.get(reason, 0) + end - start
+            held.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"], "remove": spans})
+            if len(held) >= 4096:
+                freight.append(REMOVE, _lines(held))
+                held = []
+        freight.append(REMOVE, _lines(held))
+        told.add()
+    freight.end(REMOVE)
+    told.end()
+    return tally
+
+
+def _genres(inputs: _Inputs, counts: dict) -> dict:
+    """For each genre: its characters, those removed by each reason, and those kept."""
+    found = {}
+    for name in GENRES:
+        characters = inputs.genres[name][0]
+        removed = counts["removed"][name]
+        found[name] = {"characters": characters, "removed": removed,
+                       "kept": characters - sum(removed.values())}
+    return found
+
+
+def purity_table(genres: dict) -> str:
+    """What stays of each genre, and what goes by reason, as a markdown table."""
+    reasons = sorted({reason for one in genres.values() for reason in one["removed"]},
+                     key=lambda reason: -sum(one["removed"].get(reason, 0) for one in genres.values()))
+    every = {"characters": sum(one["characters"] for one in genres.values()),
+             "kept": sum(one["kept"] for one in genres.values()),
+             "removed": {reason: sum(one["removed"].get(reason, 0) for one in genres.values()) for reason in reasons}}
+
+    def share(part, whole):
+        return f"{part / whole:.2%}" if whole else "-"
+
+    text = "# Purity\n\nWhat stays of each genre once each passage to remove is removed, and what goes by reason.\n\n"
+    text += "| genre | characters | kept | kept share | " + " | ".join(reasons) + " |\n"
+    text += "|---|---:|---:|---:|" + "---:|" * len(reasons) + "\n"
+    for name, one in [*genres.items(), ("(all)", every)]:
+        text += (f"| {name} | {one['characters']:,} | {one['kept']:,} | {share(one['kept'], one['characters'])} | "
+                 + " | ".join(share(one["removed"].get(reason, 0), one["characters"]) for reason in reasons) + " |\n")
+    return text
 
 
 def _partition_of(group: np.ndarray, total: int, bits: int) -> np.ndarray:
@@ -649,11 +886,18 @@ def groups_job(freight) -> dict:
     steps.said("buckets", f"{counts['buckets']:,} buckets")
     near_first, near_second, near_similarity = _checked(freight, inputs, pairs, counts)
     steps.said("check", f"{counts['checked']:,} pairs checked, {len(near_first):,} kept")
-    _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
+    removed = _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
+    del first, second, near_first, near_second, near_similarity
     steps.said("groups", f"{counts['groups']:,} groups of {counts['grouped_paragraphs']:,} paragraphs")
-    freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts},
-                                      sort_keys=True).encode("utf-8"))
-    freight.write(TABLE, table(counts, inputs.parameters).encode("utf-8"))
+    kept, counts["kept_patches"], counts["patches"] = _kept_commits(freight, inputs)
+    steps.said("commits", f"{len(kept):,} commits kept whole, {counts['kept_patches']:,} characters of their patches "
+                          f"of {counts['patches']:,}")
+    counts["removed"] = _write_removal(freight, inputs, removed, kept)
+    steps.said("removal", "the passages to remove written")
+    genres = _genres(inputs, counts)
+    freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts,
+                                       "genres": genres}, sort_keys=True).encode("utf-8"))
+    freight.write(TABLE, (purity_table(genres) + "\n" + table(counts, inputs.parameters)).encode("utf-8"))
     return {"inputs": inputs.names, "paragraphs": inputs.total, "groups": counts["groups"],
             "parameters": inputs.parameters, "threshold": THRESHOLD}
 
