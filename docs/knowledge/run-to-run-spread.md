@@ -92,9 +92,19 @@ and which gap between two models one run of each can show.
   compiler's own kernels chosen without timing. A wait on the host is
   also forbidden wherever the pass is recorded as a graph, so the ordered
   forms must be built from sorts and searches, not from masks whose size
-  the host reads. **proved** for what each form computes; that nothing
-  else parts two runs is to be **measured here**, by two runs of the
-  ordered form at another commit of the same files.
+  the host reads. **proved** for what each form computes. That nothing
+  else parts two runs is **measured here**: two whole trainings of the
+  ordered form, at two commits of the same files, gave every weight the
+  same to the last bit (one pair, 1.1M parameters, nine stages of
+  windows from 128 to 32,768 tokens).
+- What the order costs follows the length of the window: a tile of
+  queries that sums over every block of keys does work that grows with
+  the blocks a window holds, where adding into the queries spread it over
+  more programs. Measured here, one pair: within 3% up to 8,192 tokens,
+  +37% at 16,384 and +21% at 32,768 for the stage's whole time. Choosing
+  each kernel by a rule rather than by timing every candidate saves more
+  than that in a short run: the whole run was 7% shorter ordered.
+  **measured here**.
 - A rule that asks a gap for k spreads means what it says only when the
   spread is known. With the spread estimated from n runs, the gap over
   the estimate follows Student's t with n - 1 degrees of freedom, whose
