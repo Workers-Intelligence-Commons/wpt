@@ -6,8 +6,8 @@ The store counts the training tokens the model read: the first tokens of its cor
 its first step read (its settings' prefix_tokens), the corpus named by the model's provenance. Its mixing
 weights, one per order of the longest context found and bucket of that context's count, are fitted on the
 first --held tokens of the corpus's held-out part, which no step trained on, never on an evaluation's texts:
-for each, the weight of a grid that gives those tokens the lowest loss. The model reads the held-out tokens on
-the processor, in windows of 2,048 tokens. OUT is MODEL's folder copied, with the store's file
+for each, the weight of a grid that gives those tokens the lowest loss. The model reads the held-out tokens in
+windows of 2,048 tokens, on the GPU when there is one. OUT is MODEL's folder copied, with the store's file
 (wpt_model.store.FILE) and its config's store numbers; store-build.json beside it says how it was built and
 what the fit gained on the held-out tokens.
 """
@@ -99,21 +99,24 @@ def main():
     stored.load_state_dict({**model.state_dict(), **{f"store.{name}": torch.from_numpy(value)
                                                      for name, value in found.items()},
                             "store.lambdas": stored.store.lambdas, "store.edges": stored.store.edges})
-    # the held-out tokens: the model's probability of each, and where the store's longest context falls
+    # the held-out tokens: the model's probability of each, and where the store's longest context falls; on the
+    # GPU when there is one
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, store = model.to(device), stored.store.to(device)
     p_model, p_store, cell = [], [], []
-    buckets = len(stored.store.edges) + 1
+    buckets = len(store.edges) + 1
     with torch.no_grad():
         for start in range(0, len(held) - 1, WINDOW):
-            ids = torch.from_numpy(held[start:start + WINDOW + 1].astype(np.int64))[None]
+            ids = torch.from_numpy(held[start:start + WINDOW + 1].astype(np.int64))[None].to(device)
             x, y = ids[:, :-1], ids[0, 1:]
             if y.numel() == 0:
                 break
-            p_model.append(torch.softmax(model(x).float()[0], -1).gather(1, y[:, None])[:, 0])
-            order_found, number = stored.store.found(x, WHOLE)
-            share = stored.store.distribution(order_found, number, config.vocab_size)[0].gather(1, y[:, None])[:, 0]
-            bucket = torch.bucketize(stored.store.totals[number[0]].long(), stored.store.edges, right=True)
-            p_store.append(share)
-            cell.append(order_found[0] * buckets + bucket)
+            p_model.append(torch.softmax(model(x).float()[0], -1).gather(1, y[:, None])[:, 0].cpu())
+            order_found, number = store.found(x, WHOLE)
+            share = store.distribution(order_found, number, config.vocab_size)[0].gather(1, y[:, None])[:, 0]
+            bucket = torch.bucketize(store.totals[number[0]].long(), store.edges, right=True)
+            p_store.append(share.cpu())
+            cell.append((order_found[0] * buckets + bucket).cpu())
     p_model, p_store = torch.cat(p_model).double().numpy(), torch.cat(p_store).double().numpy()
     cell = torch.cat(cell).numpy()
     lambdas = np.zeros((args.orders + 1, buckets))
@@ -123,7 +126,7 @@ def main():
         mask = cell == one
         losses = [-np.log((1 - g) * p_model[mask] + g * p_store[mask]).sum() for g in GRID]
         lambdas[one // buckets, one % buckets] = GRID[int(np.argmin(losses))]
-    stored.store.lambdas.copy_(torch.from_numpy(lambdas).float())
+    store.lambdas.copy_(torch.from_numpy(lambdas).float())
     weight = lambdas.reshape(-1)[cell]
     alone = -np.log(p_model).mean() / math.log(2)
     mixed = -np.log((1 - weight) * p_model + weight * p_store).mean() / math.log(2)
