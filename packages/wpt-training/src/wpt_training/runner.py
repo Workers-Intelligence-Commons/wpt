@@ -485,6 +485,8 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                 spent = None if counted is None or spent is None else spent + counted
             flops = None if spent is None or flops is None else flops + _summed(spent, strategy)
             strategy.synchronize(model)
+            if hasattr(model, "before_update"):  # the model's own, such as rows made from their parts
+                model.before_update()
             optimizer.before_update(update)
             optimizer.optimizer.step()
             optimizer.optimizer.zero_grad(set_to_none=True)

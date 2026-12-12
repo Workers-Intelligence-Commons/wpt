@@ -109,6 +109,7 @@ from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
 from .engram import Engram, MemoryHead
 from .store import Store
+from . import table_parts
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
@@ -488,6 +489,8 @@ class WPT(nn.Module):
         self.graphs = None  # compile_training's recorded passes over whole windows (graphs.py)
         self.replayed = False  # whether the last forward pass replayed the recorded graphs (_kept)
         self.read_graphs = ReadGraphs()  # extend's readings recorded as CUDA graphs (read_graphs.py); None: none
+        self.merges = None  # the vocabulary's merges, for its rows made from their parts (set_merges, table_parts.py)
+        self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
 
     def train(self, mode=True):
         """nn.Module's; going back to training drops extend's recordings
@@ -544,6 +547,43 @@ class WPT(nn.Module):
                 if starts is None:
                     raise ValueError("engram_word needs the vocabulary's word starts (engram.word_starts)")
                 grams.starts.copy_(starts)
+
+    def set_merges(self, merges):
+        """The vocabulary's merges, (left, right) pairs, merge i making token
+        513 + i: what start_table_from_parts and tie_table read."""
+        self.merges = [tuple(int(part) for part in merge) for merge in merges]
+
+    def tables(self) -> list[torch.nn.Parameter]:
+        """The vocabulary's tables, each (vocab_size, d_model): the output
+        head's and the embedding's, once when they are tied."""
+        head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
+        return [head] if self.config.tied_tables else [head, self.embedding.weight]
+
+    def _merges(self):
+        if self.merges is None:
+            raise ValueError("the vocabulary's rows made from their parts need its merges (set_merges)")
+        return self.merges
+
+    def start_table_from_parts(self):
+        """Each learned row of the tables turned toward its parts' rows
+        (table_parts.start_from_parts)."""
+        for table in self.tables():
+            table_parts.start_from_parts(table, self._merges())
+
+    def tie_table(self, free: int):
+        """The rows from free on made from the first free (table_parts.Parts)
+        until free_table: made at once, and again after every update."""
+        self.tied_rows = table_parts.Parts(self.tables(), self._merges(), free)
+
+    def free_table(self):
+        """Every row of the tables free again, each as it stands."""
+        self.tied_rows = None
+
+    def before_update(self):
+        """Before each optimizer step: the gradients of the rows made from
+        their parts given to the rows they are made from (tie_table)."""
+        if self.tied_rows is not None:
+            self.tied_rows.fold()
 
     def forward(self, idx, next_tokens=None, *, record: Routes | None = None, replay: Routes | None = None,
                 sequence=None, features=(), targets=None, by_pass=False, head_input=False, mix=None):
@@ -1044,12 +1084,15 @@ class WPT(nn.Module):
         """After each optimizer step: Quantile Balancing sets the routers'
         biases from the step's scores, summed over processes by reduce.
         Without balance (a step that locks BALANCING), the biases stay as
-        they are and the step's scores are dropped."""
+        they are and the step's scores are dropped. Rows made from their
+        parts (tie_table) are made again."""
         for layer in self.layers:
             if balance:
                 layer.experts.balance(reduce)
             else:
                 layer.experts.drop()
+        if self.tied_rows is not None:  # the rows made from their parts, made again from the updated rows
+            self.tied_rows.project()
 
     def parts(self) -> dict[str, list[torch.nn.Parameter]]:
         """{part: its parameters} for every name of PARTS, in the model's

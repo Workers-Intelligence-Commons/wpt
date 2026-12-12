@@ -52,13 +52,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         assert one_table == everything - built.head.weight.numel(), size  # the embedding table is gone
         # a loop over the first half: the loop's output and the coda's first sublayer take the sums of one
         # boundary, and nothing else changes
-        looping = {**model, "loops": 1, "loop_layers": config.first_half}
+        looping = {**model, "loops": 1, "loop_layers": config.first_half, "layer_losses": 0.0}  # no loss of its own
         with torch.device("meta"):
             coda = WPT(ModelConfig(vocab_size=32768, block_size=32768, **looping))
         assert sum(p.numel() for p in coda.parameters()) == everything, size
         assert counts.parameters(looping, 32768) == (everything - tables, everything), size
         # loop KV: each window and exact layer's Memory
-        recalling = {**model, "loops": 1, "loop_kv": True, "value_residual": False, "loop_decay": 1,
+        recalling = {**model, "loops": 1, "loop_layers": None, "loop_kv": True, "value_residual": False, "loop_decay": 1, "layer_losses": 0.0,
                      "memory_head": 0, "delta_layers": []}  # Loop KV excludes these
         with torch.device("meta"):
             kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())
@@ -67,10 +67,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
         # grouped experts: a router per group, so twice the groups hold more
         grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
-        with torch.device("meta"):
-            two = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **grouped)).parameters())
-        assert (two > everything or model.get("expert_pool", 1) > 1) and \
-            counts.parameters(grouped, 32768) == (two - tables, two), size
+        if grouped.get("latent_width") is None or grouped["latent_width"] % grouped["expert_groups"] == 0:
+            # (a removal's latent width of 1 cannot split into groups: no grouped model of it exists; a model
+            # whose every layer routes by hash has no router to repeat per group)
+            with torch.device("meta"):
+                two = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **grouped)).parameters())
+            assert (two > everything or model.get("expert_pool", 1) > 1 or config.hash_layers >= config.n_layer) and \
+                counts.parameters(grouped, 32768) == (two - tables, two), size
         # differential attention, over twice the heads: the output and the gate read half of them, and each layer
         # holds its lambdas and its pair's norm
         paired = {**model, "attention_heads": 2 * model["attention_heads"], "differential": True}
@@ -79,7 +82,8 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         assert counts.parameters(paired, 32768) == (pairs - tables, pairs), size
         # a pool of experts: each router-balanced layer's router chooses among its pool's, held once
         pooled = {**model, "expert_pool": 2 * model.get("expert_pool", 1), "expert_groups": 1}
-        if (counts.layer_count(model) - 3) % pooled["expert_pool"] == 0 and model.get("expert_groups", 1) == 1:
+        if (config.n_layer > config.hash_layers and (config.n_layer - config.hash_layers) % pooled["expert_pool"] == 0
+                and model.get("expert_groups", 1) == 1):
             with torch.device("meta"):
                 shared = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **pooled)).parameters())
             assert shared > everything and counts.parameters(pooled, 32768) == (shared - tables, shared), size
@@ -92,7 +96,8 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         nulls = {**model, "null_experts": model.get("null_experts", 0) + 4}
         with torch.device("meta"):
             held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **nulls)).parameters())
-        assert held > everything and counts.parameters(nulls, 32768) == (held - tables, held), size
+        routed = config.n_layer > config.hash_layers  # a model whose every layer routes by hash has no router
+        assert (held > everything or not routed) and counts.parameters(nulls, 32768) == (held - tables, held), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():

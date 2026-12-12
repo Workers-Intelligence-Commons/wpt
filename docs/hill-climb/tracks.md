@@ -4645,3 +4645,71 @@ State at 23:50: queue 6 on the PC runs the removals (`0317` to `0319`
 done, `0320` running), then the `0322` delta2 evaluation, `0325`
 hyperloop-decay, `0326` and `0327` half seeds, about 01:00. The three
 vocabulary trials wait for the depot's server.
+
+**`32-t100-through` (written before it runs).** Merged from `hill-through`.
+The order sets `through_store: 4`: at the step's start the method counts
+the step's own training tokens into a store (contexts of 1 to 4, pairs
+seen twice, the `store.build` rule), and every training place's loss is
+-log((1 - λ) e^-ce + λ q), q leave-one-out. Two departures from the plan,
+both the builder's, kept: the store is counted from the tokens at the
+step's start instead of read from `0309`'s folder (an option of `wpt
+train` may not change what the model learns, and an order cannot name a
+local file), and λ per order and bucket follows the model by EM during
+training (from 0.3, each cell moving 0.05 of the way to its places' mean
+posterior after each update) instead of `0309`'s fitted values. At use,
+`scripts/build_store.py` refits λ for the trained model as for any store
+model. Side effect: the new default setting enters every resolved order,
+so every order's fingerprint changes and the dock reuses no earlier step.
+- Mechanism: the gradient at a place the store predicts well shrinks by
+  1 - r (r the store's posterior share), so a width-32 model spends its
+  capacity on what short contexts do not dictate.
+- Predicted: hand-written texts 0.03 to 0.08 bits per byte better than
+  `0309` + its store, footprint the same; the model alone clearly worse
+  than `0309` alone (expected, not the verdict). Training 1.3 to 1.8
+  times slower per update (lookups on the processor, the head not fused).
+- Refuted: no gain over `0309` + store past one seed spread of a
+  difference (0.034), or a loss: the weights hold little the store
+  duplicates, or the mix trained with EM weights does not match the mix
+  refit at use.
+
+**`32-t100-parts` and `32-t100-vocabgrow` (written before they run).**
+Merged from `hill-vocab`. A token's row is made from its merge's parts,
+0.8 · left + 0.6 · right (norm kept, order told apart). `parts`: at the
+first update each learned row turns halfway from its random draw toward
+its parts' combination, its norm kept. `vocabgrow`: for the first 30% of
+the updates (to update 250 of 834) rows 4,096 and up are not free but
+remade from the first 4,096 after every update, their gradient handed to
+the rows they are made of; then every row is free, each starting from its
+parts' trained rows. **Departure from the plan, the builder's, kept**: the
+windows are not unmerged into the 4,096 prefix and no row is kept out of
+the softmax; the rows are tied instead, so text, tokens, bytes and updates
+are exactly `0309`'s. It keeps the mechanism (rare rows' gradients train
+their parts early, freed rows start trained) and drops what the published
+curriculum also does (a stage that reads and predicts a smaller
+vocabulary), so a null result here does not close the published version.
+- `parts` predicted: hand-written texts level with `0309`, at most -0.01
+  (a start mostly washed out by 100 tokens per parameter). Refuted: a gap
+  of 0.034 or more either way.
+- `vocabgrow` predicted: -0.01 to -0.04 against `0309`, a sample
+  efficiency gain on text of rare tokens, footprint and compute unchanged.
+  Refuted: no gain past 0.034 at 3 seeds, or worse by 0.02 or more (30% of
+  training with 4,096 free rows costs more than the start gives back).
+
+**`32-t100-grow` (written before it runs).** Merged from `hill-grow`. The
+reference trained first on the layers of the half layout (layers 1, 2, 3,
+6, 7, 8 of the 11) for 1/9 of the updates (93 of 834, about the published
+9% of tokens before growth), then grown kind by kind by stacking (G_stack,
+arXiv 2405.15319, figures checked against its text): w0 w1 e0 w0 w1 e1 s0
+s1 s0 s1 s0, every shared weight and residual mix copied, the copies'
+optimizer state fresh, layers 4 and 5 with fresh routers (their sources
+route by hash), TTT not copied to layers that have none. Growth factor
+about 1.75 in non-table parameters, under the paper's 2 to 4.
+- Mechanism: the last 89% of updates start from layers already trained
+  together, each copy repeating a trained stage; the compute saved is
+  about 1% of the run.
+- Term: speed, which should fade at 100 tokens per parameter and g 1.75.
+- Predicted: hand-written texts 0.00 to -0.03 against `0309`, cost-adjusted
+  the same way. Refuted: worse by 0.034 or more (a 6-layer start harms the
+  11-layer model here), or better by 0.05 or more (growth lowers the
+  ceiling, not only the time to reach it). Under one seed's minimum gap,
+  so 3 seeds are needed for a verdict.

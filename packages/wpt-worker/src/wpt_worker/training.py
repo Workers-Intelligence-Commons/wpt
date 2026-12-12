@@ -370,6 +370,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
     model = WPT(model_config)
     model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long),  # Engram's, from the vocabulary
                             torch.tensor(spec["word_starts"], dtype=torch.bool) if "word_starts" in spec else None)
+    if "merges" in spec:  # the vocabulary's merges, for rows made from their parts (wpt_model.table_parts)
+        model.set_merges(spec["merges"])
     if model_config.spelling:  # each token's byte n-grams, from the vocabulary
         model.set_spelling(torch.tensor(spec["spelling"], dtype=torch.long))
     model.recompute = options["recompute"] is True  # None: each stage chooses (wpt_training.memory)

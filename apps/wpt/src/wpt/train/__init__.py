@@ -1427,6 +1427,7 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
             "model": asdict(model_config), "seed": order["seed"], "drafter": order["drafter"],
             "canonical": canonical_ids(tokenizer.decode, tokenizer.vocab_size).tolist(),
             "word_starts": word_starts(tokenizer.decode, tokenizer.vocab_size).tolist(),
+            "merges": [list(merge) for merge in tokenizer.merges],  # rows made from their parts (table_parts)
             **({"spelling": spelling_grams(tokenizer.decode, tokenizer.vocab_size,
                                            model_config.spelling_buckets).tolist()} if model_config.spelling else {}),
             "tokens": {"end": Tokenizer.END, "turn_end": TURN_END}, "checkpoints": mode,
