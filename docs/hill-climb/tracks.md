@@ -3947,3 +3947,7 @@ whole (`0295` to `0297`) and the loss at every layer (`0308`). Seeds of
 the trials' evaluations: `0285`, `0286`, `0287`, `0306`. Next on the
 compute: the store as a part of the model, the counts as soft targets,
 the hierarchical output, as each is built.
+
+The control at the reference's size passes too: `0293` and `0294`
+(`cobaye:64-lr3.2e-2`, two commits of the same files) give the same 307
+tensors bit for bit, each run trained in about 22 minutes.
