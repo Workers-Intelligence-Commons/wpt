@@ -4222,3 +4222,21 @@ tokens for the same loss at 160M and 400M, extrapolated from a fitted
 curve. At this size 10% of the tokens is worth under 0.01 bits per byte
 (our size-and-tokens slope), under one seed's noise, and the optimizer
 measure above comes first; kept as a track, not queued.
+
+**`32-t100-delta2` (written before it runs).** Gated DeltaNet in window
+layers 2 and 5, at 100 tokens per parameter. **Already known**: at size
+96 and the usual tokens (`0248`) it led early and ended level; at 4
+times the tokens (`0252`) it still led at the end in validation loss
+(-0.032), its bits per byte never measured (the run failed in its
+sample); published hybrids gain from about 300M, not below 200M
+(`layer-changes.md`). The person's paper (*Flash-GDN2*, arXiv
+2612.14177) is about Gated DeltaNet-2's stability and kernels, no
+architecture of its own; version 2 is not in the code. Mechanism: a
+matrix state per head reads every earlier token at a fixed cost, where a
+window of 128 reads only the last ones; that capacity shows only once
+the model has read enough to fill it. Predicted: hand-written texts
+-0.01 to -0.04 against `0309`, cost-adjusted about the same (same
+footprint, compute a little lower). Refuted: worse by 0.02 or more,
+which would close DeltaNet at this size whatever the tokens. Queued
+before the five removals, by the person's choice; version 2 is built
+only if this gains.

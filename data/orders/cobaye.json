@@ -1,5 +1,5 @@
 {
-  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution.",
+  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution. 32-t100-delta2 makes window layers 2 and 5 Gated DeltaNets, at 100 tokens per parameter.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-03T20-51-44Z",
@@ -18003,6 +18003,107 @@
         true,
         true,
         false
+      ],
+      [
+        "32-t100-delta2",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [
+          2,
+          5
+        ],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true
       ]
     ]
   }
