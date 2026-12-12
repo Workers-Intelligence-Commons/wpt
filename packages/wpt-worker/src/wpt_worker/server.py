@@ -20,7 +20,9 @@ Settings, from the environment:
     WPT_WORKER_TOKEN    the secret token; unset, the worker makes one and prints it in its key
                         (a token set here is never printed whole)
     WPT_WORKER_FOLDER   where it keeps its certificate, the manager's checkout and its jobs'
-                        files (default: wpt-worker in the current folder)
+                        files (default: wpt-worker in the current folder; the manager's own
+                        worker: a temporary folder, its compile cache kept in the machine's
+                        cache, wpt_worker.compile_cache.lasting_folder)
     WPT_WORKER_WAIT     seconds it waits with no manager connected, then ends (default 3600: 1 hour);
                         a rented machine is stopped once its worker ends
     WPT_WORKER_INSTALL  1: install the libraries the checkout's uv.lock names for its job with
@@ -83,7 +85,7 @@ import time
 from compression import zstd
 from pathlib import Path
 
-from . import certificate
+from . import certificate, compile_cache
 from .link import PROTOCOL, Key, LinkError, keep_alive, pin, receive, send, server_context
 
 from wic_utils.lines import ERROR, say
@@ -120,8 +122,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     environ = dict(os.environ)
     temporary = args.local and not environ.get("WPT_WORKER_FOLDER")
-    if temporary:  # its folder is its own, gone when it ends
+    if temporary:  # its folder is its own, gone when it ends; its compile cache stays for the next run
         environ["WPT_WORKER_FOLDER"] = tempfile.mkdtemp(prefix="wpt-worker-")
+        os.environ.setdefault(compile_cache.LASTING, str(compile_cache.lasting_folder()))
     try:
         settings = Settings(environ, local=args.local)
     except ValueError as error:

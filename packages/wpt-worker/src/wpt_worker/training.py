@@ -103,7 +103,7 @@ from wpt_utils import build_tools
 from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32, train_repeatably
 from wic_utils.lines import ERROR, WARNING, say
 
-from .compile_cache import FOLDER as CACHE_FOLDER
+from .compile_cache import folder_of as cache_folder_of
 from .compile_cache import Cache
 from .job import LinkDock, call, download, remote, upload
 from .link import RemoteError, addresses, is_private
@@ -160,7 +160,7 @@ def run(spec, link, work: Path) -> int:
                         "which wpt manager resumes from the checkpoint", WARNING)
                     restarts = 0
                 # the processes it starts inherit the cache's folders, filled before they compile anything
-                cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), log,
+                cache = Cache.start(link, cache_folder_of(work.parent), _first_device(), log,
                                     on=options["compile_cache"])
                 try:
                     return launch(options["processes"], ["-m", "wpt_worker.job"], max_restarts=restarts, log=log,
@@ -173,7 +173,7 @@ def run(spec, link, work: Path) -> int:
         with (Telemetry.join(dock, "wpt train", environ, live=False) if main else Telemetry.off()) as telemetry:
             if "LOCAL_RANK" in os.environ:  # a process the launcher started: the launcher holds the cache
                 return _run(spec, link, dock, work, telemetry)
-            cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), telemetry.log,
+            cache = Cache.start(link, cache_folder_of(work.parent), _first_device(), telemetry.log,
                                 on=options["compile_cache"])
             try:
                 return _run(spec, link, dock, work, telemetry)

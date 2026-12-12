@@ -285,3 +285,10 @@ def test_a_job_in_a_folder_that_outlives_its_jobs_fetches_only_the_archives_it_n
     again = Run(dock, tmp_path / "b", monkeypatch, lines)  # the same worker folder: nothing fetched again
     assert len(fetched) == 1 and "1 of them unpacked here before" in lines[-1]
     assert held(again.cache) == {"triton/k1/kernel.cubin": b"cubin"}
+
+
+def test_a_set_compile_cache_folder_replaces_the_worker_s_own(tmp_path, monkeypatch):
+    monkeypatch.delenv(compile_cache.LASTING, raising=False)
+    assert compile_cache.folder_of(tmp_path / "worker") == tmp_path / "worker" / "compile-cache"
+    monkeypatch.setenv(compile_cache.LASTING, str(tmp_path / "lasting"))
+    assert compile_cache.folder_of(tmp_path / "worker") == tmp_path / "lasting"

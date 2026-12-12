@@ -12,8 +12,8 @@ sends the files added (compile.keep), as one tar archive, each time none
 was added for QUIET seconds (once a stage's first passes have compiled),
 while the GPU trains on; when the job ends, it sends what is
 left. An archive already unpacked into the same folder by an earlier job
-(a worker whose folder outlives its jobs: WPT_WORKER_FOLDER) is not
-fetched again. The worker never reaches the dock itself. WPT_COMPILE_CACHE=0
+(a worker whose folder outlives its jobs, WPT_WORKER_FOLDER, or a local
+worker, which keeps its cache in lasting_folder()) is not fetched again. The worker never reaches the dock itself. WPT_COMPILE_CACHE=0
 (wpt train --no-compile-cache) keeps the folders and asks nothing of the
 dock.
 
@@ -52,7 +52,23 @@ QUIET = 30.0  # seconds with no file added after which the files added are sent 
 LOOK = 10.0  # seconds between two looks at the folders
 FOLDERS = {"triton": TRITON, "inductor": INDUCTOR}  # an archive's first folder: the setting naming it here
 FOLDER = "compile-cache"  # under the worker's folder
+LASTING = "WPT_COMPILE_CACHE_FOLDER"  # set: the folder itself, which then outlives the worker's (folder_of)
 UNPACKED = "unpacked.txt"  # in it: the sha256 of each archive of the dock unpacked there, one a line
+
+
+def folder_of(worker_folder: Path) -> Path:
+    """The job's compile-cache folder: WPT_COMPILE_CACHE_FOLDER when set,
+    else compile-cache/ in the worker's folder."""
+    return Path(os.environ[LASTING]) if os.environ.get(LASTING) else Path(worker_folder) / FOLDER
+
+
+def lasting_folder() -> Path:
+    """Where a local worker, whose own folder is gone when it ends, keeps
+    its compile cache from one run to the next: wpt/compile-cache under
+    LOCALAPPDATA on Windows, under XDG_CACHE_HOME elsewhere, or under
+    ~/.cache without either."""
+    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
+    return Path(base or Path.home() / ".cache") / "wpt" / FOLDER
 
 
 def describe(device) -> dict | None:
