@@ -8,7 +8,7 @@ import pytest
 
 from dock import api as dock_api
 from wpt.train import compile_cache as manager_side
-from wpt_worker import compile_cache
+from wpt_worker import compile_cache, job
 from wpt_worker.compile_cache import INDUCTOR, TRITON, Cache, key, pack, unpack
 from wpt_worker.manager import Files
 
@@ -268,3 +268,20 @@ def test_wpt_compile_cache_0_reads_and_sends_nothing(dock, tmp_path, monkeypatch
     off.compile({"triton/k1/kernel.cubin": b"one"})
     off.cache.send()
     assert len(archives(dock)) == 1
+
+
+def test_a_job_in_a_folder_that_outlives_its_jobs_fetches_only_the_archives_it_never_unpacked(
+        dock, tmp_path, monkeypatch):
+    lines = []
+    first = Run(dock, tmp_path / "a", monkeypatch, lines)
+    first.compile({"triton/k1/kernel.cubin": b"cubin"})
+    first.cache.send()
+    fetched = []
+    original = job.download
+    monkeypatch.setattr(job, "download", lambda link, offer, path: (fetched.append(offer["sha256"]),
+                                                                     original(link, offer, path))[1])
+    Run(dock, tmp_path / "b", monkeypatch, lines)
+    assert len(fetched) == 1
+    again = Run(dock, tmp_path / "b", monkeypatch, lines)  # the same worker folder: nothing fetched again
+    assert len(fetched) == 1 and "1 of them unpacked here before" in lines[-1]
+    assert held(again.cache) == {"triton/k1/kernel.cubin": b"cubin"}
