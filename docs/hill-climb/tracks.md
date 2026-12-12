@@ -3933,3 +3933,17 @@ Next, built on this branch: the pruned store as a part of the model
 folder, built from the tokens a step trained on, its mixing weights
 fitted on the corpus's held-out part (never on the battery's texts), and
 read by the battery like any model.
+
+### The queue cut to large changes (ruled 12/12, 15:35)
+
+The person who started the work found the queue full of details:
+controls, extra seeds, settings moved inside their known range. Ruled:
+the compute runs large changes and parts removed whole. Dropped before
+they started: seed 5 (`0307`), `hash0`, `hashall`, `b32k`, `b524k`,
+`qkrow` (`0298` to `0302`); their predictions above stay unanswered.
+Kept: seed 4 (`0306`, already running, its kept points serve the layer
+motion measure), the reference's evaluation, the three parts removed
+whole (`0295` to `0297`) and the loss at every layer (`0308`). Seeds of
+the trials' evaluations: `0285`, `0286`, `0287`, `0306`. Next on the
+compute: the store as a part of the model, the counts as soft targets,
+the hierarchical output, as each is built.
