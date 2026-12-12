@@ -994,6 +994,6 @@ def test_a_training_loss_read_at_every_layer_adds_each_layers_cross_entropy_and_
                                                   reduction="sum") for h in found.split(TINY["d_model"], -1)]
     assert torch.allclose(validated[0] if isinstance(validated, tuple) else validated, each[-1], rtol=1e-4)
     assert torch.allclose(trained, each[-1] + 0.5 * sum(each[:-1]), rtol=1e-4)
-    numbers = {**TINY, "layer_losses": 0.5}
-    plain = counts.compute_per_token(TINY, 50, 16)
-    assert counts.compute_per_token(numbers, 50, 16) - plain == (layers - 1) * 6 * 50 * TINY["d_model"]
+    plain = counts.compute_per_token(ModelConfig(**TINY).numbers(), 50, 16)
+    added = counts.compute_per_token(ModelConfig(**TINY, layer_losses=0.5).numbers(), 50, 16) - plain
+    assert added == (layers - 1) * 6 * 50 * TINY["d_model"]
