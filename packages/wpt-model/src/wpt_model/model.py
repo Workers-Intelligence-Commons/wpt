@@ -117,7 +117,7 @@ from .graphs import WindowGraphs
 from .layers import EPS, FeedForward, ShortConv, compute_dtype
 from .optimizer import roles
 from .read_graphs import ReadGraphs
-from .residuals import Residuals, group_ends
+from .residuals import Residuals, Sources, group_ends
 from .sequence import WHOLE, Carried, Split
 from .ttt import changes
 
@@ -477,6 +477,7 @@ class WPT(nn.Module):
         self._graph_hooks = []  # compile_training's hooks on the parameters' gradients (_kept)
         self.graphs = None  # compile_training's recorded passes over whole windows (graphs.py)
         self.replayed = False  # whether the last forward pass replayed the recorded graphs (_kept)
+        self.grown = config.grow_from is None  # a model with grow_from runs shallow_layers until it grows (grow)
         self.read_graphs = ReadGraphs()  # extend's readings recorded as CUDA graphs (read_graphs.py); None: none
 
     def train(self, mode=True):
@@ -834,15 +835,17 @@ class WPT(nn.Module):
         K = self.config.looped_layers
         residuals, numbers = ((self.coda_residuals, range(K + 1, len(self.layers) + 1)) if coda
                               else (self.residuals, range(1, K + 1)))
+        if not self.grown:  # before growing, its shallow layers alone, through their own sums (_Shallow)
+            residuals, numbers = self._shallow_view(), self.config.shallow_layers
         sources = residuals.start(first, compiled=bool(self.compiled) and self._whole(sequence))
         recompute = self.recompute and self.training and torch.is_grad_enabled()
         found = {}
         handoff = None  # a sparse layer's exact layer runs in the same part (ModelConfig's loop_layers rule)
         first = None  # the first layer's values, which the layers after it mix in (ModelConfig.value_residual)
-        for number in numbers:
+        for place, number in enumerate(numbers):
             layer = self.layers[number - 1]
             attend, feed = self._sublayers(layer, sequence)
-            j = 2 * (number - numbers[0])
+            j = 2 * place
             h = sources.input(j)
             if number - 1 in features:
                 found[number - 1] = h.float()
@@ -895,6 +898,53 @@ class WPT(nn.Module):
         return Cache(self, rows, routes)
 
     @torch.no_grad()
+    def grow(self):
+        """A model with grow_from, trained on its shallow_layers so far,
+        becomes the whole model: every layer it did not run takes the
+        weights and buffers of the layer it grows from (grown_from), and
+        each of that layer's Attention Residuals sums the query and norm of
+        its source's; then set_grown. The optimizer keeps its state of the
+        layers that ran, and the layers grown start with none, as fresh
+        weights do. A weight the layer grown from lacks keeps its own (such
+        as a router where the source chose its experts by hash)."""
+        if self.grown:
+            raise ValueError("grow: the model is grown already, or never had grow_from")
+        for number, source in self.config.grown_from.items():
+            theirs = self.layers[source - 1].state_dict()
+            for name, value in self.layers[number - 1].state_dict().items():
+                if name in theirs and theirs[name].shape == value.shape:
+                    value.copy_(theirs[name])
+            for j in (0, 1):  # the attention's sum, then the experts'; sublayer 0 reads the embedding, with no sum
+                mine, given = 2 * (number - 1) + j, 2 * (source - 1) + j
+                if mine and given:
+                    target, origin = self.residuals.mixes[mine - 1], self.residuals.mixes[given - 1]
+                    target.query.copy_(origin.query)
+                    target.norm_weight.copy_(origin.norm_weight)
+        self.set_grown()
+
+    def set_grown(self):
+        """The model runs every layer from here on, its config without
+        grow_from, as a model that never grew: what a resumed training past
+        the growth, and the saved model, read. Recorded graphs of the
+        shallow pass are dropped."""
+        self.grown = True
+        self.config = self.config.grown()
+        self._shallow_residuals = None
+        if self.graphs is not None:
+            self.graphs.drop()
+
+    def running_numbers(self) -> dict:
+        """The numbers of the model as it runs now (ModelConfig.numbers): before it grows, its shallow layout's
+        (shallow_numbers), which is what each pass computes (wpt_orders.counts)."""
+        return self.config.numbers() if self.grown else self.config.shallow_numbers()
+
+    def _shallow_view(self):
+        """The Attention Residuals the shallow pass reads (_Shallow), made once."""
+        if getattr(self, "_shallow_residuals", None) is None:
+            self._shallow_residuals = _Shallow(self.residuals, self.config)
+        return self._shallow_residuals
+
+    @torch.no_grad()
     def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False):
         """Reads ids (B, n), the next tokens of the cache's B rows: the
         first counts[b] of row b (all n by default), the rest padding.
@@ -913,6 +963,8 @@ class WPT(nn.Module):
         pass of its loop at once, as forward does, and keeps what the last
         pass leaves: the later tokens then read the prompt as the trained
         passes made it (Mixture-of-Loops' MoL-Hybrid decoding)."""
+        if not self.grown:
+            raise ValueError("extend: a model with grow_from reads through a cache once it has grown (grow)")
         counts = _counts(ids, counts)
         if every_pass:
             return self._read_every_pass(ids, cache, counts, features)
@@ -1036,3 +1088,22 @@ class WPT(nn.Module):
         head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
         embedding = head if self.config.tied_tables else self.embedding.weight
         return roles(self, (embedding, head))
+
+
+class _Shallow:
+    """The Attention Residuals of a model with grow_from before it grows,
+    as residuals.Sources reads them: the sums of the shallow layers'
+    sublayers, in order, then the output head's, each the whole model's own
+    (its query and norm, so growing keeps them), cut into the shallow
+    layout's groups (ModelConfig._shallow)."""
+
+    def __init__(self, residuals, config):
+        layers = config.shallow_layers
+        sublayers = [2 * (number - 1) + j for number in layers for j in (0, 1)]
+        self.ends = group_ends(len(sublayers), config._shallow().residual_groups)
+        self.groups = sum(self.ends)
+        self.mixes = [residuals.mixes[s - 1] for s in sublayers[1:]] + [residuals.mixes[-1]]
+
+    def start(self, embedding, compiled=False):
+        """The sources of one shallow pass (Residuals.start)."""
+        return Sources(self, embedding, compiled)

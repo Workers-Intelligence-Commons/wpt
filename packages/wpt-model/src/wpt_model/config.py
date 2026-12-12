@@ -6,7 +6,7 @@ hash routing in the first 3 layers, 2 shared experts, In-Place TTT's
 layers and chunk) is in the code, not here."""
 
 import json
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from .attention import ROPE_DIMS
@@ -84,6 +84,9 @@ class ModelConfig:
     sigsoftmax: bool = False  # each next-token score z, after the cap, is read as z + log σ(z) (model.Head)
     canon_layers: bool = False  # each layer adds a causal convolution of its last 4 tokens, channel by channel, to
                                 # the normed input of its attention and of its experts (Canon A and C, Allen-Zhu 2025)
+    grow_from: tuple | None = None  # a model grown in depth in training (shallow_layers): the layout it trains
+                                    # first, {"window_layers", "sparse_layers"}; None: no growth. Its training
+                                    # grows it (WPT.grow), and the grown model's config leaves it out
     value_residual: bool = False  # every window and exact layer after the first mixes the first layer's values into
                                   # its own with two learned weights (ResFormer, arXiv 2410.17897)
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
@@ -107,8 +110,11 @@ class ModelConfig:
             object.__setattr__(self, "loop_layers", None)
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
             object.__setattr__(self, "loop_decay", None)
+        if isinstance(self.grow_from, dict):  # a tuple of pairs, so the config stays hashable; {}: no growth, as
+            #                                       None, where a family's table cannot write None
+            object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -181,6 +187,7 @@ class ModelConfig:
         if self.key_memory_layers and (side * side != self.key_memory_rows or side < 16 or self.d_model % 2):
             problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
                             "layers")
+        problems += self._grow_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
 
@@ -221,6 +228,72 @@ class ModelConfig:
                                 "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
         return problems
 
+    def _grow_problems(self):
+        """Why grow_from cannot go with the rest of the config, one sentence each."""
+        if self.grow_from is None:
+            return []
+        given = dict(self.grow_from)
+        if set(given) != {"window_layers", "sparse_layers"}:
+            return ["grow_from gives the layout trained first: window_layers and sparse_layers, nothing else"]
+        if not (1 <= given["window_layers"] <= self.window_layers and 1 <= given["sparse_layers"] <= self.sparse_layers):
+            return ["grow_from's window_layers and sparse_layers are from 1 to the model's own"]
+        problems = []
+        if given["window_layers"] == self.window_layers and given["sparse_layers"] == self.sparse_layers:
+            problems.append("grow_from is the model's own layout: nothing to grow")
+        if self.loops or self.loop_kv or self.layer_losses:
+            problems.append("grow_from runs a subset of the layers once each: no loop and no layer_losses")
+        if self.delta_layers or self.key_memory_layers or self.engram_layers:
+            problems.append("grow_from copies each layer from one of the same kind: leave out delta_layers, "
+                            "key_memory_layers and engram_layers, which make layers of one kind differ")
+        return problems
+
+    def _shallow(self):
+        """The config of the layout grown from: grow_from's values, Attention Residuals in its full form when the
+        model's are, else in as many groups for each sublayer as near as it goes."""
+        given = dict(self.grow_from)
+        n = len(layer_kinds(given["window_layers"], self.sparse_groups, given["sparse_layers"]))
+        groups = 2 * n if self.residual_groups == 2 * self.n_layer else max(1, round(self.residual_groups * n / self.n_layer))
+        return replace(self, window_layers=given["window_layers"], sparse_layers=given["sparse_layers"],
+                       residual_groups=groups, grow_from=None)
+
+    @property
+    def shallow_layers(self) -> tuple:
+        """The layers (numbered from 1) a model with grow_from runs before it grows: as many of each kind as the
+        layout grown from has, the first of that kind. Growing gives every other layer the weights of a layer it
+        ran, of the same kind, in turn (grown_from): within each kind the layers ran repeat in order, as G_stack
+        repeats a whole small model (Stacking Your Transformers, arXiv 2405.15319)."""
+        wanted = {kind: self._shallow().kinds.count(kind) for kind in (WINDOW, EXACT, SPARSE)}
+        seen = {kind: 0 for kind in wanted}
+        found = []
+        for number, kind in enumerate(self.kinds, 1):
+            if seen[kind] < wanted[kind]:
+                found.append(number)
+            seen[kind] += 1
+        return tuple(found)
+
+    @property
+    def grown_from(self) -> dict:
+        """For each layer a model with grow_from does not run before it grows, the layer whose weights it takes:
+        the k-th layer of a kind takes the (k mod m)-th of the m of that kind it ran."""
+        ran = self.shallow_layers
+        source = {}
+        for kind in (WINDOW, EXACT, SPARSE):
+            mine = [n for n, k in enumerate(self.kinds, 1) if k == kind]
+            theirs = [n for n in mine if n in ran]
+            for rank, number in enumerate(mine):
+                if number not in ran:
+                    source[number] = theirs[rank % len(theirs)]
+        return source
+
+    def shallow_numbers(self) -> dict:
+        """numbers() of the layout grown from: what a model with grow_from computes before it grows
+        (wpt_orders.counts)."""
+        return self._shallow().numbers()
+
+    def grown(self):
+        """The config once grown: the same, grow_from left out."""
+        return replace(self, grow_from=None)
+
     @property
     def looped_layers(self) -> int:
         """How many leading layers the loop runs on every pass: loop_layers,
@@ -241,8 +314,11 @@ class ModelConfig:
         """The config as config.json holds it: every number, the rules of the
         loop (LOOP_RULES) left out where they are off, so a model that uses
         none of them is described as before they existed."""
-        return {key: value for key, value in asdict(self).items()
-                if key not in LOOP_RULES or value != LOOP_RULES[key]}
+        found = {key: value for key, value in asdict(self).items()
+                 if (key not in LOOP_RULES or value != LOOP_RULES[key]) and not (key == "grow_from" and value is None)}
+        if "grow_from" in found:
+            found["grow_from"] = dict(found["grow_from"])
+        return found
 
     @property
     def kinds(self):

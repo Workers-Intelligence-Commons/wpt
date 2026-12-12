@@ -1544,6 +1544,8 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
         state = load_state(answers.run.files.path(answers.last_state), only=("model", "best_model"))
         answers.run.files.release(answers.last_state)
         model.load_state_dict(weights(state))
+        if not model.grown:  # its step grew it (ModelConfig.grow_from): the folder holds the whole model
+            model.set_grown()
         del state
         drafter = None
         if answers.finished["drafter"] is not None:

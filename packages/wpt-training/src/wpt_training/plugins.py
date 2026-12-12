@@ -292,7 +292,8 @@ class TextMethod(Method):
         x, _ = examples
         rows, width = x.shape
         config = model.config
-        return rows * width * counts.compute_per_token(config.numbers(), config.vocab_size, width) // self._shares
+        numbers = model.running_numbers() if hasattr(model, "running_numbers") else config.numbers()  # as it runs now
+        return rows * width * counts.compute_per_token(numbers, config.vocab_size, width) // self._shares
 
     def batch_loss(self, losses) -> torch.Tensor:
         """This process's loss over its micro-batches, as a tensor where the

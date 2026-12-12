@@ -438,6 +438,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
             (work / "reused.safetensors").unlink()
         model.load_state_dict(strategy.broadcast(weights(state) if strategy.is_main else None))
         del state
+        if not model.grown and any(step.method_settings.get("grow_at") for step in steps[:reused]):
+            model.set_grown()  # a step reused grew it (ModelConfig.grow_from)
     elif plan.get("start") is not None:  # the order's start model's weights, checked against their sha256
         state = None
         if strategy.is_main:
