@@ -4365,3 +4365,36 @@ depth removed.
   the shape the person asked for (dense weights refined by compute), and
   the per-layer repeat (*MobileLLM*) is built next; a loop that gives
   nothing closes it at this size.
+
+### The person's question: would a better tokenizer help a small model? (2026-12-12, evening)
+
+Asked without hashed tables and without bytes. What is held already:
+the vocabulary sweep by width is open in `choices-by-size.md` ("The
+vocabulary by size"); BPE-dropout is a track; a narrow model takes a
+small vocabulary (`width-and-vocabulary.md`, measured at 256 and 512).
+
+Read against the cobaye: 16,384 entries at a width of 32 is 512 entries
+per dimension, the table is 48% of the parameters, and every rare
+token's row is trained only when that token appears. The knowledge
+places such a model far past its floor of width. So the first question
+is the size of the vocabulary, not its algorithm: the gains published
+for changing the algorithm at a fixed size (SuperBPE, arXiv 2503.13423,
+fewer tokens per byte, lower bits per byte at 680M; unchecked) are
+smaller than what the size moves here.
+
+Released models of 2026 read: *Inkling 2 Mini* (26B, 3 to 5B active)
+keeps a 200k vocabulary and loops its layers 6 to 17 three times,
+Hyperloop's shape in a released model; *Qwen4* (third-party pages only,
+unchecked) keeps Qwen3.5's 248k; *MNN-Pocket-0.3B* (arXiv 2611.12311)
+claims an architecture and tokenizer designed together at 0.3B with
+65,536 entries (third-party), not read yet. Large models keep large
+vocabularies; none of them says what a model of 1M wants.
+
+Candidate, not built: bracketing the vocabulary at the cobaye's width,
+4,096 and 65,536 against 16,384, each with a tokenizer trained on the
+same snapshot, compared at the same bytes read (not the same tokens).
+It changes the corpus, which the person decides. Predicted: 4,096 gains
+on the cost-adjusted score through the footprint (1.09M to 0.70M
+parameters, about -0.06) and loses less than that in bits per byte;
+65,536 loses on both. Refuted if 4,096 loses more than 0.06 in bits per
+byte.
