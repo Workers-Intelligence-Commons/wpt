@@ -150,8 +150,8 @@ def check_drafter(directory) -> bool:
     if not (drafter / CONFIG_NAME).exists():
         raise DrafterMismatch(f"{directory}: its drafter ({DRAFTER_NAME}/) was not saved whole")
     trained = (provenance.get("target") or {}).get("weights")
-    weights = weight_hashes(directory)
-    if trained != weights:
+    weights = {name: digest for name, digest in weight_hashes(directory).items() if name != STORE_FILE}
+    if trained != weights:  # a store built after training changes nothing the drafter reads
         raise DrafterMismatch(f"{directory}: its drafter was trained against weights {trained}, the folder holds "
                               f"{weights}; train the model again to train its drafter")
     return True
