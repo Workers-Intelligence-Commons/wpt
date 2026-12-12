@@ -4147,3 +4147,26 @@ start fixes: no model or training code). The first run on it fetches
 everything once. Expected: a run's start falls from about 10 min to
 about 1, so a `32-t100` from 28 min to about 19. To check on the next
 runs' logs: the time from the queue's start of a run to its first stage.
+
+**The store as a model part: kept on 3 seeds, 1 to come (2026-12-12).**
+Built on `0309`, `0311` and `0312` (contexts of 1 to 4 tokens seen at
+least twice in the 109M tokens the model read: 17.6M contexts, 36.0M
+continuations, 498 MB, built in under 4 min), each evaluated with the
+sorting tests against its own model, the two others as seeds:
+
+- hand-written texts: -0.165, -0.172, -0.164 bits per byte;
+- held-out: -0.230, -0.239, -0.217;
+- footprint term +0.086 (held 1.09M → 3.58M parameter-equivalents at the
+  storage rate; active unchanged);
+- cost-adjusted score: -0.079, -0.086, -0.079 (each ± 0.004); verdict
+  "better" on every compared score, no loss.
+
+Against the prediction written before (+0.12 to +0.20 bits per byte, net
++0.04 to +0.12): inside both, in the upper half for bits per byte. The
+gap between seeds (0.008) is a tenth of the gain. `0310` (seed 1) is
+trained again at the end of queue 5, its resume having been refused
+(the checkpoint's settings differed), with its store. Open: the whole
+battery on a store model (its guardrails, recall and copying above
+all), the store's size against its gain (min count 4 or 8 halves the
+disk for part of the gain, measure C2), and whether a store read during
+training (counts as soft targets) adds to it.
