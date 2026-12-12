@@ -163,7 +163,10 @@ those lists, never the atomic additions of more than GATHER_HEADS heads.
 Each sparse pass takes its path by a rule on the shape (ORDERED_TILES)
 instead of by timing, and every autotuned kernel takes the first of its
 configs that fits instead of the fastest, since a tile's size changes the
-order of its sums.
+order of its sums. The first config of each list is the one an RTX 5080
+laptop GPU timed fastest on the most shapes in its autotuner's cache
+(2026-12-12), so ordered sums lose little speed there; on another GPU
+that choice is open to review.
 """
 
 import math
@@ -208,21 +211,21 @@ def _fits(configs, _arguments, **constants):
 
 
 _PRUNE = {"early_config_prune": _fits}
-_FORWARD = _configs([(128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2), (64, 32, 4, 3), (256, 32, 8, 2), (128, 128, 8, 3)])
-_CHOICE = _configs([(64, 64, 4, 2), (64, 32, 4, 2), (128, 64, 8, 2), (64, 128, 4, 2), (32, 64, 4, 2)])
+_FORWARD = _configs([(64, 32, 4, 3), (128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2), (256, 32, 8, 2), (128, 128, 8, 3)])
+_CHOICE = _configs([(32, 64, 4, 2), (64, 64, 4, 2), (64, 32, 4, 2), (128, 64, 8, 2), (64, 128, 4, 2)])
 _SPARSE = [triton.Config({"BLOCK": block}, num_warps=warps, num_stages=stages)
            for block, warps, stages in [(32, 1, 1), (32, 1, 3), (16, 1, 1), (64, 2, 1), (32, 2, 2), (64, 4, 2),
                                         (128, 4, 2)]]
 _SPARSE_BACKWARD = [triton.Config({"BLOCK": block}, num_warps=warps, num_stages=stages)
-                    for block, warps, stages in [(16, 1, 1), (16, 1, 2), (16, 4, 2), (32, 2, 2), (32, 4, 1),
+                    for block, warps, stages in [(16, 4, 2), (16, 1, 1), (16, 1, 2), (32, 2, 2), (32, 4, 1),
                                                  (32, 4, 2), (32, 8, 2), (64, 4, 1), (64, 4, 2), (64, 8, 2),
                                                  (128, 8, 1)]]
 _SPARSE_KEYS_BACKWARD = [triton.Config({"E": e}, num_warps=warps, num_stages=1)  # its loop prefetches by itself
-                         for e, warps in [(4, 2), (4, 4), (8, 2), (8, 4), (8, 8), (16, 4), (16, 8), (32, 8)]]
-_BACKWARD = _configs([(64, 64, 4, 2), (64, 64, 8, 2), (32, 64, 4, 2), (32, 128, 8, 2), (64, 128, 8, 2),
+                         for e, warps in [(8, 2), (4, 2), (4, 4), (8, 4), (8, 8), (16, 4), (16, 8), (32, 8)]]
+_BACKWARD = _configs([(64, 64, 8, 2), (64, 64, 4, 2), (32, 64, 4, 2), (32, 128, 8, 2), (64, 128, 8, 2),
                       (128, 64, 8, 2), (16, 64, 4, 2), (32, 64, 4, 3), (128, 128, 8, 2)])
-_WINDOW_KEYS = _configs([(16, 64, 4, 2), (32, 64, 4, 2), (32, 128, 4, 2), (64, 64, 4, 2), (64, 128, 8, 2)])
-_WINDOW_QUERIES = _configs([(128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2), (64, 32, 4, 3)])
+_WINDOW_KEYS = _configs([(32, 64, 4, 2), (16, 64, 4, 2), (32, 128, 4, 2), (64, 64, 4, 2), (64, 128, 8, 2)])
+_WINDOW_QUERIES = _configs([(64, 32, 4, 3), (128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2)])
 _TILE_KEYS = _configs([(32, 64, 4, 2), (64, 64, 4, 2), (64, 64, 8, 2), (64, 128, 8, 2), (32, 128, 8, 2),
                        (128, 64, 8, 2), (64, 64, 4, 3)])
 _TILE_QUERIES = _configs([(64, 64, 4, 2), (128, 64, 8, 2), (64, 32, 4, 3), (128, 32, 4, 2), (64, 128, 8, 2),
