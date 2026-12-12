@@ -84,6 +84,7 @@ def test_scores_mix_the_model_with_the_counts_of_the_longest_context_held_and_th
 def test_a_store_saves_into_its_own_file_and_loads_back(tmp_path):
     model = stored_model(np.arange(60) % 7, orders=2)
     save_model(model, tmp_path, VOCABULARY, "test version 1")
+    (tmp_path / "provenance.json").write_text('{"options": {"drafter": false}}', encoding="utf-8")  # no drafter
     assert (tmp_path / FILE).exists() and FILE in weight_files(tmp_path) and FILE in weight_hashes(tmp_path)
     loaded = load_model(tmp_path)
     ids = torch.tensor([[1, 2, 3, 4]])
