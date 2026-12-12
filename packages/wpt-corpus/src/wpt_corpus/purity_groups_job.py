@@ -111,6 +111,7 @@ GROUP_SIZES = (2, 3, 10, 100, 1000)  # the least paragraphs of each row of the g
 WRITE_PAIRS = 1 << 23  # the pairs, or members, counted at once when the groups are written
 FILED = 1  # the flag of a paragraph of a file of a repository's last state
 LENGTHS = (1 << 29) - 1  # the longest length a priority tells apart
+REASONS = ("history", "duplicate")  # the reasons to remove a passage that are no rule's
 
 
 def groups():
@@ -843,24 +844,33 @@ def _genres(inputs: _Inputs, counts: dict) -> dict:
 
 
 def purity_table(genres: dict) -> str:
-    """What stays of each genre, and what goes by reason, as a markdown table."""
-    reasons = sorted({reason for one in genres.values() for reason in one["removed"]},
-                     key=lambda reason: -sum(one["removed"].get(reason, 0) for one in genres.values()))
+    """What stays of each genre, and what goes by reason, as markdown tables: the share of each genre's characters
+    kept and lost to history, to duplicates and to the rules together, then each rule's share in its own row."""
+    rules = sorted({reason for one in genres.values() for reason in one["removed"]} - set(REASONS),
+                   key=lambda reason: -sum(one["removed"].get(reason, 0) for one in genres.values()))
     every = {"characters": sum(one["characters"] for one in genres.values()),
              "kept": sum(one["kept"] for one in genres.values()),
-             "removed": {reason: sum(one["removed"].get(reason, 0) for one in genres.values()) for reason in reasons}}
+             "removed": {reason: sum(one["removed"].get(reason, 0) for one in genres.values())
+                         for reason in [*REASONS, *rules]}}
+    columns = [*genres.items(), ("(all)", every)]
 
     def share(part, whole):
         return f"{part / whole:.2%}" if whole else "-"
 
-    text = "# Purity\n\nWhat stays of each genre once each passage to remove is removed, and what goes by reason.\n\n"
-    text += "| genre | characters | kept | kept share | " + " | ".join(reasons) + " |\n"
-    text += "|---|---:|---:|---:|" + "---:|" * len(reasons) + "\n"
-    for name, one in [*genres.items(), ("(all)", every)]:
+    text = ("# Purity\n\nWhat stays of each genre once each passage to remove is removed, and what goes by reason, "
+            "as shares of the genre's characters.\n\n| genre | characters | kept | kept share | history | duplicate "
+            "| noise rules |\n|---|---:|---:|---:|---:|---:|---:|\n")
+    for name, one in columns:
+        noise = sum(value for reason, value in one["removed"].items() if reason not in REASONS)
         text += (f"| {name} | {one['characters']:,} | {one['kept']:,} | {share(one['kept'], one['characters'])} | "
-                 + " | ".join(share(one["removed"].get(reason, 0), one["characters"]) for reason in reasons) + " |\n")
+                 + " | ".join(share(value, one["characters"]) for value in
+                              (one["removed"].get("history", 0), one["removed"].get("duplicate", 0), noise)) + " |\n")
+    text += "\n## Noise rules\n\n| rule | " + " | ".join(name for name, _ in columns) + " |\n|---|"
+    text += "---:|" * len(columns) + "\n"
+    for rule in rules:
+        text += (f"| {rule} | " + " | ".join(share(one["removed"].get(rule, 0), one["characters"])
+                                             for _, one in columns) + " |\n")
     return text
-
 
 def _partition_of(group: np.ndarray, total: int, bits: int) -> np.ndarray:
     """The partition of each group, by its centre's place among every index: the partitions in order of group."""
