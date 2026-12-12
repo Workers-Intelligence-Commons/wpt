@@ -4137,3 +4137,13 @@ queue stopped it (checkpoint at update 284, resumed later in the queue).
 Nothing else runs on the GPU beside a training from now on. Then I took
 the profile run's 4 silent minutes of start for a hang and stopped it;
 it is queued again after `0311`.
+
+The compile cache: each run's local worker had a temporary folder, so it
+fetched and unpacked every archive of the dock's cache again (3 to 4
+min). A local worker now keeps its compile cache in the machine's cache
+folder and fetches only the archives it never unpacked (7fc6456d2a and
+770c38532a on the queue's pin, which adds to `85ba851169` only the two
+start fixes: no model or training code). The first run on it fetches
+everything once. Expected: a run's start falls from about 10 min to
+about 1, so a `32-t100` from 28 min to about 19. To check on the next
+runs' logs: the time from the queue's start of a run to its first stage.
