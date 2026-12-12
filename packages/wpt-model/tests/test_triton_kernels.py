@@ -242,6 +242,26 @@ def test_with_ordered_sums_each_pass_repeats_bit_for_bit_and_gives_the_pytorch_r
 
 
 @needs_triton
+def test_with_ordered_sums_the_lists_of_choosers_are_in_query_order_and_a_cuda_graph_records_them(ordered):
+    # each row's list holds the queries that chose it, in their order, and making the lists waits on nothing on
+    # the host, which a pass recorded as a CUDA graph forbids
+    device = select_device()
+    B, T, K, N = 2, 50, 6, 40
+    generator = torch.Generator().manual_seed(7)
+    idx = torch.randint(-1, N, (B, T, K), generator=generator).to(device)
+    starts, choosers = KERNELS._choosers(idx, N)
+    for b in range(B):
+        for n in range(N):
+            got = choosers[starts[b * N + n]:starts[b * N + n + 1]].tolist()
+            assert got == [b * T + t for t in range(T) for j in range(K) if idx[b, t, j] == n]
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        recorded = KERNELS._choosers(idx, N)
+    graph.replay()
+    assert torch.equal(recorded[0], starts) and torch.equal(recorded[1], choosers)
+
+
+@needs_triton
 @needs_tiles
 def test_a_generation_pass_gets_the_pytorch_result_through_the_tiles(monkeypatch):
     # rows of a cache at different places, the last one's queries past the table: the tiles' masks and their

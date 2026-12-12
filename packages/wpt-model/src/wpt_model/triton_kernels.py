@@ -890,14 +890,14 @@ def _choosers(idx, N):
     sums (_ordered)."""
     B, T, K = idx.shape
     starts = torch.zeros(B * N + 1, dtype=torch.int64, device=idx.device)
-    if K and _ordered():  # each list in the order of its queries, by a stable sort of the pairs by row
-        there = idx >= 0
-        rows = (idx + N * torch.arange(B, device=idx.device)[:, None, None])[there]
-        queries = torch.arange(B * T, dtype=torch.int32, device=idx.device).view(B, T, 1).expand(B, T, K)[there]
-        choosers = torch.empty(max(1, rows.numel()), dtype=torch.int32, device=idx.device)
-        choosers[:rows.numel()] = queries[torch.sort(rows, stable=True).indices]
-        starts[1:] = torch.bincount(rows, minlength=B * N).cumsum(0)
-        return starts, choosers
+    if K and _ordered():
+        # each list in the order of its queries: the (row, query) pairs sorted stably by row, a pair with no row
+        # sorted past every row, each row's list starting at the first pair of a row at least its own; nothing
+        # here waits on the host, so a CUDA graph records it
+        rows = torch.where(idx >= 0, idx + N * torch.arange(B, device=idx.device)[:, None, None], B * N).view(-1)
+        rows, order = torch.sort(rows, stable=True)
+        starts = torch.searchsorted(rows, torch.arange(B * N + 1, device=idx.device))
+        return starts, (order // K).to(torch.int32)  # pair b T K + t K + j is query b T + t's
     choosers = torch.empty(max(1, B * T * K), dtype=torch.int32, device=idx.device)
     if K:
         counts = torch.zeros(B * N, dtype=torch.int32, device=idx.device)
