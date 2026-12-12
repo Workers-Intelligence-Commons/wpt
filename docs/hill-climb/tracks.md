@@ -3521,3 +3521,41 @@ written beside each gap. Queued after the control, about two hours in all.
   on the map.
 - **Known limit.** One seed each: a gap under 0.022 on the hand-written texts
   is not shown.
+
+A mistake of mine, caught before it cost a run: the three ablation rows at
+0.032 already stood in `cobaye.json` since 8/12, identical, and I wrote them a
+second time, which the order refuses ("named more than once"). Caught by the
+family's count test in a separate checkout on the training machine
+(`C:\Users\ziede\wpt-llm-check`, made so that tests never run in the
+worktree the queue switches between commits); the copies are removed. Two
+failures of that test run are older than today and outside this work: a row
+of another family whose latent does not split into its groups, and a test
+that cannot write a git commit object on that machine.
+
+### The routers at both extremes (written before they run)
+
+`hash_layers` is now a model setting (3 before, fixed in the code): the
+first layers whose experts are chosen by a hash of the token id, with no
+router. Two trials bracket it on the reference at 0.032 with `--repeat`:
+`64-hash0-lr3.2e-2` (every layer routed by a learned router, `cobaye-0298`)
+and `64-hashall-lr3.2e-2` (no router anywhere, `cobaye-0299`), each read
+against `0293` with the five seeds. Queued after the ablations, 80 minutes.
+
+- **Hypothesis.** At 37 tokens per parameter and width 64 a router learns
+  the token's identity and little else (the token id explains 87 to 99% of
+  the first expert chosen), so a learned router is a hash that costs
+  balancing and compute.
+- **Predicted.** Both within 0.022 bits per byte of the reference on the
+  hand-written texts; the no-router model a little ahead on the cost-adjusted
+  score, by its routers' footprint only (under 1% of the parameters).
+- **Refuted.** No router worse by 0.03 or more: the share of choices the
+  context makes (1 to 13%) carries what the token cannot, and routing by
+  context is an axis that already pays at this size.
+- **What each result changes.** Level: the routed experts are, in this
+  regime, a table indexed by the token, which a lookup could hold with no
+  product at all; the next trial replaces them with one and reads the
+  footprint and the compute it frees. Worse without routers: the map gets a
+  first point where routing by context pays, and the next measure is the
+  same pair at width 96 to see whether it pays more as the model widens. All
+  routers better than three hashed layers: the 3 fixed in the code was wrong
+  for this regime.
