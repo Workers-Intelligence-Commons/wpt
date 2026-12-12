@@ -3383,3 +3383,59 @@ nothing queued, predicted or run.
   at each of them through layers of width 64. Doubt: the spelling given to the
   rows lost (`0240`, `0243`), and Engram's word gram added 0.003; the summed
   rows differ from a hashed count, but the same result is likely.
+
+## Session of 2026-12-12: the spread at the rate 0.032, and the framework made to repeat
+
+The queue `runs/hill/queue4.txt` ended on 2026-12-11 at 14:20 with its six
+commands done, none failed. Nothing ran on the training machine after it, so
+its GPU stood idle for about a day: no line of this record handed it a next
+task before the session ended. That is the fault the method names, and from
+here every queue gets its next lines before the last one starts.
+
+**The reference at the rate 0.032, four seeds** (`cobaye-0262` at the family's
+seed, `0285`, `0286`, `0287` at seeds 1, 2 and 3; read from their reports):
+
+| score | seed 0 | seed 1 | seed 2 | seed 3 | deviation | at 0.004, three seeds |
+| --- | --- | --- | --- | --- | --- | --- |
+| held-out bits per byte | 1.5869 | 1.5876 | 1.5870 | 1.5841 | 0.0016 | 0.0322 |
+| hand-written texts | 2.2960 | 2.3088 | 2.3029 | 2.3013 | 0.0053 | 0.0093 |
+| depot fixed texts | 1.8644 | 1.8698 | 1.8626 | 1.8891 | 0.0122 | 0.0405 |
+
+- The decision of 13:05 expected the rate 0.032 to bring about 2.5 times the
+  spread of 0.004. It brings less on all three scores: 1.8 times less on the
+  hand-written texts, 3.3 times less on the depot's, 20 times less on the
+  held-out part. So the prediction is refuted, and the cost the decision
+  accepted is not paid. A guess at the mechanism, not measured: at the low rate
+  a run ends far from where its loss would settle, so where it ends still
+  depends on its draw; at the best rate each seed comes closer to the same
+  level.
+- Each of the three verdicts against `0262` is a trade-off on one seed, as a
+  spread read from three runs at the old rate makes ordinary. They judge
+  nothing.
+- The threshold for a trial at one seed, three times √2 times the deviation
+  of one run: 0.022 bits per byte on the hand-written texts, 0.007 on the
+  held-out part, 0.052 on the depot's texts. Four runs give a deviation to
+  within about 40%.
+
+**Queued now** (`runs/hill/queue5.txt`): seeds 4 and 5 at the rate 0.032
+(`cobaye-0288`, `0289`), each with the battery read against `0262` and the
+three other seeds, about 80 minutes.
+
+- **Hypothesis.** The deviation of four seeds is the reference's, not a low
+  draw of it.
+- **Predicted.** With six seeds, the hand-written texts' deviation lies
+  between 0.003 and 0.008, and the held-out part's under 0.004.
+- **Refuted.** Above 0.010 on the hand-written texts: four seeds then
+  underestimated the spread, and every threshold above is too low.
+- **What each result changes.** Under 0.004 on the hand-written texts, a trial
+  at one seed can be read for a gap of 0.017 or more, which opens the bold
+  trials of 8/12 to one seed each; above 0.008, every trial needs three seeds
+  before its verdict means anything, and the queue is planned at three times
+  the hours.
+
+**What I do while they run** (no GPU): step 1 of the plan of 13:10, the
+framework changed so that a training repeats. The sums the GPU orders by
+itself go in a fixed order where more than two blocks of keys add into one
+query's gradient, and the tile and path the autotuner picks by timing are
+fixed in the code. Tests for both, then the speed of one step measured before
+and after on the training machine, between two runs of the queue.
