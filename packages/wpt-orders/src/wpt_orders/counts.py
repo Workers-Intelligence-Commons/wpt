@@ -150,7 +150,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
         count += engram() if number in model["engram_layers"] else 0
         count += key_memory() if number in model.get("key_memory_layers", ()) else 0
-        count += ttt if _changes(number) else 0
+        count += ttt if model.get("ttt", True) and _changes(number) else 0
         layers.append(count)
     multi_token = (2 * norm + 2 * D * D + norm + attention["window"] - sum(matching) + norm
                    + feed_forward(D, SHARED_EXPERTS * model["shared_width"]) + norm)

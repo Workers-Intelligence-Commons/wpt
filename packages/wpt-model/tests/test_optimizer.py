@@ -132,3 +132,28 @@ def test_each_role_runs_at_its_own_share_of_the_rate():
     rule = NorMuonAdamW([("m", matrix, "matrix", (1, 6, 8)), ("v", vector, "vector", None),
                          ("t", table, "table", None)], 0.01, 0.1, table_lr_factor=5.0, vector_lr_factor=0.25)
     assert [group["lr"] for group in rule.param_groups] == [0.01, 0.01 * 0.25, 0.01 * 5.0]
+
+
+@pytest.mark.parametrize("neurons, cautious", [(False, True), (True, False)])
+def test_muon_s_update_and_the_decay_everywhere_follow_their_algorithms(neurons, cautious):
+    # neurons=False: Muon, each matrix to the RMS of 0.18 with no row normalized; cautious=False: decay everywhere
+    torch.manual_seed(0)
+    view = (2, 6, 4)
+    p = torch.nn.Parameter(torch.randn(12, 4))
+    lr, wd, mu = 0.1, 0.1, 0.95
+    rule = NorMuonAdamW([("w", p, "matrix", view)], lr, wd, mu, neurons=neurons, cautious=cautious)
+    weight, momentum, rows = p.detach().clone().view(view), torch.zeros(view), torch.zeros(view[:2])
+    for _ in range(3):
+        p.grad = torch.randn_like(p)
+        grad = p.grad.view(view)
+        momentum = mu * momentum + grad
+        for j in range(view[0]):
+            O = orthogonalize((grad[j] + mu * momentum[j])[None])[0]
+            rows[j] = 0.95 * rows[j] + 0.05 * (O * O).mean(dim=1)
+            if neurons:
+                O = O / (rows[j].sqrt() + 1e-8)[:, None]
+            u = 0.18 * math.sqrt(O.numel()) * O / O.norm()
+            kept = agreeing(u, weight[j]) if cautious else torch.ones_like(u)
+            weight[j] = weight[j] - lr * (u + wd * kept * weight[j])
+        rule.step()
+    assert torch.allclose(p.detach(), weight.view(p.shape), atol=1e-5)

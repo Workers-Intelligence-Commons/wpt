@@ -151,6 +151,8 @@
                          "description": "the attention heads go in pairs, each pair's output RMSNorm(o_a - lambda o_b) (1 - lambda_init) with a learned lambda, the difference of two attention maps over the same values (Differential Transformer); attention_heads must be even; absent or false: every head on its own"},
         "layer_losses": {"type": "number", "minimum": 0,
                          "description": "in training, the next-token loss is also read at every layer before the last, through the final norm and the output head, each at this weight; not with a loop; absent or 0: the last layer's alone"},
+        "ttt": {"type": "boolean",
+                "description": "In-Place TTT in every sixth layer, from the first; false: in none; absent: true"},
         "token_matching": {"type": "boolean",
                            "description": "each attention's queries and keys also read the token's own row of the vocabulary table, RMS-normalized, through products of their own that start at zero; the Gated DeltaNet's and the multi-token prediction block's do not; absent or false: they read the stream alone"},
         "hash_layers": {"type": "integer", "minimum": 0,

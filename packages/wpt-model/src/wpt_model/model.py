@@ -175,7 +175,8 @@ class Layer(nn.Module):
             else:
                 self.attention = WindowAttention(config, mixes=mixes, number=number)
         with drawn_as("experts"):
-            self.experts = Experts(config, hashed=number <= config.hash_layers, ttt=changes(number), pool=pool)
+            self.experts = Experts(config, hashed=number <= config.hash_layers, ttt=config.ttt and changes(number),
+                                   pool=pool)
         with drawn_as("engram"):
             self.engram = Engram(config) if number in config.engram_layers else None
         with drawn_as("key-memory"):

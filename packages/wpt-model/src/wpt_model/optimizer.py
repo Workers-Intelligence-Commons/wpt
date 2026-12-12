@@ -109,7 +109,7 @@ class NorMuonAdamW(torch.optim.Optimizer):
     sets it before each step."""
 
     def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0,
-                 vector_lr_factor=1.0):
+                 vector_lr_factor=1.0, neurons=True, cautious=True):
         found = {"matrix": ([], []), "vector": ([], []), "table": ([], [])}
         for _, parameter, role, view in roles:
             if parameter.requires_grad:
@@ -122,6 +122,9 @@ class NorMuonAdamW(torch.optim.Optimizer):
             {"params": found["table"][0], "muon": False, "lr_factor": table_lr_factor, "weight_decay": 0.0},
         ]
         self.counts = {role: len(params) for role, (params, _) in found.items()}
+        # neurons=False: Muon's update, each matrix to UPDATE_RMS without its rows normalized one by one;
+        # cautious=False: the weight decay everywhere, as AdamW's and Muon's
+        self.neurons, self.cautious = neurons, cautious
         super().__init__([{**g, "lr": lr * g["lr_factor"]} for g in groups if g["params"]],
                          {"lr": lr, "momentum": momentum, "betas": betas, "eps": eps})
 
@@ -161,12 +164,13 @@ class NorMuonAdamW(torch.optim.Optimizer):
             states = [self.state[params[i]]["neurons"] for i in numbers]
             neurons = torch.cat(states).lerp_(O.square().mean(-1), 1 - NEURON_BETA)
             torch._foreach_copy_(states, list(neurons.split(counts)))
-            O.div_(neurons.sqrt_().add_(NEURON_EPS)[..., None])
+            if self.neurons:
+                O.div_(neurons.sqrt_().add_(NEURON_EPS)[..., None])
             # each matrix's RMS to UPDATE_RMS; a matrix whose gradient is 0 stays 0
             O.mul_(UPDATE_RMS * math.sqrt(rows * columns) / O.norm(dim=(-2, -1), keepdim=True).clamp_min_(1e-30))
             if wd:
-                cautious([O], [torch.cat([params[i].detach().float().view(view) for i, view in zip(numbers, views)])],
-                         wd)
+                decay([O], [torch.cat([params[i].detach().float().view(view) for i, view in zip(numbers, views)])],
+                      wd, self.cautious)
             for i, change in zip(numbers, O.split(counts)):
                 changes[i] = change.view(params[i].shape)
         _add(params, changes, -lr)
@@ -196,8 +200,17 @@ class NorMuonAdamW(torch.optim.Optimizer):
         changes = torch._foreach_div(means, roots)
         torch._foreach_div_(changes, [1 - beta1 ** s for s in steps])
         if wd:
-            cautious(changes, [p.detach().float() for p in params], wd)
+            decay(changes, [p.detach().float() for p in params], wd, self.cautious)
         _add(params, changes, -lr)
+
+
+def decay(updates, weights, wd, only_agreeing=True):
+    """The weight decay of updates subtracted from the weights, in place: cautious (only where an update and its
+    weight agree in sign) or, only_agreeing=False, everywhere (updates += wd * weights)."""
+    if only_agreeing:
+        cautious(updates, weights, wd)
+    else:
+        torch._foreach_add_(updates, weights, alpha=wd)
 
 
 def cautious(updates, weights, wd):

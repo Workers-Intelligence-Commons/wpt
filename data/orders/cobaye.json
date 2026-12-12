@@ -1,5 +1,5 @@
 {
-  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032.",
+  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-03T20-51-44Z",
@@ -118,7 +118,10 @@
       "steps.1.settings.readings",
       "model.hash_layers",
       "model.token_matching",
-      "model.layer_losses"
+      "model.layer_losses",
+      "model.ttt",
+      "steps.1.optimizer.settings.neurons",
+      "steps.1.optimizer.settings.cautious"
     ],
     "rows": [
       [
@@ -214,7 +217,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "48",
@@ -309,7 +315,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64",
@@ -404,7 +413,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96",
@@ -499,7 +511,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128",
@@ -594,7 +609,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr8e-3",
@@ -689,7 +707,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr2e-3",
@@ -784,7 +805,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b32k",
@@ -879,7 +903,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b32k-lr2e-3",
@@ -974,7 +1001,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-beta2-0.99",
@@ -1069,7 +1099,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-head64",
@@ -1164,7 +1197,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-head64-deep",
@@ -1259,7 +1295,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-e16k2",
@@ -1354,7 +1393,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-head64",
@@ -1449,7 +1491,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-head64-deep",
@@ -1544,7 +1589,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-e16k2",
@@ -1639,7 +1687,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr1.6e-2",
@@ -1734,7 +1785,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2",
@@ -1829,7 +1883,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr6.4e-2",
@@ -1924,7 +1981,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-lr1.6e-2",
@@ -2019,7 +2079,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-lr3.2e-2",
@@ -2114,7 +2177,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-lr1.6e-2",
@@ -2209,7 +2275,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-lr3.2e-2",
@@ -2304,7 +2373,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-head64-lr3.2e-2",
@@ -2399,7 +2471,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-head64-deep-lr3.2e-2",
@@ -2494,7 +2569,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-e16k2-lr3.2e-2",
@@ -2589,7 +2667,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b32k-lr1.6e-2",
@@ -2684,7 +2765,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-beta2-0.99-lr3.2e-2",
@@ -2779,7 +2863,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-linear-lr3.2e-2",
@@ -2874,7 +2961,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-linear-lr6.4e-2",
@@ -2969,7 +3059,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr3.2e-2",
@@ -3064,7 +3157,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2-vectors4e-3",
@@ -3159,7 +3255,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr4e-3-vectors3.2e-2",
@@ -3254,7 +3353,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2-wd1.25e-2",
@@ -3349,7 +3451,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2-wd0.2",
@@ -3444,7 +3549,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-nomtp-lr3.2e-2",
@@ -3539,7 +3647,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-h2x64-lr3.2e-2",
@@ -3634,7 +3745,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-shallow-h4x64-lr3.2e-2",
@@ -3729,7 +3843,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-e8k2-lr3.2e-2",
@@ -3824,7 +3941,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-e2k1-lr3.2e-2",
@@ -3919,7 +4039,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-shallow-ew48-lr3.2e-2",
@@ -4014,7 +4137,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-sparse3-h2x64-ew48-lr3.2e-2",
@@ -4109,7 +4235,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-short-lr3.2e-2",
@@ -4192,7 +4321,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-dense-sw176-lr3.2e-2",
@@ -4287,7 +4419,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-combo-a-lr3.2e-2",
@@ -4382,7 +4517,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-groups2-lr3.2e-2",
@@ -4477,7 +4615,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-loop1-lr3.2e-2",
@@ -4572,7 +4713,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-linear-lr1.28e-1",
@@ -4667,7 +4811,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-linear-lr6.4e-2",
@@ -4762,7 +4909,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-linear-lr6.4e-2",
@@ -4857,7 +5007,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres-lr3.2e-2",
@@ -4952,7 +5105,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-linear-lr6.4e-2-noavg",
@@ -5047,7 +5203,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2-noavg",
@@ -5142,7 +5301,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr6.4e-2",
@@ -5237,7 +5399,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd0.8-lr3.2e-2",
@@ -5332,7 +5497,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-canon-lr3.2e-2",
@@ -5427,7 +5595,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr3.2e-2-mom0.9",
@@ -5522,7 +5693,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr3.2e-2-mom0.98",
@@ -5617,7 +5791,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr3.2e-2-warm0.01",
@@ -5712,7 +5889,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-wsd-lr3.2e-2-warm0.1",
@@ -5807,7 +5987,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-cap15-lr3.2e-2",
@@ -5902,7 +6085,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-lr3.2e-2-avg20",
@@ -5997,7 +6183,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w80-l8-lr3.2e-2",
@@ -6092,7 +6281,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w80h96-l9-lr3.2e-2",
@@ -6187,7 +6379,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w96h96-l7-lr3.2e-2",
@@ -6282,7 +6477,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w96h64-l8-lr3.2e-2",
@@ -6377,7 +6575,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w112-l7-lr3.2e-2",
@@ -6472,7 +6673,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-w120-l8-lr3.2e-2",
@@ -6567,7 +6771,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w80-l8-lr1.6e-2",
@@ -6662,7 +6869,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-w80-l8-lr6.4e-2",
@@ -6757,7 +6967,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-w160-l8-lr3.2e-2",
@@ -6852,7 +7065,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-vres-lr3.2e-2",
@@ -6947,7 +7163,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres-lr1.6e-2",
@@ -7042,7 +7261,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres-lr6.4e-2",
@@ -7137,7 +7359,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres-groups2-lr3.2e-2",
@@ -7232,7 +7457,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-sigsoft-lr3.2e-2",
@@ -7327,7 +7555,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres-noavg-lr3.2e-2",
@@ -7422,7 +7653,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-vres-noavg-lr3.2e-2",
@@ -7517,7 +7751,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-noavg-lr3.2e-2",
@@ -7612,7 +7849,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-groups-of-experts-lr3.2e-2",
@@ -7707,7 +7947,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-groups-of-experts-lr3.2e-2",
@@ -7802,7 +8045,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-groups-of-experts-lr3.2e-2",
@@ -7897,7 +8143,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-nulls-lr3.2e-2",
@@ -7992,7 +8241,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-nulls-lr1.6e-2",
@@ -8087,7 +8339,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-nulls-lr6.4e-2",
@@ -8182,7 +8437,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-diff-lr3.2e-2",
@@ -8277,7 +8535,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-diff-lr1.6e-2",
@@ -8372,7 +8633,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-diff-lr6.4e-2",
@@ -8467,7 +8731,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-diff1pair-lr3.2e-2",
@@ -8562,7 +8829,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-vres-lr3.2e-2",
@@ -8657,7 +8927,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-nulls-lr3.2e-2",
@@ -8752,7 +9025,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128-nulls-lr3.2e-2",
@@ -8847,7 +9123,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-depth-lr3.2e-2",
@@ -8942,7 +9221,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-depth-lr1.6e-2",
@@ -9037,7 +9319,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-depth-lr6.4e-2",
@@ -9132,7 +9417,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-pool2-lr3.2e-2",
@@ -9227,7 +9515,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-pool2-lr1.6e-2",
@@ -9322,7 +9613,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-pool2-lr6.4e-2",
@@ -9417,7 +9711,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-pool4-lr3.2e-2",
@@ -9512,7 +9809,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-pool8-lr3.2e-2",
@@ -9607,7 +9907,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-deep17-lr3.2e-2",
@@ -9702,7 +10005,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-deep17-lr1.6e-2",
@@ -9797,7 +10103,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-deep17-lr6.4e-2",
@@ -9892,7 +10201,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-deep23-lr3.2e-2",
@@ -9987,7 +10299,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-shallow7-lr3.2e-2",
@@ -10082,7 +10397,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-loop1-decay-lr3.2e-2",
@@ -10177,7 +10495,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-loop3-decay-lr3.2e-2",
@@ -10272,7 +10593,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-lr3.2e-2",
@@ -10367,7 +10691,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-vres-lr3.2e-2",
@@ -10462,7 +10789,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-latent96-lr3.2e-2",
@@ -10557,7 +10887,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-lr3.2e-2",
@@ -10654,7 +10987,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-pool2-lr3.2e-2",
@@ -10749,7 +11085,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-deep17-lr3.2e-2",
@@ -10844,7 +11183,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-loop1-decay-lr3.2e-2",
@@ -10939,7 +11281,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-big-lr3.2e-2",
@@ -11036,7 +11381,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-l1-lr3.2e-2",
@@ -11133,7 +11481,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-e16w96-lr3.2e-2",
@@ -11228,7 +11579,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-lr3.2e-2",
@@ -11325,7 +11679,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-big-lr3.2e-2",
@@ -11422,7 +11779,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-2layers-lr3.2e-2",
@@ -11520,7 +11880,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-o4-lr3.2e-2",
@@ -11617,7 +11980,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-sigsoft-lr3.2e-2",
@@ -11712,7 +12078,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-mos4-lr3.2e-2",
@@ -11807,7 +12176,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-memhead32-lr3.2e-2",
@@ -11902,7 +12274,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-e16-engram10k-lr3.2e-2",
@@ -11999,7 +12374,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-ctxroute-lr3.2e-2",
@@ -12094,7 +12472,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-mos2-lr3.2e-2",
@@ -12189,7 +12570,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-e16-keymem10k-lr3.2e-2",
@@ -12286,7 +12670,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-tlr1.6-lr3.2e-2",
@@ -12383,7 +12770,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-tlr16-lr3.2e-2",
@@ -12480,7 +12870,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-ctxroute-lr3.2e-2",
@@ -12577,7 +12970,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-engram-word-e16-keymem10k-lr3.2e-2",
@@ -12676,7 +13072,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-e16-keymem10k-l3-lr3.2e-2",
@@ -12773,7 +13172,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-keymem10k-lr3.2e-2",
@@ -12870,7 +13272,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-e8-keymem16k-lr3.2e-2",
@@ -12967,7 +13372,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-ctxroute-lr3.2e-2",
@@ -13062,7 +13470,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-engram-word-lr3.2e-2",
@@ -13159,7 +13570,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-e16-keymem6400-lr3.2e-2",
@@ -13256,7 +13670,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-keymem10k-tlr1-lr3.2e-2",
@@ -13353,7 +13770,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-w3s3-lr3.2e-2",
@@ -13448,7 +13868,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-w4s1-lr3.2e-2",
@@ -13543,7 +13966,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-spell-input-lr3.2e-2",
@@ -13638,7 +14064,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96h-spell-both-lr3.2e-2",
@@ -13733,7 +14162,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-spell-input-lr3.2e-2",
@@ -13828,7 +14260,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-w3s3-lr3.2e-2",
@@ -13923,7 +14358,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-w4s1-lr3.2e-2",
@@ -14018,7 +14456,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-spell-both-lr3.2e-2",
@@ -14113,7 +14554,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x4-lr3.2e-2",
@@ -14208,7 +14652,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x8-lr3.2e-2",
@@ -14303,7 +14750,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x4-engram-lr3.2e-2",
@@ -14400,7 +14850,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x4-engram-word-lr3.2e-2",
@@ -14497,7 +14950,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x4-delta2-lr3.2e-2",
@@ -14595,7 +15051,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64x2-lr3.2e-2",
@@ -14690,7 +15149,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64x4-lr3.2e-2",
@@ -14785,7 +15247,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "128x2-lr3.2e-2",
@@ -14880,7 +15345,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96x16-lr3.2e-2",
@@ -14975,7 +15443,10 @@
         2,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-delta2-lr3.2e-2",
@@ -15073,7 +15544,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "96-delta4-lr3.2e-2",
@@ -15173,7 +15647,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-noshared",
@@ -15268,7 +15745,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-norouted",
@@ -15363,7 +15843,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-noffn",
@@ -15458,7 +15941,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-noshared-lr3.2e-2",
@@ -15553,7 +16039,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-norouted-lr3.2e-2",
@@ -15648,7 +16137,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-noffn-lr3.2e-2",
@@ -15743,7 +16235,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b524k",
@@ -15838,7 +16333,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b524k-lr3.2e-2",
@@ -15933,7 +16431,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-vres",
@@ -16028,7 +16529,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-b32k-lr3.2e-2",
@@ -16123,7 +16627,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-hash0-lr3.2e-2",
@@ -16218,7 +16725,10 @@
         1,
         0,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-hashall-lr3.2e-2",
@@ -16313,7 +16823,10 @@
         1,
         99,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-qkrow-lr3.2e-2",
@@ -16408,7 +16921,10 @@
         1,
         3,
         true,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "64-layerloss-lr3.2e-2",
@@ -16503,7 +17019,10 @@
         1,
         3,
         false,
-        1.0
+        1.0,
+        true,
+        true,
+        true
       ],
       [
         "32-t100",
@@ -16598,7 +17117,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-t100-noshared",
@@ -16693,7 +17215,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-t100-norouted",
@@ -16788,7 +17313,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-t100-noffn",
@@ -16883,7 +17411,10 @@
         1,
         3,
         false,
-        0.0
+        0.0,
+        true,
+        true,
+        true
       ],
       [
         "32-t100-layerloss",
@@ -16978,7 +17509,500 @@
         1,
         3,
         false,
-        1.0
+        1.0,
+        true,
+        true,
+        true
+      ],
+      [
+        "32-t100-nottt",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        false,
+        true,
+        true
+      ],
+      [
+        "32-t100-oneresidual",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        1,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true
+      ],
+      [
+        "32-t100-constant",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "constant",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true
+      ],
+      [
+        "32-t100-muon",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        false,
+        true
+      ],
+      [
+        "32-t100-plaindecay",
+        32,
+        1,
+        16,
+        16,
+        32,
+        109375400,
+        0.032,
+        131072,
+        0.95,
+        128,
+        5,
+        32,
+        1,
+        4,
+        22,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        2,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        1,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        false
       ]
     ]
   }

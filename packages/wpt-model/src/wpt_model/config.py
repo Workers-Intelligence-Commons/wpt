@@ -58,6 +58,7 @@ class ModelConfig:
     context_routing: bool = False  # the routers read their input less the token's embedding (experts.Experts)
     layer_losses: float = 0.0  # in training, the next-token loss is also read at every layer before the last,
                                # through the final norm and the output head, each at this weight; 0: the last alone
+    ttt: bool = True  # In-Place TTT in every sixth layer (ttt.py); False: in none
     store_orders: int = 0     # a store of counted N-grams read at use (store.py): its longest context in tokens,
                               # 0 without one; at least 2. Written by the build of a store, never by an order
     store_contexts: int = 0   # the store's contexts, and below its continuations: the shapes of its tensors
@@ -105,7 +106,7 @@ class ModelConfig:
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
             object.__setattr__(self, "loop_decay", None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", *LOOP_RULES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")

@@ -9,7 +9,8 @@ output head, norms, the queries of Attention Residuals and attention sinks
 at vector_lr_factor times the rate, both with cautious weight decay (only
 where the update and the weight have the same sign), and Adam at
 table_lr_factor times the rate, with no weight decay, for Engram's
-tables. Only the parameters the step trains are in it:
+tables. `neurons` false: plain Muon's update, the rows not normalized one by
+one; `cautious` false: the decay everywhere. Only the parameters the step trains are in it:
 those of the parts it locks, and of the parts its method never reaches,
 are not.
 
@@ -79,6 +80,7 @@ SETTINGS = {
     "warmup": 0.04, "first_drop": 0.8, "first_factor": 0.316, "second_drop": 0.9, "second_factor": 0.1,
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
+    "neurons": True, "cautious": True,
 }
 SCHEDULES = ("steps", "linear", "constant")
 
@@ -119,7 +121,8 @@ class ByPart(Optimizer):
         self.weight_decay = settings["weight_decay"] / run.readings
         self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
-                                      settings["table_lr_factor"], settings["vector_lr_factor"])
+                                      settings["table_lr_factor"], settings["vector_lr_factor"],
+                                      bool(settings["neurons"]), bool(settings["cautious"]))
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"
