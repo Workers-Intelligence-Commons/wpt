@@ -3881,3 +3881,13 @@ store itself. What remains:
    0.03, since at 37 tokens per parameter the data term weighs as much as
    the size term (12/6), and a full distribution per token is more signal
    per token.
+
+### The person's view on the store (12/12)
+
+The store is a lookup that can live on disk or in the system's memory,
+not in the accelerator's memory, and it costs a few lookups per token,
+not compute. So it should count in the usage footprint mostly as disk,
+not as parameters held. This answers the comparison above: weights and
+store do not cost the same kind of bytes, so "per doubling of the
+footprint" compares two currencies. Being worked out: a disk term with
+its own weight, and the lookups counted in the time per token.
