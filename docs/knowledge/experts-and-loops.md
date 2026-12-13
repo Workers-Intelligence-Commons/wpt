@@ -302,6 +302,25 @@ loops at small sizes, and half against it.
   layers loses whether or not its passes drift, and the loss comes from
   sharing itself: the looped first layer, or the shared weights' rate.
   **measured here**, one seed each; the cause left is a **hypothesis**.
+- **On a task that needs depth, a loop gives back most of the depth it
+  replaces, even at about 300,000 parameters.** On 2-hop induction (8
+  symbols, 64 positions), 6 layers of width 32 reached 0.68 accuracy run
+  once, 0.95 with their first 3 run 3 times (0.93 with the decay of 1/4),
+  and 0.98 as 11 layers run once; the loop adds no parameter, the 11
+  layers 73% more. **measured here**, two seeds per arm, the best of three
+  rates each. So a loop that loses on text at that size does not lose by
+  a fault of looping: the text, at that size and 100 tokens per
+  parameter, asks less of sequential depth than of stored knowledge,
+  which a loop does not add. **hypothesis** for that last step.
+- **A looped model with a learned mix of residual sources and routed
+  experts is fragile at a high learning rate.** At the highest rate
+  tried, the looped arms collapsed on one seed of two, while the same
+  model run once, the deeper model, and the loop with one residual group
+  and hash-chosen experts trained on both. **measured here**, one task,
+  two seeds: a lead, not a law. The shared weights take the summed
+  gradient of every pass, so their effective step grows with the number
+  of passes, and a learned mix or a router amplifies a large step.
+  **hypothesis**
 - **Half the depth of a small model costs about what its footprint
   saves.** Removing 5 of 11 layers (43% of the parameters outside the
   vocabulary table, which stays) raised hand-written bits per byte by 0.046
@@ -690,7 +709,20 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   The half depth's seeds 1 and 2 (`0326`, `0327`, against `0310` and
   `0311`): 2.5648 against 2.5162 and 2.5590 against 2.5515.
 
+- The loop's positive control (`scripts/loop_control.py`, laptop
+  processor, branch `hill-loopcontrol`, two seeds per arm, AdamW at 1e-3,
+  3e-3 and 1e-2, 1,200 updates of 32 sequences of 64 positions): best
+  mean accuracy past the first quarter, 6 layers once 0.677, looped 0.947,
+  looped with the decay 0.928, 11 layers 0.976, looped with one residual
+  group and hash-chosen experts 1.000; the looped arms at 1e-2: 0.348 and
+  1.000, 0.350 and 1.000.
+
 ## Open
+
+- **What makes the loop stable: the residual mix or the routers.** A
+  loop with one residual group and routed experts, and one with the full
+  mix and hash-chosen experts, on the same task at the highest rate: the
+  one that collapses names the cause.
 
 - **Why a loop loses below 1M parameters.** The decay did not help
   (Answer), so the suspects are the looped first layer, which Hyperloop

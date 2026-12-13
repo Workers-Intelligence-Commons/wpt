@@ -4912,3 +4912,37 @@ written above.
 0.36 (positions 32 to 63: 0.33), too hard at this budget. The control
 runs at 2 hops: every arm, rates 1e-3, 3e-3 and 1e-2, seeds 0 and 1,
 one process per arm on the laptop's processor, from 11:00.
+
+**Results of the loop's positive control (13/12, about 13:00).** 2 hops,
+accuracy past the first quarter, best rate per arm by its mean over seeds
+0 and 1 (each seed's figure in brackets):
+- `half` (6 layers once): 0.677 at 1e-2 (0.691, 0.663);
+- `loop` (first 3 run 3 times): 0.947 at 3e-3 (0.981, 0.913);
+- `decay` (loop, 1/4): 0.928 at 3e-3 (0.857, 0.999);
+- `deep` (11 layers once): 0.976 at 1e-2 (0.956, 0.997);
+- `plain` (loop, one residual group, no routed layer): 1.000 at 1e-2
+  (1.000, 1.000), and at least 0.999 at every rate but one seed of 1e-3.
+
+As predicted: `deep` beats `half`, and `loop` and `decay` beat `half` by
+about 0.27 and come within 0.03 to 0.05 of `deep`, at the parameters of
+`half`. **The loop's code works**: on a task that needs depth, the
+same 6 layers looped give back most of what 5 more layers give. So the
+loop's loss on text at this size is not a fault of its passes, its
+decay or its sums.
+
+What else it shows, one task and two seeds, so a lead and not a law:
+- At the highest rate (1e-2), `loop` and `decay` each collapsed on seed 0
+  (0.348 and 0.350, the floor of positions answered by copying) and
+  reached 1.000 on seed 1, while `half`, `deep` and `plain` trained at
+  that rate on both seeds. A looped model with the family's residual mix
+  and routed experts is the one that breaks at a high rate, which fits
+  the reading of the text curves (the loop leads early, then falls
+  behind) and is what `32-t100-hyperloop-decay-lr4` tests on text.
+- `plain` beats every arm, `deep` included, and never collapses. It
+  changes two things at once (one residual group, and every layer's
+  experts chosen by hash in place of a router), so which of the two makes
+  the loop stable is not told apart; a loop with one of them each would.
+- What it changes: the loop stays open on text at this size, under two
+  leads: the rate (the queued lr4 trial), and the residual mix or the
+  routers (a text trial of `plain`'s loop, worth running if lr4 does not
+  close the gap).
