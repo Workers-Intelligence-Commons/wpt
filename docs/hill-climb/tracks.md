@@ -5539,3 +5539,18 @@ at 0.032, a Zipf Markov chain of 1,024 tokens, CPU.
 - While it runs: count the speed and the hours of each rung; write the
   rented card's setup; read the coordinate check's two doubts against
   the attention's shape (one key-value head of a fixed 128).
+
+### Next, chosen by the person 13/12 (not started: the person first wants to talk about depth)
+
+1. The attention's drift with width in the coordinate check: grow the
+   key-value head (or the number of key-value heads) with the width and
+   see whether the drift goes (laptop CPU).
+2. Depth transfer with the layer kinds kept in proportion, not sparse
+   layers alone (laptop CPU).
+3. The precision to ship at: the reference and a width-128 model read at
+   8 and 4 bits, rounding only (a few minutes of evaluation on the GPU).
+4. The counted N-gram store on the ladder: how its gain moves with size.
+5. Loops reopened on the ladder, above 4M.
+The person's word: these mostly check what is already known; they want
+large changes of architecture, and said so again ("j'en ai marre de me
+répéter").
