@@ -99,6 +99,17 @@ is one run of the model with two tables and two of the model with one.
   most about 2% of the table: the lever is the vocabulary's size, not
   its cleaning.
 
+- **Starting a merged token's row from its parts' rows does almost
+  nothing once the model has read 100 tokens per parameter.** Each
+  learned row turned halfway from its random draw toward 0.8 · left +
+  0.6 · right of the two tokens its merge joins: hand-written texts
+  0.011 bits per byte better, at about 1M parameters, width 32 and a
+  vocabulary of 16,384, under one seed spread of a difference. **measured
+  here**, one seed. The start is washed out because every row is updated
+  thousands of times; where rows are seen rarely (fewer tokens per
+  parameter, a larger vocabulary against the text read) it should count
+  for more. **hypothesis**
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
@@ -216,6 +227,10 @@ cannot settle the gap in loss, 0.06.
   never-seen ones include line ends written `\r\n` that the corpus texts
   do not hold, and mid-word pieces such as ` toget`; 3.359 bytes per token
   on these texts.
+
+- The start from the parts (cobaye `32-t100-parts`, order `0329`, commit
+  c6e488dcbb, one seed): 2.4938 bits per byte on hand-written texts
+  against `0309`'s 2.5047.
 
 ## Open
 

@@ -44,6 +44,20 @@ the tokens the model read. Learned tables read by the last tokens, as in
   with large language models still lower their perplexity (*Infini-gram*,
   2024, arXiv 2401.17377; *kNN-LM*, 2019, arXiv 1911.00172, with stored
   hidden states instead of counts), so the gain does not vanish at once.
+- **Training the weights through a store counted on their own training
+  text makes the pair worse, not better.** With the loss taken on the mix
+  of model and store, each place's own count left out, the weights gave
+  up 0.60 bits per token alone, and the mix at use was 0.16 bits per token
+  worse on held-out text and 0.079 bits per byte worse on hand-written
+  texts than the plain model with the same store, at about 1M parameters
+  and 100 tokens per parameter. **measured here**, one seed. The
+  mechanism is a **hypothesis** with evidence: leaving one count out does
+  not make training text new to the store, since repeats within a
+  document and near-copies across documents stay counted. The training
+  mix reached 3.0 to 3.6 nats while the same mix on held-out text gives
+  3.81, so the weights learned to cede what the store will not cover on
+  new text. A store that training reads must be blind to the text being
+  trained on, as cross-fitting makes it (Open).
 
 ## Evidence
 
@@ -72,7 +86,21 @@ the tokens the model read. Learned tables read by the last tokens, as in
   and the hand-written texts, which the corpus never held, are where the
   gain was read for that reason.
 
+- Training through the store (cobaye `32-t100-through`, order `0328`,
+  commit c6e488dcbb, one seed, RTX 5080 Laptop): with its refit store
+  2.4188 bits per byte on hand-written texts against `0309` with its
+  store 2.3399; held-out 6.855 bits per token alone and 5.492 mixed,
+  against 6.252 and 5.335. The λ refit at use moved by a few hundredths
+  from `0309`'s, so the mix's weights are not the cause.
+
 ## Open
+
+- **Cross-fitting.** The store a training place reads counted only on
+  the other half of the tokens, split at a document's end: training then
+  sees the store as new text sees it. Better than the plain model with
+  its store says the leak was the cause and training through a store is
+  worth having; still worse by a seed spread or more closes training
+  through the store at this size.
 
 - The whole `pretraining` battery on a model with a store: its
   guardrails, recall and copying above all, which a store could help or

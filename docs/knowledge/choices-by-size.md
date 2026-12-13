@@ -199,7 +199,10 @@ direction for most choices and a value for few.
   nothing is measured under 191M
   ([experts-and-loops.md](experts-and-loops.md)). **published, one
   source**. At 45M parameters, 2 loops with a lookup table lower the loss
-  by 0.14 for 3 times the compute. **measured here**, one run each
+  by 0.14 for 3 times the compute. **measured here**, one run each. At
+  about 1M parameters and width 32, a loop over the first layers loses
+  about 0.11 bits per byte against the deeper model, with or without the
+  decay. **measured here**, one seed each
 - **Lookup tables that grow slower than the model.** The gain of a table
   shrinks as the model grows; a table of 13.0M parameters lowers the loss
   of a model of 61.6M by 0.05, and one 16 times smaller does nothing

@@ -157,6 +157,20 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   abstract), so the harm grows with the weight given to early layers;
   the weight at which it vanishes is not measured.
 
+- **Four parts of the recipe each do nothing visible at about 1M
+  parameters and 100 tokens per parameter**, each removed from the
+  reference once: In-Place TTT (+0.003 bits per byte on hand-written
+  texts), NorMuon's row normalization (+0.004), weight decay only where
+  it agrees with the update (+0.004), each predicted within ±0.02; and
+  two cost something: the rate held constant with the last states
+  averaged in place of the drops (+0.055, predicted +0.02 to +0.06), and
+  one residual group in place of the reference's 22 (+0.031, predicted
+  +0.01 to +0.05). **measured here**, one seed each, every gap under
+  three seed spreads of a difference. None of the four saves enough
+  footprint or compute for its removal to show on the cost-adjusted
+  score, so their worth is not settled here and is left to sizes where
+  their published gains were measured.
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
@@ -254,6 +268,11 @@ exists under the id or address given.
   hand-written texts 2.9115 against 2.5047, held-out 2.262 against 1.810,
   end of text 2.861 against 2.768; the head is read 11 times per token in
   training.
+
+- The removals (cobaye `32-t100-nottt`, `-muon`, `-plaindecay`,
+  `-constant`, `-oneresidual`, orders `0317` to `0321`, commit
+  aa0cd94a53, one seed each): hand-written texts 2.5075, 2.5090, 2.5084,
+  2.5601 and 2.5362 against `0309`'s 2.5047.
 
 ## Open
 

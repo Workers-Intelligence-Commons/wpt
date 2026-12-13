@@ -294,16 +294,25 @@ loops at small sizes, and half against it.
   spreads of a difference, so its sign is likely and its size not
   settled. It agrees with the drift bound above: with no decay, the
   second and third passes see inputs the shared layers never saw in the
-  first, and the extra compute harms instead of helping. It does not
-  test Hyperloop's shape, which decays each pass and keeps its first
-  block unshared; that trial (the same loop with a decay of 1/4) is
-  under Open. **hypothesis** for the cause.
+  first, and the extra compute harms instead of helping. **refuted** as
+  the cause at this size: the same loop with each extra pass decayed
+  toward the loop's input by 1/4, Hyperloop's decay, read the same texts
+  0.007 worse than the plain loop (predicted 0.05 to 0.10 better), one
+  seed. So below about 1M parameters and width 32, a loop over the first
+  layers loses whether or not its passes drift, and the loss comes from
+  sharing itself: the looped first layer, or the shared weights' rate.
+  **measured here**, one seed each; the cause left is a **hypothesis**.
 - **Half the depth of a small model costs about what its footprint
   saves.** Removing 5 of 11 layers (43% of the parameters outside the
   vocabulary table, which stays) raised hand-written bits per byte by 0.046
   and lowered the footprint term by 0.031, so the cost-adjusted score
   moved by 0.001, at about 1M parameters and 100 tokens per parameter.
-  **measured here**, one seed.
+  On three seeds, each against the reference of its own seed: bits per
+  byte +0.046, +0.049, +0.008 (mean +0.034), cost-adjusted +0.001,
+  +0.004, -0.037 (mean -0.011). **measured here**, three seeds. At 100
+  tokens per parameter the last layers of a small model are worth about
+  what they weigh, so depth there is a trade-off on the cost-adjusted
+  score, not a gain.
 
 ## Evidence
 
@@ -677,16 +686,18 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   orders `0309`, `0323`, `0324`, seed 0, RTX 5080 Laptop, commit
   3b6e8979af): hand-written texts 2.5047, 2.5505 and 2.6168 bits per
   byte; held-out 1.810, 1.862 and 1.948; footprint terms 1.989, 1.958
-  and 1.958.
+  and 1.958. With the decay 1/4 (`0325`, commit d9214dd7d6): 2.6240.
+  The half depth's seeds 1 and 2 (`0326`, `0327`, against `0310` and
+  `0311`): 2.5648 against 2.5162 and 2.5590 against 2.5515.
 
 ## Open
 
-- **Hyperloop's decay at this size.** The same 6 layers looping their
-  first 3 with each pass after the first starting from h0 + 0.25 (out -
-  h0) (cobaye `32-t100-hyperloop-decay`): better than the plain loop by
-  0.05 or more says the drift was the cause; no better says the looped
-  first layer or the shared weights' learning rate is, and the unshared
-  first block is the next build.
+- **Why a loop loses below 1M parameters.** The decay did not help
+  (Answer), so the suspects are the looped first layer, which Hyperloop
+  keeps unshared, and the shared weights' learning rate. Not worth a run
+  at this size while a loop costs about 0.11 bits per byte and the half
+  depth it would replace costs 0.03; worth one at a size where the
+  published gain holds (240M and up), to find where the crossover lies.
 
 - **Sharing keys and values between passes on the tokens written.** A
   measure reads the prompt with each pass's own keys and values and the
