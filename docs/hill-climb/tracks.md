@@ -5352,3 +5352,12 @@ first rented hour measures how fast our models of 3M to 50M run there.
   near-copies of the first; the gates' values at the end of training,
   read from the model folder, would say how far they opened.
 - `0348`, the same gate with the loop in the middle, ends near 15:20.
+- **The doubt on `0347` settled from its weights** (runs/hill/gates.py on
+  the PC, no training). For inputs of unit RMS, both gates' F·z and G·z
+  have an RMS of 4.5 to 5.5, where tanh saturates: at the end the gates
+  are wide open and nearly binary, each coordinate either dropping h0 (κ
+  near 0) or doubling it (κ near 2) and taking or subtracting the whole
+  message (γ near ±1). The passes did read each other; the gate learned
+  a hard switch rather than a soft mix. Inkling's own bottleneck is 64 at
+  width 2,304 and it trains far longer; whether a saturating gate helps
+  at this size is not what this trial can say beyond its loss.
