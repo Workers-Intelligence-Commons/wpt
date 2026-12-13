@@ -29,7 +29,8 @@ m_L = n_layer / base_depth:
   so the input side's multiplier does not depend on the width and the
   width lives in the output multiplier alone (Cerebras' muP guide; Tensor
   Programs V with tied tables);
-- the queries of Attention Residuals and the routers read a sum over the
+- the queries of Attention Residuals and the routers (the experts' and the
+  latent steps' halting router, latent.Router) read a sum over the
   width, as a readout does: rate times 1/m_N, and a router starts at
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
@@ -47,6 +48,7 @@ from dataclasses import dataclass
 import torch
 
 from .experts import Experts
+from .latent import Router
 from .residuals import Mix
 
 STANDARD, COMPLETE = "standard", "complete"
@@ -132,6 +134,8 @@ def kinds(model):
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
                 if router is not None:
                     found[id(router.weight)] = "router"
+        elif isinstance(module, Router):  # the latent steps' halting router
+            found[id(module.linear.weight)] = "router"
     return found
 
 

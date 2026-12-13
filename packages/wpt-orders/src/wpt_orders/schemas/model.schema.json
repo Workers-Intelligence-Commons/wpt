@@ -188,7 +188,13 @@
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
-                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"}
+                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"},
+        "latent_steps": {"type": "integer", "minimum": 0,
+                         "description": "l_max: each token runs this many latent steps after its own pass, each a pass of every layer from the step before's output at the token, its attention layers reading every step so far of the tokens so far; the output head reads a mixture of the steps weighed by a router's probabilities of going on, and the training loss adds the router's halting penalty (Pretraining with Token-Level Adaptive Latent CoT, arXiv 2602.08220); every step runs, in training and in generation: the layers' training compute times l_max + 1, the attention's more; not with loops or layer_losses; absent or 0: none"},
+        "latent_weight": {"type": "number", "minimum": 0,
+                          "description": "with latent_steps: lambda, the weight of the halting penalty in the training loss; absent: 0.4"},
+        "latent_power": {"type": "number", "exclusiveMinimum": 0,
+                         "description": "with latent_steps: beta, the power of the target's probability that weighs each step's halting penalty; absent: 10"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

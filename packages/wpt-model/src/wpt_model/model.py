@@ -54,6 +54,14 @@ closed at the start; the message here is that output itself, where
 Inkling's is a learned mix of the pass before's blocks.
 Open to review: no exit gate learns when to stop (Ouro's).
 
+Latent steps (latent.py; Pretraining with Token-Level Adaptive Latent
+CoT, arXiv 2602.08220): with config.latent_steps = l, every layer runs
+l + 1 times, each step from the step before's output, its attention
+layers reading every earlier step of the tokens so far; the output head
+and the multi-token prediction block read a mixture of the steps that a
+router weighs (latent_router), and the training loss adds the router's
+halting penalty. Generation runs every step of each token read.
+
 Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5): with config.loop_kv, every pass starts from the
 embedding, and in each pass after the first the window and exact layers
 read the earlier tokens through the keys and values their Memory makes of
@@ -123,6 +131,7 @@ from .store import Store
 from . import table_parts, transfer
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
+from .latent import Router, Stepped, Thoughts, exits, mixture
 from .spelling import Spelled, Spelling
 from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
 from .graphs import WindowGraphs
@@ -152,7 +161,7 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("
             (("final_norm",), FINAL_NORM),
             (("attention",), ATTENTION), (("attention_norm",), ATTENTION),
             (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
-            (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
+            (("experts", "depth"), ROUTERS), (("latent_router",), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
             (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS))
@@ -535,6 +544,9 @@ class WPT(nn.Module):
             with drawn_as("loop-gates"):
                 self.loop_gates = nn.ModuleList(LoopGate(config.d_model, config.loop_message)
                                                 for _ in range(config.loops))
+        if config.latent_steps:  # whether each token goes on to its next latent step
+            with drawn_as("latent-router"):
+                self.latent_router = Router(config.d_model)
         self.final_norm = output_norm(config)
         with drawn_as("head"):
             self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
@@ -709,7 +721,8 @@ class WPT(nn.Module):
             raise ValueError("targets after next need next_tokens")
         self.replayed = (targets is not None and len(targets) > 1 and self.graphs is not None and idx.is_cuda
                          and self._whole(sequence) and record is None and replay is None and not features
-                         and not self.recompute and not self.config.loop_kv and mix is None)
+                         and not self.recompute and not self.config.loop_kv and mix is None
+                         and not self.config.latent_steps)
         if self.replayed:
             return self.graphs.losses(idx, next_tokens, targets, by_pass)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
@@ -792,9 +805,11 @@ class WPT(nn.Module):
         prediction one."""
         if len(targets) > 1:
             ahead = self._running(self.mtp, sequence)(hidden, self._embed(next_tokens), sequence)
-        if exited is None:
+        if exited is None or isinstance(exited, Thoughts):
             each = [self._summed(self.final_norm(hidden), targets[0], code, mix)]
             found = [each[0]]
+            if isinstance(exited, Thoughts) and len(targets) > 1:  # the training loss: the halting penalty too
+                found[0] = found[0] + self._halting(exited, targets[0])
         else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
             each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0], code, mix)
                     for exit in exited]
@@ -808,6 +823,27 @@ class WPT(nn.Module):
         if by_pass:
             found.append(torch.stack([torch.as_tensor(one).detach().float() for one in each]))
         return tuple(found)
+
+    def _halting(self, thoughts, targets):
+        """The correctness-aware halting penalty of the latent steps
+        (latent.py; the paper's Eq. 10), summed over the tokens:
+        latent_weight x sum_k g^(k) sg(p^(k))^latent_power over every step
+        but the last, p^(k) the probability the head gives the target from
+        that step's output alone (without the memory head or a store)."""
+        config = self.config
+        total = 0
+        for h, g in zip(thoughts.states, thoughts.gates):
+            with torch.no_grad():
+                p = self._target_probability(self.final_norm(h), targets)
+            total = total + (g * p.pow(config.latent_power)).sum()
+        return config.latent_weight * total
+
+    def _target_probability(self, hidden, targets):
+        """The head's probability of each target (B, t), FP32, CHUNK tokens at a time, without gradients."""
+        flat, wanted = hidden.reshape(-1, hidden.shape[-1]), targets.reshape(-1)
+        found = [torch.exp(-F.cross_entropy(self.head(flat[a:a + CHUNK]).float(), wanted[a:a + CHUNK],
+                                            reduction="none")) for a in range(0, len(wanted), CHUNK)]
+        return torch.cat(found).view(targets.shape)
 
     def _summed(self, hidden, targets, code=None, mix=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)
@@ -881,6 +917,8 @@ class WPT(nn.Module):
         last pass's the final hidden states; None otherwise."""
         if self.config.loop_kv:
             return self._recalled(idx, record, replay, sequence, features, exits)
+        if self.config.latent_steps:
+            return self._thought(idx, record, replay, sequence, features, exits)
         canonical = self.canonical[idx]
         embedding = self._embed(idx)
         weights = self.config.pass_weights
@@ -934,6 +972,42 @@ class WPT(nn.Module):
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
+
+    def _thought(self, idx, record, replay, sequence, features, exits):
+        """_hidden, for a model with latent steps (latent.py): each step a
+        pass of every layer from the step before's output (the first from
+        the embedding), at its own place (latent.Stepped), its routes kept
+        under its number as a loop's passes are. The final hidden states
+        are the mixture of the steps' outputs the router weighs; the
+        features, the last step's layers' (the last layer's, that mixture).
+        The exits, with exits: the steps' outputs and gates (latent.Thoughts)
+        the halting penalty reads; None otherwise."""
+        canonical = self.canonical[idx]
+        embedding = self._embed(idx)
+        last, tables = self.config.latent_steps, {}
+        first, states, gates = embedding, [], []
+        for step in range(last + 1):
+            out, found, _ = self._pass(first, idx, canonical, embedding, record, replay,
+                                       Stepped(sequence, step, tables), step, features if step == last else ())
+            states.append(out)
+            if step < last:
+                gates.append(self.latent_router(out))
+            first = out
+        hidden = mixture(states, gates)
+        if len(self.layers) in features:
+            found[len(self.layers)] = hidden.float()
+        found = torch.cat([found[number] for number in features], -1) if features else None
+        return hidden, found, Thoughts(states, gates) if exits else None
+
+    def latent_exits(self, idx, sequence=None):
+        """Each token's probability of stopping after each latent step
+        (K, B, T), FP32 (latent.exits): what the router decides, to read how
+        many steps tokens take. None without latent steps."""
+        if not self.config.latent_steps:
+            return None
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
+            _, _, thoughts = self._thought(idx, None, None, WHOLE if sequence is None else sequence, (), True)
+        return exits(thoughts.gates)
 
     def _traverse(self, ids, place, features):
         """One pass of a loop KV model over ids at place, as generation reads
