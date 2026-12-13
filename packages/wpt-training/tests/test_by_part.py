@@ -565,3 +565,25 @@ def test_the_test_family_s_model_trains_with_a_falling_loss():
     assert all(math.isfinite(value) for value in losses)
     assert losses[-1] < 0.5 * losses[0]
 
+
+
+def test_radial_remove_takes_the_matrices_decay_away_and_accumulate_reads_their_rate_at_each_evaluation():
+    # MuonGS: the matrices do not decay unless radial_decay, the vectors keep theirs; accumulate adds the rate the
+    # matrices accumulated and their weights' RMS to each evaluation's note
+    model = WPT(ModelConfig(**TINY))
+    decays = {g["muon"]: g["weight_decay"] for g in by_part(model, radial="remove").optimizer.param_groups
+              if g["weight_decay"] or g["muon"]}
+    assert decays == {True: 0.0, False: 0.1}
+    kept = by_part(model, radial="remove", radial_decay=True).optimizer.param_groups
+    assert {g["weight_decay"] for g in kept if g["muon"]} == {0.1}
+    method = by_part(model, accumulate=True, average_states=0)
+    for p in model.parameters():
+        p.grad = torch.randn_like(p)
+    method.before_update(1)
+    method.optimizer.step()
+    assert " | C mean " in method.evaluated(1, 3.0).note and " | matrix RMS " in method.evaluated(1, 3.0).note
+    assert " | C mean " not in by_part(model, average_states=0).evaluated(1, 3.0).note
+    with pytest.raises(PluginError, match=r"radial 'tangent': one of keep, remove"):
+        read_text(radial="tangent")
+    with pytest.raises(PluginError, match=r"radial_decay: only with radial"):
+        read_text(radial_decay=True)

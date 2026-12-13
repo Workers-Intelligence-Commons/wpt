@@ -157,3 +157,74 @@ def test_muon_s_update_and_the_decay_everywhere_follow_their_algorithms(neurons,
             weight[j] = weight[j] - lr * (u + wd * kept * weight[j])
         rule.step()
     assert torch.allclose(p.detach(), weight.view(p.shape), atol=1e-5)
+
+
+@pytest.mark.parametrize("radial_decay", [False, True])
+def test_muongs_takes_each_matrix_s_part_along_itself_out_of_its_update(radial_decay):
+    # MuonGS's Algorithm 1 on NorMuon's update, each head on its own: U - (<W, U>_F / |W|_F^2) W, no scaling back,
+    # no decay on the matrix unless radial_decay (then the cautious decay after the step); a head at 0 stays as
+    # NorMuon moves it. Each head's step is tangent to it, so without decay its norm grows
+    torch.manual_seed(0)
+    view = (3, 6, 4)
+    p = torch.nn.Parameter(torch.randn(18, 4))
+    with torch.no_grad():
+        p[12:] = 0  # the third head at 0
+    lr, wd, mu = 0.1, 0.1, 0.95
+    rule = NorMuonAdamW([("w", p, "matrix", view)], lr, wd, mu, radial="remove", radial_decay=radial_decay)
+    weight, momentum, rows = p.detach().clone().view(view), torch.zeros(view), torch.zeros(view[:2])
+    for _ in range(3):
+        p.grad = torch.randn_like(p)
+        grad = p.grad.view(view)
+        momentum = mu * momentum + grad
+        for j in range(view[0]):
+            O = orthogonalize((grad[j] + mu * momentum[j])[None])[0]
+            rows[j] = 0.95 * rows[j] + 0.05 * (O * O).mean(dim=1)
+            O = O / (rows[j].sqrt() + 1e-8)[:, None]
+            u = 0.18 * math.sqrt(O.numel()) * O / O.norm()
+            if weight[j].any():
+                u = u - (weight[j] * u).sum() / weight[j].square().sum() * weight[j]
+                assert abs((weight[j] * u).sum()) < 1e-5
+            if radial_decay:
+                u = u + wd * agreeing(u, weight[j]) * weight[j]
+            before = weight[j].norm()
+            weight[j] = weight[j] - lr * u
+            if not radial_decay:
+                assert weight[j].norm() >= before
+        rule.step()
+    assert torch.allclose(p.detach(), weight.view(p.shape), atol=1e-5)
+
+
+def test_each_matrix_accumulates_the_rate_over_its_norm_and_its_weights_do_not_change():
+    # accumulate: C += lr 0.18 sqrt(rows columns) / |W|_F, W before the update, a head at 0 adding nothing; the
+    # weights move as without it
+    torch.manual_seed(0)
+    view = (2, 6, 4)
+    p, q = (torch.nn.Parameter(torch.randn(12, 4)) for _ in range(2))
+    with torch.no_grad():
+        p[6:] = 0
+        q.copy_(p)
+    counting = NorMuonAdamW([("w", p, "matrix", view)], 0.1, 0.1, accumulate=True)
+    plain = NorMuonAdamW([("w", q, "matrix", view)], 0.1, 0.1)
+    assert counting.accumulated() is None and plain.accumulated() is None
+    expected = torch.zeros(2)
+    for _ in range(3):
+        p.grad = torch.randn_like(p)
+        q.grad = p.grad.clone()
+        norms = p.detach().view(view).norm(dim=(1, 2))
+        expected += torch.where(norms > 0, 0.1 * 0.18 * math.sqrt(24) / norms.clamp_min(1e-30), 0.0)
+        counting.step()
+        plain.step()
+    assert torch.equal(p, q)
+    found = counting.accumulated()
+    assert found["mean"] == pytest.approx(expected.mean().item(), rel=1e-5)
+    assert found["min"] == pytest.approx(expected.min().item(), rel=1e-5)  # the head at 0 from its second update
+    assert found["max"] == pytest.approx(expected.max().item(), rel=1e-5)
+    assert found["weight_rms"] == pytest.approx(p.detach().square().mean().sqrt().item(), rel=1e-5)
+
+
+def test_radial_takes_keep_or_remove_and_its_decay_only_with_remove():
+    p = torch.nn.Parameter(torch.randn(4, 4))
+    with pytest.raises(ValueError, match=r"radial 'tangent': one of keep, remove"):
+        NorMuonAdamW([("w", p, "matrix", (1, 4, 4))], 0.1, 0.1, radial="tangent")
+    with pytest.raises(ValueError, match=r"radial_decay: only with radial \"remove\""):
+        NorMuonAdamW([("w", p, "matrix", (1, 4, 4))], 0.1, 0.1, radial_decay=True)

@@ -10,7 +10,16 @@ at vector_lr_factor times the rate, both with cautious weight decay (only
 where the update and the weight have the same sign), and Adam at
 table_lr_factor times the rate, with no weight decay, for Engram's
 tables. `neurons` false: plain Muon's update, the rows not normalized one by
-one; `cautious` false: the decay everywhere. Only the parameters the step trains are in it:
+one; `cautious` false: the decay everywhere. `radial` "remove": MuonGS
+(arXiv 2610.37647), each matrix update's part along its matrix taken out
+after NorMuon's row normalization, and the matrices without decay unless
+`radial_decay` (the vectors keep theirs); "keep", the default, NorMuon's
+update as it is. `accumulate` true: each evaluation's line and record also
+give the rate the matrices accumulated (the sum of lr x 0.18 / RMS(W) over
+the updates: its mean, least and most over the matrices) and the RMS of all
+their weights, with or without the radial step, read from the optimizer's
+state, which a resumed step carries (wpt_model.optimizer).
+Only the parameters the step trains are in it:
 those of the parts it locks, and of the parts its method never reaches,
 are not.
 
@@ -69,6 +78,7 @@ import math
 import torch
 
 from wpt_model import NorMuonAdamW
+from wpt_model.optimizer import RADIAL
 
 from wpt_training import Optimizer, PluginError, Verdict
 
@@ -81,6 +91,7 @@ SETTINGS = {
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
     "neurons": True, "cautious": True,
+    "radial": "keep", "radial_decay": False, "accumulate": False,
 }
 SCHEDULES = ("steps", "linear", "constant")
 
@@ -100,6 +111,10 @@ def check(settings):
     for key in ("warmup", "average_every"):
         if not 0 < settings[key] <= 1:
             raise ValueError(f"{key} {settings[key]}: a share of the updates, above 0 and at most 1")
+    if settings["radial"] not in RADIAL:
+        raise ValueError(f"radial {settings['radial']!r}: one of {', '.join(RADIAL)}")
+    if settings["radial_decay"] and settings["radial"] != "remove":
+        raise ValueError("radial_decay: only with radial \"remove\", whose matrices otherwise do not decay")
     if settings["average_states"] < 0:
         raise ValueError(f"average_states {settings['average_states']}: 0 or more states")
     if not 0 <= settings["average_beta"] < 1:
@@ -123,14 +138,18 @@ class ByPart(Optimizer):
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
                                       settings["table_lr_factor"], settings["vector_lr_factor"],
                                       bool(settings["neurons"]), bool(settings["cautious"]),
-                                      model.optimizer_scales() if hasattr(model, "optimizer_scales") else None)
+                                      model.optimizer_scales() if hasattr(model, "optimizer_scales") else None,
+                                      settings["radial"], bool(settings["radial_decay"]), bool(settings["accumulate"]))
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"
                 + (f", warm-up {self.warmup:,} updates" if settings["schedule"] != "constant" else "")
                 + f"; weight decay {self.weight_decay:g}"
                 + (f" (weight_decay {settings['weight_decay']:g} over {run.readings} readings)"
-                   if run.readings > 1 else ""))
+                   if run.readings > 1 else "")
+                + (f"; radial step on the matrices (MuonGS), "
+                   + ("their decay kept" if settings["radial_decay"] else "no decay on them")
+                   if settings["radial"] == "remove" else ""))
         self.oldest = None  # the update of the average's oldest state
         if settings["average_states"]:
             every = self.every
@@ -192,6 +211,10 @@ class ByPart(Optimizer):
 
     def evaluated(self, step, val_loss):
         note = f" | lr x{self.factor(step):.3f}"
+        accumulated = self.optimizer.accumulated()
+        if accumulated is not None:
+            note += (f" | C mean {accumulated['mean']:.4g} min {accumulated['min']:.4g} max {accumulated['max']:.4g}"
+                     f" | matrix RMS {accumulated['weight_rms']:.4g}")
         if self.oldest is not None:  # the step keeps the average
             return Verdict(best=False, stop=False, note=note)
         if self.min_improve is None:
