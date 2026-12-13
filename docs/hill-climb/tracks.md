@@ -4946,3 +4946,57 @@ What else it shows, one task and two seeds, so a lead and not a law:
   leads: the rate (the queued lr4 trial), and the residual mix or the
   routers (a text trial of `plain`'s loop, worth running if lr4 does not
   close the gap).
+
+### Results of queue 7 (read 13/12, 12:50)
+
+**The GPU sat idle again from 11:15 to 12:55**: queue 7 ended on `0337`
+with nothing after it while I waited on the synthetic control. Its tail
+now always holds seeds of an open trial.
+
+- **`32-t100-grow` on three seeds** (`0331`, `0332`, `0333`, each against
+  the reference of its seed): +0.012, +0.016, -0.045, mean -0.006, every
+  verdict "not shown". Predicted 0.00 to -0.03: the mean sits inside, and
+  no effect is seen. Growing in depth after 1/9 of the updates neither
+  harms nor helps at 100 tokens per parameter; as a speed gain it should
+  show only at fewer tokens per parameter. Closed here.
+- **`32-t100-vocabgrow` on three seeds** (`0330`, `0334`, `0335`): +0.015,
+  -0.008, -0.052, mean -0.015, every verdict "not shown". Predicted -0.01
+  to -0.04: the mean sits inside, but the written rule (a gain past 0.034
+  at 3 seeds) is not met, so no gain is shown. The tied-rows version is
+  closed; the published curriculum (a stage that reads and predicts the
+  smaller vocabulary) is not tested by it.
+- **`0322` delta2** (two window layers made Gated DeltaNets): +0.004,
+  cost-adjusted +0.001, "not shown". Neutral at this size and window.
+- **`0328` through, the model alone**: +0.173, "worse", as predicted
+  (alone clearly worse); it fits readings (a) and (b).
+- **`0336` through, cross-fitted**: with its store 2.3679 against `0309`
+  + store 2.3399, +0.028, "not shown". Predicted -0.00 to -0.05: missed.
+  Refuted only past +0.034: not met. Cross-fitting took back 0.051 of the
+  0.079 lost, which confirms the leak as most of the cause, but the
+  weights trained through a store do no better than weights trained
+  alone and given the store after. Seeds 1 and 2 run next, so the trial
+  closes on its written rule.
+- **`0337` the decayed loop at a quarter of the rate**: 2.6015, -0.022
+  against `0325` (predicted about -0.07; refuted under -0.034). Refuted:
+  the rate is not what makes the loop lose on text.
+
+**The synthetic control (above) and `0337` together.** The loop code works
+(on 2-hop induction it gives back almost all the depth it replaces), and a
+lower rate does not save it on text. Its best arm in the control had one
+residual group and every expert routed by hash. Two readings remain:
+(a) Attention Residuals' learned mix or the learned routers make the
+loop's passes disagree, which the control's best arm removes; (b) at
+about 0.5M parameters outside the table, the loss on text is bound by
+what the weights can store, and a loop adds computation, not storage, so
+it cannot help there, while the control's task needs computation only.
+
+**`32-t100-half-plain` and `32-t100-hyperloop-plain` (written before they
+run).** `-half` and `-hyperloop` (plain loop) with one residual group and
+every layer's experts routed by hash; the loop against the half at equal
+parameters, each with the same change.
+- Predicted, if (a): the loop beats the half by 0.034 or more.
+- Predicted, if (b): the loop no better than the half, or worse, as under
+  Attention Residuals (+0.066).
+- Refuted (a) when the loop is not better than the half by one seed
+  spread of a difference; then (b) stands as the reading, and the loop
+  is closed on text below the sizes where its published gain was seen.
