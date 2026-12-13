@@ -5630,3 +5630,32 @@ skill (main).
   µP Falcon-H1 0.5B, under Adam and Muon alike. Bears on the
   parametrization work: whether learned scales replace part of what
   "complete" sets by rule.
+- **The person's reading (13/12, ~18:00): few parameters that steer the
+  flow pay a lot at our size.** Evidence in this record: Attention
+  Residuals' mixing queries, a few hundred numbers, cost +0.031 when
+  taken out (`32-t100-oneresidual`) and 0.066 when shared between a
+  loop's passes (`hyperloop` against `hyperloop-plain`). Mechanism,
+  **hypothesis**: such parameters cost O(d) where a matrix costs O(d²),
+  so they are almost free in the footprint, and they decide how much of
+  each matrix's capacity reaches the output; at a small width, where
+  every matrix is scarce, misdirected capacity is a larger share of the
+  whole. Tracks of this kind, to bring together:
+  - **Learnable multipliers** (arXiv 2601.04890), above.
+  - **Multi-Gate Residuals** (arXiv 2605.23259; method and Table 1 read,
+    sizes from a summary): n residual streams, each updated as
+    s' = (1 − β)⊙s + β⊙F(h) with a competitive gate over the streams and
+    a forget slot, the next input pooled from the streams by a learned
+    query; two d-vectors and a few biases per layer. Validation loss at
+    0.12B, 0.35B, 0.77B on about 10B tokens: PreNorm 2.9440, 2.7314,
+    2.6213; full Attention Residuals 2.9066, 2.6947, 2.5920; MGR with 8
+    streams 2.9020, 2.6908, 2.5857. So 0.004 to 0.006 better than
+    Attention Residuals, no seeds given: small, but it is the one paper
+    that sets our own residual design against a newer one.
+- **Full-bandwidth transformer** (arXiv 2608.08888, 80% read): layer 0 at
+  position t reads the previous position's top-layer state, gated by the
+  token's embedding (u_t = W^U h^L_{t−1} ⊙ σ(W^G e_t)), trained in
+  parallel by k passes over shifted states (75% one pass, 22% two, 3%
+  three); at 1B, against a standard transformer at equal tokens, the
+  mean gain falls from about 4.3 to 4.8 points at 200B tokens to 1.1 to
+  2.4 at 400B: a gain of speed, not of ceiling, at about k times the
+  training compute. No equal-compute comparison.
