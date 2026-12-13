@@ -84,6 +84,12 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         with torch.device("meta"):
             pairs = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **paired)).parameters())
         assert counts.parameters(paired, 32768) == (pairs - tables, pairs), size
+        # Parallax in every kind of layer: each attention, the multi-token prediction block's too, holds W_R and
+        # its norm
+        probed = {**model, "parallax": ["window", "exact", "sparse"]}
+        with torch.device("meta"):
+            held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **probed)).parameters())
+        assert counts.parameters(probed, 32768) == (held - tables, held), size
         # a pool of experts: each router-balanced layer's router chooses among its pool's, held once
         pooled = {**model, "expert_pool": 2 * model.get("expert_pool", 1), "expert_groups": 1}
         if (config.n_layer > config.hash_layers and (config.n_layer - config.hash_layers) % pooled["expert_pool"] == 0

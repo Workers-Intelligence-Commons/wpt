@@ -13,6 +13,9 @@ m_L = n_layer / base_depth:
   then about sqrt(fan_out / fan_in) (arXiv 2310.17813); its rate is the
   order's times m_N^-1/2, since NorMuon sets each update's RMS whatever the
   width, and its weight decay times m_N;
+- Parallax's W_R (attention.Probe) is such a matrix, read head by head as
+  the queries' projection is; its norm's gain is a vector, as every
+  norm's;
 - no factor of depth on the sublayers' outputs (depth_scale "none"):
   Attention Residuals give each sublayer a softmax-weighted average of
   its sources, near 1/L each at the start, which is CompleteP's 1/L built

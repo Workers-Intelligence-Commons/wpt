@@ -66,8 +66,8 @@ def orthogonalize(G):
 def roles(module: nn.Module, vectors=()):
     """(name, parameter, role, view) for every parameter of module. Role
     "matrix" (NorMuon): view is the (matrices, rows, columns) shape it is
-    orthogonalized as, one matrix per head for the attention's query and
-    gate projections, one per routed expert, one elsewhere (the one
+    orthogonalized as, one matrix per head for the attention's query, gate
+    and Parallax probe projections, one per routed expert, one elsewhere (the one
     key-value head's projections among them). Role "vector" (AdamW): the
     parameters given in vectors, those of fewer than 2 dimensions (norms,
     biases, sinks, gating factors, the queries of Attention Residuals) and
@@ -77,6 +77,8 @@ def roles(module: nn.Module, vectors=()):
     for part in module.modules():
         if isinstance(part, (WindowAttention, ExactAttention, SparseAttention)):
             heads[id(part.q.weight)] = part.heads
+            if getattr(part, "probe", None) is not None:  # Parallax's W_R, grouped by heads as the queries are
+                heads[id(part.probe.weight_r.weight)] = part.heads
             if hasattr(part, "gate"):  # the heads its output reads: pairs of them in differential attention
                 heads[id(part.gate.weight)] = part.gate.weight.shape[0] // part.head_dim
         elif isinstance(part, nn.Conv1d):

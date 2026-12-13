@@ -173,6 +173,8 @@
                         "description": "above 1, each run of this many router-balanced layers shares one pool of their routed experts, n_experts for each of them, every layer choosing among the whole pool with its own router (Mixture of Reused Experts); must divide the router-balanced layers; absent or 1: every layer has its own"},
         "differential": {"type": "boolean",
                          "description": "the attention heads go in pairs, each pair's output RMSNorm(o_a - lambda o_b) (1 - lambda_init) with a learned lambda, the difference of two attention maps over the same values (Differential Transformer); attention_heads must be even; absent or false: every head on its own"},
+        "parallax": {"type": "array", "items": {"enum": ["window", "exact", "sparse"]}, "uniqueItems": true,
+                     "description": "the kinds of attention layer whose weights a learned probe corrects (Parallax, arXiv 2605.29157): each query head's probe rho = RMSNorm(W_R x) makes row j's softmax weight p_j (1 - rho.k_j + sum_l p_l rho.k_l), about twice the attention's work; W_R as wide as the queries, the norm's gain starting at zero so the layer starts as softmax attention; no GPU kernel computes it, so on a GPU these layers' attention runs in PyTorch; not with loop_kv; left out or empty: none"},
         "layer_losses": {"type": "number", "minimum": 0,
                          "description": "in training, the next-token loss is also read at every layer before the last, through the final norm and the output head, each at this weight; not with a loop; absent or 0: the last layer's alone"},
         "ttt": {"type": "boolean",

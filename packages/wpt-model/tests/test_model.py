@@ -30,7 +30,8 @@ def few_chosen(monkeypatch):
 
 
 @pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
-                                     {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}])
+                                     {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3},
+                                     {"parallax": ["window", "exact", "sparse"]}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the
@@ -41,7 +42,7 @@ def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     model = WPT(ModelConfig(**{**TINY, "block_size": 300, **changes})).eval()
     with torch.no_grad():  # the residual's weights and Canon's convolutions away from their start
         for name, p in model.named_parameters():
-            if name.endswith(".mix") or "_canon." in name:
+            if name.endswith(".mix") or "_canon." in name or ".probe.norm." in name:
                 p.normal_(0, 0.5)
     ids = torch.randint(50, (2, 300))
     changed = ids.clone()
@@ -814,6 +815,42 @@ def test_normuon_takes_the_queries_head_by_head_and_the_gate_by_the_heads_it_rea
     read = H // 2 if differential else H
     assert views["layers.0.attention.q.weight"] == (H, c, D)
     assert views["layers.0.attention.gate.weight"] == (read, c, D)
+
+
+def test_parallax_starts_as_the_model_without_it_then_changes_its_scores_and_learns(few_chosen):
+    # with parallax in every kind of layer, each attention's probe starts with its norm's gain at zero: the scores
+    # are those of the same weights without it, the parameters are those wpt_orders.counts counts, NorMuon takes
+    # W_R head by head, and once the gain is not zero the scores change and an update reaches W_R and the gain
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    kinds = ["window", "exact", "sparse"]
+    config = {**TINY, "block_size": 300}
+    plain, probed = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, parallax=kinds)).eval()
+    assert counts.parameters({**config, "parallax": kinds}, 50)[1] == sum(p.numel() for p in probed.parameters())
+    probes = [name for name, _ in probed.named_parameters() if ".probe." in name]
+    assert {name.split(".attention.")[0] for name in probes} == {f"layers.{n}" for n in range(5)} | {"mtp"}
+    H, c, D = TINY["attention_heads"], TINY["attention_head_dim"], TINY["d_model"]
+    views = {name: view for name, _, role, view in probed.optimizer_roles() if role == "matrix"}
+    assert all(views[name] == (H, c, D) for name in probes if name.endswith("weight_r.weight"))
+    assert probed.load_state_dict(plain.state_dict(), strict=False).missing_keys == probes
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert torch.equal(plain(ids), probed(ids))
+        for name, p in probed.named_parameters():
+            if ".probe.norm." in name:
+                p.fill_(0.3)
+        assert not torch.allclose(plain(ids), probed(ids), atol=1e-3)
+    probed.train()
+    probed(ids).float().logsumexp(-1).mean().backward()
+    got = {name: p.grad for name, p in probed.named_parameters() if ".probe." in name and not name.startswith("mtp")}
+    assert got and all(grad is not None and grad.abs().sum() > 0 for grad in got.values())
+
+
+def test_parallax_names_kinds_of_layer_and_leaves_loop_kv_out():
+    with pytest.raises(ValueError, match="not a kind of layer"):
+        ModelConfig(**TINY, parallax=["dense"])
+    with pytest.raises(ValueError, match="parallax corrects the weights"):
+        ModelConfig(**TINY, parallax=["window"], loops=1, loop_kv=True)
 
 
 def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():
