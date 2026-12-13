@@ -15,6 +15,9 @@ WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
 # the rules of how a loop's passes follow each other, each with its value when it is off: today's loop
 LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None, "loop_layers": None,
               "loop_kv": False, "loop_from": 0, "loop_own_mix": False, "loop_message": 0}
+# how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
+TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
+            "depth_scale": "none"}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -106,6 +109,14 @@ class ModelConfig:
     loop_message: int = 0  # above 0: each pass after the first starts from h0 again and takes the pass before's
                            # output as a message through a per-token gate, closed at the start, whose bottleneck is
                            # this wide (Inkling 2 Mini's gated message); 0: the pass before's output is the start
+    parametrization: str = "standard"  # how starts, multipliers and rates scale with width and depth (transfer.py):
+                                       # "standard", none; "complete", CompleteP's and the spectral rule's
+    base_width: int = 256  # the width at which "complete" changes nothing of the rates and multipliers
+    base_depth: int = 11  # the number of layers at which "complete" changes nothing of the sublayers' outputs
+    table_rate_exponent: float = 0.0  # "complete": the tables' rate times (d_model / base_width) to this power
+    depth_scale: str = "none"  # "complete": "none", no factor of depth (Attention Residuals' softmax already
+                               # weighs each source near 1/L; measured); "branch", each sublayer's output times
+                               # base_depth / n_layer (CompleteP's)
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -121,11 +132,12 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
         problems += self._loop_problems()
+        problems += self._transfer_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -197,6 +209,18 @@ class ModelConfig:
         problems += self._grow_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
+
+    def _transfer_problems(self):
+        """What is wrong in the parametrization's settings."""
+        if self.parametrization not in ("standard", "complete"):
+            return [f"parametrization {self.parametrization!r}: standard or complete"]
+        if self.parametrization == "standard":
+            return [f"{key} is read only under parametrization complete" for key, off in TRANSFER.items()
+                    if key != "parametrization" and getattr(self, key) != off]
+        problems = [f"{key} must be at least 1" for key in ("base_width", "base_depth") if getattr(self, key) < 1]
+        if self.depth_scale not in ("branch", "none"):
+            problems.append(f"depth_scale {self.depth_scale!r}: branch or none")
+        return problems
 
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
@@ -348,10 +372,12 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES) left out where they are off, so a model that uses
-        none of them is described as before they existed."""
+        loop (LOOP_RULES) and of the parametrization (TRANSFER) left out
+        where they are off, so a model that uses none of them is described
+        as before they existed."""
         found = {key: value for key, value in asdict(self).items()
-                 if (key not in LOOP_RULES or value != LOOP_RULES[key]) and not (key == "grow_from" and value is None)}
+                 if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
+                 and not (key == "grow_from" and value is None)}
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
         return found

@@ -5455,3 +5455,68 @@ the new method no longer lets decide.
 - What I do while they run: the ladder family's order (`data/orders/`),
   the rented card's setup (image, data on the card, a first hour that
   measures tokens per second), and the doubts of the coordinate check.
+
+**The parametrization that carries settings across width and depth, built
+and checked (13/12, branch `hill-transfer`).** `ModelConfig.parametrization`:
+"standard" (the default) changes nothing, every existing order resolves
+and trains bit for bit as before (start and 3 updates of a small model
+compared between the two trees; `config.json` leaves the new settings out
+when they are off, so no fingerprint changes). "complete"
+(`wpt_model/transfer.py`, one rule read by the starting weights and the
+optimizer), m_N = d_model / base_width (256), m_L = n_layer / base_depth
+(11): hidden NorMuon matrices start at (1/√(3 fan_in))·min(1, √(fan_out /
+fan_in)), rate × m_N^-1/2, weight decay × m_N; the output head reads its
+input × 1/m_N; the vocabulary and Engram tables keep a constant rate
+(`table_rate_exponent` 0, −0.5 the alternative); a tied table's rows start
+at 1/√(3·256) and the embedding multiplies them by √(3·256), so the input
+side's multiplier does not depend on the width (Cerebras' µP guide;
+Tensor Programs V with tied tables); the queries of Attention Residuals
+and the routers take rate × 1/m_N, a router starts × m_N^-1/2; AdamW's ε ×
+1/m_N. `scripts/coordinate_check.py` measures it: for each kind of place,
+the slope of log mean|x| against log width or log depth, at the start and
+after each update, a kind passing within ±0.1. Cobaye shape, NorMuonAdamW
+at 0.032, a Zipf Markov chain of 1,024 tokens, CPU.
+
+- **Width, standard (64 to 1,024, 10 updates): fails, as expected.**
+  Attention outputs reach slopes near +1, experts +0.6, scores +0.65,
+  the embedding +0.47; the loss after 10 updates grows with width, 7.10
+  at 64 to 13.1 at 1,024.
+- **Width, complete, tied table fixed (same widths):** the loss after 10
+  updates falls with width, 7.97 at 64 to 7.27 at 1,024. Flat: the
+  embedding (≤ 0.09), the experts' outputs on average (≤ 0.07), the scores
+  from the 4th update on (−0.11 to +0.00). As designed, not faults: the
+  head's input at −1 (it is measured after the 1/m_N multiplier) and the
+  scores at −0.50 at the start (µP's vanishing logits at init).
+  Before the tied fix, the embedding drifted at +0.47 to +0.50, as the
+  coupling of one table read by both sides predicted.
+- **The rule for our residual stream across depth, measured: no factor
+  of depth (`depth_scale` "none", the default under "complete").** 5, 9
+  and 17 layers at width 256, 3 seeds, 15 updates. With CompleteP's
+  branch multiplier 1/m_L ("branch"), 2 of 8 kinds within ±0.1: the stream
+  the head's norm reads shrinks with depth at a slope near −1 from start
+  to end (−1.35 to −0.78), the attention outputs at −0.36, the scores up
+  to +0.35. With no factor ("none"), 4 of 8: the final stream starts at
+  −0.57 and reaches +0.14 by update 15, the experts and the embedding stay
+  flat. The mechanism: Attention Residuals give each sublayer a softmax
+  average of its sources, near 1/(number of sources) each at the start,
+  which is CompleteP's 1/L built in; a second 1/L lets the embedding
+  dominate. Limits: not flat everywhere (the last attention layer +0.14 to
+  +0.32, the scores −0.29 at the first update, the attention average −0.17
+  at the end), and the depth was added with sparse layers only, so the
+  per-kind averages mix the kinds of layer differently at each depth.
+- **Doubt: the attention outputs across width.** −0.42 at the start under
+  "complete"; likely cause, the one key-value head of fixed size 128: its
+  projections go from the width to 128, so min(1, √(fan_out / fan_in))
+  shrinks them as the width grows, where the spectral rule assumes both
+  sides grow. Per layer, before the tied fix, they came back within
+  ±0.13 by update 10; after it, the average over layers is still −0.20
+  and the last layer's −0.28 at update 10 (change since start −0.20 and
+  −0.28). µP's condition is on the updates' scale, and these do shrink
+  with width: not settled.
+- **Doubt: a late drift of some experts across width.** Before the tied
+  fix, experts 6, 7 and 10 drifted to −0.17, −0.18 and −0.32 by update 10
+  (change since start −0.14, −0.14, −0.29); after it, the experts'
+  average is −0.07 and the last layer's −0.16 (change −0.13). The stream
+  the head's norm reads also ends at −0.30. Cause not found.
+- Next, as planned: a sweep of rates at two widths of 256 and more, which
+  must give one best rate, before any ladder relies on "complete".

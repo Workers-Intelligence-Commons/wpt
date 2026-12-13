@@ -106,26 +106,38 @@ class NorMuonAdamW(torch.optim.Optimizer):
     ones; a parameter that does not require a gradient (a locked part, one
     the loss never reaches) is left out, and so is a role with no
     parameter. Each group's "lr" is lr times its "lr_factor": a schedule
-    sets it before each step."""
+    sets it before each step. scales, {id(parameter): (rate, weight decay,
+    epsilon)}, multiplies those three settings parameter by parameter (a
+    parametrization's, transfer.scales): the parameters of one role that
+    share them form a group, in the order the roles first give them."""
 
     def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0,
-                 vector_lr_factor=1.0, neurons=True, cautious=True):
-        found = {"matrix": ([], []), "vector": ([], []), "table": ([], [])}
+                 vector_lr_factor=1.0, neurons=True, cautious=True, scales=None):
+        found = {"matrix": {}, "vector": {}, "table": {}}  # each role's parameters and views, by their scales
         for _, parameter, role, view in roles:
             if parameter.requires_grad:
-                found[role][0].append(parameter)
-                found[role][1].append(view)
-        groups = [
-            {"params": found["matrix"][0], "views": found["matrix"][1], "muon": True, "lr_factor": 1.0,
-             "weight_decay": weight_decay},
-            {"params": found["vector"][0], "muon": False, "lr_factor": vector_lr_factor, "weight_decay": weight_decay},
-            {"params": found["table"][0], "muon": False, "lr_factor": table_lr_factor, "weight_decay": 0.0},
-        ]
-        self.counts = {role: len(params) for role, (params, _) in found.items()}
+                scale = (1.0, 1.0, 1.0) if scales is None else scales[id(parameter)]
+                params, views = found[role].setdefault(scale, ([], []))
+                params.append(parameter)
+                views.append(view)
+        settings = {"matrix": (1.0, weight_decay), "vector": (vector_lr_factor, weight_decay),
+                    "table": (table_lr_factor, 0.0)}
+        groups = []
+        for role, by_scale in found.items():
+            factor, decay = settings[role]
+            for (rate, decay_scale, eps_scale), (params, views) in by_scale.items():
+                group = {"params": params, "muon": role == "matrix", "lr_factor": factor * rate,
+                         "weight_decay": decay * decay_scale}
+                if role == "matrix":
+                    group["views"] = views
+                else:
+                    group["eps"] = eps * eps_scale
+                groups.append(group)
+        self.counts = {role: sum(len(params) for params, _ in by_scale.values()) for role, by_scale in found.items()}
         # neurons=False: Muon's update, each matrix to UPDATE_RMS without its rows normalized one by one;
         # cautious=False: the weight decay everywhere, as AdamW's and Muon's
         self.neurons, self.cautious = neurons, cautious
-        super().__init__([{**g, "lr": lr * g["lr_factor"]} for g in groups if g["params"]],
+        super().__init__([{**g, "lr": lr * g["lr_factor"]} for g in groups],
                          {"lr": lr, "momentum": momentum, "betas": betas, "eps": eps})
 
     @torch.no_grad()

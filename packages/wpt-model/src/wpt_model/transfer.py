@@ -1,0 +1,161 @@
+"""How a model's starting weights, multipliers and update rates scale with
+its width and depth (ModelConfig.parametrization), so that the training
+settings found on a base model carry to wider and deeper ones.
+
+"standard" changes nothing: every weight starts as its module draws it,
+every rate is the order's. "complete" follows CompleteP (arXiv 2505.01618,
+alpha = 1) for depth, as Attention Residuals change it, and the spectral
+rule of Muon-type optimizers for width, with m_N = d_model / base_width and
+m_L = n_layer / base_depth:
+
+- a hidden matrix (NorMuon's "matrix" role) starts at a standard deviation
+  of (1/sqrt(3 fan_in)) min(1, sqrt(fan_out / fan_in)), its spectral norm
+  then about sqrt(fan_out / fan_in) (arXiv 2310.17813); its rate is the
+  order's times m_N^-1/2, since NorMuon sets each update's RMS whatever the
+  width, and its weight decay times m_N;
+- no factor of depth on the sublayers' outputs (depth_scale "none"):
+  Attention Residuals give each sublayer a softmax-weighted average of
+  its sources, near 1/L each at the start, which is CompleteP's 1/L built
+  in; a second 1/L (depth_scale "branch", CompleteP's branch multiplier)
+  lets the embedding dominate the stream. A coordinate check across 5, 9
+  and 17 layers found "none" the nearer to flat (docs/hill-climb/tracks.md);
+- the output head reads its input times 1/m_N (muP's output multiplier);
+- the vocabulary's tables (the embedding and the output head, one table
+  when tied) and the tables Engram, spelling and key memory read a few
+  rows of take m_N^table_rate_exponent times the order's rate: 0, a
+  constant rate, as muP and CompleteP with the output multiplier below;
+  -0.5 as Muon's spectral rule and u-muP. A tied table's rows start at
+  1 / sqrt(3 base_width) and become the embedding times sqrt(3 base_width),
+  so the input side's multiplier does not depend on the width and the
+  width lives in the output multiplier alone (Cerebras' muP guide; Tensor
+  Programs V with tied tables);
+- the queries of Attention Residuals and the routers read a sum over the
+  width, as a readout does: rate times 1/m_N, and a router starts at
+  1/sqrt(m_N) times its usual draw, so its scores keep their size;
+- AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
+
+The rules for width 256 and the depth of the reference are hypotheses of
+this work until a coordinate check and a sweep of rates at two widths
+confirm them (docs/knowledge/settings-that-transfer.md). All of them live
+in rule(), which both the starting weights (start) and the optimizer
+(scales) read.
+"""
+
+import math
+from dataclasses import dataclass
+
+import torch
+
+from .experts import Experts
+from .residuals import Mix
+
+STANDARD, COMPLETE = "standard", "complete"
+PARAMETRIZATIONS = (STANDARD, COMPLETE)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """What a parametrization does to one parameter: its start multiplied
+    by start, its rate by rate, its weight decay by decay, AdamW's epsilon
+    by eps."""
+    start: float = 1.0
+    rate: float = 1.0
+    decay: float = 1.0
+    eps: float = 1.0
+
+
+def width_ratio(config):
+    """m_N: the width over the base width (1 under "standard")."""
+    return config.d_model / config.base_width if config.parametrization == COMPLETE else 1.0
+
+
+def depth_ratio(config):
+    """m_L: the depth over the base depth (1 under "standard")."""
+    return config.n_layer / config.base_depth if config.parametrization == COMPLETE else 1.0
+
+
+def branch(config):
+    """The multiplier of each sublayer's output: 1 with depth_scale "none", 1/m_L with "branch"."""
+    return 1.0 / depth_ratio(config) if config.depth_scale == "branch" else 1.0
+
+
+def embedding_width(config):
+    """The width whose sqrt(3 width) multiplies a tied table's rows into the
+    embedding (model.TiedEmbedding): the base width under "complete", so
+    that the input side's multiplier does not depend on the width; None,
+    the model's own width, under "standard"."""
+    return config.base_width if config.parametrization == COMPLETE else None
+
+
+def output(config):
+    """The multiplier of the output head's input: 1/m_N."""
+    return 1.0 / width_ratio(config)
+
+
+def rule(config, role, kind, shape):
+    """The Rule of one parameter: role as optimizer.roles names it
+    ("matrix", "vector", "table"), kind "router", "mix" (a query of
+    Attention Residuals), "vocabulary" (the embedding's or the output
+    head's table), "tied" (the one table of both) or None, shape the parameter's shape (a matrix's
+    rows are its outputs, its columns its inputs; a stack of matrices
+    reads its last two)."""
+    if config.parametrization == STANDARD:
+        return Rule()
+    m = width_ratio(config)
+    if kind == "router":
+        return Rule(start=m ** -0.5, rate=1 / m, eps=1 / m)
+    if kind == "mix":
+        return Rule(rate=1 / m, eps=1 / m)
+    if kind == "tied":  # its rows start at 1 / sqrt(3 base_width), what embedding_width's multiplier needs
+        return Rule(start=m ** 0.5, rate=m ** config.table_rate_exponent, eps=1 / m)
+    if kind == "vocabulary" or role == "table":
+        return Rule(rate=m ** config.table_rate_exponent, eps=1 / m)
+    if role == "matrix":
+        fan_out, fan_in = shape[-2], shape[-1]
+        return Rule(start=min(1.0, math.sqrt(fan_out / fan_in)), rate=m ** -0.5, decay=m)
+    return Rule(eps=1 / m)
+
+
+def kinds(model):
+    """{id(parameter): kind} of the parameters rule() treats apart: the
+    routers' weights, the queries of Attention Residuals and the
+    vocabulary's tables."""
+    head = model.head
+    head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
+    found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
+    if isinstance(model.embedding, torch.nn.Embedding):
+        found[id(model.embedding.weight)] = "vocabulary"
+    for module in model.modules():
+        if isinstance(module, Mix):
+            found[id(module.query)] = "mix"
+        elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
+            for router in (getattr(module, "router", None), getattr(module, "depth", None)):
+                if router is not None:
+                    found[id(router.weight)] = "router"
+    return found
+
+
+def rules(model, config, roles):
+    """{id(parameter): Rule} for every parameter of roles (optimizer.roles' tuples)."""
+    found = kinds(model)
+    return {id(p): rule(config, role, found.get(id(p)), tuple(p.shape)) for _, p, role, _ in roles}
+
+
+@torch.no_grad()
+def start(model, config, roles):
+    """Multiplies each parameter's starting draw by its Rule's start, in
+    place. A draw of zero stays zero, so a part that starts as nothing
+    still does."""
+    roles = list(roles)
+    found = rules(model, config, roles)
+    for _, p, _, _ in roles:
+        if found[id(p)].start != 1.0:
+            p.mul_(found[id(p)].start)
+
+
+def scales(model, config, roles):
+    """{id(parameter): (rate, decay, eps)} for NorMuonAdamW, or None under
+    "standard", where every parameter keeps the order's."""
+    if config.parametrization == STANDARD:
+        return None
+    return {key: (r.rate, r.decay, r.eps) for key, r in rules(model, config, roles).items()}

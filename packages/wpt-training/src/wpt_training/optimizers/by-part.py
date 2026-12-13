@@ -122,7 +122,8 @@ class ByPart(Optimizer):
         self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
                                       settings["table_lr_factor"], settings["vector_lr_factor"],
-                                      bool(settings["neurons"]), bool(settings["cautious"]))
+                                      bool(settings["neurons"]), bool(settings["cautious"]),
+                                      model.optimizer_scales() if hasattr(model, "optimizer_scales") else None)
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"

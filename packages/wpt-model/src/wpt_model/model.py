@@ -120,7 +120,7 @@ from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
 from .engram import Engram, MemoryHead
 from .store import Store
-from . import table_parts
+from . import table_parts, transfer
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
@@ -399,6 +399,24 @@ def _kept(model, parameter, grad):
     return grad.clone() if grad is not None and model.replayed and parameter.grad is None else grad
 
 
+class OutputNorm(nn.RMSNorm):
+    """The RMSNorm before the output head, its output times a fixed
+    multiplier (transfer.output): what the head reads."""
+
+    def __init__(self, width, multiplier):
+        super().__init__(width, eps=EPS)
+        self.multiplier = multiplier
+
+    def forward(self, x):
+        return super().forward(x) * self.multiplier
+
+
+def output_norm(config):
+    """The norm before the output head: a plain RMSNorm when its multiplier is 1."""
+    multiplier = transfer.output(config)
+    return nn.RMSNorm(config.d_model, eps=EPS) if multiplier == 1.0 else OutputNorm(config.d_model, multiplier)
+
+
 class MultiTokenPrediction(nn.Module):
     """DeepSeek-V3's MTP module: joins the final hidden state and the next
     token's embedding, then one layer. WPT's layer: a window layer's
@@ -415,7 +433,7 @@ class MultiTokenPrediction(nn.Module):
                                                                              matches=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
         self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
-        self.final_norm = nn.RMSNorm(D, eps=EPS)
+        self.final_norm = output_norm(config)
 
     def forward(self, hidden, next_embedding, sequence=WHOLE):
         h = self.join(torch.cat([self.hidden_norm(hidden), self.embedding_norm(next_embedding)], -1))
@@ -431,12 +449,15 @@ class TiedEmbedding(nn.Module):
     standard deviation 1 / sqrt(3 * d_model); the scale, sqrt(3 * d_model),
     gives the layers an input of standard deviation 1, as nn.Embedding's.
     It holds no parameter of its own: the table is the head's, in the
-    output head's part."""
+    output head's part. With width, the scale is sqrt(3 * width) instead
+    (transfer.embedding_width: the base width, so that the input side's
+    multiplier does not grow with the model's own width, and the table
+    starts at 1 / sqrt(3 * width), transfer.rule)."""
 
-    def __init__(self, head: nn.Linear):
+    def __init__(self, head: nn.Linear, width=None):
         super().__init__()
         object.__setattr__(self, "head", head)  # read, not owned: the table has one name, head.weight
-        self.scale = (3 * head.in_features) ** 0.5
+        self.scale = (3 * (width or head.in_features)) ** 0.5
 
     @property
     def weight(self):
@@ -492,28 +513,29 @@ class WPT(nn.Module):
                 layers.append(Layer(config, number, pools.get(number)))
         self.layers = nn.ModuleList(layers)
         L, K, P = config.n_layer, config.looped_layers, config.loop_from
+        branch = transfer.branch(config)
         with drawn_as("residuals"):
             if K == L:
-                self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups)
+                self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups, branch=branch)
             else:  # the prelude's and the loop's sums end with their output's, the coda's with the head's; the
                 # groups cut where each part ends
                 ends = group_ends(2 * L, config.residual_groups)
                 loop_ends = ends[2 * P:2 * (P + K) - 1] + (True,)
-                self.residuals = Residuals(config.d_model, 2 * K, ends=loop_ends)
+                self.residuals = Residuals(config.d_model, 2 * K, ends=loop_ends, branch=branch)
                 with drawn_as("coda"):
-                    self.coda_residuals = Residuals(config.d_model, 2 * (L - P - K), ends=ends[2 * (P + K):])
+                    self.coda_residuals = Residuals(config.d_model, 2 * (L - P - K), ends=ends[2 * (P + K):], branch=branch)
                 if P:
                     with drawn_as("prelude"):
-                        self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,))
+                        self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,), branch=branch)
             if config.loop_own_mix:  # the sums of the passes after the first, each pass its own
                 with drawn_as("passes"):
                     self.pass_residuals = nn.ModuleList(
-                        Residuals(config.d_model, 2 * K, ends=self.residuals.ends) for _ in range(config.loops))
+                        Residuals(config.d_model, 2 * K, ends=self.residuals.ends, branch=branch) for _ in range(config.loops))
         if config.loop_message:  # the gate of each pass after the first, its own
             with drawn_as("loop-gates"):
                 self.loop_gates = nn.ModuleList(LoopGate(config.d_model, config.loop_message)
                                                 for _ in range(config.loops))
-        self.final_norm = nn.RMSNorm(config.d_model, eps=EPS)
+        self.final_norm = output_norm(config)
         with drawn_as("head"):
             self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
                              config.head_facets)
@@ -521,7 +543,7 @@ class WPT(nn.Module):
             self.memory_head = MemoryHead(config) if config.memory_head else None
         self.store = Store(config) if config.store_orders else None  # buffers only, filled when it loads
         with drawn_as("embedding"):
-            self.embedding = (TiedEmbedding(self.head) if config.tied_tables
+            self.embedding = (TiedEmbedding(self.head, transfer.embedding_width(config)) if config.tied_tables
                               else nn.Embedding(config.vocab_size, config.d_model))
         with drawn_as("spelling"):
             self.spelling = Spelling(config) if config.spelling else None
@@ -542,6 +564,7 @@ class WPT(nn.Module):
         self.read_graphs = ReadGraphs()  # extend's readings recorded as CUDA graphs (read_graphs.py); None: none
         self.merges = None  # the vocabulary's merges, for its rows made from their parts (set_merges, table_parts.py)
         self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
+        transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
 
     def train(self, mode=True):
         """nn.Module's; going back to training drops extend's recordings
@@ -1224,6 +1247,13 @@ class WPT(nn.Module):
         embedding = head if self.config.tied_tables else self.embedding.weight
         return roles(self, (embedding, head))
 
+    def optimizer_scales(self):
+        """{id(parameter): (rate, weight decay, epsilon)}: what the
+        parametrization multiplies the optimizer's settings by for each
+        parameter of optimizer_roles, or None when it keeps them
+        (transfer.scales)."""
+        return transfer.scales(self, self.config, self.optimizer_roles())
+
 
 class _Shallow:
     """The Attention Residuals of a model with grow_from before it grows,
@@ -1238,6 +1268,7 @@ class _Shallow:
         self.ends = group_ends(len(sublayers), config._shallow().residual_groups)
         self.groups = sum(self.ends)
         self.mixes = [residuals.mixes[s - 1] for s in sublayers[1:]] + [residuals.mixes[-1]]
+        self.branch = residuals.branch
 
     def start(self, embedding, compiled=False):
         """The sources of one shallow pass (Residuals.start)."""
