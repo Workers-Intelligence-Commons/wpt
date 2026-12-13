@@ -18,6 +18,9 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
+# the learned scales of matrices (layers.Multipliers), each with its value when it is off
+MULTIPLIERS = {"multipliers": "none", "multiplied": None, "multiplier_rate": 1.0, "multiplier_decay": 0.02}
+MULTIPLIED = ("attention", "shared", "latent", "routed")  # the matrices multipliers can scale
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -120,6 +123,16 @@ class ModelConfig:
     depth_scale: str = "none"  # "complete": "none", no factor of depth (Attention Residuals' softmax already
                                # weighs each source near 1/L; measured); "branch", each sublayer's output times
                                # base_depth / n_layer (CompleteP's)
+    multipliers: str = "none"  # "scalar": each multiplied matrix W learns a scale s, s W; "vector": a scale per row
+                               # and per column, r_i W_ij c_j (layers.Multipliers, arXiv 2601.04890); "none": no scale
+    multiplied: tuple | None = None  # the matrices multipliers scales, among MULTIPLIED: "attention" (q, k, v, gate
+                                     # and output of every window, exact and sparse layer and of the multi-token
+                                     # prediction block; not a Gated DeltaNet's), "shared" (the shared experts' and
+                                     # the multi-token prediction block's feed-forward), "latent" (the routed experts'
+                                     # projections to and from the latent), "routed" (each routed expert's three);
+                                     # None: every one of them
+    multiplier_rate: float = 1.0  # the multipliers' rate: AdamW's rate of vectors times this
+    multiplier_decay: float = 0.02  # their weight decay: the order's times this (the paper's 2e-3 against 0.1)
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -127,6 +140,8 @@ class ModelConfig:
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
+        if self.multiplied is not None:
+            object.__setattr__(self, "multiplied", tuple(self.multiplied))
         if self.loop_layers == 0:  # 0 stands for every layer where a table cannot write None
             object.__setattr__(self, "loop_layers", None)
         if self.loop_decay == 1:  # h0 + 1 (out - h0) is out: no decay, as when it is left out
@@ -135,12 +150,13 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", *LOOP_RULES, *TRANSFER, *MULTIPLIERS)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
         problems += self._loop_problems()
         problems += self._transfer_problems()
+        problems += self._multiplier_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -238,6 +254,27 @@ class ModelConfig:
                    "loop_kv": "loop_kv's Memories make values that the layer's own scales would not follow"}
         return [f"rebalance rescales each attention's values into its output's scales, and {why}: leave one of "
                 "them out" for name, why in reasons.items() if getattr(self, name)]
+
+    def _multiplier_problems(self):
+        """What is wrong in the multipliers' settings."""
+        if self.multipliers not in ("none", "scalar", "vector"):
+            return [f"multipliers {self.multipliers!r}: none, scalar or vector"]
+        if self.multipliers == "none":
+            return [f"{key} is read only with multipliers scalar or vector" for key, off in MULTIPLIERS.items()
+                    if key != "multipliers" and getattr(self, key) != off]
+        problems = []
+        if self.multiplied is not None and (not self.multiplied or not set(self.multiplied) <= set(MULTIPLIED)):
+            problems.append(f"multiplied names one or more of {', '.join(MULTIPLIED)}, or is left out for all")
+        if self.multiplier_rate <= 0 or self.multiplier_decay < 0:
+            problems.append("multiplier_rate must be above 0 and multiplier_decay at least 0")
+        return problems
+
+    def multiplier(self, matrices):
+        """The kind of Multipliers ("scalar" or "vector") of the matrices of
+        MULTIPLIED named matrices, or None when they have none."""
+        if self.multipliers == "none" or (self.multiplied is not None and matrices not in self.multiplied):
+            return None
+        return self.multipliers
 
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
@@ -389,12 +426,15 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES), of the parametrization (TRANSFER) and rebalance
-        left out where they are off, so a model that uses none of them is described
-        as before they existed."""
+        loop (LOOP_RULES), of the parametrization (TRANSFER), of the
+        multipliers (MULTIPLIERS) and rebalance left out where they are off,
+        so a model that uses none of them is described as before they existed."""
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS}
         found = {key: value for key, value in asdict(self).items()
-                 if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
-                 and not (key == "grow_from" and value is None) and not (key == "rebalance" and not value)}
+                 if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
+                 and not (key == "rebalance" and not value)}
+        if "multiplied" in found:
+            found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
         return found

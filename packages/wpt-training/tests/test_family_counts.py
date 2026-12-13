@@ -102,19 +102,29 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **nulls)).parameters())
         routed = config.n_layer > config.hash_layers  # a model whose every layer routes by hash has no router
         assert (held > everything or not routed) and counts.parameters(nulls, 32768) == (held - tables, held), size
+        # multipliers: a scale per row and column of every multiplied matrix, or one per matrix
+        for scaled in ({"multipliers": "vector", "multiplied": None},
+                       {"multipliers": "scalar", "multiplied": ["attention", "routed"]}):
+            with torch.device("meta"):
+                scaling = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768,
+                                                                 **{**model, **scaled})).parameters())
+            assert counts.parameters({**model, **scaled}, 32768) == (scaling - tables, scaling), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():
     # the model's own count without the vocabulary tables, less the routed experts a token does not reach
     # (n_experts - top_k of each group's stacked experts), less the rows a memory of product keys does not read,
     # and less Engram's lookup tables
-    for size, model in models().items():
+    for size, model in [(size, variant) for size, model in models().items()
+                        for variant in (model, {**model, "multipliers": "vector", "multiplied": None})]:
         with torch.device("meta"):
             built = WPT(ModelConfig(vocab_size=32768, block_size=32768, **model))
         unused = tables = 0
         for module in built.modules():
             if isinstance(module, Experts):
-                routed = sum(p.numel() for p in module.weights()) // module.sharers  # a pool is held once
+                holder = module if module.pool is None else module.pool  # its routed experts' multipliers, if any
+                scales = sum(p.numel() for p in holder.multipliers.parameters()) if holder.multipliers is not None else 0
+                routed = (sum(p.numel() for p in module.weights()) + scales) // module.sharers  # a pool is held once
                 reached = round(module.k * module.per / module.slots)  # of top_k choices, the experts among them
                 unused += routed - routed * module.sharers // module.n * reached * module.groups  # in each group
                 shared = sum(p.numel() for p in module.shared.parameters())

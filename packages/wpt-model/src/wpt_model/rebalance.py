@@ -77,7 +77,7 @@ import torch.nn as nn
 from . import transfer
 from .attention import ExactAttention, SparseAttention, WindowAttention
 from .experts import ExpertPool, Experts
-from .layers import FeedForward, scaled
+from .layers import FeedForward, rescaled
 from .optimizer import UPDATE_RMS
 
 ADAMW_RMS = 0.2  # an AdamW update's RMS for a rate of 1, the paper's conversion of rates to other optimizers
@@ -172,12 +172,12 @@ def merge(model):
     function with plain weights, the model's config without rebalance."""
     for block in _feed_forwards(model):
         gate, up, _ = _weights(block)
-        gate.copy_(scaled(gate, block.gate_scale, -2))
-        up.copy_(scaled(up, block.up_scale, -2))
+        gate.copy_(rescaled(gate, block.gate_scale, -2))
+        up.copy_(rescaled(up, block.up_scale, -2))
         block.gate_scale = block.up_scale = None
     for _, readers in _attentions(model):
         for reader in readers:
-            reader.out.weight.copy_(scaled(reader.out.weight, reader.out_scale, -1))
+            reader.out.weight.copy_(rescaled(reader.out.weight, reader.out_scale, -1))
             reader.out_scale = None
     model.config = replace(model.config, rebalance=False)
 

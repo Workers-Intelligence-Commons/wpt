@@ -92,14 +92,18 @@ def test_rebalancing_pins_each_factor_and_moves_its_norm_into_the_scales():
                               attention_before)
 
 
-def test_rebalancing_the_attention_keeps_what_the_model_computes():
+WITH_MULTIPLIERS = [{}, {"multipliers": "vector"}]  # the scales of the pairs follow the multipliers' scaled matrices
+
+
+@pytest.mark.parametrize("settings", WITH_MULTIPLIERS)
+def test_rebalancing_the_attention_keeps_what_the_model_computes(settings):
     # values and output only (the feed-forward blocks drop their down projection's scale): the same scores,
     # an exact layer's value scales reaching the sparse layer that reads its values
-    model = built(rebalance=True).eval()
+    model = built(rebalance=True, **settings).eval()
     torch.manual_seed(1)
     with torch.no_grad():
         for name, p in model.named_parameters():
-            if name.endswith(("attention.v.weight", "attention.out.weight")):
+            if name.endswith(("attention.v.weight", "attention.out.weight")) or ".multipliers." in name:
                 p.mul_(1 + torch.rand_like(p))
         before = model(IDS)
         model.rebalance()
@@ -116,8 +120,13 @@ def test_a_pair_a_step_locks_is_not_rebalanced():
     assert torch.equal(exact.v.weight, v) and torch.equal(exact.out_scale, scale)
 
 
-def test_merging_folds_the_scales_into_plain_weights():
-    model = drifted(built(rebalance=True)).eval()
+@pytest.mark.parametrize("settings", WITH_MULTIPLIERS)
+def test_merging_folds_the_scales_into_plain_weights(settings):
+    model = drifted(built(rebalance=True, **settings)).eval()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if ".multipliers." in name:
+                p.mul_(1 + torch.rand_like(p))
     model.rebalance()
     with torch.no_grad():
         before = model(IDS)

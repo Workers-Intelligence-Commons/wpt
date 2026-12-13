@@ -445,7 +445,8 @@ class MultiTokenPrediction(nn.Module):
         self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1,
                                                                              matches=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
-        self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width, config.rebalance)
+        self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width, config.multiplier("shared"),
+                                        config.rebalance)
         self.final_norm = output_norm(config)
 
     def forward(self, hidden, next_embedding, sequence=WHOLE):

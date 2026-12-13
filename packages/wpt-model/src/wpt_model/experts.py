@@ -58,7 +58,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .drawing import drawn_as
-from .layers import EPS, FeedForward, expert_forward, grouped_experts, scaled
+from .layers import EPS, FeedForward, Multipliers, expert_forward, grouped_experts, linear, rescaled, scaled
 from .sequence import WHOLE
 from .ttt import InPlaceTTT
 
@@ -125,7 +125,14 @@ class ExpertPool(nn.Module):
             self.w_gate = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
             self.w_up = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
             self.w_down = nn.Parameter(torch.empty(n, S, E).uniform_(-E ** -0.5, E ** -0.5))
+        self.multipliers = _routed_multipliers(config, self)
         _scales(self, config, n)
+
+    def weights(self):
+        """(w_gate, w_up, w_down) as the experts compute with them: through
+        their multipliers, if any, each hidden unit's gate and up rows times
+        its scales with rebalance."""
+        return _scaled(self)
 
 
 def _scales(owner, config, n):
@@ -134,6 +141,25 @@ def _scales(owner, config, n):
     rebalance (rebalance.py); None without."""
     for name in ("gate_scale", "up_scale"):
         owner.register_buffer(name, torch.ones(n, config.expert_width) if config.rebalance else None)
+
+
+def _routed_multipliers(config, holder):
+    """The Multipliers of the routed experts' three stacks holder holds (gate, up, down), one per expert, or
+    None (ModelConfig.multiplied's "routed")."""
+    kind = config.multiplier("routed")
+    if kind is None:
+        return None
+    return nn.ModuleList(Multipliers(kind, w.shape) for w in (holder.w_gate, holder.w_up, holder.w_down))
+
+
+def _scaled(holder):
+    """holder's (w_gate, w_up, w_down) through its multipliers, if any, the
+    gate and up rows times their scales with rebalance."""
+    weights = (holder.w_gate, holder.w_up, holder.w_down)
+    if holder.multipliers is not None:
+        weights = tuple(multipliers(w) for multipliers, w in zip(holder.multipliers, weights))
+    w_gate, w_up, w_down = weights
+    return rescaled(w_gate, holder.gate_scale, 1), rescaled(w_up, holder.up_scale, 1), w_down
 
 
 class Experts(nn.Module):
@@ -153,20 +179,22 @@ class Experts(nn.Module):
         self.slots = n if hashed else n + config.null_experts  # a group's choices: its experts, then its nulls
         S = L // G  # the width of a group's slice of the latent
         with drawn_as("shared"):
-            self.shared = nn.ModuleList(FeedForward(D, config.shared_width, config.rebalance)
+            self.shared = nn.ModuleList(FeedForward(D, config.shared_width, config.multiplier("shared"), config.rebalance)
                                         for _ in range(SHARED_EXPERTS))
         with drawn_as("ttt"):
             self.ttt = InPlaceTTT(D) if ttt else None
         with drawn_as("latent"):
-            self.down = nn.Linear(D, L, bias=False)
-            self.up = nn.Linear(L, D, bias=False)
+            self.down = linear(D, L, config.multiplier("latent"))
+            self.up = linear(L, D, config.multiplier("latent"))
         self.latent_norm = nn.RMSNorm(L, eps=EPS)
         # routed experts, stacked: expert j is w_gate[j], w_up[j], w_down[j]
+        self.multipliers = None  # theirs, when they are this layer's own and multiplied
         if pool is None:
             with drawn_as("routed"):
                 self.w_gate = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
                 self.w_up = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
                 self.w_down = nn.Parameter(torch.empty(G * n, S, E).uniform_(-E ** -0.5, E ** -0.5))
+            self.multipliers = _routed_multipliers(config, self)
             _scales(self, config, G * n)
         if not hashed:
             with drawn_as("router"):
@@ -185,10 +213,10 @@ class Experts(nn.Module):
 
     def weights(self):
         """(w_gate, w_up, w_down) of the routed experts this layer chooses
-        among: its own, or its pool's, each hidden unit's gate and up rows
-        times its scales with rebalance."""
-        source = self if self.pool is None else self.pool
-        return scaled(source.w_gate, source.gate_scale, 1), scaled(source.w_up, source.up_scale, 1), source.w_down
+        among, its own or its pool's, as they compute: through their
+        multipliers, if any, each hidden unit's gate and up rows times its
+        scales with rebalance."""
+        return _scaled(self) if self.pool is None else self.pool.weights()
 
     def route(self, x, ids, collect=True, record=None, replay=None, loop=0):
         """(chosen experts (m G, k), their weights (m G, k)) for m tokens,
@@ -301,7 +329,7 @@ class Experts(nn.Module):
                 y = y + expert(flat)
         else:  # the two down projections as one matrix, which In-Place TTT changes
             z = torch.cat([expert.hidden(flat) for expert in self.shared], -1)
-            y = F.linear(z, torch.cat([expert.down.weight for expert in self.shared], 1))
+            y = F.linear(z, torch.cat([scaled(expert.down) for expert in self.shared], 1))
             change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
             y = y + change.reshape(-1, D).to(y.dtype)
         if self.capacity < 1:
