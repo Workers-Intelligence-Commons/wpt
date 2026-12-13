@@ -5587,3 +5587,20 @@ skill (main).
 - The person's direction: changes of the network's architecture and of
   the way it trains that reach a lower loss faster; not stores beside
   the model, not ideas from years ago that did not last.
+- **Parallax** (arXiv 2605.29157, May 2026; formula read, tables from a
+  summary only): attention whose weights are corrected per pair by a
+  learned probe, t_ij = ρ_iᵀ(k_j − q_i) with ρ_i = W_R x_i, the weight
+  w_ij·(1 − t_ij + t̄_i); about twice the attention's operations, the
+  same memory read at generation. At 0.6B (78.6B tokens) and 1.7B
+  (157.2B), under Muon, LAMBADA perplexity 22.15 → 18.56 and 13.07 →
+  10.80 (about 16 to 17% at both sizes), WikiText 23.43 → 22.25 and
+  18.11 → 17.08; a compute-matched Transformer does not close the gap;
+  under AdamW the gain is "negligible or absent", which fits an
+  optimizer of our kind. A change of the attention's formula, not a
+  store.
+- Read and set aside: *Learning Less Is More* (arXiv 2605.10504), the
+  upper half's query and key rate times 0.25 early, 13% fewer tokens at
+  270M, the gain falling from 2.2% to 0.7% of perplexity at 0.7B and
+  largely gone with gated feed-forward layers; IMU-1 (arXiv 2602.02522),
+  whose gains come from QK-norm, a normalized value residual, NorMuon
+  and cautious decay, all already in or tried in this model.
