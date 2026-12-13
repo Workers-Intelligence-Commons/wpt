@@ -5746,3 +5746,29 @@ and 5 tokens per parameter is 0.016, with 0.008 next (+0.014 written,
 0.064) and shallow below. One seed each. The prediction is judged only
 when width 256 gives its own best rate (tomorrow); the shift from 5 to
 20 tokens per parameter at width 128 ends about 22:00.
+
+## Audit of knowledge against the record (2026-12-13)
+
+Every trial and measure in this record, from its first line to queue 9,
+was checked against `docs/knowledge`, so that none is run again without
+its result being found there. 120 items had a result or a conclusion:
+47 were already covered, 18 partly (now completed), 50 missing (now
+written), 3 were readings of our machine or tools and stay out, and 2
+have no readable result. Ten further groups of queued trials have no
+result in this record (trials 21 to 26 at width 64, the `96h-*` rows of
+trial 27, the value residual's later seeds, and others), and about
+forty planned rows never ran; both lists are in the audit file.
+
+The new knowledge went mostly to `run-to-run-spread.md` (the causes of
+the non-repeat, reruns against seeds, the verdict's controls, the
+winner's curse), `learning-rate.md`, `training-recipe.md`,
+`layer-changes.md` and `experts-and-loops.md`; then
+`counted-ngram-store.md`, `lookup-memory.md`, `width-and-vocabulary.md`,
+`settings-that-transfer.md` (the coordinate check), `choices-by-size.md`,
+`long-context.md`, `depth-and-width.md`, `batch-and-updates.md`,
+`size-and-tokens.md`, `vocabulary-tables.md`, `training-speed.md`, and a
+new file, `where-small-models-lose.md`, for what a size step buys. Two
+figures already written were wrong and are corrected: the loop over
+every layer at 2.9M lost 0.009 (it was written as a gain), and the
+straight fall at 0.032 ends 0.008 above the one at 0.064 (written
+0.004). The list, item by item, is `docs/hill-climb/knowledge-audit.md`.
