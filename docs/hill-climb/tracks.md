@@ -5157,3 +5157,29 @@ one replaces it.)
   equal depth, to measure on seeds and then on wider models; a loss
   beyond the prediction, with the synthetic control passing, leaves
   reading (b) as the cause at this size.
+
+### Results of `0338`, `0339`, `0342` (read 13/12, ~14:30)
+
+- **`0338` half-plain** (6 layers, one residual group, hashed experts):
+  2.5859, +0.081 against `0309`; the half with Attention Residuals was
+  +0.046, so the learned residual mix is worth about 0.035 bits per byte
+  at this size (one seed each).
+- **`0339` the first-layers loop, plain**: 2.5847 against `0338`'s
+  2.5859, -0.001, "not shown"; validation loss 4.485 against 4.544 nats
+  per token. Under Attention Residuals the same loop was 0.066 worse than
+  its half; with a plain stream it is level. So the shared residual mix
+  was what made the loop lose: reading (a) explains the loss. But the
+  loop gains nothing on the hand-written texts (prediction under (a): a
+  gain of 0.034 or more): refuted as a gain, which leaves (b), the loop
+  adds computation and the loss here is bound by storage. The held-out
+  validation loss leans the loop's way by 0.06 nats, one seed: a doubt
+  written here, to be read on seeds if a loop shape is kept.
+- **`0342` the whole half model looped twice, plain**: 2.8987, +0.313
+  against `0338`, "worse". Its validation loss stalls from update 384
+  (5.70, then 5.72, 5.63, 5.64, 5.53, 5.42, 5.34) while the half keeps
+  falling to 4.54: training broke, not capacity. The shape has no input
+  re-added and no decay between passes, and the published sources find
+  exactly that: without injection a looped model fails to train
+  (arXiv 2604.21106; 2610.00673). Not the instrument: a shape fault the
+  literature predicts. Not rerun; the Loopback trials (`0343`, `0344`,
+  queued) carry the injection.

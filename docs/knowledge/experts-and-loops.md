@@ -365,7 +365,20 @@ loops at small sizes, and half against it.
   start from or are pulled back to, the input re-injected each pass, and
   mixing weights of the residual stream kept apart for each pass
   (Loopback's per-application queries, Hyperloop's per-loop embedding).
-  **hypothesis**, being tested (cobaye `32-t100-loopback`).
+  **hypothesis**, being tested (cobaye `32-t100-loopback`). Measured
+  here for the mixing weights: with one plain residual stream the same
+  first-layers loop reads hand-written texts level with its six layers
+  run once (-0.001), where with Attention Residuals' mix shared across
+  passes it lost 0.066, at about 1M parameters and 100 tokens per
+  parameter, one seed each. A mix of earlier outputs learned once and
+  read by passes whose inputs differ is what broke the loop. **measured
+  here**
+- **A loop with no input re-added and no decay between passes can stop
+  learning.** The whole six-layer model run twice, its second pass
+  reading only the first's output, stalled from a third of training and
+  ended 0.31 bits per byte behind the same layers run once. **measured
+  here**, one seed; the published sources report the same failure
+  without injection (arXiv 2604.21106, 2610.00673).
 
 ## Evidence
 
