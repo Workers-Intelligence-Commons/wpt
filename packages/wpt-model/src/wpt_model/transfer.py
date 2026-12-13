@@ -38,6 +38,11 @@ m_L = n_layer / base_depth:
   (the paper's 1/sqrt(d)): rate times m_N^-1/2, so that an update moves
   their scores as much at any width; their biases are vectors as any;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size;
+- with branches (ModelConfig.branches), m_L counts the layers a token
+  goes through, a branch's once, and the fusion's parts take the rules
+  above as any other's: its projection W_F (K d_model -> d_model) the
+  hidden matrix's, so it starts at 1/sqrt(K) of its draw, and its norms a
+  vector's;
 - the rotary query-key biases of attention_start "poisson"
   (attention.poisson_start) take no weight decay under either
   parametrization, as the paper trains them, and keep their start, whose

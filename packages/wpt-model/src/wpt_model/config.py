@@ -26,6 +26,9 @@ MULTIPLIED = ("attention", "shared", "latent", "routed")  # the matrices multipl
 FUTURE_SUMMARY = {"future_summary": 0, "future_summary_weight": 1.0, "future_summary_idf": False}
 # the latent steps each token runs before its scores (latent.py), each with its value when it is off
 LATENT = {"latent_steps": 0, "latent_weight": 0.4, "latent_power": 10.0}
+# the branches of a Multi-Branch Transformer (model.Fusion), each setting with its value when it is off: one stream
+BRANCHES = {"branches": 1, "branch_from": 0, "branch_layers": 0, "branch_fusion": "concat"}
+FUSIONS = ("concat", "sum")  # how the branches' outputs become one (model.Fusion)
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -157,6 +160,16 @@ class ModelConfig:
                            # steps that a router weighs (Pretraining with Token-Level Adaptive Latent CoT); 0: none
     latent_weight: float = 0.4  # lambda: the weight of the halting penalty in the training loss
     latent_power: float = 10.0  # beta: the power of the target's probability that weighs each step's penalty
+    # the Multi-Branch Transformer (arXiv 2611.19800): the branch_layers layers after the first branch_from run as
+    # this many branches side by side, each with weights of its own, from the same input; their outputs, fused into
+    # one, are what the layers after them read. n_layer stays the depth a token goes through, the layers of one
+    # branch counted once; each off at its value in BRANCHES
+    branches: int = 1  # the branches; 1: one stream, no branch
+    branch_from: int = 0  # the layers shared before the branches (the paper's prelude)
+    branch_layers: int = 0  # the layers of each branch; the layers after them (the coda) are shared again
+    branch_fusion: str = "concat"  # "concat": each branch's output through an RMSNorm of its own, side by side, then
+                                   # one projection back to d_model (the paper's Eq. 4); "sum": the normed outputs
+                                   # summed over sqrt(branches), with no projection (its projection-free control)
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -174,7 +187,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -184,6 +197,7 @@ class ModelConfig:
         problems += self._stream_problems()
         problems += self._future_summary_problems()
         problems += self._latent_problems()
+        problems += self._branch_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -376,6 +390,57 @@ class ModelConfig:
                             "them out")
         return problems
 
+    def _branch_problems(self):
+        """Why the branches (BRANCHES) cannot go together with the rest of
+        the config, one sentence each."""
+        if self.branches < 1:
+            return ["branches must be at least 1 (1: one stream, no branch)"]
+        if self.branches == 1:
+            return [f"{name} shapes the branches, and branches is 1: one stream" for name, off in BRANCHES.items()
+                    if getattr(self, name) != off]
+        P, B, L = self.branch_from, self.branch_layers, self.n_layer
+        problems = []
+        if self.branch_fusion not in FUSIONS:
+            problems.append(f"branch_fusion {self.branch_fusion!r}: concat or sum")
+        if P < 0 or B < 1 or P + B > L:
+            return problems + [f"branch_from is at least 0 and branch_layers at least 1, together at most the "
+                               f"{L} layers"]
+        if self.kinds[P] == SPARSE:  # a sparse layer reads its exact layer's keys, values and choice of tokens
+            exact = max(n for n in range(1, P + 1) if self.kinds[n - 1] == EXACT)
+            problems.append(f"branch_from {P} would start the branches on sparse layer {P + 1}, whose exact layer "
+                            f"{exact} runs once before them: start the branches on an exact layer or a window layer")
+        if P + B < L and self.kinds[P + B] == SPARSE:
+            problems.append(f"the branches would end before sparse layer {P + B + 1}, whose exact layer runs in "
+                            "each branch: end the branches before an exact layer or a window layer")
+        # the second half's exact layers make their keys and values from the first half's output, the input of
+        # layer first_half + 1: inside the branches there is one per branch, and a layer after them has none
+        bridge = self.first_half + 1
+        if P + 1 < bridge <= P + B and EXACT in self.kinds[P + B:]:
+            exact = P + B + 1 + self.kinds[P + B:].index(EXACT)
+            problems.append(f"the input of layer {bridge}, which the second half's exact layers make their keys "
+                            f"and values from, would be one per branch, and exact layer {exact} after the branches "
+                            f"reads it: start the branches at layer {bridge} or later, or end them after the last "
+                            "exact layer")
+        if self.loops:
+            problems.append("branches and loops each cut the layers into parts of their own: leave one of them out")
+        if self.grow_from is not None:
+            problems.append("grow_from copies the layers of the sequential layout: leave it out with branches")
+        if self.layer_losses:
+            problems.append("layer_losses reads every layer of one stream, and branches make several")
+        if self.value_residual:
+            problems.append("value_residual mixes the first layer's values into the layers of its own pass: leave "
+                            "it out with branches")
+        if self.expert_pool > 1:
+            problems.append("expert_pool shares experts between layers that follow each other, and branches run "
+                            "side by side: leave one of them out")
+        if self.residual_streams:
+            problems.append("residual_streams gives each run of the layers streams of its own, and the branches' "
+                            "parts are not such runs yet: leave one of them out")
+        if self.latent_steps:
+            problems.append("latent_steps runs every layer again for each step, and the branches run some of them "
+                            "side by side: leave one of them out")
+        return problems
+
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
         the rest of the config, one sentence each."""
@@ -528,10 +593,11 @@ class ModelConfig:
         """The config as config.json holds it: every number, the rules of the
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
         multipliers (MULTIPLIERS), of Future Summary Prediction
-        (FUTURE_SUMMARY) and of the latent steps (LATENT), rebalance,
-        residual_streams and attention_start left out where they are off, so
-        a model that uses none of them is described as before they existed."""
-        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT}
+        (FUTURE_SUMMARY), of the latent steps (LATENT) and of the branches
+        (BRANCHES), rebalance, residual_streams and attention_start left out
+        where they are off, so a model that uses none of them is described
+        as before they existed."""
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)

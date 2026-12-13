@@ -83,6 +83,15 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
                                                            **{**biased, "attention_start": "plain"})).parameters())
             poisson = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **biased)).parameters())
         assert poisson > plain and counts.parameters(biased, 32768) == (poisson - tables, poisson), size
+        # branches: the layers of the first half but the first run twice, side by side, then their fusion
+        branched = {**model, "branches": 2, "branch_from": 1, "branch_layers": config.first_half - 1, "loops": 0,
+                    "loop_layers": None, "loop_kv": False, "loop_decay": 1, "layer_losses": 0.0, "grow_from": {},
+                    "value_residual": False, "expert_pool": 1, "loop_from": 0, "loop_own_mix": False,
+                    "loop_message": 0, "decay_last_pass": False, "loop_losses": None}
+        if config.window_layers:  # (a first half of one layer leaves no layer to branch after the first)
+            with torch.device("meta"):
+                two = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **branched)).parameters())
+            assert counts.parameters(branched, 32768) == (two - tables, two), size
         # grouped experts: a router per group, so twice the groups hold more
         grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
         if grouped.get("latent_width") is None or grouped["latent_width"] % grouped["expert_groups"] == 0:
