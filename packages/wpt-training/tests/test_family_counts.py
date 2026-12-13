@@ -53,15 +53,16 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         # a loop over the first half: the loop's output and the coda's first sublayer take the sums of one
         # boundary, and nothing else changes
         looping = {**model, "loops": 1, "loop_layers": config.first_half, "layer_losses": 0.0, "grow_from": {},  # no loss of its own
-                   "loop_from": 0, "loop_own_mix": False}  # a loop from the first layer, every pass the same sums
-        with torch.device("meta"):
+                   "loop_from": 0, "loop_own_mix": False, "loop_message": 0}  # a loop from the first layer,
+        with torch.device("meta"):                                                   # every pass the same sums
             coda = WPT(ModelConfig(vocab_size=32768, block_size=32768, **looping))
         own = sum(p.numel() for p in built.pass_residuals.parameters()) if model.get("loop_own_mix") else 0
-        assert sum(p.numel() for p in coda.parameters()) == everything - own, size  # less each pass's own sums
+        own += sum(p.numel() for p in built.loop_gates.parameters()) if model.get("loop_message") else 0
+        assert sum(p.numel() for p in coda.parameters()) == everything - own, size  # less each pass's own sums, gates
         assert counts.parameters(looping, 32768) == (everything - own - tables, everything - own), size
         # loop KV: each window and exact layer's Memory
         recalling = {**model, "loops": 1, "loop_layers": None, "loop_kv": True, "value_residual": False, "loop_decay": 1, "layer_losses": 0.0, "grow_from": {},
-                     "loop_from": 0, "loop_own_mix": False,
+                     "loop_from": 0, "loop_own_mix": False, "loop_message": 0,
                      "memory_head": 0, "delta_layers": []}  # Loop KV excludes these
         with torch.device("meta"):
             kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())

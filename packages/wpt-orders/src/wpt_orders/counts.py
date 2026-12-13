@@ -166,8 +166,11 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     facets = K * D * D + K * D + D * K if K > 1 else 0  # the mixture of softmaxes' P_k with their biases, and U
     # the spelling's table, held only as Engram's: a token reads a few of its rows
     spelling = 0 if active or not model.get("spelling") else (model["spelling_buckets"] + 1) * D
-    # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only)
-    return layers, norm + multi_token + facets + memory_head + spelling
+    b = model.get("loop_message", 0)  # each later pass's gate: its two norms, P (2D -> b), F and G (b -> D)
+    gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
+    # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
+    # the loop's gates
+    return layers, norm + multi_token + facets + memory_head + spelling + gates
 
 
 def _looped(model: dict, number: int) -> bool:

@@ -140,6 +140,8 @@
                       "description": "with loops and loop_layers: the leading layers that run once before the loop, a prelude whose output is the loop's first source and h0 of loop_decay (Loopback); the loop then runs the loop_layers layers after them; left out or 0: the loop starts at the first layer"},
         "loop_own_mix": {"type": "boolean",
                          "description": "with loops: each pass after the first reads its own Attention Residuals sums, which start as the first pass's do, at a plain average, the layers' weights still shared (Loopback's per-application queries); left out or false: every pass reads the same sums"},
+        "loop_message": {"type": "integer", "minimum": 0,
+                         "description": "with loops: each pass after the first starts from h0 again and takes the pass before's output through a per-token gate of its own, closed at the start, with a bottleneck this wide (Inkling 2 Mini's gated message); not with loop_decay or loop_kv; left out or 0: the pass before's output is the next pass's start"},
         "loop_kv": {"type": "boolean",
                     "description": "Mixture-of-Loops' loop KV: every pass starts from the embedding, and the passes after the first read the earlier tokens through keys and values made of the pass before's output; not with loop_decay or loop_layers; generation then reads one pass per token; left out or false: the plain loop"},
         "grow_from": {"oneOf": [{"type": "null"},
