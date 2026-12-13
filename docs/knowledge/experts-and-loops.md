@@ -365,7 +365,14 @@ loops at small sizes, and half against it.
   start from or are pulled back to, the input re-injected each pass, and
   mixing weights of the residual stream kept apart for each pass
   (Loopback's per-application queries, Hyperloop's per-loop embedding).
-  **hypothesis**, being tested (cobaye `32-t100-loopback`). Measured
+  **hypothesis**, tested at about 1M parameters and 100 tokens per
+  parameter, where it did not hold: with a prelude and the decay toward
+  its output (Loopback), with Inkling's gate, and with the loop moved to
+  the middle, every loop that stores fewer layers than the reference
+  read hand-written texts 0.07 to 0.11 bits per byte worse, the middle
+  no better than the start (-0.010). **measured here**, one or two seeds
+  each. So at that size the published shapes do not rescue the loop,
+  which fits a loss bound by storage there. Measured
   here for the mixing weights: with one plain residual stream the same
   first-layers loop reads hand-written texts level with its six layers
   run once (-0.001), where with Attention Residuals' mix shared across

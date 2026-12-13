@@ -5420,3 +5420,19 @@ rented budget goes instead to 2 or 3 runs at width 512 and 20 tokens per
 parameter around the predicted best rate. Width 128 sits under the floor
 of 256 where transfer is shown, so this check is indicative, and is
 written as such.
+
+**`0348` Inkling's gate with the loop in the middle (read 15:26).**
+2.6079, +0.103 against `0309`, footprint term -0.016, cost-adjusted
++0.088, "not shown"; against `0347` (the same gate, loop near the start),
+-0.010. Predicted better than `0347` by 0.02 to 0.06; refuted (not
+better by one seed spread). Where the loop sits does not matter at this
+size. **The loop on text closes here**, as written before the trial,
+with reading (b): at about 1M parameters and 100 tokens per parameter
+the loss on text is bound by what the weights store, and no shape of
+loop tried (first layers, whole model, Loopback, Inkling's gate, the
+middle) gives back the layers it replaces. Reopened only on the ladder
+above the floor of 4M, where the published gains start.
+
+The GPU is idle from 15:26 until the parametrization is merged and its
+coordinate check passes: the runs that would fill it now are 1M trials
+the new method no longer lets decide.
