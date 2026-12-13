@@ -87,6 +87,11 @@ replayed). A pass over part of a window, without gradients
 or in evaluation runs uncompiled: a part's place changes from pass to
 pass, and every new place would compile again.
 
+Bags of tokens (forward): the layers may read each place as the mean of
+several tokens' embeddings, and the loss score each place against several
+tokens, which Token-Superposition Training does early in training; the
+model's weights and generation are the same.
+
 record and replay (experts.Routes) keep the experts the routers chose for
 one sequence and route a later pass the same way (R3).
 
@@ -138,6 +143,14 @@ CHUNK = 4096  # tokens whose scores a summed loss holds at once: the 32,768 scor
 # log-softmax and their gradient, where the fused kernel keeps none, and the memory measures foresee a pass
 # through that kernel, so a quarter of CHUNK keeps what they did not foresee small
 MIX_CHUNK = CHUNK // 4
+IGNORED = -100  # a target, or a bag's entry, that counts for nothing (F.cross_entropy's ignore_index)
+
+
+def _ids(idx):
+    """The ids the parts that read a token's id read (hash routing, Engram, In-Place TTT's document ends, the
+    memory head): idx's own, or for bags (B, T, s) each bag's last token, the nearest to what it predicts.
+    Token-Superposition Training says nothing of such parts; WPT's choice, open to review."""
+    return idx[..., -1] if idx.dim() == 3 else idx
 COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of layer, times window lengths, times steps
 
 # the model's parts, by the names a training step locks them by: every parameter
@@ -604,7 +617,15 @@ class WPT(nn.Module):
                                                                                                    layer.feed)
 
     def _embed(self, ids):
-        """What the layers read of each token: its embedding, with its spelling when the model adds one there."""
+        """What the layers read of each token: its embedding, with its spelling when the model adds one there.
+        Bags of tokens (B, T, s) give each bag the mean of its tokens' (forward's bags), summed in FP32 as
+        Token-Superposition Training's code does; an entry of -100 counts for nothing in it."""
+        if ids.dim() == 3:
+            present = ids != IGNORED
+            kept = ids.clamp(min=0)
+            each = self._embed(kept.flatten(1)).unflatten(1, kept.shape[1:])
+            summed = (each.float() * present[..., None]).sum(-2)
+            return (summed / present.sum(-1, keepdim=True).clamp(min=1)).to(each.dtype)
         embedding = self.embedding(ids)
         return embedding + self.spelling(ids).to(embedding.dtype) if self.spells_input else embedding
 
@@ -703,7 +724,16 @@ class WPT(nn.Module):
         With head_input and no targets, the hidden states the output head
         reads (B, T, d_model) come back in place of the next-token scores:
         scores() gives their scores, the same as forward's, so that a loss
-        may score only some of them, a few at a time."""
+        may score only some of them, a few at a time.
+
+        Bags (Token-Superposition Training, arXiv 2605.06546): idx may be
+        (B, T, s), T bags of s tokens each, which the layers read as T
+        places, each the mean of its tokens' embeddings, so a window of T
+        bags runs as T tokens do (their positions are the bags'); next_tokens
+        then holds bags too, and targets bags (B, t, s), each place's
+        cross-entropy the mean over its bag's tokens (_summed). A -100 in a
+        bag of next_tokens or of targets counts for nothing. The parts that
+        read a token's id read each bag's last token's (_ids)."""
         sequence = WHOLE if sequence is None else sequence
         if targets is not None and next_tokens is None and len(targets) > 1:
             raise ValueError("targets after next need next_tokens")
@@ -723,14 +753,15 @@ class WPT(nn.Module):
                     raise ValueError("head_input: a model with a memory head scores through its ids too (memory_head)")
                 if head_input and self.store is not None:
                     raise ValueError("head_input: a model with a store scores through its ids too (store.py)")
-                outputs = [read if head_input else self._stored(self.head(read).float() + self._memory(idx, sequence),
-                                                                 idx, sequence)]
+                ids = _ids(idx)
+                outputs = [read if head_input else self._stored(self.head(read).float() + self._memory(ids, sequence),
+                                                                 ids, sequence)]
                 if next_tokens is not None:
                     mtp = self._running(self.mtp, sequence)
                     outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
             else:
                 outputs = list(self._sums(hidden, next_tokens, targets, sequence, exited, by_pass,
-                                          self._code(idx, sequence), states, mix))
+                                          self._code(_ids(idx), sequence), states, mix))
             if features:
                 outputs.append(found)
             return outputs[0] if len(outputs) == 1 else tuple(outputs)
@@ -749,8 +780,8 @@ class WPT(nn.Module):
             layered = self._layered(targets)
             hidden, found, exited = self._hidden(idx, record, replay, sequence, layered, True)
             _, states = self._apart(found, (), layered)
-            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass, self._code(idx, sequence),
-                              states)
+            return self._sums(hidden, next_tokens, targets, sequence, exited, by_pass,
+                              self._code(_ids(idx), sequence), states)
 
     def _layered(self, targets):
         """The layers before the last whose hidden states the training loss
@@ -824,7 +855,16 @@ class WPT(nn.Module):
         whose gradient adds up over the chunks. A chunk holds only the head
         and the loss: no routing, statistic or random draw runs twice.
         mix (forward's) takes the plain chunks, each chunk's cross-entropies
-        mixed before they are summed (_chunk_loss)."""
+        mixed before they are summed (_chunk_loss). targets (B, t, s), bags
+        (forward's), give the mean over the bag's s places of each place's
+        summed cross-entropy, its -100 entries counting for nothing: Token-
+        Superposition Training's multi-hot cross-entropy, uniform weights, the
+        log s it drops left out (arXiv 2605.06546, Eq. 3)."""
+        if targets.dim() == 3:
+            if mix is not None:
+                raise ValueError("mix: a next-token loss of tokens, not of bags")
+            s = targets.shape[-1]
+            return sum(self._summed(hidden, targets[..., i], code) for i in range(s)) / s
         hidden, targets = hidden.reshape(-1, hidden.shape[-1]), targets.reshape(-1)
         if mix is not None:
             weights, shares = (one.reshape(-1).float() for one in mix)
@@ -881,8 +921,9 @@ class WPT(nn.Module):
         last pass's the final hidden states; None otherwise."""
         if self.config.loop_kv:
             return self._recalled(idx, record, replay, sequence, features, exits)
-        canonical = self.canonical[idx]
         embedding = self._embed(idx)
+        idx = _ids(idx)
+        canonical = self.canonical[idx]
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
@@ -918,8 +959,9 @@ class WPT(nn.Module):
         (what the output head reads). The exits are z of each weighed pass,
         through the final norm already: each is computed once, for the head
         and for the next pass; the last pass's z feeds no pass."""
-        canonical = self.canonical[idx]
         embedding = self._embed(idx)
+        idx = _ids(idx)
+        canonical = self.canonical[idx]
         weights, last = self.config.pass_weights, self.config.loops
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         memory = None

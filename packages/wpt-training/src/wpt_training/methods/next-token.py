@@ -31,6 +31,34 @@ each setting off at its default:
   only which rows are free changes. A step resumed in that span ties the
   rows again; one resumed after it leaves them free.
 
+superposition_bag, above 1, with superposition_share above 0: Token-
+Superposition Training (Peng, Gigant and Quesnelle, arXiv 2605.06546).
+For the first superposition_share of the step's updates (rounded half up,
+at least 1), each window of T tokens is cut into T / superposition_bag
+bags of superposition_bag contiguous tokens; the layers read each bag as
+one place, the mean of its tokens' embeddings, and each place is scored
+against every token of the next bag, the mean of their cross-entropies
+(the paper's multi-hot cross-entropy, uniform weights). Then every update
+trains on tokens again, a hard switch, the optimizer and its schedule
+going on unchanged (the paper's second phase resumes from its checkpoint;
+whether its optimizer's state goes on it does not say, WPT's choice). The
+windows, their tokens and the text read are the same as without it, so
+the model sees superposition_bag times fewer places per window during the
+first phase: its positions are the bags', its window layers reach
+superposition_bag times more tokens back, and an update costs its layers
+about superposition_bag times fewer FLOPs, the output head's the same
+(compute). The paper keeps the places per update instead, with windows
+superposition_bag times longer; an order matches it with a first stage of
+windows that much longer whose share is superposition_share. The last
+bag's next bag lies past the window but for its first token: its other
+entries count for nothing, the loss still divided by every place (the
+paper divides each entry's by the places it scores). The multi-token
+prediction block reads the next bag and is scored against the bag after
+it, which the paper does not have (WPT's choice). The parts that read a
+token's id read each bag's last token's (wpt_model's _ids). Evaluations stay
+on tokens. Every stage the first phase reaches needs windows a multiple of
+superposition_bag long; through_store is refused with it.
+
 grow_at: for a model grown in depth (ModelConfig.grow_from), the share of
 the step's updates it trains on its shallow layers; after that many
 updates (rounded half up, at least 1) it grows (WPT.grow) and every later
@@ -42,13 +70,14 @@ import math
 
 import torch
 
+from wpt_orders import counts
 from wpt_training import WINDOWS, StepFailed, TextMethod
 from wpt_training.plugins import PluginError
 
 READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
             "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
-            "grow_at": 0.0}
+            "grow_at": 0.0, "superposition_bag": 0, "superposition_share": 0.0}
 
 
 def check(settings):
@@ -69,18 +98,30 @@ def check(settings):
     if type(settings["parts_free"]) not in (int, float) or not 0 <= settings["parts_free"] <= 1:
         raise ValueError(f"parts_free {settings['parts_free']!r}: the share of the step's updates after which "
                          "every row is free, from 0 to 1")
+    bag, share = settings["superposition_bag"], settings["superposition_share"]
+    if type(bag) is not int or bag < 0:
+        raise ValueError(f"superposition_bag {bag!r}: 0 or 1 (off), or the tokens of a bag, 2 or more")
+    if type(share) not in (int, float) or not 0 <= share < 1:
+        raise ValueError(f"superposition_share {share!r}: the share of the step's updates trained on bags, from 0 to "
+                         "less than 1")
+    if (bag > 1) != (share > 0):
+        raise ValueError(f"superposition_bag {bag} and superposition_share {share}: both on (a bag of 2 tokens or "
+                         "more, a share above 0) or both off")
+    if bag > 1 and settings["through_store"]:
+        raise ValueError("superposition_bag with through_store: the store mixes the next token's probability, which "
+                         "a place scored against a bag of tokens has not")
 
 
 class NextToken(TextMethod):
     def __init__(self, settings):
         self.settings, self.steps, self.next_step = settings, 1, 1
         self.store, self.pass_mix, self.strategy = None, None, None
-        self.model, self._started = None, False
+        self.model, self._started, self.run = None, False, None
         self._weigh_mtp()
 
     def begin(self, model, environment, run, segment, strategy):
         super().begin(model, environment, run, segment, strategy)
-        self.steps, self.model, self._started = run.steps, model, False
+        self.steps, self.model, self._started, self.run = run.steps, model, False, run
         self._weigh_mtp()
         share = self.settings["grow_at"]
         if not 0 <= share < 1:
@@ -103,10 +144,41 @@ class NextToken(TextMethod):
             self.environment, self.pass_index = environment, 0
             run.log(f"through_store: {len(self.store.keys):,} contexts, {len(self.store.pairs):,} continuations")
         self.strategy = strategy
+        self._check_bags(model, environment, run, strategy)
+
+    def _check_bags(self, model, environment, run, strategy):
+        """StepFailed when a stage the bags reach cannot be cut into bags."""
+        until = self._superposed_until()
+        if not until:
+            return
+        bag, first = self.settings["superposition_bag"], 1
+        for number, stage in enumerate(environment.stage_list, 1):
+            if first > until:
+                break
+            if stage.block_size % bag:
+                raise StepFailed(f"stage {number}: its windows of {stage.block_size} tokens do not cut into bags of "
+                                 f"{bag} (superposition_bag)")
+            places, part = stage.block_size // bag, getattr(model, "PART", 1)
+            if strategy.splits_windows and places % (strategy.world_size * part):
+                raise StepFailed(f"stage {number}: its {places} bags a window do not split into {strategy.world_size} "
+                                 f"slices of a multiple of {part}")
+            first += stage.steps
+        run.log(f"superposition: bags of {bag} tokens until update {until:,}, then tokens")
+
+    def _superposed_until(self):
+        """The last update trained on bags, 0 for none."""
+        bag, share = self.settings["superposition_bag"], self.settings["superposition_share"]
+        return max(1, math.floor(share * self.steps + 0.5)) if bag > 1 and share else 0
+
+    def _bag(self):
+        """The tokens of a bag in the update being made, 0 when it trains on tokens."""
+        return self.settings["superposition_bag"] if self.next_step <= self._superposed_until() else 0
 
     def learn(self, model, wrapped, examples, passes, strategy, segment, quiet):
         if not self._started:  # the first update this step makes, fresh or resumed (next_step is loaded by then)
             self._start(model)
+        if self._bag():
+            examples = bags(*examples, self._bag())
         if self.store is None:
             return super().learn(model, wrapped, examples, passes, strategy, segment, quiet)
         x, y = examples
@@ -142,6 +214,20 @@ class NextToken(TextMethod):
         # cell 0, no context, weighs 0 without reaching the table, whose gradient log(0) would make undefined
         weights = torch.where(cell == 0, torch.zeros_like(share), table[cell])
         return weights, share
+
+    def compute(self, model, examples):
+        """TextMethod's; on bags, each place through the layers as a token
+        in windows of as many places, and the output head once for each
+        token of its bag, the multi-token prediction block's too."""
+        bag = self._bag()
+        if not bag:
+            return super().compute(model, examples)
+        rows, width = examples[0].shape
+        places, config = width // bag, model.config
+        numbers = model.running_numbers() if hasattr(model, "running_numbers") else config.numbers()
+        one = counts.compute_per_token(numbers, config.vocab_size, places)
+        heads = one - counts.compute_per_token(numbers, 0, places)
+        return rows * places * (one + (bag - 1) * heads) // self._shares
 
     def part_loss(self, model, x, y, following, window):
         if self.store is None:
@@ -184,6 +270,8 @@ class NextToken(TextMethod):
             self.model.free_table()
         if step == self._grows_after() and not self.model.grown:
             self.model.grow()
+        if step == self._superposed_until() and self.run is not None:
+            self.run.log(f"superposition: update {step:,} was the last on bags; tokens from here on")
 
     def _weigh_mtp(self):
         s = self.settings
@@ -200,6 +288,16 @@ class NextToken(TextMethod):
         grows = self._grows_after()
         if grows is not None and self.next_step > grows and not self.model.grown:
             self.model.set_grown()  # the checkpoint's weights are the grown model's
+
+
+def bags(x, y, bag):
+    """Windows x, y (B, T), y the tokens after x, as (B, T / bag, bag)
+    bags: x's contiguous tokens, and the next bag of each, the tokens after
+    it, -100 where they lie past the window (the paper's Listing 3: the
+    targets shifted by bag - 1, then cut)."""
+    B, T = x.shape
+    after = torch.cat([y[:, bag - 1:], y.new_full((B, bag - 1), -100)], 1)
+    return x.reshape(B, T // bag, bag), after.reshape(B, T // bag, bag)
 
 
 def start(settings):
