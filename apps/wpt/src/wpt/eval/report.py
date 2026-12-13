@@ -135,7 +135,7 @@ def adjusted(folder, reference, found: list) -> dict:
 def _adjusted_lines(folder, reference, scores: dict) -> list:
     lines = ["## Cost-adjusted score", "",
              f"Bits per byte on the written fixed texts + {cost_adjusted.FOOTPRINT_WEIGHT} × log2(usage footprint, "
-             f"in parameters) + {cost_adjusted.COMPUTE_WEIGHT} × log2(training compute, in FLOPs); lower is better. "
+             f"in bytes) + {cost_adjusted.COMPUTE_WEIGHT} × log2(training compute, in FLOPs); lower is better. "
              "Only the difference between two models means something; its error is that of the paired bits per "
              "byte. The weights are provisional (wpt.eval.cost_adjusted).", "",
              "| model | score ± error | bits per byte | footprint term | compute term | footprint: held, active "
@@ -151,7 +151,7 @@ def _adjusted_lines(folder, reference, scores: dict) -> list:
         footprint = one["footprint"]
         lines.append(f"| {name} | {one['score']:.4f}{error} | {one['bits_per_byte']:.4f} | "
                      f"{one['footprint_term']:.4f} | {one['compute_term']:.4f} | {footprint['footprint']:,.0f}: "
-                     f"{footprint['held']:,}, {footprint['active']:,} | {one['compute']:.4g} |")
+                     f"{footprint['held']:,.0f}, {footprint['active']:,.0f} | {one['compute']:.4g} |")
     difference = scores.get("difference")
     if difference and difference["gap"] is not None:
         error = "" if difference["error"] is None else f" ± {difference['error']:.4f}"

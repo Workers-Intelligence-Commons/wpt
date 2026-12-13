@@ -5323,3 +5323,21 @@ D. the axes most likely to pay for a small model, each on 3 rungs: the
    vocabulary's size, the store, width against depth, tokens per
    parameter, the loop in the middle, precision at use;
 E. the joint law over those axes, checked on a rung kept out.
+
+**The footprint in bytes, built (13/12, approved by the person).** The
+usage footprint is the geometric mean of the bytes held at use and the
+bytes one token reads; each weight counts the bytes of its precision at
+use, which the model folder records in `precision.json` as the bits of
+its vocabulary tables and of its body (`wpt_model.precision`; no file
+means 16 bits everywhere); the store counts as before, a hundredth of a
+byte of memory per byte. `wpt eval` rounds the weights to that precision
+on the worker before the tests run (round to nearest, one scale per row,
+vectors kept at 16 bits), so the bits per byte are those of the model as
+it ships. Between two models at 16 bits every difference is what it was
+(a test checks it): the earlier verdicts stand. What remains: training
+aware of the precision (a model trained at 16 bits and rounded after
+loses more than one trained for it), the vectors counted at the body's
+bits though kept at 16 (under 1% of a model), Engram's lookup tables
+counted with the body, `wpt chat` still loading the weights at full
+precision, and the report's list of differences not naming a precision
+that differs between the model and its reference.

@@ -180,3 +180,20 @@ def test_a_part_that_runs_out_of_memory_is_run_again_in_halves_and_one_item_alon
     assert tried == [4, 2, 2, 1]  # halved once, then the smaller parts go on
     with pytest.raises(torch.OutOfMemoryError, match="one item alone does not fit in cpu's memory"):
         evaluation.fitting(run, [6, 7, 8], 2, torch.device("cpu"))
+
+
+def test_a_model_recorded_at_4_bits_is_measured_with_its_weights_at_4_bits(trained, tmp_path):
+    # the worker rounds the weights to the precision the folder records before it answers, so the losses are
+    # those of the model as it ships
+    import shutil
+    from wpt_model import precision
+    folder = tmp_path / "coarse"
+    shutil.copytree(trained.folder, folder)
+    (folder / precision.FILE).write_text(json.dumps({"body": 4}), encoding="utf-8")
+    coarse = Served(precision.quantized(load_model(folder), {"body": 4}))
+    full = Served(load_model(trained.folder))
+    windows = [[END, *range(5, 30)]]
+    with Remote(folder, dict(os.environ)) as remote:
+        [far] = remote.losses(windows)
+    np.testing.assert_allclose(far, coarse.losses(windows)[0], rtol=1e-6)
+    assert not np.allclose(far, full.losses(windows)[0])
