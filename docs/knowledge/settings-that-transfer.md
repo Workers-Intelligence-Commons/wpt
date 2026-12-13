@@ -1,0 +1,139 @@
+# Which parametrization keeps a model's best settings as it grows?
+
+This file asks one question: how to scale initialization, learning rates
+and multipliers with width and depth so that the best settings found on
+a small model stay the best on a large one, which settings carry over
+that way, and which must be set by a rule of their own.
+
+## Answer
+
+- **Width transfer is established.** Under µP, the best learning rate,
+  initialization and multipliers found at a small width stay the best
+  as the width grows, for Adam-type and Muon-type optimizers alike, once
+  every group of parameters follows its own scaling: hidden matrices'
+  initialization variance 1/fan_in and, with Adam, their rate ∝
+  1/width; the output logits multiplied by 1/m (m the width over a base
+  width); the embedding's rate constant. **published, agreed** (arXiv
+  2203.03466, 2407.05872, 2407.17465, 2512.05620). Under the standard
+  parametrization the best rate moves with the width, which is why a
+  rate tuned on a small model misleads a large one.
+- **Any parametrization transfers if each layer's rate has the right
+  exponent.** The standard parametrization with per-layer rates (the
+  embedding's constant, hidden and readout ∝ 1/width) and tuned
+  constants matched or beat µP up to 26.8B parameters. **published, one
+  source** (arXiv 2407.05872). Adam's ε is part of the parametrization:
+  gradients shrink with width and fall under a fixed ε, so ε must shrink
+  with width (1/m), or be removed (Adam-atan2). **published, agreed**
+- **Depth transfer needs each residual branch scaled by 1/L.** CompleteP
+  (α = 1): branch multiplier 1/L, no change of the hidden rate with
+  depth, weight decay ∝ width so that rate × decay stays constant; it
+  keeps the best settings from depth 2 to 128 and saves 12 to 34% of the
+  compute at 1.5B by making deep narrow shapes usable. A 1/√L branch
+  (depth-µP) is proven optimal only for one-layer blocks and leaves the
+  layers lazy in a Transformer. **published, one source** each (arXiv
+  2505.01618, 2310.02244).
+- **For Muon-type optimizers the natural rule is spectral.** Each
+  update's spectral norm should be ∝ √(fan_out/fan_in); with that rule
+  the hidden matrices' rate needs no width exponent, the embedding's
+  rises as √width and the readout's falls as 1/√width, and the rate
+  needs no depth factor under 1/L branches. Matching the update's RMS to
+  AdamW's (0.2·√max(m, n), Moonshot's rule) does not transfer.
+  **published, one source** (arXiv 2512.05620, 2310.17813). An update
+  rescaled to a fixed RMS of 0.2 has spectral norm 0.2·√max(m, n), so
+  under that rescaling the rate must fall as 1/√m for every hidden
+  matrix whose shape keeps its aspect ratio as the width grows.
+  **proved**, from the two norms; that it is what makes such a rate
+  transfer is a **hypothesis** to measure.
+- **Mixtures of experts transfer at a fixed granularity.** Router as an
+  output layer (initialization ∝ 1/d, rate ∝ 1/d), experts as hidden
+  layers, the down projection scaled by the expert width's multiplier:
+  rate and initialization carry over width, depth and the number of
+  experts from 51M to 2B; changing top-k or the experts' width breaks
+  it. **published, agreed**, two sources (arXiv 2508.09752, 2601.20205).
+  A shared expert is in neither; as a dense hidden layer it should
+  follow the hidden rule. **hypothesis**
+- **What no parametrization carries.** The best rate falls with the
+  tokens read: about D^(−0.32) at a fixed size from 760M, more steeply
+  at small sizes (D^(−0.70) at 50M), and µP does not remove it.
+  **published, one source** (arXiv 2409.19913). Weight decay is set by a
+  timescale: the weights average about B/(η·λ·D) of training, whose best
+  value falls as (tokens per parameter)^(−0.5). **published, one source**
+  (arXiv 2505.13738; arXiv 2405.13698 agrees on the averaging view). The
+  best batch grows about as D^0.38, the critical batch as D^0.5; when the
+  batch changes, the decay moves, not the rate. **published, one source**.
+  No source gives a rule for the warm-up.
+- **Transfer is shown only from a base width of about 256.** Every
+  validated base is 256 or wider, µP gives width 256, depth 4 and 5,000
+  steps as the floor of reliable transfer, and a base of width 512 and 8
+  layers was too noisy for u-µP. **published, agreed**. Below 256 (this
+  work's widths 32 to 128) a coordinate check can show a fault, but a
+  sweep of rates cannot be trusted to transfer.
+- **A learned mix of earlier outputs scales like a readout.** A residual
+  mix whose weights come from a softmax over a query's scores sums over
+  the width, as a readout does, so its query's rate should fall as 1/m;
+  with every sublayer's output a source, the softmax at a zero query
+  weighs each by about 1/L, close to CompleteP's 1/L, while sources that
+  are sums of L/G outputs grow with L/G. **hypothesis**, by analogy; no
+  source treats this mix. A coordinate check across depth settles it.
+
+## Evidence
+
+- *Tensor Programs V* (2022, arXiv 2203.03466). Rules per group for Adam
+  (its Table 3); readout and query zero at start; Adam ε ∝ 1/fan_in.
+  Settings tuned at 13M carried to BERT-large (350M), and at 40M to
+  GPT-3 6.7B for 7% of the pretraining's compute. Weight decay and
+  dropout do not transfer; the paper leaves the decay unresolved.
+  Validation by coordinate check: each activation's mean size over a few
+  steps must stay flat as the width varies.
+- *Scaling Exponents Across Parameterizations and Optimizers* (2024,
+  arXiv 2407.05872). 14 widths from 9.9M to 26.8B, depth 8, no decay.
+  Standard parametrization with per-layer rates: loss 2.572 against
+  µP's 2.599 at 26.8B. ε lowered from 1e-8 to 1e-15 helped at 4.6B
+  (citing Wortsman et al. 2023).
+- *CompleteP* (2025, arXiv 2505.01618). Its Table 1 rules with base
+  width 256, base depth 2. 75M to 1.9B at 20 tokens per parameter, 50M
+  and 300M at 200. Compute saved over µP at 1.5B: 11.8% at the best
+  shape (width 1984, 32 layers), 34.4% at width 832 and 179 layers.
+- *u-µP* (2024, arXiv 2407.17465). Unit variance at start, scales in
+  the forward pass; a rate sweep alone (9 runs) near the optimum, against
+  a few hundred runs for a µP search. 1B to 7B on 300B tokens, width 256
+  to 4096, FP8 without tuning. The base of width 512 and 8 layers was
+  too noisy and was widened.
+- *A Spectral Condition for Feature Learning* (2023, arXiv 2310.17813):
+  spectral norms ∝ √(fan_out/fan_in). *Muon is Scalable* (2025, arXiv
+  2502.16982): RMS matching 0.2·√max(A, B), AdamW for norms, embedding
+  and head, about 2× the compute efficiency of AdamW. arXiv 2512.05620
+  (2025): exponents 0 hidden, 1/2 embedding, −1/2 readout under Muon;
+  RMS matching and 1/d_in do not transfer (its Appendix G); decay ∝
+  1/width near best; Adam for embedding and readout beats Muon there;
+  about 1.4× AdamW from 190M to 1.4B. *NorMuon* (arXiv 2510.05491)
+  rescales to RMS 0.2 after its row normalization and uses depth-µP with
+  rate ∝ 1/√depth.
+- arXiv 2409.19913 (2024). LR* = C·N^(−0.23)·D^(−0.32) from 760M; the
+  exponent of D 0.70 at 50M, 0.65 at 125M, 0.38 at 350M.
+- *Power Lines* (2025, arXiv 2505.13738). τ = B/(η·λ·D) best ∝
+  (tokens per parameter)^(−0.5), about 1.0 at 1 and 0.01 at 1,000;
+  111M to 3.3B, 20 to 1,280 tokens per parameter. B_opt ∝ D^~0.38.
+- arXiv 2508.09752 (2025) and arXiv 2601.20205 (2026), mixtures of
+  experts as above; the second builds on CompleteP and leaves batch,
+  betas and schedule unstudied.
+- *MiniCPM* (2024, arXiv 2404.06395). Tuned at 9M on 10 tokens per
+  parameter; the best rate stayed near 0.01 from 40M to 0.5B and held at
+  2.1B. **unchecked**: its depth multiplier's form.
+- A search agent read these sources (13/12); figures not checked here
+  against the papers' text beyond its reading, and it did not check
+  Essential AI's µP with Muon (arXiv 2505.02222) nor the Attention
+  Residuals paper (arXiv 2603.15031).
+
+## Open
+
+- Our NorMuon under a 1/√m rate for hidden matrices: whether the best
+  rate lines up across widths 256, 512, 1024, measured by a sweep of
+  about 6 rates at each.
+- The tied table's rate: constant (µP, CompleteP) or ∝ 1/√width (Muon's
+  spectral rule, u-µP); one sweep settles it for our optimizer.
+- Attention Residuals across depth: a coordinate check at 4, 8 and 16
+  layers, with the number of sources per group fixed or growing.
+- How far the rate still falls with the tokens read under a
+  parametrization that carries width: fitted across our rungs at a
+  fixed number of tokens per parameter, not assumed.

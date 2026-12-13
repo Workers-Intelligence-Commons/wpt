@@ -235,6 +235,14 @@ direction for most choices and a value for few.
 
 ### What changes as the model grows
 
+- **Settings found small carry to a large model only under a
+  parametrization that scales them.** Under µP or CompleteP the best rate
+  and initialization stay put as width and depth grow, from a base width
+  of about 256; the rate's fall with the tokens read, the weight decay's
+  timescale and the batch follow rules of their own
+  ([settings-that-transfer.md](settings-that-transfer.md)). **published,
+  agreed**
+
 - **Depth.** The best depth rises with the size. With subwords it is
   about 5 layers at 40M, 12 at 130M and 24 at 370M, as N^0.71; with
   bytes it follows 5.3 × (N / 1M)^0.46 from 0.3M to 50M, about 29 layers
