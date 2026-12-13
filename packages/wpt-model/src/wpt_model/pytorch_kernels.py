@@ -43,6 +43,21 @@ maximum, where MQA makes every head one group. Selection compares the
 scores of one query only, so each query picks its own rows. Equal scores
 go to whichever row topk returns first.
 
+Both operations also take probe, (B, T, H, c) in q's dtype, or None:
+each query head's Parallax probe rho (attention.py), never with own. Row
+j's weight p_j then becomes p_j (1 + R - r_j), r_j = rho . k_j and R =
+sum_j p_j r_j, and with o the softmax's output and g the output's
+gradient, the backward pass reads
+
+    dL/dv_j = p_j (1 + R - r_j) g
+    dL/dr_j = p_j (g . o - g . v_j)
+    dL/dz_j = p_j (e_j - D),  e_j = (1 + R - r_j) g . v_j + r_j g . o,
+                              D = sum_j p_j e_j = g . out + R g . o
+
+z_j being row j's scaled score; the sink, a row of zero key and value,
+gets -p_sink D. Without a probe these are the softmax's own (delta = D).
+Only this form computes probes: kernels.py sends their calls here.
+
 This form computes in FP32 from inputs in any dtype, one block of queries
 at a time, in the forward and the backward pass, so memory holds one
 block's scores (about BLOCK_VALUES values) instead of every query's: it
@@ -150,13 +165,39 @@ def _own_backward(dq, q, own, d_out, lse, delta, scale):
     return d_own_k, d_own_v
 
 
+def _corrected(p, r):
+    """(Parallax's weights p (1 + R - r), R (..., H)) from the softmax's
+    weights p and the probe's products r (..., H, n)."""
+    R = (p * r).sum(-1)
+    return p * (1 + R[..., None] - r), R
+
+
+def _probe_scores(probe, keys, part):
+    """r (B, R, H, n): part's probes against the rows keys, (B, n, c) shared or (B, R, n, c) gathered."""
+    if keys.ndim == 3:
+        return torch.einsum("brhc,bnc->brhn", probe[:, part], keys)
+    return torch.einsum("brhc,brkc->brhk", probe[:, part], keys)
+
+
+def _probe_backward(p, r, R, g, gv, plain, total):
+    """(dL/dz without the scale, the weights of dv, dL/dr) for one block of a Parallax layer (the module's
+    docstring): p the softmax's weights, r the probe's products, R their sum weighted by p, g the output's
+    gradient, gv = g . v_j, plain the softmax's output o, total = sum (g * out) over c."""
+    go = (g * plain).sum(-1)  # (B, R, H): g . o
+    e = (1 + R[..., None] - r) * gv + r * go[..., None]
+    D = total + R * go
+    return p * (e - D[..., None]), p * (1 + R[..., None] - r), p * (go[..., None] - gv), D
+
+
 def _cast(grads, given):
     return tuple(None if grad is None else grad.to(x.dtype) for grad, x in zip(grads, given))
 
 
 class _Exact(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v):
+    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v, probe=None):
+        if probe is not None:
+            return _exact_probed(ctx, q, k, v, positions, scale, top_k, window, probe)
         B, T, H, c = q.shape
         given, dtype = (q, k, v, own_k, own_v), q.dtype
         q, k, v = q.float(), k.float(), v.float()
@@ -178,12 +219,14 @@ class _Exact(torch.autograd.Function):
                 best, index = score.topk(min(K, seen), -1)
                 chosen[:, part, :index.shape[-1]] = index.masked_fill(best == float("-inf"), -1)
         ctx.save_for_backward(*given, positions, out, lse)  # the inputs as given: no FP32 copy is kept
-        ctx.scale = scale
+        ctx.scale, ctx.probed = scale, False
         ctx.mark_non_differentiable(chosen)
         return out.to(dtype), chosen
 
     @staticmethod
     def backward(ctx, d_out, _d_chosen):
+        if ctx.probed:
+            return _exact_probed_backward(ctx, d_out)
         *given, positions, out, lse = ctx.saved_tensors
         q, k, v = (x.float() for x in given[:3])
         own = None if given[3] is None else (given[3].float(), given[4].float())
@@ -201,14 +244,69 @@ class _Exact(torch.autograd.Function):
             dk[:, :seen] += torch.einsum("brhn,brhc->bnc", dz, q[:, part])
             dv[:, :seen] += torch.einsum("brhn,brhc->bnc", p, d_out[:, part])
         d_own = _own_backward(dq, q, own, d_out, lse, delta, ctx.scale)
-        return *_cast((dq, dk, dv), given), None, None, None, None, *_cast(d_own, given[3:])
+        return *_cast((dq, dk, dv), given), None, None, None, None, *_cast(d_own, given[3:]), None
 
 
-def exact_attention(q, k, v, positions, scale, top_k, window, own=None):
+def _exact_probed(ctx, q, k, v, positions, scale, top_k, window, probe):
+    """_Exact's forward pass with Parallax probes (the module's docstring):
+    the rows are chosen by the softmax's weights, as without them."""
+    B, T, H, c = q.shape
+    given, dtype = (q, k, v, probe), q.dtype
+    q, k, v, probe = q.float(), k.float(), v.float(), probe.float()
+    out, plain, lse, R = q.new_empty(B, T, H, c), q.new_empty(B, T, H, c), q.new_empty(B, T, H), q.new_empty(B, T, H)
+    K = chosen_columns(top_k, window, k.shape[1])
+    chosen = torch.full((B, T, K), -1, dtype=torch.long, device=q.device)
+    for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
+        z = _scores(q[:, part], k, positions[:, part], scale, seen)
+        lse[:, part] = torch.logsumexp(z, -1)
+        log_p = z - lse[:, part, :, None]
+        p = log_p.exp()
+        weights, R[:, part] = _corrected(p, _probe_scores(probe, k[:, :seen], part))
+        plain[:, part] = torch.einsum("brhn,bnc->brhc", p, v[:, :seen])
+        out[:, part] = torch.einsum("brhn,bnc->brhc", weights, v[:, :seen])
+        if K:
+            score = log_p.amax(2)
+            near = torch.arange(seen, device=q.device) > positions[:, part, None] - window
+            score = score.masked_fill(near, float("-inf"))
+            best, index = score.topk(min(K, seen), -1)
+            chosen[:, part, :index.shape[-1]] = index.masked_fill(best == float("-inf"), -1)
+    ctx.save_for_backward(*given, positions, out, plain, lse, R)
+    ctx.scale, ctx.probed = scale, True
+    ctx.mark_non_differentiable(chosen)
+    return out.to(dtype), chosen
+
+
+def _exact_probed_backward(ctx, d_out):
+    *given, positions, out, plain, lse, R = ctx.saved_tensors
+    q, k, v, probe = (x.float() for x in given)
+    B, T, H, c = q.shape
+    d_out = d_out.float()
+    total = (d_out * out).sum(-1)
+    dq, dk, dv, d_probe = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v), torch.empty_like(probe)
+    for part, seen in _blocks(positions, _rows(B, H, k.shape[1]), k.shape[1]):
+        z = _scores(q[:, part], k, positions[:, part], ctx.scale, seen)
+        p = (z - lse[:, part, :, None]).exp()
+        r = _probe_scores(probe, k[:, :seen], part)
+        gv = torch.einsum("brhc,bnc->brhn", d_out[:, part], v[:, :seen])
+        dz, weights, dr, _ = _probe_backward(p, r, R[:, part], d_out[:, part], gv, plain[:, part], total[:, part])
+        dz = dz * ctx.scale
+        dq[:, part] = torch.einsum("brhn,bnc->brhc", dz, k[:, :seen])
+        d_probe[:, part] = torch.einsum("brhn,bnc->brhc", dr, k[:, :seen])
+        dk[:, :seen] += (torch.einsum("brhn,brhc->bnc", dz, q[:, part])
+                         + torch.einsum("brhn,brhc->bnc", dr, probe[:, part]))
+        dv[:, :seen] += torch.einsum("brhn,brhc->bnc", weights, d_out[:, part])
+    dq, dk, dv, d_probe = _cast((dq, dk, dv, d_probe), given)
+    return dq, dk, dv, None, None, None, None, None, None, d_probe
+
+
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None):
     """(output (B, T, H, c), the chosen rows (B, T, K)): K =
     chosen_columns(top_k, window, N), -1 where a query has fewer rows
     `window` tokens back. The rows are in no particular order. own: (own_k,
-    own_v) or None (the module's docstring)."""
+    own_v) or None; probe: (B, T, H, c) or None, never with own (the
+    module's docstring)."""
+    if probe is not None:
+        return _Exact.apply(q, k, v, positions, scale, top_k, window, None, None, probe)
     return _Exact.apply(q, k, v, positions, scale, top_k, window, *(own or (None, None)))
 
 
@@ -239,7 +337,9 @@ def _scatter_add(table_grad, idx, values):
 
 class _Sparse(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, sink, idx, scale, own_k, own_v):
+    def forward(ctx, q, k, v, sink, idx, scale, own_k, own_v, probe=None):
+        if probe is not None:
+            return _sparse_probed(ctx, q, k, v, sink, idx, scale, probe)
         B, T, H, c = q.shape
         given, dtype = (q, k, v, sink, own_k, own_v), q.dtype
         q, k, v, sink = q.float(), k.float(), v.float(), sink.float()
@@ -255,11 +355,13 @@ class _Sparse(torch.autograd.Function):
             out[:, part] = (torch.einsum("brhk,brkc->brhc", (z - lse[:, part, :, None]).exp(), _gather(v, idx[:, part]))
                             + _own_share(q[:, part], own, part, lse[:, part], scale))
         ctx.save_for_backward(*given, idx, out, lse)
-        ctx.scale = scale
+        ctx.scale, ctx.probed = scale, False
         return out.to(dtype)
 
     @staticmethod
     def backward(ctx, d_out):
+        if ctx.probed:
+            return _sparse_probed_backward(ctx, d_out)
         *given, idx, out, lse = ctx.saved_tensors
         q, k, v, sink = (x.float() for x in given[:4])
         own = None if given[4] is None else (given[4].float(), given[5].float())
@@ -281,13 +383,67 @@ class _Sparse(torch.autograd.Function):
             _scatter_add(dv, idx[:, part], torch.einsum("brhk,brhc->brkc", p, d_out[:, part]))
         d_sink = -((sink - lse).exp() * delta).sum((0, 1))  # the sink carries no value
         d_own = _own_backward(dq, q, own, d_out, lse, delta, ctx.scale)
-        return *_cast((dq, dk, dv, d_sink), given), None, None, *_cast(d_own, given[4:])
+        return *_cast((dq, dk, dv, d_sink), given), None, None, *_cast(d_own, given[4:]), None
 
 
-def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None):
+def _sparse_probed(ctx, q, k, v, sink, idx, scale, probe):
+    """_Sparse's forward pass with Parallax probes (the module's docstring)."""
+    B, T, H, c = q.shape
+    given, dtype = (q, k, v, sink, probe), q.dtype
+    q, k, v, sink, probe = q.float(), k.float(), v.float(), sink.float(), probe.float()
+    out, plain, lse, R = q.new_empty(B, T, H, c), q.new_empty(B, T, H, c), q.new_empty(B, T, H), q.new_empty(B, T, H)
+    rows = _rows(B, idx.shape[-1], max(c, H))
+    for start in range(0, T, rows):
+        part = slice(start, start + rows)
+        keys, values = _gather(k, idx[:, part]), _gather(v, idx[:, part])
+        z = torch.einsum("brhc,brkc->brhk", q[:, part], keys) * scale
+        z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
+        lse[:, part] = torch.logaddexp(torch.logsumexp(z, -1), sink)
+        p = (z - lse[:, part, :, None]).exp()
+        weights, R[:, part] = _corrected(p, _probe_scores(probe, keys, part))
+        plain[:, part] = torch.einsum("brhk,brkc->brhc", p, values)
+        out[:, part] = torch.einsum("brhk,brkc->brhc", weights, values)
+    ctx.save_for_backward(*given, idx, out, plain, lse, R)
+    ctx.scale, ctx.probed = scale, True
+    return out.to(dtype)
+
+
+def _sparse_probed_backward(ctx, d_out):
+    *given, idx, out, plain, lse, R = ctx.saved_tensors
+    q, k, v, sink, probe = (x.float() for x in given)
+    B, T, H, c = q.shape
+    d_out = d_out.float()
+    total = (d_out * out).sum(-1)
+    dq, dk, dv, d_probe = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v), torch.empty_like(probe)
+    D = torch.empty_like(total)
+    rows = _rows(B, idx.shape[-1], max(c, H))
+    for start in range(0, T, rows):
+        part = slice(start, start + rows)
+        keys, values = _gather(k, idx[:, part]), _gather(v, idx[:, part])
+        z = torch.einsum("brhc,brkc->brhk", q[:, part], keys) * ctx.scale
+        z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
+        p = (z - lse[:, part, :, None]).exp()
+        r = _probe_scores(probe, keys, part)
+        gv = torch.einsum("brhc,brkc->brhk", d_out[:, part], values)
+        dz, weights, dr, D[:, part] = _probe_backward(p, r, R[:, part], d_out[:, part], gv, plain[:, part],
+                                                      total[:, part])
+        dz = dz * ctx.scale
+        dq[:, part] = torch.einsum("brhk,brkc->brhc", dz, keys)
+        d_probe[:, part] = torch.einsum("brhk,brkc->brhc", dr, keys)
+        _scatter_add(dk, idx[:, part], torch.einsum("brhk,brhc->brkc", dz, q[:, part])
+                     + torch.einsum("brhk,brhc->brkc", dr, probe[:, part]))
+        _scatter_add(dv, idx[:, part], torch.einsum("brhk,brhc->brkc", weights, d_out[:, part]))
+    d_sink = -((sink - lse).exp() * D).sum((0, 1))  # the sink: a row of zero key and value
+    dq, dk, dv, d_sink, d_probe = _cast((dq, dk, dv, d_sink, d_probe), given)
+    return dq, dk, dv, d_sink, None, None, None, None, d_probe
+
+
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
     """The output (B, T, H, c) over each query's rows idx (B, T, K) and its
-    last window tokens. own: (own_k, own_v) or None (the module's
-    docstring)."""
+    last window tokens. own: (own_k, own_v) or None; probe: (B, T, H, c) or
+    None, never with own (the module's docstring)."""
     last, window = (positions, window) if own is None else (positions - 1, window - 1)
     rows = torch.cat([idx, _window(last, window, k.shape[1])], -1)
+    if probe is not None:
+        return _Sparse.apply(q, k, v, sink, rows, scale, None, None, probe)
     return _Sparse.apply(q, k, v, sink, rows, scale, *(own or (None, None)))

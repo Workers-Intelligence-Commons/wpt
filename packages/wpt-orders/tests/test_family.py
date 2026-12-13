@@ -269,6 +269,20 @@ def test_each_feedback_pass_after_the_first_pays_the_layers_the_final_norm_the_h
     assert counts.compute_per_token(fed, vocab, window, 3) == one + 2 * again
 
 
+def test_a_parallax_layer_pays_its_probe_s_weights_and_its_attention_term_twice():
+    # the exact layers' probes: each W_R (width x heads x head width) and its norm, 6 x them per token, plus once
+    # more DeepSeek LLM's 12 x width x window for each exact layer
+    model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
+    window, c = 4096, model["attention_head_dim"]
+    exacts = counts.layer_kinds(model).count("exact")
+    probe = 256 * model["attention_heads"] * c + c
+    got = counts.compute_per_token({**model, "parallax": ["exact"]}, 16384, window) \
+        - counts.compute_per_token(model, 16384, window)
+    assert got == exacts * (6 * probe + 12 * 256 * window)
+    assert counts.parameters({**model, "parallax": ["exact"]}, 16384)[0] - counts.parameters(model, 16384)[0] \
+        == exacts * probe
+
+
 def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
     model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
     vocab, head = 16384, 6 * 16384 * 256

@@ -35,6 +35,24 @@ l_k1) - exp(l_q2 . l_k2) + lambda_init, learned, with lambda_init = 0.8 -
 0.6 exp(-0.3 (l - 1)) at layer l. The output projection and the gate
 read H / 2 heads.
 
+With Parallax (ModelConfig.parallax, arXiv 2605.29157, its Eq. 8) in a
+kind of layer, each query head i also makes a probe rho_i (Probe), and
+the weight of row j, its softmax probability p_ij, becomes
+p_ij (1 - t_ij + tbar_i), t_ij = rho_i . (k_j - q_i), tbar_i = sum_j p_ij
+t_ij. The query's part of t cancels against tbar's and the corrected
+weights still sum to the softmax's, so the output is the paper's Eq. 14,
+
+    o_i (1 + sum_j p_ij r_ij) - sum_j p_ij r_ij v_j,    r_ij = rho_i . k_j,
+
+with o_i the softmax attention's output: one more dot product per pair
+and one more weighted sum of the values, about twice the attention's
+work. The weights may go below zero. The sink counts as a row whose key
+and value are zero, which the paper, without sinks, leaves open. To first
+order this is the softmax attention of the query q_i - rho_i / scale:
+the correction is that shift's derivative, so it reaches outside the
+values' convex hull where a moved query cannot. An exact layer still
+chooses its rows by the softmax's weights alone.
+
 The window and sparse layers multiply their output by a sigmoid gate of
 their input, per dimension of each head (Qiu et al., 2025), and add a
 learned sink logit per head to the softmax's denominator, as HySparse2
@@ -67,7 +85,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .carry import Entries, Tail
-from .kernels import exact_attention, kernels, sparse_attention
+from .kernels import exact_attention, kernels, reference_only, sparse_attention
 from .layers import EPS, linear, rescaled, scaled
 from .sequence import WHOLE
 
@@ -95,17 +113,23 @@ def rotate(x, positions, bias=None):
     return torch.cat([rest, turned.to(x.dtype)], -1)
 
 
-def dense_attention(q, k, v, sink, visible, scale, own=None):
+def dense_attention(q, k, v, sink, visible, scale, own=None, probe=None):
     """Attention of q (..., Q, H, c) over k and v (..., K, c), each query
     reading the keys visible (..., Q, K) shows it, with sink (H,) added to
     each head's softmax denominator: (..., Q, H, c). Scores and softmax in
     FP32. own: (keys, values) (..., Q, c), one more key and value for each
-    query alone (Loop KV), or None."""
+    query alone (Loop KV), or None. probe: each query head's Parallax probe
+    rho (..., Q, H, c), which corrects the weights (the module's
+    docstring), or None; never with own."""
     z = torch.einsum("...qhc,...kc->...hqk", q, k).float() * scale
     z = z.masked_fill(~visible[..., None, :, :], float("-inf"))
     if own is None:
         lse = torch.logaddexp(torch.logsumexp(z, -1), sink.float()[:, None])
-        return torch.einsum("...hqk,...kc->...qhc", (z - lse[..., None]).exp().to(v.dtype), v)
+        p = (z - lse[..., None]).exp()
+        if probe is not None:  # p (1 + sum p r - r): the corrected weights
+            r = torch.einsum("...qhc,...kc->...hqk", probe, k).float()
+            p = p * (1 + (p * r).sum(-1, keepdim=True) - r)
+        return torch.einsum("...hqk,...kc->...qhc", p.to(v.dtype), v)
     own_k, own_v = own
     mine = torch.einsum("...qhc,...qc->...hq", q, own_k).float() * scale
     lse = torch.logaddexp(torch.logaddexp(torch.logsumexp(z, -1), mine), sink.float()[:, None])
@@ -113,7 +137,7 @@ def dense_attention(q, k, v, sink, visible, scale, own=None):
             + torch.einsum("...hq,...qc->...qhc", (mine - lse).exp().to(v.dtype), own_v))
 
 
-def window_attention(q, k, v, sink, positions, scale, own=None):
+def window_attention(q, k, v, sink, positions, scale, own=None, probe=None):
     """q (B, T, H, c) at positions (T,) or (B, T); k and v (B, m + T, c):
     the m <= WINDOW - 1 tokens before the pass's first, then its own (fewer
     than WINDOW - 1 when the others are before every row's text, as a
@@ -133,7 +157,7 @@ def window_attention(q, k, v, sink, positions, scale, own=None):
         distance = m + torch.arange(T, device=q.device)[:, None] - torch.arange(m + T, device=q.device)
         visible = ((distance >= (0 if own is None else 1)) & (distance < W)
                    & (positions[..., None] >= distance))  # (T, m + T) or (B, T, m + T)
-        return dense_attention(q, k, v, sink, visible, scale, own)
+        return dense_attention(q, k, v, sink, visible, scale, own, probe)
     R = W  # queries per block
     n = -(-T // W)
     pad, padded = n * R - T, n * W - T  # the queries' padding, and the table's past its last block
@@ -143,6 +167,8 @@ def window_attention(q, k, v, sink, positions, scale, own=None):
         return torch.cat([table[:, :-1], table[:, 1:]], 2)
 
     q = F.pad(q, (0, 0, 0, 0, 0, pad)).view(B, n, R, H, c)
+    if probe is not None:
+        probe = F.pad(probe, (0, 0, 0, 0, 0, pad)).view(B, n, R, H, c)
     later = positions[..., -1:] + 1 + torch.arange(pad, device=positions.device)
     places = torch.cat([positions, later.expand(*positions.shape[:-1], pad)], -1)
     places = places.view(*positions.shape[:-1], n, R)  # (n, R) or (B, n, R)
@@ -151,7 +177,7 @@ def window_attention(q, k, v, sink, positions, scale, own=None):
     visible = (distance >= (0 if own is None else 1)) & (distance < W) & (places[..., None] >= distance)
     if own is not None:
         own = tuple(F.pad(x, (0, 0, 0, pad)).view(B, n, R, c) for x in own)
-    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own).reshape(B, n * R, H, c)[:, :T]
+    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own, probe).reshape(B, n * R, H, c)[:, :T]
 
 
 # latent steps (latent.py): a table of every step so far, the steps of each token one after the other
@@ -312,6 +338,39 @@ def _project(attention, o):
     return F.linear(o, rescaled(scaled(attention.out), attention.out_scale, 1))
 
 
+class Probe(nn.Module):
+    """A Parallax layer's probe (the module's docstring): rho = RMSNorm(W_R
+    x), one per query head, as wide as a query head and grouped as the
+    queries are (the paper's appendix 11.1), normalized head by head as the
+    paper's section 4.2 says. A window layer turns it by its rotary
+    encoding as its queries (the paper's best variant turns rho with the
+    queries' base); the exact and sparse layers, which encode no position,
+    do not. The paper does not say how the norm's gain starts, nor W_R
+    outside post-training, where W_R = 0 makes the layer softmax attention:
+    here W_R is drawn as the queries' projection and the gain starts at
+    zero, so the layer starts as softmax attention and both learn. With
+    W_R at zero instead, RMSNorm would multiply its first gradient by
+    1 / sqrt(eps), and the first update would bring rho to full size at
+    once."""
+
+    def __init__(self, D, H, c):
+        super().__init__()
+        self.heads, self.head_dim = H, c
+        self.weight_r = nn.Linear(D, H * c, bias=False)
+        self.norm = nn.RMSNorm(c, eps=EPS)
+        nn.init.zeros_(self.norm.weight)
+
+    def forward(self, x):
+        """x (B, T, D) -> rho (B, T, H, c)."""
+        B, T, _ = x.shape
+        return self.norm(self.weight_r(x).view(B, T, self.heads, self.head_dim))
+
+
+def _probe(config, kind, D, H, c):
+    """A layer's Probe when the model's parallax names its kind, else None."""
+    return Probe(D, H, c) if kind in config.parallax else None
+
+
 class Matching(nn.Module):
     """What a layer's queries and keys read of each token's own row of the
     vocabulary table (ModelConfig.token_matching), added to what they read
@@ -381,6 +440,7 @@ class WindowAttention(nn.Module):
             self.q_bias, self.k_bias = nn.Parameter(query), nn.Parameter(key)
             with torch.no_grad():
                 self.out.weight.mul_(gamma.repeat_interleave(c))  # head h's columns h c .. (h + 1) c - 1
+        self.probe = _probe(config, "window", D, H, c)
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
@@ -428,7 +488,8 @@ class WindowAttention(nn.Module):
         if getattr(sequence, "steps", 0):  # a latent step (latent.py)
             return self.output(self._stepped(q, entries, sequence, positions), x)
         start = sequence.start
-        if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda
+        probe = None if self.probe is None else rotate(self.probe(x), positions)  # turned as the queries are
+        if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda and probe is None
                 and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
             # the kernels read token p's key at row p of their table: the pass's own entries from the text's
             # start, else the WINDOW - 1 entries before them too, the positions counted from that table's first row
@@ -442,8 +503,10 @@ class WindowAttention(nn.Module):
             o = sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5, WINDOW, own)
         else:
             table = sequence.joined(self, name, made)
+            if probe is not None and not torch.compiler.is_compiling():
+                reference_only(x.device)
             o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5,
-                                 None if own is None else (own[..., :c], own[..., c:]))
+                                 None if own is None else (own[..., :c], own[..., c:]), probe)
         return self.output(o, x)
 
     def _stepped(self, q, entries, sequence, positions):
@@ -490,6 +553,7 @@ class ExactAttention(nn.Module):
         self.memory = _memory(config)
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c)
+        self.probe = _probe(config, "exact", D, H, c)
 
     def passes_on(self):
         """The key and value of every token, side by side; in a loop KV
@@ -516,19 +580,23 @@ class ExactAttention(nn.Module):
         q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
         k = _plus(self.k(source), self.matching, rows, "keys")
         new = torch.cat([self.k_norm(k), _mixed(self.mix, self.v(source), first)], -1)
+        probe = None if self.probe is None else self.probe(x)
         if memory is not None:
             o, handoff = sequence.outside(self._attend, q, self.memory(memory), positions, new)
-        else:
+        elif probe is None:
             o, handoff = sequence.outside(self._attend, q, new, positions)
+        else:
+            o, handoff = sequence.outside(self._attend, q, new, positions, None, probe)
         if self.differential is not None:
             o = self.differential(o)
         return _project(self, o.flatten(2)), handoff
 
-    def _attend(self, sequence, q, new, positions, own=None):
+    def _attend(self, sequence, q, new, positions, own=None, probe=None):
         """(the attention's output, what the sparse layers read): the work
         whose shapes follow the number of tokens read so far. own: in a pass
         after the first of a loop KV model, these tokens' own keys and
-        values, new then being the Memory's."""
+        values, new then being the Memory's. probe: the queries' Parallax
+        probes, or None."""
         c = self.head_dim
         steps = getattr(sequence, "steps", 0)
         if steps:  # a latent step (latent.py): every step so far, each query at its step's row
@@ -539,7 +607,11 @@ class ExactAttention(nn.Module):
             return o, (keys, values, chosen)
         table = sequence.everything(self, "entries" if own is None else "memory", new)
         keys, values = table[..., :c], table[..., c:]
-        o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, TOP_K if self.chooses else 0, WINDOW, own)
+        top_k = TOP_K if self.chooses else 0
+        if probe is None:
+            o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, top_k, WINDOW, own)
+        else:
+            o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, top_k, WINDOW, probe=probe)
         return o, (keys, values, chosen) + (() if own is None else (own,))
 
 
@@ -559,6 +631,7 @@ class SparseAttention(nn.Module):
         self.out = linear(read * c, D, m)
         _out_scale(self, config, read * c)
         self.matching = _matching(config, D, H, c, keys=False)  # its keys are the exact layer's
+        self.probe = _probe(config, "sparse", D, H, c)
 
     def passes_on(self):
         return {}
@@ -572,20 +645,28 @@ class SparseAttention(nn.Module):
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
         q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
-        o, _ = sequence.outside(self._attend, q, handoff, positions)
+        probe = None if self.probe is None else self.probe(x)
+        if probe is None:
+            o, _ = sequence.outside(self._attend, q, handoff, positions)
+        else:
+            o, _ = sequence.outside(self._attend, q, handoff, positions, probe)
         if self.differential is not None:
             o = self.differential(o)
         return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
-    def _attend(self, sequence, q, handoff, positions):
+    def _attend(self, sequence, q, handoff, positions, probe=None):
         """(the attention's output, nothing): the work whose shapes follow
         the number of tokens read so far. The handoff of a pass after the
         first of a loop KV model also holds the exact layer's own key and
-        value at each query's token, read in place of its row."""
+        value at each query's token, read in place of its row. probe: the
+        queries' Parallax probes, or None."""
         keys, values, chosen, *own = handoff
         steps = getattr(sequence, "steps", 0)
         if steps:  # a latent step (latent.py): the exact layer's rows of every step so far
             return sparse_attention(q, keys, values, self.sink, chosen, query_rows(positions, steps),
                                     self.head_dim ** -0.5, steps * WINDOW), None
+        if probe is not None:
+            return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
+                                    probe=probe), None
         return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
                                 *own), None

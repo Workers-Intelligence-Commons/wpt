@@ -126,7 +126,7 @@ def model(**changes):
                                      {"expert_pool": 3}, {"delta_layers": [1]}, {"token_matching": True},
                                      {"hash_layers": 0}, {"rebalance": True}, {"multipliers": "vector"},
                                      {"residual_streams": 4, "residual_groups": 12},
-                                     {"attention_start": "poisson"}])
+                                     {"attention_start": "poisson"}, {"parallax": ["window", "exact", "sparse"]}])
 def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
     # (hidden state, next token) pairs as they come. On a GPU, BF16's

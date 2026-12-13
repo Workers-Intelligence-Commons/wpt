@@ -28,11 +28,27 @@ def own_rows(k, v, own, b, t, p):
     return torch.cat([k[b, :p], own[0][b, t, None]]), torch.cat([v[b, :p], own[1][b, t, None]])
 
 
-def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None):
+def parallax_by_formula(weights, q, keys, probe):
+    """Parallax's weights (arXiv 2605.29157, Eq. 8) of one query, from its
+    softmax weights (H, n) over keys (n, c), its query q (H, c) and its
+    probe (H, c): w (1 - t + tbar) / sum w (1 - t + tbar), t = rho . (k -
+    q), tbar = sum w t. Weights that sum below 1 leave the rest to a sink,
+    a row of zero key and value."""
+    t = probe @ keys.T - (probe * q).sum(-1, keepdim=True)  # (H, n)
+    t_sink = -(probe * q).sum(-1, keepdim=True)
+    sink = 1 - weights.sum(-1, keepdim=True)
+    tbar = (weights * t).sum(-1, keepdim=True) + sink * t_sink
+    corrected = weights * (1 - t + tbar)
+    return corrected / (corrected.sum(-1, keepdim=True) + sink * (1 - t_sink + tbar))
+
+
+def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None, probe=None):
     """(output, the set of chosen rows of each query) of exact attention:
     softmax over rows 0 .. p, and the top_k rows among 0 .. p - window by
     their largest weight over the heads. With own (own_k, own_v), its own
-    key and value in place of row p."""
+    key and value in place of row p. With probe (B, T, H, c), the weights
+    Parallax corrects (parallax_by_formula), the choice made on the
+    softmax's."""
     B, T, H, c = q.shape
     out = torch.zeros(B, T, H, c)
     chosen = [[set() for _ in range(T)] for _ in range(B)]
@@ -41,7 +57,8 @@ def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None):
             p = int(positions[b, t])
             keys, values = own_rows(k, v, own, b, t, p)
             weights = torch.softmax((q[b, t] @ keys.T) * scale, -1)  # (H, p + 1)
-            out[b, t] = weights @ values
+            read = weights if probe is None else parallax_by_formula(weights, q[b, t], keys, probe[b, t])
+            out[b, t] = read @ values
             far = p + 1 - window
             if far > 0:
                 score = weights[:, :far].amax(0)
@@ -49,10 +66,11 @@ def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None):
     return out, chosen
 
 
-def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None):
+def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
     """Each query over its rows idx and its last window rows, with each
     head's sink in the denominator. With own (own_k, own_v), its own key
-    and value in place of row p."""
+    and value in place of row p; with probe, the weights Parallax
+    corrects."""
     B, T, H, c = q.shape
     out = torch.zeros(B, T, H, c)
     for b in range(B):
@@ -65,7 +83,10 @@ def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None):
                 keys, values = torch.cat([keys, own[0][b, t, None]]), torch.cat([values, own[1][b, t, None]])
             z = (q[b, t] @ keys.T) * scale  # (H, rows)
             denominator = z.exp().sum(-1) + sink.exp()
-            out[b, t] = (z.exp() / denominator[:, None]) @ values
+            weights = z.exp() / denominator[:, None]
+            if probe is not None:
+                weights = parallax_by_formula(weights, q[b, t], keys, probe[b, t])
+            out[b, t] = weights @ values
     return out
 
 
@@ -106,6 +127,51 @@ def test_exact_attention_and_its_gradients_follow_the_formula(monkeypatch, own):
     got = torch.autograd.grad((out * weights).sum(), leaves)
     want = torch.autograd.grad((expected * weights).sum(), leaves)
     assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(got, want))
+
+
+def probes(B, T, H, c, seed=5):
+    """Parallax probes (B, T, H, c), large enough that some weights go below zero."""
+    generator = torch.Generator().manual_seed(seed)
+    return (torch.randn(B, T, H, c, generator=generator) * 0.5).requires_grad_()
+
+
+def test_parallax_exact_attention_and_its_gradients_follow_the_paper_s_formula(monkeypatch):
+    # the probe's correction, written as the paper's Eq. 8 with the query's
+    # part of t, and its gradients, the probe's included; the rows still
+    # chosen by the softmax's weights
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 3 * 50)
+    q, k, v, _, positions = inputs(T=30, N=50)
+    probe = probes(2, 30, 3, 16)
+    out, chosen = pytorch_kernels.exact_attention(q, k, v, positions, 0.3, 5, 8, probe=probe)
+    expected, expected_chosen = exact_by_formula(q, k, v, positions, 0.3, 5, 8, probe=probe)
+    plain, _ = exact_by_formula(q, k, v, positions, 0.3, 5, 8)
+    assert (out - plain).abs().max() > 0.1  # the probe changes the output
+    assert torch.allclose(out, expected, atol=1e-5)
+    assert [[set(row[row >= 0].tolist()) for row in query] for query in chosen] == expected_chosen
+    weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1))
+    leaves = (q, k, v, probe)
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
+
+
+def test_parallax_sparse_attention_and_its_gradients_follow_the_paper_s_formula(monkeypatch):
+    # the sink counts as a row of zero key and value
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 12 * 16)
+    q, k, v, sink, positions = inputs(T=30, N=50)
+    probe = probes(2, 30, 3, 16)
+    generator = torch.Generator().manual_seed(2)
+    idx = torch.stack([torch.stack([torch.randperm(int(p) - 4, generator=generator)[:6]
+                                    if int(p) >= 10 else torch.full((6,), -1) for p in row]) for row in positions])
+    idx[:, ::3, -2:] = -1
+    out = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, 0.3, 5, probe=probe)
+    expected = sparse_by_formula(q, k, v, sink, idx, positions, 0.3, 5, probe=probe)
+    assert torch.allclose(out, expected, atol=1e-5)
+    weights = torch.randn(out.shape, generator=generator)
+    leaves = (q, k, v, sink, probe)
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
 
 
 def test_a_query_with_fewer_far_tokens_than_top_k_chooses_them_all():

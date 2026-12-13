@@ -15,7 +15,8 @@ Pure functions of the numbers, counted as wpt_model builds the model
     compute_per_token
                   the FLOPs of training on one token: 6 x the active
                   parameters + 12 x layers x d_model x window (DeepSeek
-                  LLM's attention term), plus In-Place TTT's work, for each
+                  LLM's attention term, twice in a layer of a kind
+                  `parallax` names), plus In-Place TTT's work, for each
                   pass of the loop, plus 6 x vocabulary x d_model for each
                   time the output head reads a token (every pass the loss
                   weighs, the multi-token prediction block, and Future
@@ -148,14 +149,17 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
     matching = (D * H * c, D * c) if model.get("token_matching") else (0, 0)  # the token's row, read by q and k
     biases = (H + 1) * ROPE_DIMS if model.get("attention_start") == "poisson" else 0  # rotary query-key biases
+    probed = set(model.get("parallax", ()))  # the kinds whose layers hold a Parallax probe: W_R and its norm
+    probe = {kind: D * H * c + c if kind in probed else 0 for kind in ("window", "exact", "sparse")}
     # the multipliers of q, k, v, the gate and the output
     q, k, v, gate, out = ((H * c, D), (c, D), (c, D), (read * c, D), (D, read * c))
     scales = {"window": multipliers(model, "attention", q, k, v, gate, out),
               "exact": multipliers(model, "attention", q, k, v, out),
               "sparse": multipliers(model, "attention", q, gate, out), "delta": 0}
-    attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching) + biases,
-                 "exact": queries + keys + D * c + read * c * D + paired + sum(matching),
-                 "sparse": queries + gated + read * c * D + paired + matching[0], "delta": delta}
+    attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching) + biases
+                 + probe["window"],
+                 "exact": queries + keys + D * c + read * c * D + paired + sum(matching) + probe["exact"],
+                 "sparse": queries + gated + read * c * D + paired + matching[0] + probe["sparse"], "delta": delta}
     attention = {kind: count + scales[kind] for kind, count in attention.items()}
 
     def feed_forward(width, hidden):
@@ -343,6 +347,9 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     layers, _ = _counts(model, active=True)
 
     deltas = set(model.get("delta_layers", ()))
+    # a Parallax layer's probe reads every pair once more and weighs the values once more (arXiv 2605.29157,
+    # Algorithm 1): twice the attention's term
+    kinds, probed = layer_kinds(model), set(model.get("parallax", ()))
     H, c = model["attention_heads"], model["attention_head_dim"]
     # a Gated DeltaNet's mixing of tokens, training (3 x forward): per head and token, the chunk's own products
     # (q k^T, its scores by the values, the gathered keys, values and rewrites: about 10 x DELTA_CHUNK x c) and
@@ -352,7 +359,7 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     def work(numbers, parameters):
         ttt = sum(_changes(number) for number in numbers)
         mixing = sum(delta if number in deltas else ATTENTION_FLOPS * model["d_model"] * block_size
-                     for number in numbers)
+                     * (2 if kinds[number - 1] in probed else 1) for number in numbers)
         return (FLOPS_PER_PARAMETER * parameters + mixing
                 + FLOPS_PER_PARAMETER * ttt * 2 * model["d_model"] * SHARED_EXPERTS * model["shared_width"])
 

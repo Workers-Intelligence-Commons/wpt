@@ -97,6 +97,8 @@ class ModelConfig:
                           # experts, every layer choosing among all of them with its own router (experts.py, MoRE)
     differential: bool = False  # the attention heads go in pairs, each pair's output the difference of its two
                                 # heads' (Differential Transformer, attention.py); attention_heads must be even
+    parallax: tuple = ()  # the kinds of layer ("window", "exact", "sparse") whose attention weighs each pair by a
+                          # learned probe's correction (Parallax, attention.Probe); (): none
     sigsoftmax: bool = False  # each next-token score z, after the cap, is read as z + log σ(z) (model.Head)
     canon_layers: bool = False  # each layer adds a causal convolution of its last 4 tokens, channel by channel, to
                                 # the normed input of its attention and of its experts (Canon A and C, Allen-Zhu 2025)
@@ -182,6 +184,7 @@ class ModelConfig:
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
         object.__setattr__(self, "key_memory_layers", tuple(self.key_memory_layers))
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
+        object.__setattr__(self, "parallax", tuple(self.parallax))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
         if self.multiplied is not None:
@@ -194,7 +197,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -271,6 +274,7 @@ class ModelConfig:
         if self.delta_layers and (self.value_residual or self.loop_kv):
             problems.append("delta_layers takes neither value_residual nor loop_kv: a Gated DeltaNet has no "
                             "window layer's values or keys")
+        problems += self._parallax_problems()
         if self.spelling not in ("", "input", "both"):
             problems.append('spelling must be "", "input" or "both"')
         if self.spelling and self.spelling_buckets < 1:
@@ -313,6 +317,22 @@ class ModelConfig:
                                          ("spelling", self.spelling), ("store_orders", self.store_orders)) if on]
         return [f"sentinels are ids beyond the vocabulary, which {', '.join(readers)} read by their tokens' ids "
                 "and have no row for: leave sentinels out, or these"] if readers else []
+
+    def _parallax_problems(self):
+        """Why parallax cannot go with the rest of the config, one sentence each."""
+        if not self.parallax:
+            return []
+        problems = [f"parallax {kind!r} is not a kind of layer: window, exact or sparse" for kind in self.parallax
+                    if kind not in (WINDOW, EXACT, SPARSE)]
+        if len(set(self.parallax)) != len(self.parallax):
+            problems.append("parallax names each kind of layer once")
+        if self.loop_kv:
+            problems.append("parallax corrects the weights of the table's rows, and loop_kv adds each query's own "
+                            "key and value beside them, which its attention does not correct: leave one of them out")
+        if self.latent_steps:
+            problems.append("parallax corrects the attention of one pass, and the latent steps' attention reads "
+                            "every step so far without its probe: leave one of them out")
+        return problems
 
     def _transfer_problems(self):
         """What is wrong in the parametrization's settings."""
