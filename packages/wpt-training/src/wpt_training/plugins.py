@@ -319,7 +319,7 @@ class TextMethod(Method):
         following is the token after y's last (B, 1), None at the windows'
         end; window is the windows' length. A method that defines its own
         loss defines this too, or trains whole windows only."""
-        B, t = y.shape
+        B, t = y.shape[:2]  # y may hold bags of tokens (B, t, s), which the model reads as places (WPT.forward)
         targets = y[:, 1:] if following is None else torch.cat([y[:, 1:], following], 1)  # the token after next
         # the model sums the two cross-entropies without holding every token's scores at once
         if self.passes:
