@@ -11,8 +11,8 @@ attention's choice of tokens, the routed experts' grouped products
 a replay is kept apart from the graph's memory, which the next replay
 writes over:
 
-    losses     the two sums, and each weighted pass's when asked, come back
-               as copies
+    losses     the two sums (three with Future Summary Prediction's bags),
+               and each weighted pass's when asked, come back as copies
     gradients  a parameter takes a copy of its first gradient of an update
                (model.py's _kept), and adds the later windows' to it
     counts     each routed layer's balancing histogram is one tensor kept
@@ -48,8 +48,8 @@ class _Pass(nn.Module):
         super().__init__()
         self.model, self.by_pass = model, by_pass
 
-    def forward(self, idx, next_tokens, targets, targets_after):
-        return self.model.losses(idx, next_tokens, (targets, targets_after), by_pass=self.by_pass)
+    def forward(self, idx, next_tokens, *targets):
+        return self.model.losses(idx, next_tokens, targets, by_pass=self.by_pass)
 
 
 class WindowGraphs:
@@ -62,7 +62,8 @@ class WindowGraphs:
         self.counts = {}  # each routed layer's Experts -> the histogram the replays add to
 
     def losses(self, idx, next_tokens, targets, by_pass=False):
-        """The model's two summed losses over windows idx, and with by_pass
+        """The model's summed losses over windows idx (two, or three with
+        bags of coming tokens in targets), and with by_pass
         each weighted pass's next-token one (as WPT.losses), through the
         graphs of their shape, recorded first if needed."""
         inputs = (idx, next_tokens, *targets)

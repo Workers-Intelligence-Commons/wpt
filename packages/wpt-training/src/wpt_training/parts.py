@@ -41,6 +41,8 @@ def check(model, method, stages, segment, strategy):
     splits = strategy.splits_windows
     if not splits and not any(segment and stage.block_size > segment for stage in stages):
         return
+    from .future_summary import refuse_parts
+    refuse_parts(model)
     if not hasattr(model, "carried") or not hasattr(model, "split"):
         raise PluginError("the model cannot train a window in parts (it has no carried and split)")
     if type(method).loss is not TextMethod.loss and type(method).part_loss is TextMethod.part_loss:
