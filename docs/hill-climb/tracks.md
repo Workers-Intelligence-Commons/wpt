@@ -5436,3 +5436,22 @@ above the floor of 4M, where the published gains start.
 The GPU is idle from 15:26 until the parametrization is merged and its
 coordinate check passes: the runs that would fill it now are 1M trials
 the new method no longer lets decide.
+
+### Next on the GPU once "complete" is merged: the rate sweeps (written 13/12, before any run)
+
+- **Width 128, 11 layers, "complete" with base width 256:** rates
+  0.008, 0.016, 0.032, 0.064, 0.128 (a factor 2 grid), at 5 and at 20
+  tokens per parameter of the body (about 36M and 143M tokens). Then
+  **width 256**, same layers, the same grid at 5 tokens per parameter.
+- **Prediction:** under "complete" the best rate at 256 falls within one
+  step of the grid of the best at 128 at 5 tokens per parameter; from 5
+  to 20 tokens per parameter the best rate falls by a factor about
+  4^0.4 to 4^0.7, so 1.7 to 2.6, one step of the grid at both widths.
+- **Refuted if** the best rate at 256 is two steps or more from 128's
+  (the parametrization does not carry the rate: stop, and read the
+  coordinate check's doubts first), or if the shift from 5 to 20 differs
+  by two steps or more between widths (option A is unsafe, and the
+  rented budget goes to runs at 20 tokens per parameter).
+- What I do while they run: the ladder family's order (`data/orders/`),
+  the rented card's setup (image, data on the card, a first hour that
+  measures tokens per second), and the doubts of the coordinate check.
