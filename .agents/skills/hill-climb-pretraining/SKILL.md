@@ -88,11 +88,44 @@ instrument is the decision of the person who started the work.
 A trial that crashes because of its own change is repaired and run
 again.
 
-## Trials are research runs
+## Trials are research runs, on a ladder of sizes
 
 Trials are research runs (skill `wpt-research-runs`). Each one is a
-model of the `cobaye` family that differs from the family's reference by
-its change alone.
+model of the development family that differs from the family's
+reference at its size by its change alone.
+
+The work sets the pretraining of models far larger than it can train
+for trials, so a result read at one size is only a reading of that size.
+A trial is measured on a ladder of at least three sizes, and its gain is
+read as a trend with size. Every rung sits above the size where scaling
+laws are seen to hold: about 4M parameters outside the vocabulary's
+tables and a width of 256 at least (`docs/knowledge/small-to-large.md`,
+`docs/knowledge/settings-that-transfer.md`). A model under that floor
+checks that a change runs and never decides, since below it a setting
+that is not quite at its best can reverse a result.
+
+Every rung follows the parametrization under which the best settings
+stay put as width and depth grow (`settings-that-transfer.md`), so the
+rungs compare at their best settings without searching each one. It is
+checked before the first ladder and after any change to the layers or
+the optimizer: a coordinate check, then the best learning rate at two
+widths, which must fall within one step of the grid. The settings that
+no parametrization carries, such as the rate's fall with the tokens read,
+the weight decay's timescale and the batch, follow the rules written in
+the same file.
+
+A gain is written at each rung as a compute multiplier
+(`docs/knowledge/predicting-a-larger-model.md`), with its trend. A
+change is kept for a size only where its trend holds or grows toward
+that size; a gain that shrinks as the model grows is written with the
+regime where it holds. A law fitted on the lower rungs is trusted once
+it has predicted the highest rung before that rung ran, and no further
+than that distance.
+
+To test a trial's plan, name its rungs and, for each, whether it is
+above the floor and under the checked parametrization. If any is not,
+that rung only checks the code; if fewer than three remain, the trial
+cannot be judged.
 
 ## The reference repeats, and it moves
 
