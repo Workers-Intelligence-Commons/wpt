@@ -14,7 +14,7 @@ from .attention import ROPE_DIMS
 WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
 # the rules of how a loop's passes follow each other, each with its value when it is off: today's loop
 LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None, "loop_layers": None,
-              "loop_kv": False}
+              "loop_kv": False, "loop_from": 0, "loop_own_mix": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -99,6 +99,10 @@ class ModelConfig:
                                     # last (looped_layers); None or 0: every layer
     loop_kv: bool = False  # each pass after the first starts from the embedding, and its attention layers read the
                            # earlier tokens through keys and values made of the pass before's output (Loop KV)
+    loop_from: int = 0  # the leading layers that run once before the loop, a prelude of their own: the loop then
+                        # runs the loop_layers layers after them, and h0 is the prelude's output (Loopback)
+    loop_own_mix: bool = False  # each pass of the loop reads its own Attention Residuals sums (their queries and
+                                # norms), each starting as the shared ones do, at zero: a plain average (Loopback)
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -210,7 +214,7 @@ class ModelConfig:
                 problems.append("loop_losses are at least 0, and the last pass's above 0: it is the pass the "
                                 "model's scores come from")
         looped = self.loop_layers
-        if looped is not None and self.loops:
+        if looped is not None and self.loops and not self.loop_from:
             if not 1 <= looped < self.n_layer:
                 problems.append(f"loop_layers must be between 1 and {self.n_layer - 1}, the layers but the last "
                                 "(leave it out to loop every layer)")
@@ -219,7 +223,27 @@ class ModelConfig:
                 problems.append(f"loop_layers {looped} would run sparse layer {looped + 1} once after the loop, "
                                 f"while exact layer {exact}, whose keys, values and choice of tokens it reads, "
                                 "runs on every pass: end the loop before an exact layer or a window layer")
+        if self.loop_from and self.loops:
+            looped = self.loop_layers
+            if self.loop_from < 0 or looped is None:
+                problems.append("loop_from is the layers run once before a loop of loop_layers layers: at least 0, "
+                                "with loop_layers")
+            elif self.loop_from + looped >= self.n_layer:
+                problems.append(f"loop_from {self.loop_from} and loop_layers {looped} leave no layer after the loop: "
+                                f"together at most {self.n_layer - 1}")
+            elif self.kinds[self.loop_from] == SPARSE:
+                problems.append(f"loop_from {self.loop_from} would start the loop on sparse layer "
+                                f"{self.loop_from + 1}, whose exact layer runs once before it: start the loop on an "
+                                "exact layer or a window layer")
+            elif self.kinds[self.loop_from + looped] == SPARSE:
+                problems.append(f"the loop would end before sparse layer {self.loop_from + looped + 1}, whose exact "
+                                "layer runs on every pass: end the loop before an exact layer or a window layer")
+            if self.value_residual:
+                problems.append("value_residual mixes the first layer's values into every pass, and loop_from runs "
+                                "the first layer once before the loop: leave one of them out")
         if self.loop_kv and self.loops:
+            if self.loop_from:
+                problems.append("loop_kv loops every layer from the embedding: leave loop_from out")
             if self.loop_decay is not None:
                 problems.append("loop_kv starts every pass from the embedding, so no pass starts from a decayed "
                                 "change: leave loop_decay out")
@@ -296,9 +320,9 @@ class ModelConfig:
 
     @property
     def looped_layers(self) -> int:
-        """How many leading layers the loop runs on every pass: loop_layers,
-        or every layer."""
-        return self.n_layer if self.loop_layers is None else self.loop_layers
+        """How many layers the loop runs on every pass, after the loop_from
+        layers of its prelude: loop_layers, or every layer after them."""
+        return self.n_layer - self.loop_from if self.loop_layers is None else self.loop_layers
 
     @property
     def pass_weights(self) -> tuple:

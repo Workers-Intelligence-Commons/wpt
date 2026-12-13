@@ -40,7 +40,13 @@ config.loop_layers, the loop runs the first loop_layers layers, through
 sums of Attention Residuals of their own that end with the loop's output,
 and the other layers (the coda) run once after the last pass, through
 their own sums (coda_residuals) whose first source is what follows that
-pass; once more for each other pass the loss weighs.
+pass; once more for each other pass the loss weighs. With
+config.loop_from (Loopback, arXiv 2611.07226), the first loop_from layers
+run once before the loop through sums of their own (prelude_residuals)
+that end with their output, which is the loop's first source and h0 of
+loop_decay. With config.loop_own_mix, each pass after the first reads
+its own sums (pass_residuals), which start, as the first pass's do, at a
+plain average; the layers' weights stay shared.
 Open to review: no exit gate learns when to stop (Ouro's).
 
 Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5): with config.loop_kv, every pass starts from the
@@ -143,7 +149,8 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("
             (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
             (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
-            (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS))
+            (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
+            (("pass_residuals",), RESIDUALS))
 
 
 def part_of(name: str) -> str:
@@ -454,15 +461,24 @@ class WPT(nn.Module):
             with drawn_as("layer", number):
                 layers.append(Layer(config, number, pools.get(number)))
         self.layers = nn.ModuleList(layers)
-        L, K = config.n_layer, config.looped_layers
+        L, K, P = config.n_layer, config.looped_layers, config.loop_from
         with drawn_as("residuals"):
             if K == L:
                 self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups)
-            else:  # the loop's sums end with its output's, the coda's with the head's; the groups cut where the loop ends
+            else:  # the prelude's and the loop's sums end with their output's, the coda's with the head's; the
+                # groups cut where each part ends
                 ends = group_ends(2 * L, config.residual_groups)
-                self.residuals = Residuals(config.d_model, 2 * K, ends=ends[:2 * K - 1] + (True,))
+                loop_ends = ends[2 * P:2 * (P + K) - 1] + (True,)
+                self.residuals = Residuals(config.d_model, 2 * K, ends=loop_ends)
                 with drawn_as("coda"):
-                    self.coda_residuals = Residuals(config.d_model, 2 * (L - K), ends=ends[2 * K:])
+                    self.coda_residuals = Residuals(config.d_model, 2 * (L - P - K), ends=ends[2 * (P + K):])
+                if P:
+                    with drawn_as("prelude"):
+                        self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,))
+            if config.loop_own_mix:  # the sums of the passes after the first, each pass its own
+                with drawn_as("passes"):
+                    self.pass_residuals = nn.ModuleList(
+                        Residuals(config.d_model, 2 * K, ends=self.residuals.ends) for _ in range(config.loops))
         self.final_norm = nn.RMSNorm(config.d_model, eps=EPS)
         with drawn_as("head"):
             self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
@@ -812,13 +828,18 @@ class WPT(nn.Module):
         embedding = self._embed(idx)
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
-        coda = self.config.looped_layers < len(self.layers)
-        first, last = embedding, self.config.loops
+        coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
+        first, last, given, before = embedding, self.config.loops, None, {}
+        if self.config.loop_from:  # the prelude, once, whose output is the loop's first source, h0
+            first, before, given = self._pass(embedding, idx, canonical, embedding, record, replay, sequence.at(0),
+                                              0, features, prelude=True)
+        start = first
         for loop in range(last + 1):
             place = sequence.at(loop)
             out, found, bridge = self._pass(first, idx, canonical, embedding, record, replay, place, loop,
-                                            features if loop == last else ())
-            follows = self._decayed(out, embedding) if loop < last or self.config.decay_last_pass else out
+                                            features if loop == last else (), given)
+            found.update(before)
+            follows = self._decayed(out, start) if loop < last or self.config.decay_last_pass else out
             hidden = follows if self.config.decay_last_pass else out  # what follows this pass
             weighed = exited is not None and weights[loop] > 0
             if coda and (loop == last or weighed):  # the layers after the loop, once for each pass the head reads
@@ -895,17 +916,23 @@ class WPT(nn.Module):
         return out if decay is None else torch.lerp(start.float(), out.float(), decay).to(out.dtype)
 
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
-              coda=False, memory=None):
+              coda=False, memory=None, prelude=False):
         """One pass through the layers the loop runs (every layer, without
-        loop_layers), or with coda through the layers after them, from its
+        loop_layers), with prelude through the loop_from layers before them,
+        or with coda through the layers after them, from its
         first source: (its output, {layer number: its hidden state} for the
         features among its layers, the first half's output as the second
         half's exact layers read it, or the bridge given while the first
         half is not done). memory: what a pass after the first of a loop KV
         model reads the earlier tokens through (Layer.attend)."""
-        K = self.config.looped_layers
-        residuals, numbers = ((self.coda_residuals, range(K + 1, len(self.layers) + 1)) if coda
-                              else (self.residuals, range(1, K + 1)))
+        K, P = self.config.looped_layers, self.config.loop_from
+        if coda:
+            residuals, numbers = self.coda_residuals, range(P + K + 1, len(self.layers) + 1)
+        elif prelude:
+            residuals, numbers = self.prelude_residuals, range(1, P + 1)
+        else:  # the loop: with loop_own_mix, each pass after the first through its own sums
+            own = loop and self.config.loop_own_mix and not coda
+            residuals, numbers = self.pass_residuals[loop - 1] if own else self.residuals, range(P + 1, P + K + 1)
         if not self.grown:  # before growing, its shallow layers alone, through their own sums (_Shallow)
             residuals, numbers = self._shallow_view(), self.config.shallow_layers
         sources = residuals.start(first, compiled=bool(self.compiled) and self._whole(sequence))
