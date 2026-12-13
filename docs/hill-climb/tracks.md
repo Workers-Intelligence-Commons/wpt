@@ -4893,3 +4893,15 @@ kept; accuracy on the last quarter of 64 positions, chance 1/6.
   does not points at them.
 - Void: `deep` no better than `half`; the task does not separate depth at
   this length and steps, and is resized before any reading.
+
+**The control's task changed before any arm was read.** The permutation
+task stayed at chance past the fourth position for the 6 layers (and for
+the loop) after 600 updates, too hard for a control that must run in
+minutes. Replaced by p-hop induction (*Reasoning with Latent Thoughts: On
+the Power of Looped Transformers*, 2025, arXiv 2502.17416, where a looped
+model matches the deeper one): 8 symbols, 64 positions, at each position
+the symbol reached by p hops, a hop going to the position after the last
+earlier occurrence of the current symbol; chance 1/8. p is set by a
+calibration of `half` and `deep` alone (2 and 4 hops), the one where
+`deep` beats `half` clearly. The prediction and its refutation stand as
+written above.

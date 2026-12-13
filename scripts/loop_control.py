@@ -2,12 +2,12 @@
 where depth is known to help, so that a loop losing on text can be read as
 a property of text at that size rather than a fault of the loop's code.
 
-The task is state tracking over the 6 permutations of 3 elements: each input
-token is a permutation, and the target at every position is the composition
-of all the permutations so far. A transformer composes T steps only through
-depth (one layer composes a bounded number of steps), so more layers or more
-passes should raise the accuracy at the last positions, where most steps
-have been composed.
+The task is p-hop induction (as in *Reasoning with Latent Thoughts: On the
+Power of Looped Transformers*, 2025, arXiv 2502.17416): a sequence of random
+symbols, and at each position the answer of p hops, one hop going from a
+position to the one right after the last earlier occurrence of its symbol;
+the target is the symbol reached. A hop needs about one layer of attention
+past the first, so more layers or more passes should answer more hops.
 
 Each arm is a WPT model (wpt_model) of width 32 with the cobaye family's
 settings (experts, hash routing on the first 3 layers, TTT, Attention
@@ -22,9 +22,10 @@ same sequences. Arms:
 
 Each arm runs at three learning rates and two seeds; the best rate per arm,
 by its mean over seeds, is reported. The measure is the accuracy over the
-last quarter of the positions, on held-out sequences.
+positions past the first quarter whose hops exist, on held-out sequences,
+against a chance of 1 / SYMBOLS.
 
-Usage: uv run python scripts/loop_control.py OUT.json [--steps N] [--arms a,b] [--threads N]
+Usage: uv run python scripts/loop_control.py OUT.json [--hops P] [--rates a,b,c] [--steps N] [--arms a,b] [--threads N]
 """
 
 import argparse
@@ -37,10 +38,10 @@ import torch.nn.functional as F
 
 from wpt_model import WPT, ModelConfig
 
-PERMS = list(itertools.permutations(range(3)))
-COMPOSE = [[PERMS.index(tuple(a[b[i]] for i in range(3))) for b in PERMS] for a in PERMS]  # COMPOSE[a][b]: b then a
-VOCAB = 300  # ids 0-5 are the permutations as inputs, 10-15 as states; the rest unused (256 ends a document)
+SYMBOLS = 8  # ids 0-7 are the symbols; the rest of the table unused (256 ends a document)
+VOCAB = 300
 T, BATCH = 64, 32
+HOPS = 3
 
 BASE = dict(vocab_size=VOCAB, block_size=T, sparse_groups=1, d_model=32, attention_heads=1, attention_head_dim=128,
             n_experts=32, top_k=4, expert_width=16, latent_width=16, shared_width=32, expert_groups=1,
@@ -56,24 +57,38 @@ ARMS = {
 RATES = (1e-3, 3e-3, 1e-2)
 
 
-def batch(generator, n=BATCH):
-    """(inputs, states): random permutations and the composition so far."""
-    steps = torch.randint(6, (n, T), generator=generator)
-    states = torch.empty_like(steps)
-    state = torch.zeros(n, dtype=torch.long)  # the identity is PERMS[0]
-    table = torch.tensor(COMPOSE)
+def batch(generator, n=BATCH, hops=None):
+    """(inputs, targets): random symbols, and at each position the symbol
+    reached by hops hops (-100 where a hop has no earlier occurrence)."""
+    hops = HOPS if hops is None else hops
+    x = torch.randint(SYMBOLS, (n, T), generator=generator)
+    after = torch.full((n, T), -1, dtype=torch.long)  # a hop: the position after the last earlier occurrence
+    last = torch.full((n, SYMBOLS), -1, dtype=torch.long)
+    rows = torch.arange(n)
     for t in range(T):
-        state = table[steps[:, t], state]
-        states[:, t] = state
-    return steps, states + 10
+        found = last[rows, x[:, t]]
+        after[:, t] = torch.where(found >= 0, found + 1, -1)
+        last[rows, x[:, t]] = t
+    place = torch.arange(T).expand(n, T).clone()
+    for _ in range(hops):
+        place = torch.where(place >= 0, after.gather(1, place.clamp(min=0)), -1)
+    y = torch.where(place >= 0, x.gather(1, place.clamp(min=0)), -100)
+    return x, y
+
+
+BUCKETS = ((0, 4), (4, 8), (8, 16), (16, 32), (32, 64))  # positions, for the accuracy by length
 
 
 def accuracy(model, held):
+    """The accuracy over the positions past the first quarter whose hops
+    exist, and by BUCKETS of positions."""
     model.eval()
     with torch.no_grad():
-        right = sum((model(x)[:, -T // 4:].argmax(-1) == y[:, -T // 4:]).float().mean().item() for x, y in held)
+        right = sum(((model(x).argmax(-1) == y) & (y >= 0)).float().sum(0) for x, y in held)
+        counted = sum((y >= 0).float().sum(0) for x, y in held).clamp(min=1)
     model.train()
-    return right / len(held)
+    whole = (right[T // 4:].sum() / counted[T // 4:].sum()).item()
+    return whole, [round((right[a:b].sum() / counted[a:b].sum()).item(), 4) for a, b in BUCKETS]
 
 
 def run(arm, rate, seed, steps):
@@ -88,24 +103,29 @@ def run(arm, rate, seed, steps):
         lr = rate * min(1.0, step / 100) * (0.1 if step > 0.8 * steps else 1.0)
         for group in optimizer.param_groups:
             group["lr"] = lr
-        loss = F.cross_entropy(model(x).flatten(0, 1).float(), y.flatten())
+        loss = F.cross_entropy(model(x).flatten(0, 1).float(), y.flatten(), ignore_index=-100)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
         if step % (steps // 4) == 0:
-            curve.append(round(accuracy(model, held), 4))
-    return {"arm": arm, "rate": rate, "seed": seed, "curve": curve, "accuracy": curve[-1],
+            last, by_length = accuracy(model, held)
+            curve.append(round(last, 4))
+    return {"arm": arm, "rate": rate, "seed": seed, "curve": curve, "accuracy": curve[-1], "by_length": by_length,
             "parameters": sum(p.numel() for p in model.parameters())}
 
 
 def main():
+    global HOPS, RATES
     parser = argparse.ArgumentParser()
     parser.add_argument("out")
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--hops", type=int, default=HOPS)
+    parser.add_argument("--rates", default=",".join(map(str, RATES)))
     args = parser.parse_args()
+    HOPS, RATES = args.hops, tuple(map(float, args.rates.split(",")))
     torch.set_num_threads(args.threads)
     results = []
     for arm in args.arms.split(","):
