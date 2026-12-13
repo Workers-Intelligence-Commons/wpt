@@ -6,7 +6,8 @@ Pure functions of the numbers, counted as wpt_model builds the model
 
     layer_kinds   the kind of each layer, in order
     parameters    without and with the vocabulary tables (the embedding
-                  and the output head, or the one table of `tied_tables`)
+                  and the output head, or the one table of `tied_tables`,
+                  and the embedding's rows of `sentinels`)
     active_parameters
                   the parameters one token uses: without the vocabulary
                   tables, with only the top_k routed experts of each layer,
@@ -102,11 +103,12 @@ def parameters(model: dict, vocab_size: int) -> tuple[int, int]:
     model wpt_model builds from these numbers (a model order's `model`):
     two tables, the embedding and the output head, or one with
     `tied_tables`, the memory head's W₂ of memory_head rows, and Future
-    Summary Prediction's bias, one per token (future_summary)."""
+    Summary Prediction's bias, one per token (future_summary); then the
+    embedding's `sentinels` rows beyond the vocabulary, among the tables."""
     count = _count(model, active=False)
     tables = ((1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
               + (1 if model.get("future_summary") else 0))
-    return count, count + tables * vocab_size
+    return count, count + tables * vocab_size + model.get("sentinels", 0) * model["d_model"]
 
 
 def active_parameters(model: dict) -> int:

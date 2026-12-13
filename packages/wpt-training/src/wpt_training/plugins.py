@@ -257,6 +257,7 @@ class TextMethod(Method):
     mtp_weight = 0.3  # DeepSeek-V3's first weight; a method may change it as training goes
     passes = ()  # the passes (from 0) whose next-token losses the model weighs, when it weighs several
     _shares = 1  # the processes each window is split across
+    _beyond = None  # with a model that has sentinels (ModelConfig.sentinels), its vocab_size: the first id not scored
     _sums = None  # {kind: each weighted pass's summed loss, then the tokens they cover} since pass_losses
     _config = None  # the model's config, from begin: the model the losses are given may be wrapped (DDP)
 
@@ -269,6 +270,16 @@ class TextMethod(Method):
         weights = getattr(getattr(model, "config", None), "pass_weights", (1,))
         weighed = tuple(number for number, weight in enumerate(weights) if weight > 0)
         self.passes, self._sums = (weighed if len(weighed) > 1 else ()), {}
+        config = getattr(model, "config", None)
+        self._beyond = config.vocab_size if getattr(config, "sentinels", 0) else None
+
+    def _scored(self, tokens):
+        """tokens as targets: a sentinel, an id from vocab_size on, as
+        IGNORED, which the loss leaves out (denoised windows, text-windows)."""
+        if self._beyond is None or tokens is None:
+            return tokens
+        from .learned import IGNORED
+        return tokens.masked_fill(tokens >= self._beyond, IGNORED)
 
     def _add(self, kind, each, tokens):
         """Adds each weighted pass's summed loss over tokens tokens to what pass_losses reads."""
@@ -323,7 +334,11 @@ class TextMethod(Method):
         (parts.py): model computes the part where it sits in the windows;
         following is the token after y's last (B, 1), None at the windows'
         end; window is the windows' length. A method that defines its own
-        loss defines this too, or trains whole windows only."""
+        loss defines this too, or trains whole windows only. A sentinel is
+        read (the multi-token prediction block reads y) and never scored
+        (_scored), and the sums still divide by every place of the windows,
+        so a denoised window weighs a little less than a plain one: its
+        sentinels' places count for nothing."""
         B, t = y.shape[:2]  # y may hold bags of tokens (B, t, s), which the model reads as places (WPT.forward)
         found = self._losses(model, x, y, following)
         return self._share(model, found, B, window)
@@ -336,8 +351,9 @@ class TextMethod(Method):
         arguments."""
         from . import future_summary
         B, t = y.shape[:2]
-        targets = y[:, 1:] if following is None else torch.cat([y[:, 1:], following], 1)  # the token after next
-        targets = (y, targets) + future_summary.targets(self._config or getattr(model, "config", None), y)
+        scored, following = self._scored(y), self._scored(following)
+        targets = scored[:, 1:] if following is None else torch.cat([scored[:, 1:], following], 1)  # after next
+        targets = (scored, targets) + future_summary.targets(self._config or getattr(model, "config", None), scored)
         # the model sums the cross-entropies without holding every token's scores at once
         if self.passes:
             *found, each = model(x, next_tokens=y, targets=targets, by_pass=True, **given)

@@ -21,7 +21,8 @@ m_L = n_layer / base_depth:
   and 17 layers found "none" the nearer to flat (docs/hill-climb/tracks.md);
 - the output head reads its input times 1/m_N (muP's output multiplier);
 - the vocabulary's tables (the embedding and the output head, one table
-  when tied) and the tables Engram, spelling and key memory read a few
+  when tied; the sentinels' rows of the embedding, ModelConfig.sentinels,
+  as an untied embedding's, tied or not) and the tables Engram, spelling and key memory read a few
   rows of take m_N^table_rate_exponent times the order's rate: 0, a
   constant rate, as muP and CompleteP with the output multiplier below;
   -0.5 as Muon's spectral rule and u-muP. A tied table's rows start at
@@ -165,6 +166,8 @@ def kinds(model):
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
     if isinstance(model.embedding, torch.nn.Embedding):
         found[id(model.embedding.weight)] = "vocabulary"
+    if getattr(model, "sentinels", None) is not None:  # rows of the embedding beyond the vocabulary: an untied
+        found[id(model.sentinels.weight)] = "vocabulary"  # embedding's rule, whose rows start at 1 as theirs do
     for module in model.modules():
         if isinstance(module, Multipliers):
             found.update((id(p), "multiplier") for p in module.parameters())

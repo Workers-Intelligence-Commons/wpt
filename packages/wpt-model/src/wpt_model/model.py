@@ -201,7 +201,7 @@ OUTPUT_HEAD, MULTI_TOKEN_PREDICTION = "output-head", "multi-token-prediction"
 PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM, OUTPUT_HEAD,
          MULTI_TOKEN_PREDICTION)
 # the first module names of a parameter's name, in order of precedence, and the part they make it
-_PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("head",), OUTPUT_HEAD),
+_PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("sentinels",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
             (("attention",), ATTENTION), (("attention_norm",), ATTENTION),
             (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
@@ -692,6 +692,8 @@ class WPT(nn.Module):
         with drawn_as("embedding"):
             self.embedding = (TiedEmbedding(self.head, transfer.embedding_width(config)) if config.tied_tables
                               else nn.Embedding(config.vocab_size, config.d_model))
+        with drawn_as("sentinels"):  # the rows of the ids beyond the vocabulary, drawn as nn.Embedding's are
+            self.sentinels = nn.Embedding(config.sentinels, config.d_model) if config.sentinels else None
         with drawn_as("spelling"):
             self.spelling = Spelling(config) if config.spelling else None
         if config.spelling == "both":  # the vocabulary table itself is spelled: with tied tables, the head's rows too
@@ -805,15 +807,30 @@ class WPT(nn.Module):
     def _embed(self, ids):
         """What the layers read of each token: its embedding, with its spelling when the model adds one there.
         Bags of tokens (B, T, s) give each bag the mean of its tokens' (forward's bags), summed in FP32 as
-        Token-Superposition Training's code does; an entry of -100 counts for nothing in it."""
+        Token-Superposition Training's code does; an entry of -100 counts for nothing in it. A sentinel, an id
+        from vocab_size on (ModelConfig.sentinels), reads its own row instead."""
         if ids.dim() == 3:
             present = ids != IGNORED
             kept = ids.clamp(min=0)
             each = self._embed(kept.flatten(1)).unflatten(1, kept.shape[1:])
             summed = (each.float() * present[..., None]).sum(-2)
             return (summed / present.sum(-1, keepdim=True).clamp(min=1)).to(each.dtype)
+        if self.sentinels is not None:
+            vocab = self.config.vocab_size
+            beyond = ids >= vocab
+            embedding = self.embedding(ids.masked_fill(beyond, 0))
+            rows = self.sentinels((ids - vocab).clamp(min=0)).to(embedding.dtype)
+            return torch.where(beyond[..., None], rows, embedding)  # no spelling: the config refuses it with sentinels
         embedding = self.embedding(ids)
         return embedding + self.spelling(ids).to(embedding.dtype) if self.spells_input else embedding
+
+    def _canonical(self, ids):
+        """Engram's canonical id of each token id; a sentinel's is 0, which
+        nothing reads (the config refuses Engram and the memory head with
+        sentinels)."""
+        if self.sentinels is not None:
+            ids = ids.masked_fill(ids >= self.config.vocab_size, 0)
+        return self.canonical[ids]
 
     def set_spelling(self, grams: torch.Tensor):
         """Each token's hashed byte n-grams (spelling.spelling_grams), from the vocabulary."""
@@ -1003,7 +1020,7 @@ class WPT(nn.Module):
 
     def _code(self, idx, sequence):
         """The memory head's code of idx at its place (engram.MemoryHead), or None without a memory head."""
-        return None if self.memory_head is None else self.memory_head.code(self.canonical[idx], sequence)
+        return None if self.memory_head is None else self.memory_head.code(self._canonical(idx), sequence)
 
     def _memory(self, idx, sequence):
         """The scores the memory head adds for idx at its place, or 0 without a memory head."""
@@ -1171,7 +1188,7 @@ class WPT(nn.Module):
             return self._branched(idx, record, replay, sequence, features)
         embedding = self._embed(idx)
         idx = _ids(idx)
-        canonical = self.canonical[idx]
+        canonical = self._canonical(idx)
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
@@ -1209,7 +1226,7 @@ class WPT(nn.Module):
         and for the next pass; the last pass's z feeds no pass."""
         embedding = self._embed(idx)
         idx = _ids(idx)
-        canonical = self.canonical[idx]
+        canonical = self._canonical(idx)
         weights, last = self.config.pass_weights, self.config.loops
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         memory = None
@@ -1236,7 +1253,7 @@ class WPT(nn.Module):
         the halting penalty reads; None otherwise."""
         embedding = self._embed(idx)
         idx = _ids(idx)
-        canonical = self.canonical[idx]
+        canonical = self._canonical(idx)
         last, tables = self.config.latent_steps, {}
         first, states, gates = embedding, [], []
         for step in range(last + 1):
@@ -1274,7 +1291,7 @@ class WPT(nn.Module):
             raise ValueError(f"features: the hidden states of layers {inside} are one per branch")
         embedding = self._embed(idx)
         idx = _ids(idx)
-        canonical = self.canonical[idx]
+        canonical = self._canonical(idx)
         place = sequence.at(0)
         run = partial(self._pass, idx=idx, canonical=canonical, embedding=embedding, record=record, replay=replay,
                       sequence=place, loop=0, features=features)
@@ -1318,7 +1335,7 @@ class WPT(nn.Module):
         makes of the pass's output goes into the cache for the later tokens.
         Returns (the final hidden states, them through the final norm, the
         features' hidden states side by side or None)."""
-        canonical, embedding = self.canonical[ids], self._embed(ids)
+        canonical, embedding = self._canonical(ids), self._embed(ids)
         # these tokens' own rows of the keys and values made of the pass before are never read: zeros stand for them
         # until the pass's own output is remembered in their place
         hidden, found, _ = self._pass(embedding, ids, canonical, embedding, None, None, place, place.loop, features,
@@ -1623,7 +1640,8 @@ class WPT(nn.Module):
         "vector" ones (AdamW)."""
         head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
         embedding = head if self.config.tied_tables else self.embedding.weight
-        return roles(self, (embedding, head))
+        sentinels = () if self.sentinels is None else (self.sentinels.weight,)  # rows of the embedding, as its own
+        return roles(self, (embedding, head, *sentinels))
 
     def optimizer_scales(self, rebalance_rate=0.0, lr=None):
         """{id(parameter): (rate, weight decay, epsilon)}: what the
