@@ -13,6 +13,7 @@ from wpt_model.key_memory import HEADS, TOP, KeyMemory
 from wpt_model import PARTS, ModelConfig, WPT
 from wpt_model.engram import Engram, MemoryHead
 from wpt_model.experts import Experts
+from wpt_model.window_memory import Scorer
 from wpt_orders import Orders, counts, family
 from dock import api
 from wpt_corpus.files import DockFiles
@@ -33,7 +34,8 @@ def models():
 
 # options a row may turn on (the screen of 13/12), each at its value when off
 OPTIONS = {"rebalance": False, "multipliers": "none", "residual_streams": 0, "future_summary": 0, "latent_steps": 0,
-           "attention_start": "plain", "branches": 1, "feedback": False}
+           "attention_start": "plain", "branches": 1, "feedback": False, "parallax": [], "window_memory": 0,
+           "loglinear_layers": []}
 
 
 def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
@@ -189,7 +191,7 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():
     # the model's own count without the vocabulary tables, less the routed experts a token does not reach
     # (n_experts - top_k of each group's stacked experts), less the rows a memory of product keys does not read,
-    # and less Engram's lookup tables
+    # less Engram's lookup tables, and less the window memory's scorer
     for size, model in [(size, variant) for size, model in models().items()
                         for variant in (model, {**model, "multipliers": "vector", "multiplied": None})]:
         with torch.device("meta"):
@@ -210,6 +212,8 @@ def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each
                 tables += module.table.weight.numel()
             if isinstance(module, KeyMemory):  # the value rows a token does not read
                 unused += module.values.numel() - HEADS * TOP * module.values.shape[1]
+            if isinstance(module, Scorer):  # the window memory's scorer runs once per chunk, not for a token
+                unused += sum(p.numel() for p in module.parameters())
         assert unused > 0
         assert counts.active_parameters(model) == counts.parameters(model, 0)[0] - unused - tables, size
 

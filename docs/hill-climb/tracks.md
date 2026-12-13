@@ -5938,3 +5938,86 @@ bits per byte against the base with the two seeds. About 6 hours of training and
 times, the combined row about 5.5 times). While it runs, a later pass
 merges and screens `feat-parallax`, `feat-loglinear` and
 `feat-statespaceattention`, built in parallel.
+
+**The second screen: Parallax, State Space Attention, the Gated DeltaNet
+and its log-linear form (written before any of it runs).** The three
+branches are merged here, each off by default; off, the small model the
+builders checked with (width 16, 5 layers) trained 3 updates on the CPU
+by the code of 7de69f5f8a and by this commit gives the same weights bit
+for bit at the start and after the updates.
+Four rows, built as the ten above: the base's 35,703,460 tokens and its
+nine stages, checked on the resolved orders, one seed, read against
+`cobaye-128-c5-lr016` with seeds 1 and 2.
+
+- `128-c5-lr016-parallax`: Parallax's probe (arXiv 2605.29157) in the
+  window, exact and sparse layers, every attention of the model.
+- `128-c5-lr016-ssa`: State Space Attention (arXiv 2611.33625), every
+  window layer also reading `window_memory` 136 chunks of 16 tokens that
+  its scorer keeps, with `memory_soft` 0.4. The paper's 400M runs read a
+  budget of 36 chunks: the current one, a window of 1 and 34 kept, so
+  memory is 34 of 36 chunks (544 of 576 tokens), 17 chunks kept for
+  each chunk of window and current chunk. Our window layer reads 128
+  tokens, 8 chunks with the current one, so 17 × 8 = 136 chunks (2,176
+  tokens), a budget of 2,304 tokens of which memory is the same 94%. The
+  soft phase is the paper's first 40% of the pretraining tokens
+  (its Appendix E.1); our updates read equal tokens, so 40% of them.
+- `128-c5-lr016-delta`: window layers 2 and 5 made Gated DeltaNets. The
+  base has no such layer, so this row is the plain DeltaNet the
+  log-linear row is read against, and is read itself against the base.
+  A delta layer must be a window layer, here 1, 2, 4 and 5, in two
+  pairs before the exact layers 3 and 6. One of each pair keeps both
+  halves alike, each with one window attention layer and one DeltaNet;
+  the second of each pair, 2 and 5, sits just before its exact layer and
+  after a window layer, and these are the layers of `32-t100-delta2`
+  and `96-delta2`, so this row extends measured ones to width 128.
+- `128-c5-lr016-loglinear`: the same two layers in log-linear form
+  (arXiv 2506.04761), bilateral (arXiv 2611.18974): levels of a Fenwick
+  tree and a second hierarchy from the text's start.
+
+| row | body | × base | active | × base | tokens per parameter | compute × base |
+| --- | --- | --- | --- | --- | --- | --- |
+| `128-c5-lr016` | 7,140,692 | 1.000 | 3,355,988 | 1.000 | 5.00 | 1.000 (6.03e15) |
+| `-parallax` | 7,535,444 | 1.055 | 3,750,740 | 1.118 | 4.74 | 1.741 |
+| `-ssa` | 7,359,892 | 1.031 | 3,425,620 | 1.021 | 4.85 | 2.009 |
+| `-delta` | 7,213,144 | 1.010 | 3,428,440 | 1.022 | 4.95 | 0.883 |
+| `-loglinear` | 7,231,204 | 1.013 | 3,446,500 | 1.027 | 4.94 | 1.051 |
+
+Parallax counts each attention term twice, which the 32,768-token stages
+make dominant. State Space Attention's compute is its scorer's, once per
+chunk over the 136 kept chunks, the new context and the candidate; its
+reader's extra keys are not counted, as no window layer's are. The
+scorer is not active (a token does not run it). The DeltaNets take the
+place of two attention terms, cheaper than attention at 32,768 tokens.
+
+Times are not comparable with the base's. Parallax and State Space
+Attention run their attention in plain PyTorch on the GPU: no kernel
+computes the probe's correction, and the reader's attention over the
+window and its memory is dense over the pass, its cost growing with the
+square of the pass's tokens. The Gated DeltaNet and its log-linear form
+are chunkwise PyTorch too, so those two rows compare in time with each
+other only. State Space Attention's dense attention at the 16,384 and
+32,768-token stages may not fit the GPU's memory (inferred from its
+tensors, not measured): if it fails there, that is a fault of the
+plain form, not a result.
+
+Predictions, on the hand-written texts' bits per byte (written; lower is
+better):
+
+- `-parallax`: its gains are shown from 0.6B under Muon, about 16% of
+  LAMBADA perplexity; the probe starts at zero, so the layer starts as
+  softmax attention, and 272 updates leave it little time to move, in a
+  model whose sparse layers already cut the softmax's noise.
+  Prediction: no gap to a small gain, about -0.005 (from -0.02 to
+  +0.02). Refuted if it gains more than 0.04 or loses more than 0.04.
+- `-ssa`: the window layers gain a recall beyond 128 tokens that the
+  exact and sparse layers already give the model over the whole window,
+  and the scorer learns from the loss alone in about 109 soft updates.
+  Prediction: no gap (±0.02). Refuted beyond ±0.04.
+- `-delta`: the same change gave +0.004 at width 32 (one seed) and
+  ended level at width 96 after leading early; at 5 tokens per
+  parameter a lead early counts more. Prediction: no gap to a small
+  gain, about -0.005 (from -0.02 to +0.02). Refuted beyond ±0.04.
+- `-loglinear`, against `-delta`: its gains are on recall far back in
+  long contexts, which bits per byte at 7M hardly weigh. Prediction: no
+  gap against `-delta` (±0.02), and so the same as `-delta` against the
+  base. Refuted if it differs from `-delta` by more than 0.04 either way.
