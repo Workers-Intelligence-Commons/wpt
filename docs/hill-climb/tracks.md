@@ -5253,3 +5253,21 @@ than `0309` (1,093,754); footprint term about -0.023 against `0309`.
   rule here and sends a learned mix of the pass before's blocks (Inkling's
   full message) to be built; level says the pull toward h0, decayed or
   gated, is what matters, and the cheaper decay stays.
+
+**`32-t100-inkling-middle` (written before it runs).** The Inkling shape
+(`loop_message` 16, each pass's own sums, every pass from the prelude's
+output) with the loop in the middle, as every published shape has it: 8
+stored layers (w w e w w e s s), layers 1 and 2 (window) once, layers 3
+to 5 (exact, window, window) twice, layers 6 to 8 (exact, sparse,
+sparse) once: 11 applications like the reference. 960,071 parameters
+(-12% against `0309`'s 1,093,754; 263,751 active against 332,922), so a
+footprint term about 0.015 lower.
+- Mechanism: the middle layers map a representation to one of the same
+  kind, so a second pass composes the same operation, where `0343` and
+  `0347` loop layers 2 and 3, still turning token rows into features.
+- Predicted: against `0347` (`32-t100-inkling`, same gate, loop near the
+  start), better by 0.02 to 0.06 bits per byte; against `0309`, +0.00 to
+  +0.04, cost-adjusted -0.015 to +0.025.
+- Refuted: no better than `0347` by one seed spread of a difference
+  (0.034): then where the loop sits does not matter at this size, and
+  the loop on text closes here with reading (b), storage-bound.
