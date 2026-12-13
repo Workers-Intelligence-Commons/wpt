@@ -29,6 +29,8 @@ LATENT = {"latent_steps": 0, "latent_weight": 0.4, "latent_power": 10.0}
 # the branches of a Multi-Branch Transformer (model.Fusion), each setting with its value when it is off: one stream
 BRANCHES = {"branches": 1, "branch_from": 0, "branch_layers": 0, "branch_fusion": "concat"}
 FUSIONS = ("concat", "sum")  # how the branches' outputs become one (model.Fusion)
+# latent feedback (feedback.py), with its value when it is off
+FEEDBACK = {"feedback": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -173,6 +175,8 @@ class ModelConfig:
     branch_fusion: str = "concat"  # "concat": each branch's output through an RMSNorm of its own, side by side, then
                                    # one projection back to d_model (the paper's Eq. 4); "sum": the normed outputs
                                    # summed over sqrt(branches), with no projection (its projection-free control)
+    feedback: bool = False  # latent feedback (Full-bandwidth transformer, arXiv 2608.08888; feedback.py): a pass may
+                            # read, at each token, the top state of the token before, gated by the token's embedding
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -190,7 +194,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -277,6 +281,7 @@ class ModelConfig:
                             "layers")
         problems += self._sentinel_problems()
         problems += self._grow_problems()
+        problems += self._feedback_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
 
@@ -524,6 +529,20 @@ class ModelConfig:
                                 "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
         return problems
 
+    def _feedback_problems(self):
+        """Why latent feedback cannot go with the rest of the config, one sentence each."""
+        if not self.feedback:
+            return []
+        problems = []
+        if type(self.feedback) is not bool:
+            problems.append("feedback is true or false")
+        if self.loops or self.loop_kv:
+            problems.append("feedback runs the whole stack again for each feedback pass, and a loop's passes would "
+                            "run inside each of them: leave loops out")
+        if self.layer_losses:
+            problems.append("layer_losses reads each layer of one pass, and feedback makes several")
+        return problems
+
     def _grow_problems(self):
         """Why grow_from cannot go with the rest of the config, one sentence each."""
         if self.grow_from is None:
@@ -610,11 +629,11 @@ class ModelConfig:
         """The config as config.json holds it: every number, the rules of the
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
         multipliers (MULTIPLIERS), of Future Summary Prediction
-        (FUTURE_SUMMARY), of the latent steps (LATENT) and of the branches
-        (BRANCHES), rebalance, residual_streams and attention_start left out
-        where they are off, so a model that uses none of them is described
-        as before they existed."""
-        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES}
+        (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
+        (BRANCHES) and of latent feedback (FEEDBACK), rebalance,
+        residual_streams and attention_start left out where they are off, so
+        a model that uses none of them is described as before they existed."""
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)

@@ -225,7 +225,9 @@
         "latent_power": {"type": "number", "exclusiveMinimum": 0,
                          "description": "with latent_steps: beta, the power of the target's probability that weighs each step's halting penalty; absent: 10"},
         "sentinels": {"type": "integer", "minimum": 0,
-                      "description": "rows the embedding has beyond the vocabulary, for the sentinels of denoised text windows (the read-text step's denoising), which the model reads and never predicts, the output head keeping the vocabulary's rows; not with engram_layers, memory_head, spelling or a store, which read a token's id itself; absent or 0: none, the vocabulary's table alone"}
+                      "description": "rows the embedding has beyond the vocabulary, for the sentinels of denoised text windows (the read-text step's denoising), which the model reads and never predicts, the output head keeping the vocabulary's rows; not with engram_layers, memory_head, spelling or a store, which read a token's id itself; absent or 0: none, the vocabulary's table alone"},
+        "feedback": {"type": "boolean",
+                     "description": "latent feedback (Full-bandwidth transformer, arXiv 2608.08888): two d_model x d_model matrices W^U and W^G and two norms, with which a pass may read at each token the top state of the token before, gated by the token's embedding, RMSNorm(W^U h ⊙ σ(W^G RMSNorm(e))); training runs the passes the next-token method's feedback_passes asks, generation one pass per token; not with loops or layer_losses; absent or false: none"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

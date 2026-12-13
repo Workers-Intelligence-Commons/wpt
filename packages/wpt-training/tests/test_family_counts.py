@@ -145,6 +145,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             summary = WPT(ModelConfig(vocab_size=32768, block_size=32768, **summing))
         held = sum(p.numel() for p in summary.parameters())
         assert held > everything and counts.parameters(summing, 32768) == (held - tables - 32768, held), size
+        # latent feedback: W^U, W^G and their two norms, beside the rest (no loop, no loss per layer)
+        if not model.get("loops") and not model.get("layer_losses"):
+            fed = {**model, "feedback": True}
+            with torch.device("meta"):
+                fusing = WPT(ModelConfig(vocab_size=32768, block_size=32768, **fed))
+            fusing = sum(p.numel() for p in fusing.parameters())
+            assert fusing > everything and counts.parameters(fed, 32768) == (fusing - tables, fusing), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():

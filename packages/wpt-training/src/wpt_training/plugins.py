@@ -180,6 +180,7 @@ class Method:
     processes' gradient exchange."""
 
     unreached: tuple = ()
+    deepest = 1  # the most passes of the model one training pass runs (latent feedback's): what memory.py probes
 
     def begin(self, model, environment, run, segment, strategy):
         """Called once before the step's first update, the step's Run known:
@@ -343,19 +344,19 @@ class TextMethod(Method):
         found = self._losses(model, x, y, following)
         return self._share(model, found, B, window)
 
-    def _losses(self, model, x, y, following, **given):
+    def _losses(self, model, x, y, following, record=True, **given):
         """The model's summed losses of a part (part_loss's x, y,
         following): the next-token one, the multi-token prediction one, and
         Future Summary Prediction's when the model has its head; each
-        weighted pass's added to pass_losses. given: more of forward's
-        arguments."""
+        weighted pass's added to pass_losses unless record is false. given:
+        more of forward's arguments."""
         from . import future_summary
         B, t = y.shape[:2]
         scored, following = self._scored(y), self._scored(following)
         targets = scored[:, 1:] if following is None else torch.cat([scored[:, 1:], following], 1)  # after next
         targets = (scored, targets) + future_summary.targets(self._config or getattr(model, "config", None), scored)
         # the model sums the cross-entropies without holding every token's scores at once
-        if self.passes:
+        if self.passes and record:
             *found, each = model(x, next_tokens=y, targets=targets, by_pass=True, **given)
             if torch.is_grad_enabled():  # not the first run of a window in parts, which runs again with gradients
                 self._add("training", each, B * t)

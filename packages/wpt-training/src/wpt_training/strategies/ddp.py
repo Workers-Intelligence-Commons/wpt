@@ -32,7 +32,11 @@ class DDP(Strategy):
         super().__init__(device, dist.get_rank(), dist.get_world_size(), local_rank)
 
     def wrap(self, model):
-        return DistributedDataParallel(model, device_ids=[self.device.index] if self.device.type == "cuda" else None)
+        """The model in DistributedDataParallel; one that leaves some parameters without a gradient in some passes
+        (latent feedback's, in an update of one pass) has them looked for at every pass, and those no process
+        reached keep no gradient, as on one process."""
+        return DistributedDataParallel(model, device_ids=[self.device.index] if self.device.type == "cuda" else None,
+                                       find_unused_parameters=getattr(model, "feedback", None) is not None)
 
     def no_sync(self, wrapped):
         return wrapped.no_sync()

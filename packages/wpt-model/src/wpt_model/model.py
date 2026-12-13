@@ -120,6 +120,28 @@ model's weights and generation are the same.
 record and replay (experts.Routes) keep the experts the routers chose for
 one sequence and route a later pass the same way (R3).
 
+Latent feedback (the Full-bandwidth transformer, arXiv 2608.08888;
+feedback.py): with config.feedback, a forward pass may run feedback_passes
+= k passes of the whole model (the paper's Eqs. 9 to 11). The first reads
+the embeddings; each later one reads at every token the fused input of the
+token's embedding and the top state the pass before gave the token before
+it, so after k passes a state reaches k - 1 tokens further, every pass
+parallel over the tokens. The gradients go through every pass (the paper
+detaches none). The next-token loss is the first pass's plus the mean of
+the later passes' (the paper's Eq. 12, lambda = 1); the multi-token
+prediction block reads the last pass. Training passes jitter (uniform noise
+on the top state before it is fused, the paper's Eq. 13) and prefixes (per
+row, how many leading tokens read their plain embedding, the paper's
+prefix mixin); with neither, the first token alone reads its plain
+embedding. Generation (extend's feedback) reads each token with one pass:
+"token", each new token reads the top state the cache keeps of the token
+before it, one token at a time; "prompt", the call's tokens read first
+with plain embeddings, then once more in parallel with each reading the
+first reading's top state of the token before it (the paper's fused
+prefill), which alone the cache keeps. Without feedback the cache still
+keeps each token's top state, so a prompt read plain (the paper's soft
+prefill) is followed by tokens read with feedback.
+
 Every layer says once what it passes on to later tokens (carry.py), and a
 pass may follow earlier tokens (sequence.py): a segment on one GPU,
 carrying what earlier segments passed on (carried), or one process's slice
@@ -153,10 +175,11 @@ from torch.utils.checkpoint import checkpoint
 
 from .attention import WINDOW, ExactAttention, SparseAttention, WindowAttention
 from .cache import Cache, Recorder, reading_precision
-from .carry import Fold
+from .carry import Fold, Tail
 from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
 from .engram import Engram, MemoryHead
+from .feedback import Feedback
 from .store import Store
 from . import rebalance, table_parts, transfer
 from .bag import bag_loss
@@ -198,8 +221,9 @@ COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of lay
 EMBEDDING, ATTENTION, ROUTERS, BALANCING = "embedding", "attention", "routers", "balancing"
 EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM = "experts", "engram", "residuals", "final-norm"
 OUTPUT_HEAD, MULTI_TOKEN_PREDICTION = "output-head", "multi-token-prediction"
+FEEDBACK = "feedback"
 PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM, OUTPUT_HEAD,
-         MULTI_TOKEN_PREDICTION)
+         MULTI_TOKEN_PREDICTION, FEEDBACK)
 # the first module names of a parameter's name, in order of precedence, and the part they make it
 _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("sentinels",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
@@ -209,7 +233,7 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDIC
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
             (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
-            (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS))
+            (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS), (("feedback",), FEEDBACK))
 
 
 def part_of(name: str) -> str:
@@ -719,6 +743,8 @@ class WPT(nn.Module):
         self.read_graphs = ReadGraphs()  # extend's readings recorded as CUDA graphs (read_graphs.py); None: none
         self.merges = None  # the vocabulary's merges, for its rows made from their parts (set_merges, table_parts.py)
         self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
+        with drawn_as("feedback"):
+            self.feedback = Feedback(config.d_model) if config.feedback else None
         transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
         if config.rebalance:  # the factors pinned before training, as after every update (rebalance.py)
             rebalance.rebalance(self)
@@ -891,7 +917,8 @@ class WPT(nn.Module):
             self.tied_rows.fold()
 
     def forward(self, idx, next_tokens=None, *, record: Routes | None = None, replay: Routes | None = None,
-                sequence=None, features=(), targets=None, by_pass=False, head_input=False, mix=None):
+                sequence=None, features=(), targets=None, by_pass=False, head_input=False, mix=None,
+                feedback_passes=1, jitter=0.0, prefixes=None):
         """(B, T) token ids -> (B, T, vocab_size) next-token scores. With
         next_tokens, the (B, T) tokens that follow idx, also returns the
         multi-token prediction block's scores for the token after each next
@@ -948,20 +975,34 @@ class WPT(nn.Module):
         then holds bags too, and targets bags (B, t, s), each place's
         cross-entropy the mean over its bag's tokens (_summed). A -100 in a
         bag of next_tokens or of targets counts for nothing. The parts that
-        read a token's id read each bag's last token's (_ids)."""
+        read a token's id read each bag's last token's (_ids).
+
+        With feedback_passes = k above 1, a model with latent feedback runs
+        k passes (the module's docstring, _fed): the scores, features and
+        multi-token prediction are the last pass's, and with targets the
+        next-token cross-entropy is the first pass's plus the mean of the
+        later passes'; by_pass then gives each pass's own. jitter: above 0,
+        uniform noise in [-jitter, jitter] on each top state before it is
+        fused, drawn from torch's generator of the device. prefixes: (k -
+        1, B) integers, the leading tokens of each row that read their plain
+        embedding in each later pass (at least 1); None: the first token
+        alone. A window whole only (no sequence, or a carried place at its
+        start with nothing carried), without routes."""
         sequence = WHOLE if sequence is None else sequence
+        if feedback_passes != 1:
+            self._check_feedback(feedback_passes, sequence, record, replay, prefixes)
         if targets is not None and next_tokens is None and len(targets) > 1:
             raise ValueError("targets after next need next_tokens")
         self.replayed = (targets is not None and len(targets) > 1 and self.graphs is not None and idx.is_cuda
                          and self._whole(sequence) and record is None and replay is None and not features
                          and not self.recompute and not self.config.loop_kv and mix is None
-                         and not self.config.latent_steps)
+                         and not self.config.latent_steps and feedback_passes == 1)
         if self.replayed:
             return self.graphs.losses(idx, next_tokens, targets, by_pass)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=idx.is_cuda):
             layered = self._layered(targets)
-            hidden, found, exited = self._hidden(idx, record, replay, sequence, tuple(features) + layered,
-                                                 targets is not None)
+            hidden, found, exited = self._fed(idx, record, replay, sequence, tuple(features) + layered,
+                                              targets is not None, feedback_passes, jitter, prefixes)
             found, states = self._apart(found, features, layered)
             if targets is None:
                 read = self.final_norm(hidden)
@@ -1048,7 +1089,7 @@ class WPT(nn.Module):
         else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
             each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit), targets[0], code, mix)
                     for exit in exited]
-            weights = [weight for weight in self.config.pass_weights if weight > 0]
+            weights = self._exit_weights(len(exited))
             found = [sum(weight * one for weight, one in zip(weights, each))]
         if states:
             found[0] = found[0] + self.config.layer_losses * sum(
@@ -1100,6 +1141,15 @@ class WPT(nn.Module):
         found = [torch.exp(-F.cross_entropy(self.head(flat[a:a + CHUNK]).float(), wanted[a:a + CHUNK],
                                             reduction="none")) for a in range(0, len(wanted), CHUNK)]
         return torch.cat(found).view(targets.shape)
+
+    def _exit_weights(self, n):
+        """The weight of each of n exits in the next-token cross-entropy:
+        those of the passes ModelConfig.pass_weights weighs; with latent
+        feedback, 1 for the first pass and 1 / (n - 1) for each later one
+        (the paper's Eq. 12, lambda = 1)."""
+        if self.config.feedback:
+            return (1.0,) + (1 / (n - 1),) * (n - 1)
+        return [weight for weight in self.config.pass_weights if weight > 0]
 
     def _summed(self, hidden, targets, code=None, mix=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)
@@ -1172,14 +1222,17 @@ class WPT(nn.Module):
             total = total + (checkpoint(_chunk_loss, *args, use_reentrant=False) if grads else _chunk_loss(*args))
         return total
 
-    def _hidden(self, idx, record, replay, sequence, features, exits=False):
+    def _hidden(self, idx, record, replay, sequence, features, exits=False, source=None):
         """(the final hidden states, the features' hidden states side by
         side or None, the exits) of idx at its place, inside forward's
         autocast: every pass of the loop in turn, each from the one before's
         output. The exits, with exits when more than the last pass has a
         weight in the next-token loss (ModelConfig.pass_weights): what the
         output head would read after each pass that has one, in order, the
-        last pass's the final hidden states; None otherwise."""
+        last pass's the final hidden states; None otherwise. source: what
+        the layers read in place of the embeddings (B, T, d_model), latent
+        feedback's fused inputs; the embeddings stay In-Place TTT's targets
+        and the rows token matching reads."""
         if self.config.loop_kv:
             return self._recalled(idx, record, replay, sequence, features, exits)
         if self.config.latent_steps:
@@ -1192,7 +1245,7 @@ class WPT(nn.Module):
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
-        first, last, given, before = embedding, self.config.loops, None, {}
+        first, last, given, before = embedding if source is None else source, self.config.loops, None, {}
         if self.config.loop_from:  # the prelude, once, whose output is the loop's first source, h0
             first, before, given = self._pass(embedding, idx, canonical, embedding, record, replay, sequence.at(0),
                                               0, features, prelude=True)
@@ -1215,6 +1268,50 @@ class WPT(nn.Module):
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
+
+    def _check_feedback(self, passes, sequence, record, replay, prefixes):
+        """ValueError when forward cannot run `passes` passes of latent feedback as asked."""
+        if self.feedback is None:
+            raise ValueError("feedback_passes: the model has no latent feedback (ModelConfig.feedback)")
+        if passes < 1:
+            raise ValueError(f"feedback_passes {passes}: at least 1")
+        if not (sequence is WHOLE or (type(sequence) is Carried and sequence.start == 0 and not sequence.carried)):
+            # a window whole, or a segment that starts it with nothing carried (a measure of memory's probe)
+            raise ValueError("feedback passes run over whole windows: each pass reads the pass before at every "
+                             "token, which a window in parts or split across processes does not hold")
+        if record is not None or replay is not None:
+            raise ValueError("feedback passes route each token once per pass: no routes recorded or replayed")
+        if prefixes is not None and len(prefixes) != passes - 1:
+            raise ValueError(f"prefixes gives each pass after the first its rows' plain tokens: {passes - 1} rows")
+
+    def _top(self, hidden):
+        """The top state latent feedback reads (B, T, D) of final hidden
+        states: the final norm's output before its multiplier, an RMS near
+        1 at every width (feedback.py)."""
+        return nn.RMSNorm.forward(self.final_norm, hidden)
+
+    def _fed(self, idx, record, replay, sequence, features, exits, passes, jitter, prefixes):
+        """_hidden through `passes` passes of latent feedback (forward's
+        feedback_passes, the module's docstring): the last pass's hidden
+        states and features, and with exits every pass's hidden states in
+        order; _hidden itself for one pass."""
+        if passes == 1:
+            return self._hidden(idx, record, replay, sequence, features, exits)
+        embedding = self._embed(idx)
+        positions = torch.arange(idx.shape[1], device=idx.device)
+        hidden, found, _ = self._hidden(idx, None, None, sequence, ())
+        each = [hidden]
+        for k in range(1, passes):
+            top = self._top(hidden)
+            if jitter:  # the paper's Eq. 13, its Listing 3: on the carried state before it is fused
+                top = top + torch.empty_like(top).uniform_(-jitter, jitter)
+            before = F.pad(top, (0, 0, 1, 0))[:, :-1]  # each token reads the token before's; the first, none
+            plain = positions < 1 if prefixes is None else (
+                positions < torch.as_tensor(prefixes[k - 1], device=idx.device).clamp(min=1)[:, None])
+            hidden, found, _ = self._hidden(idx, None, None, sequence, features if k == passes - 1 else (),
+                                            source=self.feedback(before, embedding, plain))
+            each.append(hidden)
+        return hidden, found, each if exits else None
 
     def _recalled(self, idx, record, replay, sequence, features, exits):
         """_hidden, for a loop KV model: every
@@ -1495,7 +1592,7 @@ class WPT(nn.Module):
         return self._shallow_residuals
 
     @torch.no_grad()
-    def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False):
+    def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False, feedback=None):
         """Reads ids (B, n), the next tokens of the cache's B rows: the
         first counts[b] of row b (all n by default), the rest padding.
         Returns (B, n, vocab_size) next-token scores, the same as forward's
@@ -1512,10 +1609,28 @@ class WPT(nn.Module):
         With every_pass, on an empty cache, it reads ids instead with every
         pass of its loop at once, as forward does, and keeps what the last
         pass leaves: the later tokens then read the prompt as the trained
-        passes made it (Mixture-of-Loops' MoL-Hybrid decoding)."""
+        passes made it (Mixture-of-Loops' MoL-Hybrid decoding).
+
+        A model with latent feedback keeps the top state of every token
+        read. feedback None reads ids with their plain embeddings; "token"
+        reads them one at a time, each from the top state of the token
+        before it (the paper's decoding); "prompt" reads them first plain,
+        then again at once, each from that first reading's top state of the
+        token before it, and keeps only the second reading (the paper's
+        fused prefill)."""
         if not self.grown:
             raise ValueError("extend: a model with grow_from reads through a cache once it has grown (grow)")
         counts = _counts(ids, counts)
+        if feedback is not None:
+            if self.feedback is None:
+                raise ValueError("extend's feedback: the model has no latent feedback (ModelConfig.feedback)")
+            if cache.routes is not None:
+                raise ValueError("extend's feedback reads tokens in a way no training pass replays: no routes")
+            if feedback == "token":
+                return self._read_one_by_one(ids, cache, counts, undoable, tuple(features), self._fed_token)
+            if feedback == "prompt":
+                return self._read_prompt_fed(ids, cache, counts, undoable, tuple(features))
+            raise ValueError(f"extend's feedback {feedback!r}: None, \"token\" or \"prompt\"")
         if every_pass:
             return self._read_every_pass(ids, cache, counts, features)
         if self.config.loop_kv:
@@ -1534,23 +1649,73 @@ class WPT(nn.Module):
         with reading_precision(ids):
             hidden, found, _ = self._hidden(ids, record, None, reading, features)
             scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading), ids, reading)
+            if self.feedback is not None:  # the top state of each token, which the next token's feedback reads
+                reading.joined(self.feedback, "top", self._top(hidden))
+        return (scores, hidden, found) if features else (scores, hidden)
+
+    def _fed_token(self, ids, reading, features):
+        """extend's feedback "token" for one token per row (B, 1): its
+        input fused from the top state the cache keeps of the token before
+        it (the first token of a text reads its plain embedding), and its
+        own top state kept. Returns (scores, hidden states, features or
+        None)."""
+        embedding = self._embed(ids)
+        # the tail of the top states before this token, read before the pass; the pass's own replaces the
+        # placeholder in the cache below
+        before = reading.before(self.feedback, "top", torch.zeros_like(embedding))
+        plain = reading.positions(1, ids.device) == 0
+        hidden, found, _ = self._hidden(ids, None, None, reading, features,
+                                        source=self.feedback(before, embedding, plain))
+        scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading), ids, reading)
+        reading.joined(self.feedback, "top", self._top(hidden))
+        return scores, hidden, found
+
+    def _read_prompt_fed(self, ids, cache, counts, undoable, features):
+        """extend's feedback "prompt": a first reading with plain embeddings,
+        taken back once its top states are known, then the reading the
+        cache keeps, each token's input fused from the first reading's top
+        state of the token before it (the first call's first token from
+        none, a later call's from the cache's)."""
+        n = ids.shape[1]
+        first = cache.text.reading(counts, True)
+        with reading_precision(ids):
+            hidden, _, _ = self._hidden(ids, None, None, first, ())
+            table = first.joined(self.feedback, "top", self._top(hidden))
+            before = Tail(1).whole(table, n)[:, :n]
+        first.finish()
+        cache.text.undo(torch.zeros_like(counts))
+        reading = cache.text.reading(counts, undoable)
+        with reading_precision(ids):
+            embedding = self._embed(ids)
+            plain = reading.positions(n, ids.device) == 0
+            hidden, found, _ = self._hidden(ids, None, None, reading, features,
+                                            source=self.feedback(before, embedding, plain))
+            scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading), ids, reading)
+            reading.joined(self.feedback, "top", self._top(hidden))
+        reading.finish()
         return (scores, hidden, found) if features else (scores, hidden)
 
     def _stored(self, scores, ids, sequence):
         """scores mixed with the store's distribution (store.Store.mix), or as they are without a store."""
         return scores if self.store is None else self.store.mix(scores, ids, sequence)
 
-    def _read_one_by_one(self, ids, cache, counts, undoable, features):
+    def _read_one_by_one(self, ids, cache, counts, undoable, features, step=None):
         """extend for a loop KV model: each of the call's tokens in turn, one
         pass each (_traverse); with undoable, what undo needs to go back to
-        any number of each row's tokens."""
+        any number of each row's tokens. step(ids (B, 1), reading,
+        features) -> (scores, hidden states, features or None): another
+        reading of one token per row, inside reading_precision (latent
+        feedback's _fed_token)."""
         text, last = cache.text, self.config.loops
         began, kept, found = text.lengths, {}, []
         for i in range(ids.shape[1]):
             reading = text.reading((counts > i).long(), undoable)
             with reading_precision(ids):
-                hidden, z, features_found = self._traverse(ids[:, i:i + 1], reading.at(last), features)
-                found.append((self.head(z).float(), hidden, features_found))
+                if step is not None:
+                    found.append(step(ids[:, i:i + 1], reading, features))
+                else:
+                    hidden, z, features_found = self._traverse(ids[:, i:i + 1], reading.at(last), features)
+                    found.append((self.head(z).float(), hidden, features_found))
             reading.finish()
             for key, (item, before, new) in (reading.saved or {}).items():  # this token's steps, after the earlier
                 if isinstance(item, Fold):  # its change's token, counted from the call's first

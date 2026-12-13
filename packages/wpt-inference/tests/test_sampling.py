@@ -373,3 +373,31 @@ def test_the_scheduler_verifies_drafts_while_they_pay_for_their_pass():
     assert schedule([[0.9, 0.9, 0.9, 0.1, 0.1], [0.5, 0.5, 0.5, 0.5, 0.5]], [5, 1], costs) == [2, 1]
     assert schedule([[0.99] * 5, [0.99] * 5], [5, 5], costs) == [5, 5]
     assert schedule([[0.9] * 5], [0], costs) == [0]
+
+
+@pytest.mark.parametrize("feedback", ["off", "soft", "fused", None])
+def test_a_model_with_latent_feedback_reads_each_written_token_from_the_state_of_the_one_before(feedback):
+    # the prompt but its last token read plain ("soft") or twice ("fused"), then each token from the cache's top
+    # state of the token before it; "off" reads every token plain; None is "fused" for a model with feedback
+    torch.manual_seed(0)
+    model = WPT(dataclasses.replace(CONFIG, feedback=True)).eval()
+    prompt = [3, 14, 15, 9, 26, 5]
+
+    def greedy(prompt_reading, token_reading):
+        cache, written = model.new_cache(1), []
+        model.extend(torch.tensor([prompt[:-1]]), cache, **prompt_reading)
+        token = prompt[-1]
+        for _ in range(8):
+            scores, _ = model.extend(torch.tensor([[token]]), cache, **token_reading)
+            token = int(scores[0, -1].argmax())
+            written.append(token)
+        return written
+
+    fed = {"feedback": "token"}
+    expected = {"off": greedy({}, {}), "soft": greedy({}, fed), "fused": greedy({"feedback": "prompt"}, fed)}
+    expected[None] = expected["fused"]
+    assert expected["off"] != expected["soft"] != expected["fused"]
+    writer = Writer(model, prompt, top_k=1, feedback=feedback)
+    assert [writer.write({}, {0: 1})[0][0] for _ in range(8)] == expected[feedback]
+    with pytest.raises(ValueError, match="no latent feedback"):
+        Writer(wpt(), prompt, feedback="soft")

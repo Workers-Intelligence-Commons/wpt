@@ -44,6 +44,12 @@ m_L = n_layer / base_depth:
   above as any other's: its projection W_F (K d_model -> d_model) the
   hidden matrix's, so it starts at 1/sqrt(K) of its draw, and its norms a
   vector's;
+- latent feedback's W^U and W^G (feedback.py) are hidden matrices, d_model
+  to d_model, under the hidden matrix's rule above: each reads a state of
+  RMS near 1 at every width (the top state before the output multiplier,
+  the embedding through a norm), and the fused input goes through a norm
+  before the layers read it, so its size does not follow the width
+  either; its two norms' weights are vectors, as every norm's;
 - the rotary query-key biases of attention_start "poisson"
   (attention.poisson_start) take no weight decay under either
   parametrization, as the paper trains them, and keep their start, whose

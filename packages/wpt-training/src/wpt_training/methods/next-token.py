@@ -64,6 +64,37 @@ the step's updates it trains on its shallow layers; after that many
 updates (rounded half up, at least 1) it grows (WPT.grow) and every later
 update trains the whole model. 0: no growth, refused for a model with
 grow_from; a model without it, or grown already, ignores it.
+
+Latent feedback (wpt_model's ModelConfig.feedback, the Full-bandwidth
+transformer, arXiv 2608.08888) trains through passes of the whole model,
+each after the first reading at every token the top state the pass before
+gave the token before it (the model's feedback_passes):
+
+- feedback_passes: the share of the updates that run 1, 2, 3, ... passes,
+  in that order, summing to 1; [1], every update one pass, as without
+  feedback. The paper's 1B runs: [0.75, 0.22, 0.03], 1.28 passes per
+  update on average. Every window of an update runs the same passes, the
+  number chosen by the update alone: update u runs the passes whose span
+  of the shares, laid end to end from 0 to 1, holds the fractional part of
+  u times the golden ratio's inverse, so the shares hold over any run of
+  updates without a draw. The loss is the first pass's next-token loss
+  plus the mean of the later passes' (the paper's Eq. 12), plus the
+  multi-token prediction loss of the last pass; the FLOPs counted are
+  those of every pass (wpt_orders.counts.compute_per_token's passes).
+- feedback_jitter: uniform noise in [-jitter, jitter] on each top state
+  before it is fused, in training passes (the paper's Eq. 13, 0.02).
+- feedback_mixin: in each pass after the first, each window reads its
+  first p tokens with their plain embeddings, p drawn from 1 to the
+  window's length less one (the paper's prefix mixin, which gives no law
+  for p: uniform here), so the model learns the switch from a prompt read
+  plain to generated tokens read with feedback; false, the first token
+  alone.
+
+With more than one pass, evaluations run as many passes as the deepest
+share and record each pass's validation loss (val_loss_pass_k); the
+validation loss compared is the first pass's, the model read without
+feedback, as a model without it is. Windows train whole: feedback passes
+refuse --segment shorter than a window and windows split across processes.
 """
 
 import math
@@ -77,7 +108,9 @@ from wpt_training.plugins import PluginError
 READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
             "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
-            "grow_at": 0.0, "superposition_bag": 0, "superposition_share": 0.0}
+            "grow_at": 0.0, "superposition_bag": 0, "superposition_share": 0.0,
+            "feedback_passes": [1], "feedback_jitter": 0.02, "feedback_mixin": True}
+GOLDEN = (math.sqrt(5) - 1) / 2  # the golden ratio's inverse: u times it, modulo 1, spreads the updates evenly
 
 
 def check(settings):
@@ -110,6 +143,27 @@ def check(settings):
     if bag > 1 and settings["through_store"]:
         raise ValueError("superposition_bag with through_store: the store mixes the next token's probability, which "
                          "a place scored against a bag of tokens has not")
+    shares = settings["feedback_passes"]
+    if (not isinstance(shares, list) or not shares
+            or any(type(share) not in (int, float) or share < 0 for share in shares) or abs(sum(shares) - 1) > 1e-9):
+        raise ValueError(f"feedback_passes {shares!r}: the shares of the updates that run 1, 2, 3, ... passes, at "
+                         "least 0 each and summing to 1")
+    if type(settings["feedback_jitter"]) not in (int, float) or settings["feedback_jitter"] < 0:
+        raise ValueError(f"feedback_jitter {settings['feedback_jitter']!r}: at least 0")
+    if type(settings["feedback_mixin"]) is not bool:
+        raise ValueError(f"feedback_mixin {settings['feedback_mixin']!r}: true or false")
+
+
+def feedback_passes(shares, update):
+    """The passes update u runs (from 1): those whose span of the shares,
+    laid end to end from 0 to 1, holds the fractional part of u times
+    GOLDEN; the last with a share when rounding leaves it past them."""
+    point, end = math.fmod(update * GOLDEN, 1.0), 0.0
+    for passes, share in enumerate(shares, 1):
+        end += share
+        if share and point < end:
+            return passes
+    return max(passes for passes, share in enumerate(shares, 1) if share)
 
 
 class NextToken(TextMethod):
@@ -117,6 +171,9 @@ class NextToken(TextMethod):
         self.settings, self.steps, self.next_step = settings, 1, 1
         self.store, self.pass_mix, self.strategy = None, None, None
         self.model, self._started, self.run = None, False, None
+        shares = settings["feedback_passes"]
+        self.deepest = max(passes for passes, share in enumerate(shares, 1) if share)  # the most passes an update runs
+        self.fed = 1  # the passes of the update being made
         self._weigh_mtp()
 
     def begin(self, model, environment, run, segment, strategy):
@@ -147,6 +204,11 @@ class NextToken(TextMethod):
             self.environment, self.pass_index = environment, 0
             run.log(f"through_store: {len(self.store.keys):,} contexts, {len(self.store.pairs):,} continuations")
         self.strategy = strategy
+        if self.deepest > 1:  # windows in parts are refused by TextMethod's begin (parts.check)
+            if getattr(model, "feedback", None) is None:
+                raise StepFailed("feedback_passes asks for more than one pass, and the model has no latent feedback "
+                                 "(its config's feedback)")
+            self.passes = tuple(range(self.deepest))  # each pass's validation loss is recorded
         self._check_bags(model, environment, run, strategy)
 
     def _check_bags(self, model, environment, run, strategy):
@@ -182,6 +244,7 @@ class NextToken(TextMethod):
             self._start(model)
         if self._bag():
             examples = bags(*examples, self._bag())
+        self.fed = feedback_passes(self.settings["feedback_passes"], self.next_step)
         if self.store is None:
             return super().learn(model, wrapped, examples, passes, strategy, segment, quiet)
         x, y = examples
@@ -219,23 +282,58 @@ class NextToken(TextMethod):
         return weights, share
 
     def compute(self, model, examples):
-        """TextMethod's; on bags, each place through the layers as a token
-        in windows of as many places, and the output head once for each
-        token of its bag, the multi-token prediction block's too."""
+        """TextMethod's, through every pass of the update; on bags, each
+        place through the layers as a token in windows of as many places,
+        and the output head once for each token of its bag, the multi-token
+        prediction block's too."""
         bag = self._bag()
-        if not bag:
+        if not bag and self.fed == 1:
             return super().compute(model, examples)
         rows, width = examples[0].shape
-        places, config = width // bag, model.config
+        places, config = width // max(bag, 1), model.config
         numbers = model.running_numbers() if hasattr(model, "running_numbers") else config.numbers()
-        one = counts.compute_per_token(numbers, config.vocab_size, places)
-        heads = one - counts.compute_per_token(numbers, 0, places)
+        one = counts.compute_per_token(numbers, config.vocab_size, places, self.fed)
+        if not bag:
+            return rows * width * one // self._shares
+        heads = one - counts.compute_per_token(numbers, 0, places, self.fed)
         return rows * places * (one + (bag - 1) * heads) // self._shares
 
+    def _fed_options(self, x):
+        """forward's options of latent feedback for windows x in training:
+        the update's passes, the jitter, and with the mixin each later
+        pass's plain tokens of each window, drawn from torch's generator
+        (which the runner seeds for each pass); none for one pass."""
+        if self.fed == 1:
+            return {}
+        B, T = x.shape[:2]
+        prefixes = torch.randint(1, max(T, 2), (self.fed - 1, B)) if self.settings["feedback_mixin"] else None
+        return {"feedback_passes": self.fed, "jitter": float(self.settings["feedback_jitter"]), "prefixes": prefixes}
+
     def part_loss(self, model, x, y, following, window):
-        if self.store is None:
+        if self.store is None and self.deepest == 1:
             return super().part_loss(model, x, y, following, window)
-        return self._share(model, self._losses(model, x, y, following, mix=self._mix(x, y)), y.shape[0], window)
+        if self.deepest > 1:  # each pass's training loss is not recorded: the updates run different passes
+            options = self._fed_options(x) if torch.is_grad_enabled() else {}
+            mix = None if self.store is None else self._mix(x, y)
+            found = self._losses(model, x, y, following, record=False, mix=mix, **options)
+        else:
+            found = self._losses(model, x, y, following, mix=self._mix(x, y))
+        return self._share(model, found, y.shape[0], window)
+
+    def validation_loss(self, model, x, y):
+        """With feedback passes, every pass of the deepest update's, each
+        pass's loss recorded, and the first pass's compared (the module's
+        docstring)."""
+        if self.deepest == 1:
+            return super().validation_loss(model, x, y)
+        _, each = model(x, targets=(y,), by_pass=True, feedback_passes=self.deepest)
+        self._add("validation", each, y.numel())
+        return each[0] / y.numel()
+
+    def pass_losses(self, kind, strategy):
+        if self.deepest > 1 and kind == "training":
+            return None
+        return super().pass_losses(kind, strategy)
 
     def _start(self, model):
         self._started = True
