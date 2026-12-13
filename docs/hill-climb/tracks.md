@@ -5659,3 +5659,36 @@ skill (main).
   mean gain falls from about 4.3 to 4.8 points at 200B tokens to 1.1 to
   2.4 at 400B: a gain of speed, not of ceiling, at about k times the
   training compute. No equal-compute comparison.
+- **The person's word (13/12, ~18:15):** Multi-Gate Residuals and the
+  full-bandwidth transformer are both to be tried. In the cost-adjusted
+  score the latter costs about +0.0005 of footprint (two d × d matrices,
+  about 2,000 parameters at width 32) and +0.007 of training compute
+  (1.28 passes on average), so its gain has to clear about 0.008 plus
+  the noise; its gain is one of speed, largest at the ladder's 5 to 20
+  tokens per parameter, and expected to fade at 100.
+
+**References of the papers read on 13/12** (titles as their pages give
+them; arXiv identifiers):
+- *Efficient Pre-Training with Token Superposition*, 2026, arXiv 2605.06546
+- *PonderLM-2: Pretraining LLM with Latent Thoughts in Continuous Space*,
+  2026 (ICML), arXiv 2509.23184
+- *Pretraining with Token-Level Adaptive Latent Chain-of-Thought*, 2026,
+  arXiv 2602.08220
+- *Parallax*, 2026, arXiv 2605.29157
+- *Learning Less Is More: Premature Upper-Layer Attention Specialization
+  Hurts Language Model Pretraining*, 2026, arXiv 2605.10504
+- *IMU-1: Sample-Efficient Pre-training of Small Language Models*, 2026,
+  arXiv 2602.02522
+- *Beyond Multi-Token Prediction: Pretraining LLMs with Future
+  Summaries*, 2025, revised 2026, arXiv 2510.14751
+- *Learnable Multipliers: Freeing the Scale of Language Model Matrix
+  Layers*, 2026, arXiv 2601.04890
+- *Multi-Gate Residuals*, 2026, arXiv 2605.23259
+- *Full-bandwidth transformer*, 2026, arXiv 2608.08888
+- Seen in search results only, not read: *Progressive Residual Warmup for
+  Language Model Pretraining*, arXiv 2603.05369; *What Layers When:
+  Learning to Skip Compute in LLMs with Residual Gates*, arXiv
+  2510.13876; *Data-Constrained Language Model Pretraining: Improved
+  Regularization and Scaling Laws*, arXiv 2606.06888; *Revisiting the
+  16x Pretraining Compute Gap between Diffusion and Autoregressive
+  Language Models*, arXiv 2610.17590.
