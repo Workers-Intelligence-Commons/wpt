@@ -5772,3 +5772,14 @@ figures already written were wrong and are corrected: the loop over
 every layer at 2.9M lost 0.009 (it was written as a gain), and the
 straight fall at 0.032 ends 0.008 above the one at 0.064 (written
 0.004). The list, item by item, is `docs/hill-climb/knowledge-audit.md`.
+
+**Queue 9, width 128 at 20 tokens per parameter (read 13/12 ~20:40).**
+Hand-written texts (held-out): 0.008 **2.0964** (1.3738); 0.016 2.1115
+(1.3945); 0.032 2.1191 (1.4009); 0.064 2.3718 (1.7857). Rate 0.128
+diverged at both lengths (a device-side assert after the loss blew up,
+queue lines 11 and 21; their evaluations failed for want of a model).
+So from 5 to 20 tokens per parameter the best rate moves from 0.016 to
+0.008 or lower: a factor of 2 or more, inside the predicted 1.7 to 2.6
+if the bowl's floor is at 0.008, but 0.008 is the grid's lowest point,
+so the floor is not bracketed. `128-c20-lr004` is added at the queue's
+end to bracket it. One seed each.
