@@ -5061,3 +5061,16 @@ runs the half and the loop with one residual group and hashed experts
 (`0338`, `0339`) to test reading (a) against (b). A search of the
 published loop work is running; its findings and the next loop trials
 are written here before they run.
+
+**`32-t100-ouro-plain` (written before it runs).** All 6 layers of
+`32-t100-half-plain` run twice (Ouro's shape, the most common looped LM:
+every layer shared, the whole model repeated), 12 layer applications,
+the same parameters as the half.
+- Mechanism: under (a), a loop whose passes each see the whole model's
+  output, with a plain residual stream, refines the same representation
+  the head reads; the second pass reads text with every layer already
+  run once, where the leading-layers loop re-reads early features.
+- Predicted: against `32-t100-half-plain` (`0338`), better by 0.02 to
+  0.06 bits per byte if (a); level or worse if (b).
+- Refuted (a): no better than `0338` by one seed spread of a difference
+  (0.034), together with `0339`.
