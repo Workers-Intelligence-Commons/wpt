@@ -288,6 +288,34 @@ direction for most choices and a value for few.
   ([layer-changes.md](layer-changes.md)). **published**, **unchecked**.
   Predicting several tokens from one position turns from a loss at 0.3B
   to a gain at 1.3B. **published, one source**, **unchecked**
+- **What adds storage pays small; what adds computation pays only once
+  storage stops binding.** A model holds about 2 bits of knowledge per
+  parameter whatever its depth or loops, so where its loss on text is
+  bound by what it can hold, a part that adds stored facts (a counted
+  store, a larger or better vocabulary, a learning rate that fills the
+  weights faster) gains, and a part that adds computation over the same
+  weights (a loop, a richer layer, a state) gains little or loses.
+  **hypothesis** that unites the measures here: at about 1M parameters
+  and 100 tokens per parameter, the store gains 0.165 bits per byte and
+  every loop, layer change and growth gains nothing visible
+  ([experts-and-loops.md](experts-and-loops.md),
+  [counted-ngram-store.md](counted-ngram-store.md)). The sizes where the
+  published gains of computation start: loops from 44M (*MoEUT*) and
+  more often 140M to 240M (*Parcae*, *Loopback*, *Hyperloop*), with a
+  loss still at 135M (*Mixture-of-Recursions*); layers that keep a
+  state from 300M (below). Our family spans 0.6M to 7M parameters
+  outside the tables, one to two orders of magnitude under them.
+  **published**, one source each, figures unchecked here
+- **More tokens per parameter favours stored layers over a loop.** A loop
+  that runs the same applications from fewer layers loses ground as it
+  reads: here its gap to the deeper model grew from a lead at a third of
+  training to 0.41 nats at the end (about 1M, 100 tokens per parameter,
+  one seed), and *Hyperloop*'s lead over a deeper model of equal depth
+  vanished at about 740 tokens per parameter. Mechanism: training past
+  the best ratio fills the weights, and then the model with more of them
+  holds more. **measured here** and **published, one source**; the
+  mechanism a **hypothesis**. So training longer does not make a loop
+  pay; a larger model, or a task bound by computation, might
 - **Layers that keep a state.** Under 200M none beats attention at an
   equal number of parameters, and mixed with attention they gain from
   300M; from 400M they alone beat attention alone
