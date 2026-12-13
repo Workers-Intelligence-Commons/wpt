@@ -4871,3 +4871,25 @@ value the same.
 - What it changes: a gain says shared weights need their rate divided by
   their number of uses (a rule to build per group, then test at the
   reference's rate elsewhere); no gain closes the loop here.
+
+**The loop's positive control (written before it runs, 13/12).** The
+loop lost on text at both decays, and even against the same 6 layers run
+once, where published loops gain most at small sizes. Before reading that
+as a property of text at this size, the loop's code and setup are checked
+on a task where depth is known to help: tracking the composition of
+permutations of 3 elements, each token a permutation, the target at every
+position the product so far (`scripts/loop_control.py`, CPU, width 32,
+the cobaye family's settings: experts, hash routing on the first 3
+layers, TTT, Attention Residuals). Arms: `half` (6 layers once), `loop`
+(the first 3 run 3 times), `decay` (loop with 1/4), `deep` (the 11 layers
+of `32-t100` once), `plain` (loop with one residual group and no routed
+layer), each at three AdamW rates and two seeds, the best rate per arm
+kept; accuracy on the last quarter of 64 positions, chance 1/6.
+- Predicted, if the loop code works: `deep` beats `half` (the task needs
+  depth), and `loop` and `decay` beat `half` clearly and come near `deep`.
+- Refuted, the loop is suspect: `deep` beats `half` while `loop` and
+  `decay` are no better than `half`. Then `plain` says whether the
+  residual mix or the experts are the cause: `plain` gaining where `loop`
+  does not points at them.
+- Void: `deep` no better than `half`; the task does not separate depth at
+  this length and steps, and is resized before any reading.
