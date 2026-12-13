@@ -5378,3 +5378,45 @@ bits though kept at 16 (under 1% of a model), Engram's lookup tables
 counted with the body, `wpt chat` still loading the weights at full
 precision, and the report's list of differences not naming a precision
 that differs between the model and its reference.
+
+### The ladder's sizes and the plan within 50 dollars (13/12, ~15:40)
+
+**Sizes, counted** (`wpt_orders.counts`, the family's shape: 32 experts,
+4 per token, inner widths grown with the width). Body = outside the
+vocabulary's tables.
+
+| width | layers | body | total | active per token |
+| --- | --- | --- | --- | --- |
+| 128 | 11 | 7.1M | 9.2M | 3.4M |
+| 256 | 11 | 28M | 32M | 12.9M |
+| 256 | 4 | 10.8M | 15M | 5.3M |
+| 512 | 11 | 111M | 119M | 50M |
+| 512 | 6 | 62M | 70M | 29M |
+| 512 | 4 | 42M | 51M | 20M |
+
+Correction of my estimate to the person: width 512 at 4 layers is 42M
+in its body, not 21M (21M is its active part); at 20 tokens per
+parameter it reads about 1B tokens, about 550 times the compute of
+`32-t100`, of the order of 10 hours a run on an H100 (estimate), so 1 or
+2 runs in 50 dollars, not a sweep.
+
+**Option A, chosen by the person:** the rate sweeps run at about 5
+tokens per parameter at every width (the same ratio at each), which
+brings a run at 512 to about 2 to 3 hours on an H100, so a sweep of 5
+rates fits the budget.
+
+**The risk the person named, and how it is checked, not assumed.** µP
+aligns the best rate across widths at an equal number of tokens per
+parameter; its transfer along training time was only tested
+empirically, and the best rate falls with the tokens read by an amount
+that depends on the size (arXiv 2409.19913: D^(−0.70) at 50M, D^(−0.38)
+at 350M; `settings-that-transfer.md`). So widths aligned at 5 tokens
+per parameter may not stay aligned at 20. Check, on the person's GPU,
+before the rented card: the rate swept at 5 and at 20 tokens per
+parameter at width 128 (about 50 minutes a run at 20), and at 5 at
+width 256. If the best rate moves by the same factor from 5 to 20 at
+both widths, option A stands, with that factor applied; if not, the
+rented budget goes instead to 2 or 3 runs at width 512 and 20 tokens per
+parameter around the predicted best rate. Width 128 sits under the floor
+of 256 where transfer is shown, so this check is indicative, and is
+written as such.
