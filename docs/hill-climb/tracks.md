@@ -4905,3 +4905,10 @@ earlier occurrence of the current symbol; chance 1/8. p is set by a
 calibration of `half` and `deep` alone (2 and 4 hops), the one where
 `deep` beats `half` clearly. The prediction and its refutation stand as
 written above.
+
+**Calibration (one seed, rate 3e-3, 1,200 updates of 32 sequences).** At
+2 hops, accuracy past the first quarter: `half` 0.674, `deep` 0.901
+(positions 32 to 63: 0.643 against 0.878). At 4 hops both stay near
+0.36 (positions 32 to 63: 0.33), too hard at this budget. The control
+runs at 2 hops: every arm, rates 1e-3, 3e-3 and 1e-2, seeds 0 and 1,
+one process per arm on the laptop's processor, from 11:00.
