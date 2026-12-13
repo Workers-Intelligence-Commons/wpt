@@ -30,7 +30,7 @@ def few_chosen(monkeypatch):
 
 
 @pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
-                                     {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}])
+                                     {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the

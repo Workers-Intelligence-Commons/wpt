@@ -7,7 +7,10 @@ scores by 1 / sqrt(head width).
     WindowAttention  each query reads its last WINDOW tokens, itself
                      included; rotary position encoding (base ROPE_BASE) on
                      the last ROPE_DIMS dimensions of each query and key, the
-                     only position encoding in the model
+                     only position encoding in the model; with
+                     ModelConfig.attention_start "poisson", learned query
+                     and key biases added before the rotation
+                     (poisson_start)
     ExactAttention   each query reads every token up to itself, without
                      position encoding, and picks its TOP_K tokens among
                      those at least WINDOW tokens back (kernels.py); it
@@ -74,16 +77,19 @@ ROPE_DIMS = 64    # rotary dimensions at the end of each query and key of a wind
 ROPE_BASE = 10000
 
 
-def rotate(x, positions):
+def rotate(x, positions, bias=None):
     """Rotary position encoding of the last ROPE_DIMS dimensions of x (B, T,
     d) or (B, T, H, d), in adjacent pairs, at positions (T,), or (B, T) for
-    rows at different places."""
+    rows at different places. bias: added in FP32 to those dimensions before
+    they turn, (ROPE_DIMS,) or (H, ROPE_DIMS) (poisson_start), or None."""
     pairs = torch.arange(ROPE_DIMS // 2, dtype=torch.float32, device=x.device)
     angles = positions.float()[..., None] / ROPE_BASE ** (2 * pairs / ROPE_DIMS)
     cos, sin = angles.cos(), angles.sin()
     if x.ndim == 4:
         cos, sin = cos[..., None, :], sin[..., None, :]
     rest, turning = x[..., :-ROPE_DIMS], x[..., -ROPE_DIMS:].float()
+    if bias is not None:
+        turning = turning + bias.float()
     even, odd = turning[..., 0::2], turning[..., 1::2]
     turned = torch.stack([even * cos - odd * sin, even * sin + odd * cos], -1).flatten(-2)
     return torch.cat([rest, turned.to(x.dtype)], -1)
@@ -183,6 +189,52 @@ def stepped_window_attention(q, k, v, sink, positions, scale, steps, m):
     return torch.cat(found, 1)
 
 
+def poisson_start(heads, head_dim, block_size):
+    """The starting rotary query-key biases of a window layer and the factor
+    of each head's slice of its output projection, under attention_start
+    "poisson" (Poisson-Kernel Attention Initialization, arXiv 2612.12933,
+    its Eqs. 2, 8, 10 and 13): (query biases (heads, ROPE_DIMS), the key
+    bias (ROPE_DIMS,), gamma (heads,)).
+
+    Each rotary plane f, turning at theta_f = rho^-f with rho =
+    ROPE_BASE^(1/P), P = ROPE_DIMS / 2, gets the key bias (a, 0), shared by
+    every head as the one key-value head is (the paper turns it by a phase
+    phi_f, the query biases with it, which cancels in the scores: 0 here),
+    and head h the query bias
+    exp(-tau_h theta_f) (a, 0), with a^2 = 2 sqrt(head_dim) ln rho and
+    tau_h = ROPE_BASE^(h / heads). The biases alone then score a key Delta
+    tokens back s_h(Delta) = 2 ln rho sum_f exp(-tau_h theta_f) cos(theta_f
+    Delta) after the 1 / sqrt(head_dim) scale: about a Poisson kernel
+    tau_h / (tau_h^2 + Delta^2) whose median lookback is tau_h tokens, from
+    1 token for head 0 to wide heads. Without them, purely positional
+    scoring starts at a saddle where its gradient is zero.
+
+    gamma_h = min(1, sqrt(N_h / N_u)) shrinks the sharp heads' output to the
+    variance a uniform attention's would have: N_h = 1 / sum p_h(Delta)^2,
+    p_h the softmax of s_h over the keys a query at t_mid = block_size // 2
+    + 1 reads, N_u = T / sum_t 1 / t over the T = block_size queries. Choices
+    of this reading, open to review: a window layer reads at most WINDOW
+    keys, so the query at t reads min(t, WINDOW) of them, in N_h and in N_u
+    (the paper's full causal attention has no such cap); p_h leaves out the
+    layer's sink logit, which the paper's attention has not."""
+    P = ROPE_DIMS // 2
+    log_rho = math.log(ROPE_BASE) / P
+    theta = torch.exp(-log_rho * torch.arange(P, dtype=torch.float64))  # rotate's angles per token
+    a = math.sqrt(2 * math.sqrt(head_dim) * log_rho)
+    key = torch.stack([torch.full((P,), a, dtype=torch.float64), torch.zeros(P, dtype=torch.float64)], -1)
+    tau = ROPE_BASE ** (torch.arange(heads, dtype=torch.float64) / heads)
+    decay = torch.exp(-tau[:, None] * theta)  # (heads, P)
+    query = decay[..., None] * key  # (heads, P, 2): each plane's pair, adjacent as rotate turns them
+    t_mid = block_size // 2 + 1
+    delta = torch.arange(min(t_mid, WINDOW), dtype=torch.float64)
+    s = 2 * log_rho * (decay[:, None, :] * torch.cos(delta[:, None] * theta)).sum(-1)  # (heads, keys)
+    N_h = 1 / (torch.softmax(s, -1) ** 2).sum(-1)
+    t = torch.arange(1, block_size + 1, dtype=torch.float64)
+    N_u = block_size / (1 / t.clamp(max=WINDOW)).sum()
+    gamma = torch.clamp(torch.sqrt(N_h / N_u), max=1.0)
+    return query.flatten(1).float(), key.flatten().float(), gamma.float()
+
+
 class Memory(nn.Module):
     """A loop KV layer's projections of the pass before's output into the
     keys and values its later passes read of the earlier tokens
@@ -195,11 +247,12 @@ class Memory(nn.Module):
         self.k_norm = nn.RMSNorm(head_dim, eps=EPS)
         self.v = nn.Linear(width, head_dim, bias=False)
 
-    def forward(self, z, positions=None):
+    def forward(self, z, positions=None, bias=None):
         """Each token's key and value, side by side (B, T, 2c), made of z
-        (B, T, D); the key rotated at positions, unless None."""
+        (B, T, D); the key rotated at positions, unless None, with the
+        layer's rotary key bias, if any (poisson_start)."""
         k = self.k_norm(self.k(z))
-        return torch.cat([k if positions is None else rotate(k, positions), self.v(z)], -1)
+        return torch.cat([k if positions is None else rotate(k, positions, bias), self.v(z)], -1)
 
 
 def _memory(config):
@@ -322,6 +375,12 @@ class WindowAttention(nn.Module):
         self.memory = _memory(config) if memory else None
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c, matches=matches)
+        self.q_bias = self.k_bias = None
+        if config.attention_start == "poisson":  # rotary query-key biases, and the output's start rescaled
+            query, key, gamma = poisson_start(H, c, config.block_size)
+            self.q_bias, self.k_bias = nn.Parameter(query), nn.Parameter(key)
+            with torch.no_grad():
+                self.out.weight.mul_(gamma.repeat_interleave(c))  # head h's columns h c .. (h + 1) c - 1
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
@@ -333,14 +392,14 @@ class WindowAttention(nn.Module):
         layer that matches tokens reads too, or None."""
         B, T, _ = x.shape
         q = _plus(self.q(x), self.matching, rows, "queries")
-        return rotate(self.q_norm(q.view(B, T, self.heads, self.head_dim)), positions)
+        return rotate(self.q_norm(q.view(B, T, self.heads, self.head_dim)), positions, self.q_bias)
 
     def entries(self, x, positions, first=None, rows=None):
         """Each token's key and value, side by side (B, T, 2c). first: the
         first layer's values at these tokens, which a layer that mixes
         mixes in. rows: as queries'."""
         k = _plus(self.k(x), self.matching, rows, "keys")
-        return torch.cat([rotate(self.k_norm(k), positions), _mixed(self.mix, self.v(x), first)], -1)
+        return torch.cat([rotate(self.k_norm(k), positions, self.k_bias), _mixed(self.mix, self.v(x), first)], -1)
 
     def output(self, o, x):
         """The gated heads o (B, T, H, c), paired when differential,
@@ -363,7 +422,7 @@ class WindowAttention(nn.Module):
         if memory is None:
             name, made, own = "window", entries, None
         else:  # Loop KV: the Memory's keys and values before, its own at the token
-            name, made, own = "memory", self.memory(memory, positions), entries
+            name, made, own = "memory", self.memory(memory, positions, self.k_bias), entries
         c = self.head_dim
         q = self.queries(x, positions, rows)
         if getattr(sequence, "steps", 0):  # a latent step (latent.py)

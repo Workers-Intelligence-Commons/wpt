@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from wpt_model import WPT, ModelConfig, NorMuonAdamW
+from wpt_model.attention import poisson_start
 from wpt_model.config import TRANSFER
 from wpt_model.residuals import Residuals
 
@@ -110,3 +111,25 @@ def test_a_tied_table_under_complete_gives_an_embedding_whose_size_does_not_depe
         rate, _, _ = model.optimizer_scales()[id(model.head.weight)]
         assert rate == 1.0
     assert built(tied_tables=True).embedding.scale == pytest.approx(96 ** 0.5)  # standard: the model's own width
+
+
+@pytest.mark.parametrize("parametrization", ["standard", "complete"])
+def test_the_rotary_biases_of_the_poisson_start_take_no_weight_decay_and_keep_their_start(parametrization):
+    # arXiv 2612.12933 trains them with no weight decay; every other parameter keeps its rule, and their start
+    # does not depend on the width
+    complete = {} if parametrization == "standard" else {"base_width": 16}
+    model = built(parametrization=parametrization, attention_start="poisson", **complete)
+    other = built(parametrization=parametrization, **complete)
+    scales, theirs = model.optimizer_scales(), other.optimizer_scales()
+    rules = {name: scales[id(p)] for name, p, _, _ in model.optimizer_roles()}
+    biases = {name for name in rules if name.endswith(("q_bias", "k_bias"))}
+    assert len(biases) == 2 * (2 * TINY["window_layers"] + 1)  # each window layer's and the MTP block's
+    m = 1.0 if parametrization == "standard" else 2.0
+    assert all(rules[name] == pytest.approx((1.0, 0.0, 1 / m)) for name in biases)
+    plain = {name: (1.0, 1.0, 1.0) if theirs is None else theirs[id(p)] for name, p, _, _ in other.optimizer_roles()}
+    assert {name: rule for name, rule in rules.items() if name not in biases} == plain
+    optimizer = NorMuonAdamW(model.optimizer_roles(), 0.01, 0.1, scales=scales)
+    decays = {id(p): group["weight_decay"] for group in optimizer.param_groups for p in group["params"]}
+    assert all(decays[id(p)] == 0 for name, p, _, _ in model.optimizer_roles() if name in biases)
+    query, key, _ = poisson_start(TINY["attention_heads"], TINY["attention_head_dim"], TINY["block_size"])
+    assert torch.equal(model.layers[0].attention.q_bias, query) and torch.equal(model.mtp.attention.k_bias, key)

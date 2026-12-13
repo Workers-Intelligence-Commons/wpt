@@ -38,6 +38,10 @@ m_L = n_layer / base_depth:
   (the paper's 1/sqrt(d)): rate times m_N^-1/2, so that an update moves
   their scores as much at any width; their biases are vectors as any;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size;
+- the rotary query-key biases of attention_start "poisson"
+  (attention.poisson_start) take no weight decay under either
+  parametrization, as the paper trains them, and keep their start, whose
+  size follows the head's width alone;
 - the multipliers of matrices (ModelConfig.multipliers, layers.Multipliers)
   start at 1 and keep their rate whatever the width, as the norms' weights
   do: each entry is a gain, AdamW moves it by about the rate per update
@@ -64,6 +68,7 @@ from dataclasses import dataclass
 
 import torch
 
+from .attention import WindowAttention
 from .experts import Experts
 from .layers import Multipliers
 from .multigate import Gate, Pool
@@ -125,6 +130,8 @@ def rule(config, role, kind, shape):
     m = width_ratio(config)
     if kind == "multiplier":  # under "standard" too: its own rate and decay (ModelConfig.multiplier_rate)
         return Rule(rate=config.multiplier_rate, decay=config.multiplier_decay, eps=1 / m)
+    if kind == "rotary bias":  # no weight decay, as arXiv 2612.12933 trains them
+        return Rule(decay=0.0, eps=1.0 if config.parametrization == STANDARD else 1 / width_ratio(config))
     if config.parametrization == STANDARD:
         return Rule()
     if kind == "router":
@@ -146,8 +153,8 @@ def rule(config, role, kind, shape):
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
     routers' weights, the queries of Attention Residuals, the queries and
-    gate vectors of Multi-Gate Residuals, the vocabulary's tables and the
-    multipliers of matrices."""
+    gate vectors of Multi-Gate Residuals, the vocabulary's tables, the
+    multipliers of matrices and the window layers' rotary query-key biases."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
@@ -160,6 +167,8 @@ def kinds(model):
             found[id(module.query)] = "mix"
         elif isinstance(module, (Pool, Gate)):
             found[id(module.query if isinstance(module, Pool) else module.weight)] = "gate"
+        elif isinstance(module, WindowAttention) and module.q_bias is not None:
+            found.update({id(module.q_bias): "rotary bias", id(module.k_bias): "rotary bias"})
         elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
                 if router is not None:
@@ -189,7 +198,8 @@ def start(model, config, roles):
 
 def scales(model, config, roles):
     """{id(parameter): (rate, decay, eps)} for NorMuonAdamW, or None under
-    "standard" without multipliers, where every parameter keeps the order's."""
-    if config.parametrization == STANDARD and config.multipliers == "none":
+    "standard" without multipliers, where every parameter keeps the order's
+    but the rotary query-key biases' weight decay."""
+    if config.parametrization == STANDARD and config.multipliers == "none" and config.attention_start != "poisson":
         return None
     return {key: (r.rate, r.decay, r.eps) for key, r in rules(model, config, roles).items()}
