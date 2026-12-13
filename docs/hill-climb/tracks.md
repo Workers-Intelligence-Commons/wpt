@@ -4812,3 +4812,30 @@ since the refit λ barely moved. Next: cross-fitting, the store that a
 place is trained through counted only on the other half of the tokens
 (split by document, so no text counts for itself), so training sees the
 store as new text does.
+
+**`32-t100-through-split` (written before it runs).** The training
+tokens are cut in two at the end of a document nearest their middle,
+each half counted into a store of its own (contexts of 1 to 4, pairs seen
+twice), and each training place reads the store of the half it is not
+in; the environment gives each pass the places of its windows in the
+tokens. No place is left out of a count, since no text counts for itself.
+λ follows the model by EM as in `0328`. At use, `scripts/build_store.py`
+counts and fits the full store as for any store model.
+- Mechanism: in `0328` the store read through training predicted the
+  training text better than new text (mixed training loss 3.0 to 3.6 nats
+  against 3.81 on held-out text), because a document's repeats and the
+  corpus's near-copies stay counted under leave-one-out; the weights gave
+  up what the store seemed to cover, and the store does not cover it on
+  new text. Cross-fitting makes the store a place reads as foreign to it
+  as the eval texts are; each half store holds half the counts, so in
+  training the store is a little weaker than at use, the safe side.
+- Predicted: with its store, hand-written texts better than `0309` +
+  store (2.3399) by 0.00 to 0.05; the model alone worse than `0309` alone.
+  Training a little slower than `0328` (two stores looked up).
+- Refuted: worse than `0309` + store by 0.034 or more, which closes
+  training through the store at this size (the weights hold little the
+  store duplicates, or the EM mix does not match the mix refit at use).
+- What each result changes: a gain past one seed spread sends it to
+  seeds and makes the store a part trained with the model, not added
+  after; level with `0309` + store says the leak was `0328`'s whole loss
+  and the method buys nothing here; a loss closes it.

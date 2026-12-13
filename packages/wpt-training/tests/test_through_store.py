@@ -10,6 +10,7 @@ import torch
 from wpt_model import PARTS, WPT, ModelConfig
 from wpt_telemetry import Telemetry
 from wpt_training import Data, Strategy, draw_numbers, load_step, train
+from wpt_model.ttt import END_OF_DOCUMENT as END
 from wpt_training.through_store import ThroughStore
 
 TINY = dict(vocab_size=300, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -120,3 +121,42 @@ def test_a_window_in_segments_trains_through_the_store_as_the_whole_window():
     assert abs(whole - cut) < 1e-5 * abs(whole)
     assert torch.allclose(grad, cut_grad, rtol=1e-3, atol=1e-6 * grad.abs().max().item())
     assert torch.allclose(sums, cut_sums, rtol=1e-4) and sums[1].sum() > 0
+
+
+def test_a_split_store_gives_each_place_the_counts_of_the_other_half_only():
+    # two documents: "1 2 1 2 END" then "1 3 1 3 END"; the cut falls between them
+    store = ThroughStore(np.array([1, 2, 1, 2, END, 1, 3, 1, 3, END]), orders=1, min_count=2, split=True)
+    assert store.middle == 5
+    x, y = torch.tensor([[1, 1]]), torch.tensor([[2, 3]])
+    first = torch.tensor([[1, 3]])  # both targets in the first document: they read the second's counts
+    cell, share = store.lookup(x, y, first)
+    assert share[0].tolist() == [0.0, 1.0]  # after 1, the second document has only 3, seen twice
+    second = torch.tensor([[6, 8]])  # both in the second document: the first's counts
+    cell, share = store.lookup(x, y, second)
+    assert share[0].tolist() == [1.0, 0.0]
+
+
+def test_a_step_trains_through_a_split_store_with_the_places_of_its_windows(dataset):
+    dock, record = dataset
+    step = load_step({"step": "read-text", "optimizer": {"name": "by-part", "settings": {"lr": 0.01, "warmup": 0.34}},
+                      "settings": {"stages": [{"block_size": 16, "share": 1}], "tokens_per_update": 32,
+                                   "prefix_tokens": 192, "eval_tokens": 96, "through_store": 2,
+                                   "through_store_split": True}}, PARTS)
+    [draws] = draw_numbers([step])
+    torch.manual_seed(1337)
+    model = WPT(ModelConfig(**TINY))
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, draws))
+    method, kept = step.start_method(), Kept()
+    try:
+        train(model, CPU, step, method, environment, 1337, draws, log=lambda _: None, telemetry=kept)
+        tokens = torch.from_numpy(np.array(environment.train_tokens[:], dtype=np.int64))
+        for (x, y), starts in zip(environment.batch(2, model, CPU), environment.pass_starts):
+            for row, start in enumerate(starts.tolist()):  # each window's targets are the tokens after its start
+                assert torch.equal(y[row], tokens[start + 1:start + 1 + y.shape[1]])
+    finally:
+        environment.close()
+    losses = [values["train_loss"] for name, values in kept.events if name == "training.step"]
+    assert len(losses) == 6 and all(np.isfinite(losses))
+    assert method.store.split and len(method.store.stores) == 2
+    assert (method.store.weights[5:] != 0.3).any()
