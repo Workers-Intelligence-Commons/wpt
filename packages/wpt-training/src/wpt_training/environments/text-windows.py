@@ -43,6 +43,25 @@ the next update's windows of the same stage are read on a thread while the
 device trains on the current one (TextWindows._ahead), into page-locked
 memory on a CUDA device, so the copy to the GPU waits for nothing.
 
+denoising, above 0, is the share of the training windows that read as
+denoising examples (Language Denoising Objectives Extend the Value of
+Limited Data, arXiv 2612.16107): their share q of sequences, 0 off. Each
+window is drawn by its place in the walk and the order's seed and step
+number alone, as `_opened` draws (`_denoised`), so a window read again in
+a later reading draws again, and is corrupted again otherwise. A denoised
+window of n = block_size + 1 tokens draws one pair of denoising_spans,
+[mean span length, rate] (the paper's span masking: [[3, 0.15]]; its
+mixture of denoisers: [[3, 0.15], [12, 0.5], [32, 0.15], [32, 0.5]]), and
+reads the first L tokens of its window, L + 2K = n: K spans covering the
+rate of them, each replaced in place by a sentinel, then the K sentinels
+again, each followed by its span, in order. So a window keeps its length
+and the tokens after its L first are not read. The sentinels are ids from
+the model's vocab_size on (wpt_model.ModelConfig.sentinels, which a step
+with denoising needs), span k reading sentinel k modulo their number; the
+loss scores no sentinel (TextMethod.part_loss), the paper's choice. The
+windows of the evaluations are never denoised: the validation loss is the
+next-token loss of plain text.
+
 prefix_tokens, above 0, makes the training tokens the first prefix_tokens
 of the corpus's, in the token files' order, and nothing after them: the
 windows, the token files copied or streamed and the texts the step learned
@@ -92,7 +111,7 @@ KINDS = ("plain",)  # the kinds of texts it reads (depot.kinds)
 # eval_tokens: 2^25, an evaluation about every 33.6M tokens trained, so that evaluating costs the same share of
 # any run (WPT's own choice, open to review)
 SETTINGS = {"stages": [], "tokens_per_update": 0, "eval_tokens": 2**25, "eval_batches": 20, "prefix_tokens": 0,
-            "readings": 1, "last_update": 0}
+            "readings": 1, "last_update": 0, "denoising": 0.0, "denoising_spans": [[3, 0.15]]}
 STAGE = ("block_size", "share")
 
 
@@ -123,6 +142,13 @@ def check(settings):
             raise ValueError(f"{key} {settings[key]}: a whole number, 1 or more")
     if settings["last_update"] < 0:
         raise ValueError(f"last_update {settings['last_update']}: 0 (every update) or the step's last update")
+    if not 0 <= settings["denoising"] <= 1:
+        raise ValueError(f"denoising {settings['denoising']}: the share of the windows denoised, from 0 (off) to 1")
+    spans = settings["denoising_spans"]
+    if not spans or not all(isinstance(one, list) and len(one) == 2 and all(type(v) in (int, float) for v in one)
+                            and one[0] >= 1 and 0 < one[1] < 1 for one in spans):
+        raise ValueError(f"denoising_spans {spans!r}: one or more [mean span length, rate] pairs, the length 1 or "
+                         "more, the rate above 0 and below 1")
     longest = max(stage["block_size"] for stage in settings["stages"])
     for number, stage in enumerate(settings["stages"], 1):
         if longest % stage["block_size"]:
@@ -261,6 +287,67 @@ def _opened(rows, keys, *seed_parts):
     for row, key in zip(rows, keys):
         if _seed(*seed_parts, "opened", key) < OPENED * 2**63:
             row[0] = END
+    return rows
+
+
+def _layout(n, span, rate):
+    """(L, M, K) of a denoised window of n tokens: the L first tokens it
+    reads, the M of them masked in K spans, L + 2K = n. K is rate x L /
+    span rounded, at least 1 (the paper's count of spans, solved with L =
+    n - 2K), M is rate x L rounded, from K to what leaves a token between
+    each two spans; None when n leaves no span."""
+    spans = max(1, round(rate * n / (span + 2 * rate)))
+    while spans and n - 2 * spans < 1:
+        spans -= 1
+    if not spans:
+        return None
+    read = n - 2 * spans
+    masked = min(max(spans, round(rate * read)), read - (spans - 1))
+    return read, masked, spans
+
+
+def _parts(generator, total, count):
+    """count whole numbers of at least 1 that sum to total, drawn uniformly."""
+    cuts = np.sort(generator.choice(total - 1, count - 1, replace=False) + 1) if count > 1 else np.zeros(0, int)
+    return np.diff(np.concatenate([[0], cuts, [total]])).tolist()
+
+
+def _denoise(row, generator, spans, vocab_size, sentinels):
+    """row, a window of n tokens, made a denoising example in place
+    (the module's docstring): its first L tokens with K spans each read as
+    a sentinel, then each sentinel again and its span. spans: the
+    [mean span length, rate] pairs one is drawn from. The paper places its
+    spans "randomly" and says no more: here the masked tokens and the kept
+    ones are each cut into parts drawn uniformly, as T5's
+    random_spans_noise_mask does, so the spans' mean length is the one
+    asked and two spans never touch (WPT's choice)."""
+    span, rate = spans[int(generator.integers(len(spans)))]
+    found = _layout(len(row), span, rate)
+    if found is None:
+        return
+    read, masked, count = found
+    lengths = _parts(generator, masked, count)
+    gaps = _parts(generator, read - masked + 2, count + 1)  # the tokens kept around the spans, none at either end
+    gaps[0], gaps[-1] = gaps[0] - 1, gaps[-1] - 1
+    text, kept, ends, place = row[:read].copy(), [], [], 0
+    for k in range(count):
+        sentinel = vocab_size + k % sentinels
+        kept += [text[place:place + gaps[k]], [sentinel]]
+        place += gaps[k]
+        ends += [[sentinel], text[place:place + lengths[k]]]
+        place += lengths[k]
+    kept.append(text[place:read])
+    row[:] = np.concatenate([np.asarray(one, dtype=row.dtype) for one in kept + ends])
+
+
+def _denoised(rows, keys, share, spans, vocab_size, sentinels, *seed_parts):
+    """rows, windows of tokens, a share of them made denoising examples
+    (_denoise), each drawn, and its spans, by its key (its place in the
+    walk) and seed_parts alone, the same on every machine and for any
+    number of processes."""
+    for row, key in zip(rows, keys):
+        if _seed(*seed_parts, "denoised", key) < share * 2**63:
+            _denoise(row, np.random.default_rng(_seed(*seed_parts, "denoising", key)), spans, vocab_size, sentinels)
     return rows
 
 
@@ -418,6 +505,10 @@ class TextWindows(Environment):
         self.eval_every = max(1, round(settings["eval_tokens"] / settings["tokens_per_update"]))
         self.sharing = 1 if strategy.splits_windows else strategy.world_size
         self.batches = batching(self.stage_list, data.micro_batch, self.sharing)
+        if settings["denoising"] and getattr(data.config, "sentinels", 0) < 1:
+            raise ValueError("denoising reads sentinels, ids beyond the vocabulary: give the model sentinels "
+                             "(model.sentinels in the order), 64 for instance")
+        self.denoises = bool(settings["denoising"])  # what a method that cannot read sentinels refuses
         self.prefix = settings["prefix_tokens"]
         self.train_tokens = _token_array(data.dock, shards(data.record, data.kinds), strategy, data.stream_shards,
                                          self.prefix, later=self._later())
@@ -534,8 +625,19 @@ class TextWindows(Environment):
 
     def _drawn(self, step, stage):
         """The global batch of update `step` on the host, from the tokens read whole (not streamed)."""
-        return _gathered(self.train_tokens, self._starts(step, stage), stage.block_size, self._places(step, stage),
-                         self.walk.seeds, self.pinned)
+        places = self._places(step, stage)
+        found = _gathered(self.train_tokens, self._starts(step, stage), stage.block_size, places, self.walk.seeds,
+                          self.pinned)
+        self._denoising(found.numpy(), places)
+        return found
+
+    def _denoising(self, rows, places):
+        """rows, a batch of training windows, with the share `denoising` of them denoised in place."""
+        share = self.settings["denoising"]
+        if share:
+            config = self.data.config
+            _denoised(rows, places, share, self.settings["denoising_spans"], config.vocab_size, config.sentinels,
+                      *self.walk.seeds)
 
     def _ahead(self, step, stage):
         """The global batch of update `step` on the host: the one drawn ahead
@@ -577,7 +679,10 @@ class TextWindows(Environment):
                 joined = stream.at(base)
             found.append(np.asarray(joined[(start - base) % total:(start - base) % total + stage.block_size + 1],
                                     dtype=np.int64))
-        return self._split(torch.from_numpy(_opened(np.stack(found), self._places(step, stage), *self.walk.seeds)))
+        places = self._places(step, stage)
+        rows = _opened(np.stack(found), places, *self.walk.seeds)
+        self._denoising(rows, places)
+        return self._split(torch.from_numpy(rows))
 
     def evaluates(self, step, first, last):
         """Every eval_every updates, and at the stage's last update."""

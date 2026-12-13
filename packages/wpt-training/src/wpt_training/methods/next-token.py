@@ -89,6 +89,9 @@ class NextToken(TextMethod):
             raise StepFailed("the model has grow_from and grow_at is 0: it would train its shallow layers alone "
                              "to the end; give grow_at the share of the updates before it grows")
         orders = self.settings["through_store"]
+        if orders and getattr(environment, "denoises", False):
+            raise StepFailed("through_store reads each window as plain text, and denoising puts sentinels and "
+                             "moved spans in some: leave one of them out")
         if orders and self.store is None:
             from wpt_training.through_store import ThroughStore
             tokens = getattr(environment, "train_tokens", None)

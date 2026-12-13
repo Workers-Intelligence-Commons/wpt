@@ -188,7 +188,9 @@
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
-                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"}
+                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"},
+        "sentinels": {"type": "integer", "minimum": 0,
+                      "description": "rows the embedding has beyond the vocabulary, for the sentinels of denoised text windows (the read-text step's denoising), which the model reads and never predicts, the output head keeping the vocabulary's rows; not with engram_layers, memory_head, spelling or a store, which read a token's id itself; absent or 0: none, the vocabulary's table alone"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

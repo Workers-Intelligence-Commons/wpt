@@ -109,6 +109,9 @@ class ModelConfig:
     loop_message: int = 0  # above 0: each pass after the first starts from h0 again and takes the pass before's
                            # output as a message through a per-token gate, closed at the start, whose bottleneck is
                            # this wide (Inkling 2 Mini's gated message); 0: the pass before's output is the start
+    sentinels: int = 0  # rows the embedding reads beyond the vocabulary, ids vocab_size to vocab_size + sentinels
+                        # - 1, which no score predicts: the sentinels of denoised windows (text-windows'
+                        # denoising); 0: none, the embedding is the vocabulary's alone
     parametrization: str = "standard"  # how starts, multipliers and rates scale with width and depth (transfer.py):
                                        # "standard", none; "complete", CompleteP's and the spectral rule's
     base_width: int = 256  # the width at which "complete" changes nothing of the rates and multipliers
@@ -132,7 +135,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "sentinels", *LOOP_RULES, *TRANSFER)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -206,9 +209,23 @@ class ModelConfig:
         if self.key_memory_layers and (side * side != self.key_memory_rows or side < 16 or self.d_model % 2):
             problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
                             "layers")
+        problems += self._sentinel_problems()
         problems += self._grow_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
+
+    def _sentinel_problems(self):
+        """Why sentinels cannot go with the rest of the config: the parts
+        that read a token's id itself, beyond its embedding, have nothing
+        for an id outside the vocabulary."""
+        if self.sentinels < 0:
+            return ["sentinels must be at least 0 (0: none)"]
+        if not self.sentinels:
+            return []
+        readers = [name for name, on in (("engram_layers", self.engram_layers), ("memory_head", self.memory_head),
+                                         ("spelling", self.spelling), ("store_orders", self.store_orders)) if on]
+        return [f"sentinels are ids beyond the vocabulary, which {', '.join(readers)} read by their tokens' ids "
+                "and have no row for: leave sentinels out, or these"] if readers else []
 
     def _transfer_problems(self):
         """What is wrong in the parametrization's settings."""
