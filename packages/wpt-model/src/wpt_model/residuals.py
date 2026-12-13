@@ -85,10 +85,12 @@ class Residuals(nn.Module):
     is sublayer j's (from 1; the first reads the embedding), and
     mixes[sublayers - 1] the output head's. ends, for each sublayer whether
     it ends its group, the last True, gives the groups instead of
-    group_ends."""
+    group_ends. branch multiplies each sublayer's output before it joins
+    its group's sum (transfer.branch)."""
 
-    def __init__(self, width, sublayers, groups=None, ends=None):
+    def __init__(self, width, sublayers, groups=None, ends=None, branch=1.0):
         super().__init__()
+        self.branch = branch
         self.ends = group_ends(sublayers, groups) if ends is None else tuple(ends)
         if len(self.ends) != sublayers or not self.ends[-1]:
             raise ValueError(f"attention residuals: {sublayers} sublayers, the last ending a group")
@@ -135,6 +137,8 @@ class Sources:
         """Sublayer j's output joins its group's sum, which becomes a source
         when j ends the group."""
         out = out.to(self.dtype)
+        if self.residuals.branch != 1.0:
+            out = out * self.residuals.branch
         self.partial = out if self.partial is None else self.partial + out
         if self.residuals.ends[j]:
             self.add(self.partial)
