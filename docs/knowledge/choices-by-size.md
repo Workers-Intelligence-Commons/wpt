@@ -203,6 +203,13 @@ direction for most choices and a value for few.
   about 1M parameters and width 32, a loop over the first layers loses
   about 0.11 bits per byte against the deeper model, with or without the
   decay. **measured here**, one seed each
+- **The shape of a loop, at every size.** Loop the middle layers, with
+  unshared layers before and after; start every pass from the prelude's
+  output with the previous pass gated in from zero; give each pass its
+  own residual mix and its own keys and values
+  ([experts-and-loops.md](experts-and-loops.md)). **published, agreed**.
+  On a cost-adjusted score a loop wins only by storing fewer layers for
+  the same applications. **proved**, the arithmetic
 - **Lookup tables that grow slower than the model.** The gain of a table
   shrinks as the model grows; a table of 13.0M parameters lowers the loss
   of a model of 61.6M by 0.05, and one 16 times smaller does nothing

@@ -379,6 +379,46 @@ loops at small sizes, and half against it.
   ended 0.31 bits per byte behind the same layers run once. **measured
   here**, one seed; the published sources report the same failure
   without injection (arXiv 2604.21106, 2610.00673).
+- **Loop the middle of the stack, not its start or its end.** Every
+  shape that wins keeps unshared layers before and after the loop: a
+  quarter, a half looped, a quarter in *Inkling 2 Mini* (2026), 2 + 4 + 2
+  in *Recurrent depth* (arXiv 2502.05171), *Loopback* and *Hyperloop*;
+  *Mixture-of-Recursions* (arXiv 2507.10524) finds middle sharing with
+  unshared ends the best. In *Inkling 2 Mini*, looping the middle 12 of
+  24 layers is worth 1.5 to 1.9 times the compute of the plain model,
+  looping the last 12 only 1.2 to 1.4. **published, agreed** on the
+  shape; the multipliers **published, one source**. Mechanism, a
+  **hypothesis**: the first layers turn token ids into features and the
+  last ones turn features into a distribution over the vocabulary, each
+  a one-way change of kind, while the middle layers map a representation
+  to one of the same kind, so applying them again composes the same
+  operation; a loop over the first layers asks them to read both raw
+  embeddings and their own outputs. Our first-layers loop, the one shape
+  no source uses, is the one that lost.
+- **A loop should start as the plain model and open its passes as it
+  trains.** *Inkling 2 Mini*'s gate on the previous pass's message starts
+  closed, so each pass at first reads only the prelude's output; *Closing
+  the Loop* (arXiv 2610.00673) starts its mix 0.99 toward the input;
+  *Loopback*'s per-pass queries start at zero. Without such a start, the
+  later passes read inputs no layer was trained on: *Recurrent depth*'s
+  first runs collapsed or learned to ignore the loop, and our whole-model
+  loop with no injection stalled. **published, agreed**, with one
+  measure here. Mechanism, **proved** at initialization: with the
+  message gated to zero, pass k reads exactly pass 1's input, so the
+  shared weights see one distribution of inputs and every pass gives the
+  plain model's output; the path between passes then opens only as fast
+  as the gradient finds it useful.
+- **Each pass needs its own reading of the residual stream and its own
+  keys and values.** *Inkling 2 Mini* gives each looped layer its own
+  mixing queries and each pass its own keys, values and convolution
+  state; *Loopback* gives each application its own queries; *Hyperloop*
+  a per-loop embedding; *Ouro* loses 10 points when the prompt is read
+  with shared keys and values. Measured here, a mix shared by every pass
+  cost a first-layers loop 0.066 bits per byte, and taking the mix out
+  made it level. **published, agreed**, and **measured here**, one seed.
+  The parameters this needs are of the order of the width per layer and
+  per pass, negligible against the layers' matrices, so they cost
+  nothing on a footprint. **proved**, by counting.
 
 ## Evidence
 
