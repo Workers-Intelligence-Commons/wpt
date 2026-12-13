@@ -88,6 +88,12 @@ instrument is the decision of the person who started the work.
 A trial that crashes because of its own change is repaired and run
 again.
 
+Every list of next trials shown to the person who started the work
+holds at least one change of architecture that opens an axis or pushes
+a known axis far past the range measured, found as the research method
+says. To test a list, name the axis each item opens or how far it
+pushes one; if none does, find one before showing the list.
+
 ## Trials are research runs, on a ladder of sizes
 
 Trials are research runs (skill `wpt-research-runs`). Each one is a
