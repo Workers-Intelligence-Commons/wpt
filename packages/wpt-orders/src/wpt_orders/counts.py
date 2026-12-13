@@ -43,6 +43,9 @@ FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass 
 DELTA_CHUNK = 64                # tokens per chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 MTP_HEADS = 1                    # the multi-token prediction block's scores, read through the output head
+MEMORY_CHUNK = 16                # tokens per chunk of a window memory (wpt_model.window_memory.CHUNK)
+MEMORY_WINDOW_CHUNKS = 8         # chunks of a window layer's window of 128 tokens (WINDOW_CHUNKS)
+SCORER_BLOCKS = 2                # the window memory scorer's blocks (SCORER_BLOCKS)
 
 
 def layer_kinds(model: dict) -> list[str]:
@@ -148,6 +151,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count += memory(model) if kind != "sparse" else 0
         count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
         count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
+        if kind == "window" and number not in model.get("delta_layers", ()):  # a window memory's key per slot
+            count += model.get("window_memory", 0) * c
         if model.get("loop_own_mix") and _looped(model, number):  # each later pass's own two sums, read by its
             count += model["loops"] * 2 * mix                    # tokens (the compute counts each pass's as all's)
         count += engram() if number in model["engram_layers"] else 0
@@ -170,7 +175,36 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
     # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
     # the loop's gates
-    return layers, norm + multi_token + facets + memory_head + spelling + gates
+    # the window memory's scorer, which a token does not run: it runs once per chunk (compute_per_token)
+    scorer = 0 if active else scorer_parameters(model)
+    return layers, norm + multi_token + facets + memory_head + spelling + gates + scorer
+
+
+def scorer_parameters(model: dict) -> int:
+    """The parameters of the window memory's scorer (wpt_model.window_memory.Scorer), 0 without one: W_in, the
+    embeddings of places, roles and the summary, its blocks (two norms, qkv, out and a SwiGLU 4 times as wide),
+    its final norm and its head; d its width, half the model's."""
+    M = model.get("window_memory", 0)
+    if not M:
+        return 0
+    D = model["d_model"]
+    d = D // 2
+    block = 16 * d * d + 2 * d
+    return D * d + MEMORY_CHUNK * d + (M + 2) * d + d + SCORER_BLOCKS * block + d + d
+
+
+def scorer_compute_per_token(model: dict) -> int:
+    """The FLOPs the window memory's scorer spends per training token: once per chunk, over the M residents',
+    the candidate's and the new context's tokens and M + 1 summaries, a sweep without gradients (2 FLOPs per
+    parameter and token read) and a pass with them (6); its embeddings left out. An upper bound: the scorer
+    runs only once the memory is full."""
+    M = model.get("window_memory", 0)
+    if not M:
+        return 0
+    d = model["d_model"] // 2
+    read = (M + MEMORY_WINDOW_CHUNKS) * MEMORY_CHUNK + M + 1  # the tokens of one decision
+    matrices = model["d_model"] * d + SCORER_BLOCKS * 16 * d * d + d
+    return (2 + FLOPS_PER_PARAMETER) * matrices * read // MEMORY_CHUNK
 
 
 def _looped(model: dict, number: int) -> bool:
@@ -214,7 +248,7 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     heads = ((weighed_passes(model) + MTP_HEADS + layered) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
              * model.get("head_facets", 1)  # each facet reads the table of rows
              + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
-    return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
+    return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads + scorer_compute_per_token(model)
 
 
 def layers_compute_per_token(model: dict, block_size: int) -> int:

@@ -188,7 +188,9 @@
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
-                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"}
+                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"},
+        "window_memory": {"type": "integer", "minimum": 0,
+                          "description": "above 0, every window layer also reads this many chunks of 16 tokens kept from before its window, at their own positions, which a small transformer of half the model's width chooses once per chunk from the tokens of the chunks kept, the chunk leaving the window and the new context (State Space Attention, arXiv 2611.33625; the next-token method's memory_soft sets its soft phase); trains on whole windows only, not with loop_kv, d_model a multiple of 8; 0 or left out: the window alone"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

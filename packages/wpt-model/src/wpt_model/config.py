@@ -92,6 +92,8 @@ class ModelConfig:
                                     # grows it (WPT.grow), and the grown model's config leaves it out
     value_residual: bool = False  # every window and exact layer after the first mixes the first layer's values into
                                   # its own with two learned weights (ResFormer, arXiv 2410.17897)
+    window_memory: int = 0  # above 0, every window layer also reads this many chunks of 16 tokens kept from before its
+                            # window, chosen by a scorer of its own (State Space Attention, window_memory.py); 0: none
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
     loop_decay: float | None = None  # lambda: a pass after the first starts from h0 + lambda (out - h0), h0 the
                                      # first pass's first source, out the pass before's output; None: from out
@@ -132,7 +134,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "window_memory", *LOOP_RULES, *TRANSFER)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -206,6 +208,7 @@ class ModelConfig:
         if self.key_memory_layers and (side * side != self.key_memory_rows or side < 16 or self.d_model % 2):
             problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
                             "layers")
+        problems += self._memory_problems()
         problems += self._grow_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
@@ -286,6 +289,23 @@ class ModelConfig:
             if self.loop_layers is not None:
                 problems.append("loop_kv loops every layer: the layers after a loop of the first ones would read "
                                 "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
+        return problems
+
+    def _memory_problems(self):
+        """Why window_memory cannot go with the rest of the config, one sentence each."""
+        if not self.window_memory:
+            return []
+        if self.window_memory < 0:
+            return ["window_memory is the chunks each window layer keeps: at least 0, 0 for none"]
+        problems = []
+        if self.d_model % 8:
+            problems.append("window_memory's scorer is half as wide as the model in 4 heads: d_model a multiple of 8")
+        if self.vocab_size > 2 ** 24:
+            problems.append("window_memory keeps its chunks' ids in a cache of FP32 values: a vocabulary of at most "
+                            "2^24 ids")
+        if self.loop_kv:
+            problems.append("window_memory keeps a window layer's own keys and values, and loop_kv's later passes "
+                            "read keys and values made of the pass before: leave one of them out")
         return problems
 
     def _grow_problems(self):

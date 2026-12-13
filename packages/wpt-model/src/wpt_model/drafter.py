@@ -135,7 +135,7 @@ class DrafterLayer(nn.Module):
     def __init__(self, config):
         super().__init__()
         D = config.d_model
-        self.attention = WindowAttention(config, matches=False)
+        self.attention = WindowAttention(config, matches=False, retains=False)
         self.experts = Experts(config, hashed=False)
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
 

@@ -132,6 +132,7 @@ from .read_graphs import ReadGraphs
 from .residuals import Residuals, Sources, group_ends
 from .sequence import WHOLE, Carried, Split
 from .ttt import changes
+from .window_memory import HARD, Scorer, retain
 
 CHUNK = 4096  # tokens whose scores a summed loss holds at once: the 32,768 scores of each take most of a pass's memory
 # tokens a mixed loss (forward's mix) holds the scores of at once: its chunks keep their scores, their
@@ -150,7 +151,7 @@ PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, F
 # the first module names of a parameter's name, in order of precedence, and the part they make it
 _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
-            (("attention",), ATTENTION), (("attention_norm",), ATTENTION),
+            (("attention",), ATTENTION), (("attention_norm",), ATTENTION), (("memory_scorer",), ATTENTION),
             (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
             (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
@@ -212,7 +213,8 @@ class Layer(nn.Module):
         or x without Canon layers (canon None)."""
         return x if canon is None else x + canon(x, sequence.before(canon, "inputs", x))
 
-    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None, rows=None):
+    def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None, rows=None,
+               retained=None):
         """The attention sublayer: its input h -> (its output, what an exact
         layer hands the sparse layers after it, None from another kind).
         sequence: where these tokens sit in the window. bridge: what a
@@ -225,7 +227,9 @@ class Layer(nn.Module):
         (ModelConfig.value_residual). rows: the tokens' rows of the
         vocabulary table, which the attention's queries and keys read too
         when the model matches tokens (ModelConfig.token_matching), else
-        None. Engram's Y is added to h
+        None. retained: the chunks the window memory keeps
+        (window_memory.Retention), which a window layer reads, or None.
+        Engram's Y is added to h
         before the attention reads it, and is part of the output, as a
         residual sum would hold it."""
         added = None
@@ -240,7 +244,7 @@ class Layer(nn.Module):
         elif self.kind == SPARSE:
             out = self.attention(x, handoff, sequence, rows)
         elif isinstance(self.attention, WindowAttention):
-            out = self.attention(x, sequence, memory, first, rows)
+            out = self.attention(x, sequence, memory, first, rows, retained)
         else:
             out = self.attention(x, sequence, memory, first)
         return (out if added is None else out + added), given
@@ -430,7 +434,7 @@ class MultiTokenPrediction(nn.Module):
         self.hidden_norm, self.embedding_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
         self.join = nn.Linear(2 * D, D, bias=False)
         self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1,
-                                                                             matches=False)
+                                                                             matches=False, retains=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
         self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
         self.final_norm = output_norm(config)
@@ -553,6 +557,12 @@ class WPT(nn.Module):
         self.spells_input = config.spelling == "input" or (config.spelling == "both" and not config.tied_tables)
         with drawn_as("mtp"):
             self.mtp = MultiTokenPrediction(config)
+        self.memory_scorer = None  # the window memory's scorer (window_memory.py), with ModelConfig.window_memory
+        if config.window_memory:
+            with drawn_as("memory-scorer"):
+                self.memory_scorer = Scorer(config)
+        # how a training pass reads the window memory (window_memory.Phase), set by the training method
+        self.memory_phase = HARD
         # Engram's canonical id of each token id, from the vocabulary (engram.canonical_ids); saved with the weights
         self.register_buffer("canonical", torch.arange(config.vocab_size))
         self.recompute = False  # how training uses memory, not part of the model: see the module's docstring
@@ -585,10 +595,11 @@ class WPT(nn.Module):
             self._graph_hooks = [p.register_hook(partial(_kept, self, p)) for p in self.parameters()
                                  if p.requires_grad]
             self.compiled = {self.mtp: torch.compile(self.mtp, dynamic=False)}
-            for layer in self.layers:
-                self.compiled[layer] = (torch.compile(layer.attend, dynamic=False),
+            for layer in self.layers:  # a window layer with a window memory decides as it reads: run as it comes
+                remembers = getattr(layer.attention, "slot_keys", None) is not None
+                self.compiled[layer] = (layer.attend if remembers else torch.compile(layer.attend, dynamic=False),
                                         torch.compile(layer.feed, dynamic=False))
-            self.graphs = WindowGraphs(self)
+            self.graphs = None if self.config.window_memory else WindowGraphs(self)
 
     def _whole(self, sequence):
         """Whether this pass is a training pass over whole windows, which runs compiled."""
@@ -883,25 +894,27 @@ class WPT(nn.Module):
             return self._recalled(idx, record, replay, sequence, features, exits)
         canonical = self.canonical[idx]
         embedding = self._embed(idx)
+        retained = self._retain(idx, sequence)
+        kept = {} if retained is None else {"retained": retained}  # a model without a window memory: none
         weights = self.config.pass_weights
         exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
         coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
         first, last, given, before = embedding, self.config.loops, None, {}
         if self.config.loop_from:  # the prelude, once, whose output is the loop's first source, h0
             first, before, given = self._pass(embedding, idx, canonical, embedding, record, replay, sequence.at(0),
-                                              0, features, prelude=True)
+                                              0, features, prelude=True, **kept)
         start = first
         for loop in range(last + 1):
             place = sequence.at(loop)
             out, found, bridge = self._pass(first, idx, canonical, embedding, record, replay, place, loop,
-                                            features if loop == last else (), given)
+                                            features if loop == last else (), given, **kept)
             found.update(before)
             follows = self._decayed(out, start) if loop < last or self.config.decay_last_pass else out
             hidden = follows if self.config.decay_last_pass else out  # what follows this pass
             weighed = exited is not None and weights[loop] > 0
             if coda and (loop == last or weighed):  # the layers after the loop, once for each pass the head reads
                 hidden, after, _ = self._pass(hidden, idx, canonical, embedding, record, replay, place, loop,
-                                              features if loop == last else (), bridge, coda=True)
+                                              features if loop == last else (), bridge, coda=True, **kept)
                 found.update(after)
             if weighed:
                 exited.append(hidden)
@@ -909,6 +922,19 @@ class WPT(nn.Module):
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
+
+    def _retain(self, idx, sequence):
+        """The decisions of the window memory over idx at its place
+        (window_memory.retain), or None without one: made once for every
+        layer and every pass of the loop."""
+        if self.memory_scorer is None:
+            return None
+        if isinstance(sequence, (Carried, Split)):
+            raise ValueError("window_memory trains on whole windows: no segments (--segment) and no split across "
+                             "processes")
+        grads = self.training and torch.is_grad_enabled()
+        return retain(self.memory_scorer, idx, sequence, lambda ids: self._embed(ids).detach(),
+                      self.memory_phase if self.training else None, sequence is WHOLE, grads)
 
     def _recalled(self, idx, record, replay, sequence, features, exits):
         """_hidden, for a loop KV model: every
@@ -973,7 +999,7 @@ class WPT(nn.Module):
         return out if decay is None else torch.lerp(start.float(), out.float(), decay).to(out.dtype)
 
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
-              coda=False, memory=None, prelude=False):
+              coda=False, memory=None, prelude=False, retained=None):
         """One pass through the layers the loop runs (every layer, without
         loop_layers), with prelude through the loop_from layers before them,
         or with coda through the layers after them, from its
@@ -981,7 +1007,8 @@ class WPT(nn.Module):
         features among its layers, the first half's output as the second
         half's exact layers read it, or the bridge given while the first
         half is not done). memory: what a pass after the first of a loop KV
-        model reads the earlier tokens through (Layer.attend)."""
+        model reads the earlier tokens through (Layer.attend). retained: the
+        chunks the window memory keeps, which the window layers read."""
         K, P = self.config.looped_layers, self.config.loop_from
         if coda:
             residuals, numbers = self.coda_residuals, range(P + K + 1, len(self.layers) + 1)
@@ -1012,10 +1039,11 @@ class WPT(nn.Module):
             args += () if first is None or number == 1 else (first,)
             if self.config.token_matching:  # the tokens' rows, read by the queries and keys too
                 args = (h, canonical, sequence, bridge, handoff, memory, None if number == 1 else first, embedding)
+            kept = {} if retained is None or layer.kind in (EXACT, SPARSE) else {"retained": retained}
             if recompute and layer.kind not in (EXACT, SPARSE):
-                out, given = checkpoint(attend, *args, use_reentrant=False)
+                out, given = checkpoint(attend, *args, use_reentrant=False, **kept)
             else:  # an exact or sparse layer's kernels keep little for their backward pass: it runs once
-                out, given = attend(*args)
+                out, given = attend(*args, **kept)
             if given is not None:
                 handoff = given
             sources.output(j, out)

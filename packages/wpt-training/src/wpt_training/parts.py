@@ -41,6 +41,9 @@ def check(model, method, stages, segment, strategy):
     splits = strategy.splits_windows
     if not splits and not any(segment and stage.block_size > segment for stage in stages):
         return
+    if getattr(getattr(model, "config", None), "window_memory", 0):
+        raise ValueError("a model with a window memory (window_memory) trains on whole windows: no --segment shorter "
+                         "than a window, and no window split across processes")
     if not hasattr(model, "carried") or not hasattr(model, "split"):
         raise PluginError("the model cannot train a window in parts (it has no carried and split)")
     if type(method).loss is not TextMethod.loss and type(method).part_loss is TextMethod.part_loss:

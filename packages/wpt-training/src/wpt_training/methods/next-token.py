@@ -31,6 +31,15 @@ each setting off at its default:
   only which rows are free changes. A step resumed in that span ties the
   rows again; one resumed after it leaves them free.
 
+memory_soft: for a model with a window memory (ModelConfig.window_memory),
+the share of the step's updates (rounded half up) in which it reads its
+memory softly, every chunk outside the window weighed by the scorer's
+log weights, lambda rising to 1 and tau falling from 1 to 0.05; the
+updates after it read the retained chunks alone, the evicted chunk drawn
+at a temperature of 1 times 0.99 every 128 of them (wpt_model.window_memory's
+phase). 0: hard from the first update. A model without a window memory
+ignores it.
+
 grow_at: for a model grown in depth (ModelConfig.grow_from), the share of
 the step's updates it trains on its shallow layers; after that many
 updates (rounded half up, at least 1) it grows (WPT.grow) and every later
@@ -48,7 +57,7 @@ from wpt_training.plugins import PluginError
 READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
             "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
-            "grow_at": 0.0}
+            "grow_at": 0.0, "memory_soft": 0.0}
 
 
 def check(settings):
@@ -66,6 +75,9 @@ def check(settings):
     rows = settings["parts_rows"]
     if type(rows) is not int or (rows != 0 and rows < 513):
         raise ValueError(f"parts_rows {rows!r}: 0 (off) or the free rows, from the 513 no merge makes")
+    if type(settings["memory_soft"]) not in (int, float) or not 0 <= settings["memory_soft"] <= 1:
+        raise ValueError(f"memory_soft {settings['memory_soft']!r}: the share of the step's updates that read the "
+                         "window memory softly, from 0 to 1")
     if type(settings["parts_free"]) not in (int, float) or not 0 <= settings["parts_free"] <= 1:
         raise ValueError(f"parts_free {settings['parts_free']!r}: the share of the step's updates after which "
                          "every row is free, from 0 to 1")
@@ -159,6 +171,7 @@ class NextToken(TextMethod):
 
     def _start(self, model):
         self._started = True
+        self._read_memory()
         if self.settings["parts_start"] and self.next_step == 1:
             model.start_table_from_parts()
         if self.settings["parts_rows"] and self.next_step <= self._tied_until():
@@ -173,9 +186,17 @@ class NextToken(TextMethod):
         share = self.settings["grow_at"]
         return max(1, math.floor(share * self.steps + 0.5)) if share else None
 
+    def _read_memory(self):
+        """How the next update reads the model's window memory, if it has one."""
+        if getattr(self.model, "memory_scorer", None) is not None:
+            from wpt_model.window_memory import phase
+            soft = math.floor(self.settings["memory_soft"] * self.steps + 0.5)
+            self.model.memory_phase = phase(soft, self.next_step)
+
     def after_update(self, step):
         self.next_step = step + 1
         self._weigh_mtp()
+        self._read_memory()
         self.pass_index = 0
         if self.store is not None:
             strategy = self.strategy
