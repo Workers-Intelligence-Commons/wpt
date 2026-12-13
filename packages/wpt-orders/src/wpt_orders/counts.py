@@ -22,7 +22,8 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   the loss weighs; a loop KV model's Memories run in the
                   passes after the first only
     layers_compute_per_token
-                  the part of it the layers compute
+                  the part of it the layers compute; with branches, the
+                  layers of every branch, each once
     scored_pass_compute
                   the FLOPs of one pass over padded sequences whose
                   output head reads only some of their tokens, training or
@@ -57,6 +58,27 @@ def layer_kinds(model: dict) -> list[str]:
 def layer_count(model: dict) -> int:
     """The layers of a model order's `model`."""
     return len(layer_kinds(model))
+
+
+def built_layers(model: dict) -> list[int]:
+    """The number (from 1) of every layer the model builds, in order: its
+    layers, then with branches (`branches` above 1) the branch_layers
+    layers after the first branch_from once more for each branch after the
+    first, each a layer of its own with the number and kind of the one it
+    stands beside."""
+    numbers = list(range(1, layer_count(model) + 1))
+    start, length = model.get("branch_from", 0), model.get("branch_layers", 0)
+    return numbers + list(range(start + 1, start + length + 1)) * (model.get("branches", 1) - 1)
+
+
+def fusion(model: dict) -> int:
+    """The parameters of the fusion of the branches' outputs: an RMSNorm
+    per branch, and with branch_fusion "concat" (the default) the
+    projection of them side by side back to d_model; 0 without branches."""
+    K, D = model.get("branches", 1), model["d_model"]
+    if K == 1:
+        return 0
+    return K * D + (K * D * D if model.get("branch_fusion", "concat") == "concat" else 0)
 
 
 def _primes_from(start: int, count: int) -> list[int]:
@@ -94,8 +116,9 @@ def _count(model: dict, active: bool) -> int:
 
 
 def _counts(model: dict, active: bool) -> tuple[list[int], int]:
-    """(the parameters of each layer, in order, those of the rest: the
-    final norm and the multi-token prediction block), as _count counts them."""
+    """(the parameters of each layer, in the order of built_layers, those
+    of the rest: the final norm, the multi-token prediction block, the
+    fusion of the branches), as _count counts them."""
     D = model["d_model"]
     H, c = model["attention_heads"], model["attention_head_dim"]
     norm, mix = D, 2 * D  # a sum of Attention Residuals: its query and its norm's weight
@@ -142,7 +165,9 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
 
     ttt = D * TTT_KERNEL + D * D  # In-Place TTT's convolution and W_target
     layers = []
-    for number, kind in enumerate(layer_kinds(model), start=1):
+    kinds = layer_kinds(model)
+    for number in built_layers(model):
+        kind = kinds[number - 1]
         own = attention["delta" if number in model.get("delta_layers", ()) else kind]
         count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix
         count += memory(model) if kind != "sparse" else 0
@@ -157,7 +182,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     multi_token = (2 * norm + 2 * D * D + norm + attention["window"] - sum(matching) + norm
                    + feed_forward(D, SHARED_EXPERTS * model["shared_width"]) + norm)
     # the first sublayer reads the embedding without a sum, and the output head reads one: 2 sums per layer (with
-    # loop_layers, the loop's output and the coda's first sublayer stand for them)
+    # loop_layers, the loop's output and the coda's first sublayer stand for them; with branches, each branch's
+    # output and the first sublayer of the part after it)
     r = model.get("memory_head", 0)
     grams = (model["engram_order"] - 1 + (model.get("engram_word", 0) > 0)) * model["engram_heads"]
     rows = 0 if active else sum(_primes_from(model["engram_table_size"], grams)) * model["engram_dim"]
@@ -169,8 +195,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     b = model.get("loop_message", 0)  # each later pass's gate: its two norms, P (2D -> b), F and G (b -> D)
     gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
     # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
-    # the loop's gates
-    return layers, norm + multi_token + facets + memory_head + spelling + gates
+    # the loop's gates, the fusion of the branches
+    return layers, norm + multi_token + facets + memory_head + spelling + gates + fusion(model)
 
 
 def _looped(model: dict, number: int) -> bool:
@@ -225,7 +251,7 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     layer once per pass of the loop (loops + 1), or with loop_layers the
     looped layers once per pass and the others once (loop_from's prelude
     included), and those after the loop again for each other pass the loss
-    weighs."""
+    weighs; with branches, every layer built (built_layers) once."""
     layers, _ = _counts(model, active=True)
 
     deltas = set(model.get("delta_layers", ()))
@@ -242,7 +268,7 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
         return (FLOPS_PER_PARAMETER * parameters + mixing
                 + FLOPS_PER_PARAMETER * ttt * 2 * model["d_model"] * SHARED_EXPERTS * model["shared_width"])
 
-    every = range(1, len(layers) + 1)
+    every = built_layers(model)
     looped = model.get("loop_layers")
     if model.get("loop_kv"):  # each Memory runs in the passes after the first, on the pass before's output
         memories = memory(model) * sum(kind != "sparse" for kind in layer_kinds(model))

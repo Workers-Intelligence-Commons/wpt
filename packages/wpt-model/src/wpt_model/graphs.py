@@ -84,7 +84,7 @@ class WindowGraphs:
     def _record(self, inputs, by_pass):
         self.drop()
         held = {}
-        for layer in self.model.layers:
+        for layer in self.model.every_layer():
             experts = layer.experts
             if not experts.hashed:
                 held[experts] = experts.histogram

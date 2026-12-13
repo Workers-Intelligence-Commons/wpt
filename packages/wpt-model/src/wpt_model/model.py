@@ -54,6 +54,19 @@ closed at the start; the message here is that output itself, where
 Inkling's is a learned mix of the pass before's blocks.
 Open to review: no exit gate learns when to stop (Ouro's).
 
+Branches (the Multi-Branch Transformer, arXiv 2611.19800): with
+config.branches = K above 1, the config.branch_layers layers after the
+first config.branch_from run as K branches side by side, each with
+weights of its own (the first branch's are self.layers', the others'
+self.branches'), from the same input, the prelude's output. Each part
+reads its own sums of Attention Residuals, whose first source is its
+input: the prelude's (prelude_residuals) the embedding, each branch's
+(residuals, then branch_residuals) the prelude's output, the coda's
+(coda_residuals) the branches' outputs fused into one (Fusion), with no
+other link from before it, as the paper's coda reads the fusion's output
+with no separate residual. The branches run one after the other on the
+device: the same work as side by side, not its time.
+
 Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5): with config.loop_kv, every pass starts from the
 embedding, and in each pass after the first the window and exact layers
 read the earlier tokens through the keys and values their Memory makes of
@@ -155,15 +168,19 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("
             (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
-            (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS))
+            (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
+            (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS))
 
 
 def part_of(name: str) -> str:
     """The part (PARTS) a parameter belongs to, by its name in the model
-    (WPT.named_parameters): a layer's are read after `layers.<n>.`."""
+    (WPT.named_parameters): a layer's are read after `layers.<n>.`, a
+    branch's layer's after `branches.<k>.<n>.`."""
     words = name.split(".")
     if words[0] == "layers":
         words = words[2:]
+    elif words[0] == "branches":
+        words = words[3:]
     for prefix, part in _PART_OF:
         if tuple(words[:len(prefix)]) == prefix:
             return part
@@ -493,6 +510,30 @@ class LoopGate(nn.Module):
         return (kept * x32 + taken * m32).to(x.dtype)
 
 
+class Fusion(nn.Module):
+    """The branches' outputs Z_1 .. Z_K (each (B, T, D)) made one
+    (ModelConfig.branch_fusion), the coda's input. Each goes through an
+    RMSNorm of its own (the paper's N_i). "concat": the normed outputs side
+    by side, then one projection W_F back to the width, with no bias (the
+    paper's Eq. 4). "sum": the normed outputs summed and divided by
+    sqrt(K), with no projection (the paper's projection-free control,
+    (h_1 + h_2) / sqrt(2)). W_F starts as WPT's other matrices do, from
+    nn.Linear's draw, where the paper draws N(0, 0.02 / sqrt(32)): the
+    paper's draw is fixed for its own widths, and a parametrization's rule
+    rescales this one (transfer.py)."""
+
+    def __init__(self, width, branches, kind):
+        super().__init__()
+        self.norms = nn.ModuleList(nn.RMSNorm(width, eps=EPS) for _ in range(branches))
+        self.project = nn.Linear(branches * width, width, bias=False) if kind == "concat" else None
+
+    def forward(self, outputs):
+        normed = [norm(z) for norm, z in zip(self.norms, outputs)]
+        if self.project is None:
+            return sum(normed) / len(normed) ** 0.5
+        return self.project(torch.cat(normed, -1))
+
+
 class WPT(nn.Module):
     PART = WINDOW  # a segment or a slice of a window holds a multiple of this many tokens
 
@@ -512,10 +553,22 @@ class WPT(nn.Module):
             with drawn_as("layer", number):
                 layers.append(Layer(config, number, pools.get(number)))
         self.layers = nn.ModuleList(layers)
+        if config.branches > 1:  # the branches after the first, each its own layers (drawn under names of their own)
+            numbers = range(config.branch_from + 1, config.branch_from + config.branch_layers + 1)
+            branches = []
+            for k in range(2, config.branches + 1):
+                own = []
+                for number in numbers:
+                    with drawn_as("branch", k, "layer", number):
+                        own.append(Layer(config, number))
+                branches.append(nn.ModuleList(own))
+            self.branches = nn.ModuleList(branches)
         L, K, P = config.n_layer, config.looped_layers, config.loop_from
         branch = transfer.branch(config)
         with drawn_as("residuals"):
-            if K == L:
+            if config.branches > 1:
+                self._branch_residuals(config, branch)
+            elif K == L:
                 self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups, branch=branch)
             else:  # the prelude's and the loop's sums end with their output's, the coda's with the head's; the
                 # groups cut where each part ends
@@ -531,6 +584,9 @@ class WPT(nn.Module):
                 with drawn_as("passes"):
                     self.pass_residuals = nn.ModuleList(
                         Residuals(config.d_model, 2 * K, ends=self.residuals.ends, branch=branch) for _ in range(config.loops))
+        if config.branches > 1:
+            with drawn_as("fusion"):
+                self.fusion = Fusion(config.d_model, config.branches, config.branch_fusion)
         if config.loop_message:  # the gate of each pass after the first, its own
             with drawn_as("loop-gates"):
                 self.loop_gates = nn.ModuleList(LoopGate(config.d_model, config.loop_message)
@@ -566,6 +622,32 @@ class WPT(nn.Module):
         self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
         transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
 
+    def _branch_residuals(self, config, branch):
+        """The sums of Attention Residuals of a model with branches: the
+        prelude's (prelude_residuals) and each branch's (residuals for the
+        first, branch_residuals for the others) end with their output's,
+        the coda's (coda_residuals) with the head's; the groups cut where
+        each part ends, every branch cut as the first."""
+        D, L, P, B = config.d_model, config.n_layer, config.branch_from, config.branch_layers
+        ends = group_ends(2 * L, config.residual_groups)
+        own = ends[2 * P:2 * (P + B) - 1] + (True,)
+        self.residuals = Residuals(D, 2 * B, ends=own, branch=branch)
+        self.branch_residuals = nn.ModuleList(Residuals(D, 2 * B, ends=own, branch=branch)
+                                              for _ in range(config.branches - 1))
+        if P:
+            with drawn_as("prelude"):
+                self.prelude_residuals = Residuals(D, 2 * P, ends=ends[:2 * P - 1] + (True,), branch=branch)
+        if P + B < L:
+            with drawn_as("coda"):
+                self.coda_residuals = Residuals(D, 2 * (L - P - B), ends=ends[2 * (P + B):], branch=branch)
+
+    def every_layer(self):
+        """Every Layer of the model: self.layers in order, then the layers
+        of each branch after the first (ModelConfig.branches)."""
+        yield from self.layers
+        for layers in getattr(self, "branches", ()):
+            yield from layers
+
     def train(self, mode=True):
         """nn.Module's; going back to training drops extend's recordings
         and the memory they hold, which training then has."""
@@ -585,7 +667,7 @@ class WPT(nn.Module):
             self._graph_hooks = [p.register_hook(partial(_kept, self, p)) for p in self.parameters()
                                  if p.requires_grad]
             self.compiled = {self.mtp: torch.compile(self.mtp, dynamic=False)}
-            for layer in self.layers:
+            for layer in self.every_layer():
                 self.compiled[layer] = (torch.compile(layer.attend, dynamic=False),
                                         torch.compile(layer.feed, dynamic=False))
             self.graphs = WindowGraphs(self)
@@ -616,7 +698,7 @@ class WPT(nn.Module):
         """Engram's canonical id of each token id, and with engram_word whether each starts a word
         (engram.canonical_ids, engram.word_starts)."""
         self.canonical.copy_(ids)
-        for grams in [layer.engram for layer in self.layers] + [self.memory_head]:
+        for grams in [layer.engram for layer in self.every_layer()] + [self.memory_head]:
             if grams is not None and grams.word:
                 if starts is None:
                     raise ValueError("engram_word needs the vocabulary's word starts (engram.word_starts)")
@@ -881,6 +963,8 @@ class WPT(nn.Module):
         last pass's the final hidden states; None otherwise."""
         if self.config.loop_kv:
             return self._recalled(idx, record, replay, sequence, features, exits)
+        if self.config.branches > 1:
+            return self._branched(idx, record, replay, sequence, features)
         canonical = self.canonical[idx]
         embedding = self._embed(idx)
         weights = self.config.pass_weights
@@ -935,6 +1019,52 @@ class WPT(nn.Module):
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
 
+    def _branched(self, idx, record, replay, sequence, features):
+        """_hidden, for a model with branches (ModelConfig.branches): the
+        prelude once, from the embedding; each branch from the prelude's
+        output; their outputs fused (Fusion); the coda once, from that. The
+        features may name no layer inside the branches, whose hidden state
+        is one per branch. No exits: one pass."""
+        P, B, L = self.config.branch_from, self.config.branch_layers, len(self.layers)
+        inside = [number for number in features if P < number < P + B]
+        if inside:
+            raise ValueError(f"features: the hidden states of layers {inside} are one per branch")
+        canonical, embedding = self.canonical[idx], self._embed(idx)
+        place = sequence.at(0)
+        run = partial(self._pass, idx=idx, canonical=canonical, embedding=embedding, record=record, replay=replay,
+                      sequence=place, loop=0, features=features)
+        start, found, bridge = embedding, {}, None
+        if P:
+            start, found, bridge = run(embedding, part=(self.prelude_residuals, self._numbered(range(1, P + 1))))
+        outputs = []
+        for k, part in enumerate(self._branch_parts()):
+            out, mine, given = run(start, bridge=bridge, part=part)
+            if k == 0:  # the branches' input, the one hidden state they share, is the same in each
+                found.update(mine)
+                first_bridge = given
+            outputs.append(out)
+        hidden = self.fusion(outputs)
+        if P + B < L:  # the bridge, made before the branches or at their input, is the same in each (ModelConfig)
+            hidden, after, _ = run(hidden, bridge=first_bridge,
+                                   part=(self.coda_residuals, self._numbered(range(P + B + 1, L + 1))))
+            found.update(after)
+        if L in features:
+            found[L] = hidden.float()
+        return hidden, torch.cat([found[number] for number in features], -1) if features else None, None
+
+    def _numbered(self, numbers):
+        """[(number, layer)] of self.layers for numbers (from 1)."""
+        return [(number, self.layers[number - 1]) for number in numbers]
+
+    def _branch_parts(self):
+        """(sums of Attention Residuals, [(number, layer)]) of each branch, in order."""
+        P, B = self.config.branch_from, self.config.branch_layers
+        numbers = range(P + 1, P + B + 1)
+        parts = [(self.residuals, self._numbered(numbers))]
+        for residuals, layers in zip(self.branch_residuals, self.branches):
+            parts.append((residuals, list(zip(numbers, layers))))
+        return parts
+
     def _traverse(self, ids, place, features):
         """One pass of a loop KV model over ids at place, as generation reads
         each token: from the embedding, its layers
@@ -973,7 +1103,7 @@ class WPT(nn.Module):
         return out if decay is None else torch.lerp(start.float(), out.float(), decay).to(out.dtype)
 
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
-              coda=False, memory=None, prelude=False):
+              coda=False, memory=None, prelude=False, part=None):
         """One pass through the layers the loop runs (every layer, without
         loop_layers), with prelude through the loop_from layers before them,
         or with coda through the layers after them, from its
@@ -981,7 +1111,9 @@ class WPT(nn.Module):
         features among its layers, the first half's output as the second
         half's exact layers read it, or the bridge given while the first
         half is not done). memory: what a pass after the first of a loop KV
-        model reads the earlier tokens through (Layer.attend)."""
+        model reads the earlier tokens through (Layer.attend). part: (the
+        sums of Attention Residuals, [(number, layer)]) to run instead, a
+        part of a model with branches (_branched)."""
         K, P = self.config.looped_layers, self.config.loop_from
         if coda:
             residuals, numbers = self.coda_residuals, range(P + K + 1, len(self.layers) + 1)
@@ -992,13 +1124,14 @@ class WPT(nn.Module):
             residuals, numbers = self.pass_residuals[loop - 1] if own else self.residuals, range(P + 1, P + K + 1)
         if not self.grown:  # before growing, its shallow layers alone, through their own sums (_Shallow)
             residuals, numbers = self._shallow_view(), self.config.shallow_layers
+        layers = [(number, self.layers[number - 1]) for number in numbers] if part is None else part[1]
+        residuals = residuals if part is None else part[0]
         sources = residuals.start(first, compiled=bool(self.compiled) and self._whole(sequence))
         recompute = self.recompute and self.training and torch.is_grad_enabled()
         found = {}
         handoff = None  # a sparse layer's exact layer runs in the same part (ModelConfig's loop_layers rule)
         first = None  # the first layer's values, which the layers after it mix in (ModelConfig.value_residual)
-        for place, number in enumerate(numbers):
-            layer = self.layers[number - 1]
+        for place, (number, layer) in enumerate(layers):
             attend, feed = self._sublayers(layer, sequence)
             j = 2 * place
             h = sources.input(j)
@@ -1222,7 +1355,7 @@ class WPT(nn.Module):
         Without balance (a step that locks BALANCING), the biases stay as
         they are and the step's scores are dropped. Rows made from their
         parts (tie_table) are made again."""
-        for layer in self.layers:
+        for layer in self.every_layer():
             if balance:
                 layer.experts.balance(reduce)
             else:

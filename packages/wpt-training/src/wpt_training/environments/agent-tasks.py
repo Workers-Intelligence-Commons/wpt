@@ -396,17 +396,18 @@ class Attempts(Environment):
 
 
 def routes_out(model, routes: Routes) -> dict:
-    """{(index of the layer, pass): its recorded choices, on the CPU}: the
+    """{(index of the layer in WPT.every_layer, pass): its recorded choices, on the CPU}: the
     routes of an attempt, without the model's modules, to send to another
     process."""
-    index = {layer.experts: number for number, layer in enumerate(model.layers)}
+    index = {layer.experts: number for number, layer in enumerate(model.every_layer())}
     return {(index[experts], loop): chosen.cpu() for (experts, loop), chosen in routes.chosen.items()}
 
 
 def routes_in(model, found: dict, device) -> Routes:
     """The Routes routes_out gave, on this process's model."""
     routes = Routes()
-    routes.chosen = {(model.layers[number].experts, loop): chosen.to(device)
+    layers = list(model.every_layer())
+    routes.chosen = {(layers[number].experts, loop): chosen.to(device)
                      for (number, loop), chosen in found.items()}
     return routes
 

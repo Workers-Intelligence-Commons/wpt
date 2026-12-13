@@ -33,6 +33,11 @@ m_L = n_layer / base_depth:
   width, as a readout does: rate times 1/m_N, and a router starts at
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
+- with branches (ModelConfig.branches), m_L counts the layers a token
+  goes through, a branch's once, and the fusion's parts take the rules
+  above as any other's: its projection W_F (K d_model -> d_model) the
+  hidden matrix's, so it starts at 1/sqrt(K) of its draw, and its norms a
+  vector's.
 
 The rules for width 256 and the depth of the reference are hypotheses of
 this work until a coordinate check and a sweep of rates at two widths

@@ -221,6 +221,25 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 
 
+def test_the_compute_of_a_token_counts_every_branch_s_layers_and_the_fusion():
+    model = {**MODEL, "d_model": 256, "attention_heads": 4, "expert_width": 128, "latent_width": 128,
+             "shared_width": 256, "window_layers": 2, "sparse_layers": 5, "residual_groups": 22}
+    vocab, window = 16384, 32768
+    plain = counts.layers_compute_per_token(model, window)
+    # two branches over every layer: each layer runs twice, and the fusion's norms and projection once
+    every = {**model, "branches": 2, "branch_layers": counts.layer_count(model)}
+    assert counts.layers_compute_per_token(every, window) == 2 * plain
+    fusion = 2 * 256 + 2 * 256 * 256
+    assert counts.compute_per_token(every, vocab, window) - counts.compute_per_token(model, vocab, window) == \
+        plain + 6 * fusion
+    # summed outputs need no projection; a branch of the first half's layers, between a prelude and a coda, costs
+    # less than every layer once more
+    summed = {**every, "branch_fusion": "sum"}
+    assert counts.parameters(every, 0)[0] - counts.parameters(summed, 0)[0] == 2 * 256 * 256
+    middle = {**model, "branches": 2, "branch_from": 1, "branch_layers": 3}
+    assert plain < counts.layers_compute_per_token(middle, window) < 2 * plain
+
+
 def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
     model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
     vocab, head = 16384, 6 * 16384 * 256
