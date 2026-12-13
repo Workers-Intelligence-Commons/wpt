@@ -4723,3 +4723,92 @@ or null experts on a model with no router, a loop on a model with layer
 losses or growth). Queue 6 runs `0328` through (train, its store, eval
 against `0309`'s store), `0329` parts, `0330` vocabgrow, `0331` grow, each
 evaluated against `0309` with seeds 2 and 3, from about 00:40.
+
+### Results of queue 6 (read 13/12, 10:20)
+
+Each against `0309` (2.5047 bits per byte on the hand-written texts)
+with seeds `0311` and `0312`, one seed, unless said. The verdict is `wpt
+eval`'s, which counts a gap only past three seed spreads of a difference.
+
+**I WAS WAITING, in effect: the GPU sat idle from 02:00 to 10:19.** Queue
+6 ended at 01:59 with nothing after it, because I ended the night's turn
+without lines past the four new trials. The queue is the place to keep
+long: from now on its last lines are seeds of the open trials, which
+always teach something.
+
+- **Removals, all as predicted, none refuted.** `0317` no TTT +0.003,
+  `0320` plain Muon +0.004, `0321` decay everywhere +0.004 (each
+  predicted within ±0.02); `0318` one residual group +0.031 (predicted
+  worse by 0.01 to 0.05); `0319` constant rate with averaging +0.055
+  (predicted worse by 0.02 to 0.06). All "not shown" at one seed. TTT,
+  NorMuon's row normalization and the selective decay each do nothing
+  visible here, and none saves enough footprint or compute to move the
+  cost-adjusted score (TTT's 2,368 parameters: under 0.001), so dropping
+  them is not run on seeds: what it would change is under any seed spread.
+- **`0325` hyperloop with decay 1/4: refuted.** 2.624, +0.119 against
+  `0309` and +0.007 against the plain loop `0324` (predicted 0.05 to 0.10
+  better than `0324`). Verdict: worse than `0309`. The loop's loss here
+  does not come from the drift of a pass's input. As written before it
+  ran, the loop over leading layers is closed at this size; the
+  remaining suspects (the looped first layer, the shared weights' rate)
+  are not worth a run while a loop costs 0.11 and the half depth it
+  replaces costs 0.03.
+- **`32-t100-half` on three seeds (`0323`, `0326`, `0327`).** Bits per
+  byte against the same seed's reference: +0.046, +0.049, +0.008, mean
+  +0.034; cost-adjusted: +0.001, +0.004, -0.037, mean -0.011. Predicted:
+  cost-adjusted within 0.02 of zero. Held. Seed 2's verdict is "worse",
+  on the end-of-text score alone. The last five (sparse) layers of the
+  reference are worth about what they weigh on the cost-adjusted score:
+  the reference's depth is not kept for its score, and a half-depth
+  reference is a trade-off, not a gain.
+- **`0328` through the store: refuted, a loss.** With its store (built
+  and fit as any store model) 2.4188 against `0309` + store 2.3399,
+  +0.079 (predicted 0.03 to 0.08 better). "Not shown" at one seed, but
+  at 2.3 seed spreads the wrong way. Rival readings: (a) the EM λ during
+  training sat far from the λ refit at use, so the weights learned to
+  lean on a mix they do not get; (b) leave-one-out counts at training
+  are weaker than the full counts the store gives at use on texts it
+  never counted, so the model learned to cover what the store will
+  cover; (c) the weights simply lost what they had to hold alone. The
+  model alone, evaluated in queue 7, sorts them: alone much worse than
+  `0309` alone (by 0.1 or more) fits (a) or (b); alone level with `0309`
+  says the store gradient did not move the weights and the loss is in
+  the mix.
+- **`0329` parts: as predicted.** 2.4938, -0.011 (predicted level, at
+  most -0.01). Starting a merged token's row from its parts helps at most
+  by about a hundredth at 100 tokens per parameter; not run on seeds,
+  since three seeds would not see 0.011.
+- **`0330` vocabgrow: outside its prediction, the wrong way.** 2.5200,
+  +0.015 (predicted -0.01 to -0.04). Not refuted by its written rule
+  (worse by 0.02, or no gain at 3 seeds): seeds 1 and 2 in queue 7.
+- **`0331` grow: just outside its prediction.** 2.5170, +0.012
+  (predicted 0.00 to -0.03). Seeds 1 and 2 in queue 7.
+- **`0322` delta2: the evaluation failed again**, on a second limit of
+  the trial's own layer: `wpt eval` reads texts of different lengths in
+  one pass, and a Gated DeltaNet's state could only be kept when every
+  row read all the pass's tokens. The padding after a row's own tokens
+  now changes nothing, so each row leaves its own state (commit
+  2a1352769a, with a test that fails without it). Its evaluation is the
+  last line of queue 7.
+
+**Queue 7 (started 10:19, about 80 minutes).** `0328`'s model alone
+against `0309`; `32-t100-grow` seeds 1 and 2 (`0332`, `0333`);
+`32-t100-vocabgrow` seeds 1 and 2 (`0334`, `0335`), each against the
+reference of its own seed; then the `0322` delta2 evaluation.
+
+**`0328` sorted from its own files, before queue 7 reads it.** The store
+fit (`store-build.json`) gives on 2M held-out tokens: `0328` alone 6.855
+bits per token, mixed 5.492; `0309` alone 6.252, mixed 5.335. The refit λ
+are close to `0309`'s (a few hundredths higher). So the weights did lean
+on the store (alone +0.60 bits per token) and the mix at use does not
+give it back (+0.16). The training loss says why: through-store training
+losses end near 3.0 to 3.6 nats (mixed, leave-one-out), while the same
+mix on held-out text is 3.81 nats, and a plain run's training loss sits
+at its validation loss. The store counted on the training tokens predicts
+them better than new text even with each place's own count left out:
+repeats within a document and near-copies across documents stay counted.
+Reading (b) above, as a hypothesis with this evidence; (a) is unlikely,
+since the refit λ barely moved. Next: cross-fitting, the store that a
+place is trained through counted only on the other half of the tokens
+(split by document, so no text counts for itself), so training sees the
+store as new text does.
