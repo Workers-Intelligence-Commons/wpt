@@ -5554,3 +5554,12 @@ at 0.032, a Zipf Markov chain of 1,024 tokens, CPU.
 The person's word: these mostly check what is already known; they want
 large changes of architecture, and said so again ("j'en ai marre de me
 répéter").
+
+**The person's answers (13/12, ~16:45).** The model of 2 or 3 layers at
+an equal footprint: yes, to prepare (depth bracketed at its floor, 1 or
+2 exact layers, the parameters moved to width). The index of the whole
+corpus with matches of any length: refused, "a hack", and the work
+"gives memory too much weight"; the large changes the person asks for
+are changes of the network's architecture, not stores beside it. The
+rule that every list of next trials holds such a change went into the
+skill (main).
