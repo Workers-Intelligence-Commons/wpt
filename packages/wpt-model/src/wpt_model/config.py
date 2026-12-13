@@ -631,13 +631,15 @@ class ModelConfig:
         multipliers (MULTIPLIERS), of Future Summary Prediction
         (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
         (BRANCHES) and of latent feedback (FEEDBACK), rebalance,
-        residual_streams and attention_start left out where they are off, so
-        a model that uses none of them is described as before they existed."""
+        residual_streams, attention_start and sentinels left out where they
+        are off, so a model that uses none of them is described as before
+        they existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)
-                 and not (key == "attention_start" and value == "plain")}
+                 and not (key == "attention_start" and value == "plain")
+                 and not (key == "sentinels" and value == 0)}
         if "multiplied" in found:
             found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:
