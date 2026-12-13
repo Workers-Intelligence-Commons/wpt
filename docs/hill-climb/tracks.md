@@ -5074,3 +5074,86 @@ the same parameters as the half.
   0.06 bits per byte if (a); level or worse if (b).
 - Refuted (a): no better than `0338` by one seed spread of a difference
   (0.034), together with `0339`.
+
+### What the published loops say, and the Loopback trial (13/12, afternoon)
+
+A search of the published loop work (sources read in full text unless
+marked; the figures are the search's reading, unchecked against our own
+reading of the papers):
+- At equal parameters, a looped model beats the same layers run once on
+  perplexity: *Reasoning with Latent Thoughts* (2025, arXiv 2502.17416,
+  1B on the Pile) 8.16 to 7.90 for 12 layers looped twice; *Parcae*
+  (2026, arXiv 2604.12946) 21.48 to 19.06 at 140M; *MoEUT* (2024, arXiv
+  2405.16039) 18.97 to 18.30 at 44M. Our 6-layer loop's loss against the
+  same 6 layers run once (+0.066) goes against all of them, so something
+  in our shape, not the idea, is suspect.
+- At equal depth (equal compute), no published loop beats the standard
+  model except with a prelude, a coda and passes decayed toward the
+  prelude's output: *Loopback* (2026, arXiv 2611.07226) at 191M ties the
+  standard model (2.6220 against 2.6234 nats) with 40% of its
+  non-embedding parameters, and gains 0.023 at 374M; its per-pass queries
+  add 0.003. That is the only route to a better cost-adjusted score here:
+  the depth kept, the stored layers cut.
+- A loop adds computation, not storage: *Ouro* (2025, arXiv 2510.25741)
+  measures about 2 bits per parameter, looped or not, at 1M to 40M
+  parameters, our scale; looped models trail on knowledge tests and win
+  on multi-step tasks (*Reasoning with Latent Thoughts*, *Closing the
+  Loop*, 2026, arXiv 2610.00673). This is reading (b), and it explains a
+  loop losing to more stored layers, not to the same layers run once.
+- What breaks loops in published work: no unshared prelude, no input
+  re-injected or decayed (*Closing the Loop*, *How Much Is One Recurrence
+  Worth?*, 2026, arXiv 2604.21106, which values each extra pass at r^0.46
+  blocks), post-norm, and the learning rate (lower in *Ouro* and Geiping
+  et al., 2025, arXiv 2502.05171; three times higher in *Loopback*). Our
+  leading-layer loop had no prelude and decayed toward the raw
+  embedding. Shared expert routers are not a suspect: a looped MoE sends
+  25 to 53% of tokens to other experts on its second pass (*Sparse Layers
+  are Critical to Scaling Looped Language Models*, 2026, arXiv
+  2605.09165, summary page only).
+
+**Built: `loop_from` and `loop_own_mix`** (branch `hill-loopback`). The
+first loop_from layers run once as a prelude, whose output is the loop's
+first source and h0 of the decay; each pass after the first can read
+Attention Residuals sums of its own, each starting, as the first pass's
+do, with its query at zero, a plain average (Loopback starts its
+per-pass queries at zero). Off by default; every existing order keeps its
+fingerprint.
+
+**`32-t100-loopback` and `32-t100-loopback-nomix` (written before they
+run).** Seven stored layers, window, exact, window, exact, then 3 sparse:
+the first window layer once (prelude), the exact and window layers after
+it 3 times (the loop, each pass after the first from h0 + 0.25 (out -
+h0)), then the exact layer and the 3 sparse layers once (coda): 1 + 6 +
+4 = 11 layer applications, as the reference's 11. The layout keeps the
+reference's mix of window and exact attention in the repeated part and
+its sparse tail in the coda; the layer kinds' rule (window layers on
+each side of an exact layer, then exact and sparse groups) allows no
+prelude of two window layers with an 11-application total from 7 layers.
+Residual groups 14, the full form at 7 layers; experts, TTT and rate as
+the reference. Counted: 896,054 parameters against the reference's
+1,093,754 (-18%), 220,726 active outside the table against 332,922;
+`-nomix` 512 fewer (the two later passes' own sums); compute per token
+within 0.1% of the reference's. The footprint term should fall by about
+0.024 (from the footprint's mean of held and read parameters), so the
+cost-adjusted score gains if bits per byte lose less than 0.024. (The
+brief's figure of 0.01 to 0.04 better was written before the count; this
+one replaces it.)
+- Mechanism: the prelude gives the loop an input that is already a
+  representation, not the raw embedding, and the decay keeps each pass's
+  input near it, so the shared exact and window layers see inputs like
+  those they learned on every pass; the coda keeps the reference's
+  sparse layers. Per-pass sums let each pass weigh its sources its own
+  way while the layers stay shared.
+- Predicted: `loopback` hand-written texts +0.00 to +0.03 against `0309`
+  (between the reference and the half's +0.046), cost-adjusted -0.024 to
+  +0.006; `-nomix` worse than `loopback` by 0.00 to 0.01 (under any seed
+  spread: it shows only if large).
+- Refuted: `loopback` no better on the cost-adjusted score than `0309`
+  (a bits-per-byte gap of +0.024 or more), which would say that at this
+  size even Loopback's shape does not give back the depth its stored
+  layers lose; one seed sorts, three decide (the predicted effect is
+  under one seed's minimum gap of 0.034).
+- What it changes: a win makes the loop a way to cut the footprint at
+  equal depth, to measure on seeds and then on wider models; a loss
+  beyond the prediction, with the synthetic control passing, leaves
+  reading (b) as the cause at this size.
