@@ -5199,3 +5199,27 @@ Loopback layout with each pass starting from the prelude's output and a
 per-token gate on the previous pass's message (64-wide bottleneck, a
 little under it at width 32), started closed, in place of the fixed
 decay. Its prediction is written once `0343`/`0344` are read.
+
+### Results of `0343` and `0344`, the Loopback shape (read 13/12, 14:30)
+
+- **`0343` loopback** (1 window layer once, 2 layers looped 3 times with
+  the decay 1/4 toward the prelude's output and each pass's own residual
+  sums, then 4 layers once; 11 applications from 7 stored layers, -18%
+  parameters): hand-written 2.5785, +0.074 against `0309`, footprint term
+  -0.0245, cost-adjusted +0.049, "worse". Predicted +0.00 to +0.03 and
+  -0.024 to +0.006: refuted, by 0.04 past the range at one seed.
+- **`0344` without each pass's own sums**: 2.6113, +0.107, cost-adjusted
+  +0.082, "worse". Each pass's own residual sums are worth 0.033 (about
+  one seed spread of a difference, one seed), in the direction the
+  plain-residual loop already showed.
+- Against the half depth (6 layers once, +0.046 with a footprint 0.031
+  lower): the Loopback model stores one layer more and runs 4 more
+  applications, and reads 0.028 worse. On text at this size, the extra
+  applications of shared layers did not buy what the layers they replace
+  gave.
+- What is left of the loop on text: the looped block here is layers 2
+  and 3, still near the start (the layout rule would not take a prelude
+  of two window layers with 11 applications from 7 layers), where every
+  published shape loops the middle. `0345` (seed 1) runs; seed 2 was
+  taken out of the queue, since one seed already lands 0.04 past the
+  prediction and the queue's GPU time goes to the Inkling shape.
