@@ -124,7 +124,7 @@ def model(**changes):
 
 @pytest.mark.parametrize("changes", [{}, {"canon_layers": True}, {"value_residual": True}, {"differential": True}, {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64},
                                      {"expert_pool": 3}, {"delta_layers": [1]}, {"token_matching": True},
-                                     {"hash_layers": 0}])
+                                     {"hash_layers": 0}, {"residual_streams": 4, "residual_groups": 12}])
 def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
     # (hidden state, next token) pairs as they come. On a GPU, BF16's
