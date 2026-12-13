@@ -96,6 +96,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         with torch.device("meta"):
             gated = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **depth)).parameters())
         assert gated >= everything and counts.parameters(depth, 32768) == (gated - tables, gated), size
+        # Multi-Gate Residuals: a query per sum instead of a query and a norm, and a gate per sublayer after the
+        # first n - 1 of each run of the layers (4 streams where every run has 8 sublayers or more)
+        streams = {**model, "residual_streams": 4 if min(config.residual_parts) >= 8 else 2,
+                   "residual_groups": 2 * config.n_layer, "depth_scale": "none", "grow_from": {}}
+        with torch.device("meta"):
+            gated = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **streams)).parameters())
+        assert counts.parameters(streams, 32768) == (gated - tables, gated), size
         # null experts: each routed layer's router scores them too, and they hold nothing else
         nulls = {**model, "null_experts": model.get("null_experts", 0) + 4}
         with torch.device("meta"):

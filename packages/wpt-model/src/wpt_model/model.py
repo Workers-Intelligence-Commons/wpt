@@ -9,6 +9,10 @@ Each layer is two sublayers, its attention and its experts, linked by
 Attention Residuals (residuals.py): each sublayer reads a weighted sum of
 the embedding and the earlier groups of sublayer outputs, and the output
 head reads one more. The sums run between the sublayers, outside them.
+With config.residual_streams, Multi-Gate Residuals (multigate.py) links
+them instead, under the same names and through the same calls: each
+sublayer reads a pool of n streams, and its output goes into every
+stream through a gate.
 
 The layers follow HySparse2's layout (config.layer_kinds; attention.py):
 the first half is window layers around one exact layer, the second half
@@ -134,6 +138,7 @@ from .graphs import WindowGraphs
 from .layers import EPS, FeedForward, ShortConv, compute_dtype
 from .optimizer import roles
 from .read_graphs import ReadGraphs
+from .multigate import MultiGate
 from .residuals import Residuals, Sources, group_ends
 from .sequence import WHOLE, Carried, Split
 from .ttt import changes
@@ -529,7 +534,9 @@ class WPT(nn.Module):
         L, K, P = config.n_layer, config.looped_layers, config.loop_from
         branch = transfer.branch(config)
         with drawn_as("residuals"):
-            if K == L:
+            if config.residual_streams:  # Multi-Gate Residuals instead, each run of the layers with streams of its own
+                self._multigate(config)
+            elif K == L:
                 self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups, branch=branch)
             else:  # the prelude's and the loop's sums end with their output's, the coda's with the head's; the
                 # groups cut where each part ends
@@ -541,7 +548,7 @@ class WPT(nn.Module):
                 if P:
                     with drawn_as("prelude"):
                         self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,), branch=branch)
-            if config.loop_own_mix:  # the sums of the passes after the first, each pass its own
+            if config.loop_own_mix and not config.residual_streams:  # the sums of the passes after the first, each pass its own
                 with drawn_as("passes"):
                     self.pass_residuals = nn.ModuleList(
                         Residuals(config.d_model, 2 * K, ends=self.residuals.ends, branch=branch) for _ in range(config.loops))
@@ -581,6 +588,22 @@ class WPT(nn.Module):
         transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
         if config.rebalance:  # the factors pinned before training, as after every update (rebalance.py)
             rebalance.rebalance(self)
+
+    def _multigate(self, config):
+        """Multi-Gate Residuals (ModelConfig.residual_streams, multigate.py) where Attention Residuals would be,
+        under the same names: the loop's (every layer, without loop_layers), the coda's and the prelude's, and
+        with loop_own_mix each later pass's own."""
+        D, n, L, K, P = config.d_model, config.residual_streams, config.n_layer, config.looped_layers, config.loop_from
+        self.residuals = MultiGate(D, 2 * K, n)
+        if K != L:
+            with drawn_as("coda"):
+                self.coda_residuals = MultiGate(D, 2 * (L - P - K), n)
+            if P:
+                with drawn_as("prelude"):
+                    self.prelude_residuals = MultiGate(D, 2 * P, n)
+        if config.loop_own_mix:
+            with drawn_as("passes"):
+                self.pass_residuals = nn.ModuleList(MultiGate(D, 2 * K, n) for _ in range(config.loops))
 
     def train(self, mode=True):
         """nn.Module's; going back to training drops extend's recordings

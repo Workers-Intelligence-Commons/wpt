@@ -98,7 +98,10 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     final norm and the multi-token prediction block), as _count counts them."""
     D = model["d_model"]
     H, c = model["attention_heads"], model["attention_head_dim"]
-    norm, mix = D, 2 * D  # a sum of Attention Residuals: its query and its norm's weight
+    streams = model.get("residual_streams", 0)
+    # a sum of Attention Residuals: its query and its norm's weight; with Multi-Gate Residuals, a pool: its query
+    norm, mix = D, D if streams else 2 * D
+    stream_gate = D + streams + 1  # a gate of Multi-Gate Residuals: its vector, its streams' biases and its forget slot's
     queries, keys = D * H * c + c, D * c + c  # each with its norm, per head or for the one key-value head
     read = H // 2 if model.get("differential") else H  # the heads the output reads: pairs when differential
     paired = 5 * c if model.get("differential") else 0  # a differential layer's four lambda vectors and its norm
@@ -153,12 +156,13 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     layers = []
     for number, kind in enumerate(layer_kinds(model), start=1):
         own = attention["delta" if number in model.get("delta_layers", ()) else kind]
-        count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix
+        gates = _gated(model, number) * stream_gate
+        count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix + gates
         count += memory(model) if kind != "sparse" else 0
         count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
         count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
         if model.get("loop_own_mix") and _looped(model, number):  # each later pass's own two sums, read by its
-            count += model["loops"] * 2 * mix                    # tokens (the compute counts each pass's as all's)
+            count += model["loops"] * (2 * mix + gates)          # tokens (the compute counts each pass's as all's)
         count += engram() if number in model["engram_layers"] else 0
         count += key_memory() if number in model.get("key_memory_layers", ()) else 0
         count += ttt if model.get("ttt", True) and _changes(number) else 0
@@ -190,6 +194,23 @@ def multipliers(model: dict, matrices: str, *shapes: tuple) -> int:
     if kind == "none" or (named is not None and matrices not in named):
         return 0
     return len(shapes) if kind == "scalar" else sum(rows + columns for rows, columns in shapes)
+
+
+def _gated(model: dict, number: int) -> int:
+    """How many of layer number's (from 1) two sublayers have a gate of
+    Multi-Gate Residuals (`residual_streams`, n streams): in each run of
+    the layers with streams of its own (every layer, or with loop_layers
+    the prelude, the loop and the coda), the first n - 1 sublayers fill
+    the streams and every later one gates; 0 without it."""
+    n = model.get("residual_streams", 0)
+    if not n:
+        return 0
+    start = 0  # the first layer of number's run, from 0
+    if model.get("loops") and model.get("loop_layers"):
+        before, looped = model.get("loop_from", 0), model["loop_layers"]
+        start = 0 if number <= before else before if number <= before + looped else before + looped
+    first = 2 * (number - 1 - start)
+    return sum(first + j >= n - 1 for j in (0, 1))
 
 
 def _looped(model: dict, number: int) -> bool:

@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from .attention import ROPE_DIMS
+from .multigate import forget_bias
 
 WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
 # the rules of how a loop's passes follow each other, each with its value when it is off: today's loop
@@ -133,6 +134,8 @@ class ModelConfig:
                                      # None: every one of them
     multiplier_rate: float = 1.0  # the multipliers' rate: AdamW's rate of vectors times this
     multiplier_decay: float = 0.02  # their weight decay: the order's times this (the paper's 2e-3 against 0.1)
+    residual_streams: int = 0  # above 0, Multi-Gate Residuals over this many streams links the sublayers instead of
+                               # Attention Residuals (multigate.py), residual_groups then at the full form; 0: none
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -150,13 +153,14 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", *LOOP_RULES, *TRANSFER, *MULTIPLIERS)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", *LOOP_RULES, *TRANSFER, *MULTIPLIERS)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
         problems += self._loop_problems()
         problems += self._transfer_problems()
         problems += self._multiplier_problems()
+        problems += self._stream_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -275,6 +279,40 @@ class ModelConfig:
         if self.multipliers == "none" or (self.multiplied is not None and matrices not in self.multiplied):
             return None
         return self.multipliers
+
+    def _stream_problems(self):
+        """Why residual_streams (Multi-Gate Residuals, multigate.py) cannot go with the rest of the config."""
+        n = self.residual_streams
+        if n == 0:
+            return []
+        if n < 2:
+            return ["residual_streams is 0, none, or at least 2 streams"]
+        problems = []
+        if self.residual_groups != 2 * self.n_layer:
+            problems.append(f"residual_streams links the sublayers instead of Attention Residuals, and its streams "
+                            f"fill from every early output as Attention Residuals' full form does: residual_groups "
+                            f"{2 * self.n_layer}, the full form, which it does not read")
+        if self.depth_scale != "none":
+            problems.append("residual_streams scales with depth through its gates' starting biases (its Eq. 14): "
+                            "depth_scale none")
+        if self.grow_from is not None:
+            problems.append("grow_from copies the sums of Attention Residuals into the grown layers: leave "
+                            "residual_streams out")
+        for sublayers in sorted(set(self.residual_parts)):
+            try:
+                forget_bias(sublayers, n)
+            except ValueError as error:
+                problems.append(f"{error} ({sublayers} sublayers in one run of the layers)")
+        return problems
+
+    @property
+    def residual_parts(self) -> tuple:
+        """The sublayers of each run of the layers that has sums or streams of its own: every sublayer, or with
+        loop_layers the prelude's (with loop_from), the loop's and the coda's."""
+        L, K, P = self.n_layer, self.looped_layers, self.loop_from
+        if not self.loops or K == L:
+            return (2 * L,)
+        return tuple(2 * part for part in (P, K, L - P - K) if part)
 
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
@@ -427,12 +465,13 @@ class ModelConfig:
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
-        multipliers (MULTIPLIERS) and rebalance left out where they are off,
-        so a model that uses none of them is described as before they existed."""
+        multipliers (MULTIPLIERS), rebalance and residual_streams left out
+        where they are off, so a model that uses none of them is described
+        as before they existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
-                 and not (key == "rebalance" and not value)}
+                 and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)}
         if "multiplied" in found:
             found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:
