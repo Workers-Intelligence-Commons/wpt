@@ -5730,3 +5730,9 @@ our cautious decay); *Bilateral Log-Linear Attention* (arXiv 2611.18974;
 long-context recall); *State Space Attention* (arXiv 2611.33625;
 bounded memory); *Manifold Pretraining Engineering* (arXiv 2611.38504;
 concept priors with answer-bearing targets).
+- **The person's word (13/12, ~18:40):** the Multi-Branch Transformer,
+  the Poisson-kernel start of attention and weight scale rebalancing are
+  to be tried. Brought back from "set aside": the denoising objectives
+  (corpora are repeated at times, so their gain under repetition
+  matters), MuonGS (the optimizer), Bilateral Log-Linear Attention (long
+  context) and State Space Attention (bounded memory). All are tracks.
