@@ -5736,3 +5736,13 @@ concept priors with answer-bearing targets).
   (corpora are repeated at times, so their gain under repetition
   matters), MuonGS (the optimizer), Bilateral Log-Linear Attention (long
   context) and State Space Attention (bounded memory). All are tracks.
+
+**Queue 9, width 128 at 5 tokens per parameter, "complete" (read 18:45).**
+Hand-written texts, bits per byte (held-out in brackets): rate 0.008
+2.9733 (2.1964); 0.016 **2.9590** (2.1556); 0.032 3.0140 (2.2374);
+0.064 3.3647 (2.5424); 0.128 still running. The best rate at width 128
+and 5 tokens per parameter is 0.016, with 0.008 next (+0.014 written,
++0.041 held-out); the bowl is steep above (+0.055 at 0.032, +0.406 at
+0.064) and shallow below. One seed each. The prediction is judged only
+when width 256 gives its own best rate (tomorrow); the shift from 5 to
+20 tokens per parameter at width 128 ends about 22:00.
