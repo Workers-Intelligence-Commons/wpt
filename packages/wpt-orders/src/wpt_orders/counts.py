@@ -107,12 +107,18 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # and the norm of its heads
     delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
     matching = (D * H * c, D * c) if model.get("token_matching") else (0, 0)  # the token's row, read by q and k
+    # the multipliers of q, k, v, the gate and the output
+    q, k, v, gate, out = ((H * c, D), (c, D), (c, D), (read * c, D), (D, read * c))
+    scales = {"window": multipliers(model, "attention", q, k, v, gate, out),
+              "exact": multipliers(model, "attention", q, k, v, out),
+              "sparse": multipliers(model, "attention", q, gate, out), "delta": 0}
     attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching),
                  "exact": queries + keys + D * c + read * c * D + paired + sum(matching),
                  "sparse": queries + gated + read * c * D + paired + matching[0], "delta": delta}
+    attention = {kind: count + scales[kind] for kind, count in attention.items()}
 
     def feed_forward(width, hidden):
-        return 3 * width * hidden
+        return 3 * width * hidden + multipliers(model, "shared", (hidden, width), (hidden, width), (width, hidden))
 
     def experts(hashed):
         L, E, n = model["latent_width"], model["expert_width"], model["n_experts"]
@@ -123,7 +129,10 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         capacity = 1 if hashed else model.get("shared_capacity", 1)
         if active:  # a token goes through the shared experts at the share capacity of the depth router's layers
             shared = round(shared * capacity)
+        G = model.get("expert_groups", 1)
         count = shared + 2 * D * L + L + 3 * routed * E * L + (D if capacity < 1 else 0)  # the depth router
+        count += multipliers(model, "latent", (L, D), (D, L))
+        count += routed * G * multipliers(model, "routed", (E, L // G), (E, L // G), (L // G, E))  # per expert
         token_norm = D if model.get("context_routing") else 0  # context routing's norm of the token's embedding
         return count if hashed else count + D * (chosen + nulls) * model.get("expert_groups", 1) + token_norm  # a router per group
 
@@ -171,6 +180,16 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
     # the loop's gates
     return layers, norm + multi_token + facets + memory_head + spelling + gates
+
+
+def multipliers(model: dict, matrices: str, *shapes: tuple) -> int:
+    """The parameters of the multipliers (`multipliers`, wpt_model.layers.Multipliers) of matrices of these
+    (rows, columns) shapes, of the kind `multiplied` names matrices ("attention", "shared", "latent" or
+    "routed"): one each when scalar, its rows and columns when vector, none when the model has none there."""
+    kind, named = model.get("multipliers", "none"), model.get("multiplied")
+    if kind == "none" or (named is not None and matrices not in named):
+        return 0
+    return len(shapes) if kind == "scalar" else sum(rows + columns for rows, columns in shapes)
 
 
 def _looped(model: dict, number: int) -> bool:

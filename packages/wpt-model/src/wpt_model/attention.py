@@ -65,7 +65,7 @@ import torch.nn.functional as F
 
 from .carry import Entries, Tail
 from .kernels import exact_attention, kernels, sparse_attention
-from .layers import EPS
+from .layers import EPS, linear
 from .sequence import WHOLE
 
 WINDOW = 128      # tokens a window layer reads, itself included; a sparse layer reads them too
@@ -259,14 +259,15 @@ class WindowAttention(nn.Module):
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
         read, self.differential = _paired(config, number)
-        self.q = nn.Linear(D, H * c, bias=False)
+        m = config.multiplier("attention")
+        self.q = linear(D, H * c, m)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
-        self.k = nn.Linear(D, c, bias=False)
+        self.k = linear(D, c, m)
         self.k_norm = nn.RMSNorm(c, eps=EPS)
-        self.v = nn.Linear(D, c, bias=False)
-        self.gate = nn.Linear(D, read * c, bias=False)
+        self.v = linear(D, c, m)
+        self.gate = linear(D, read * c, m)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
-        self.out = nn.Linear(read * c, D, bias=False)
+        self.out = linear(read * c, D, m)
         self.memory = _memory(config) if memory else None
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c, matches=matches)
@@ -345,13 +346,14 @@ class ExactAttention(nn.Module):
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
         read, self.differential = _paired(config, number)
+        m = config.multiplier("attention")
         self.chooses = chooses
-        self.q = nn.Linear(D, H * c, bias=False)
+        self.q = linear(D, H * c, m)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
-        self.k = nn.Linear(D, c, bias=False)
+        self.k = linear(D, c, m)
         self.k_norm = nn.RMSNorm(c, eps=EPS)
-        self.v = nn.Linear(D, c, bias=False)
-        self.out = nn.Linear(read * c, D, bias=False)
+        self.v = linear(D, c, m)
+        self.out = linear(read * c, D, m)
         self.memory = _memory(config)
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c)
@@ -409,11 +411,12 @@ class SparseAttention(nn.Module):
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
         read, self.differential = _paired(config, number)
-        self.q = nn.Linear(D, H * c, bias=False)
+        m = config.multiplier("attention")
+        self.q = linear(D, H * c, m)
         self.q_norm = nn.RMSNorm(c, eps=EPS)
-        self.gate = nn.Linear(D, read * c, bias=False)
+        self.gate = linear(D, read * c, m)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
-        self.out = nn.Linear(read * c, D, bias=False)
+        self.out = linear(read * c, D, m)
         self.matching = _matching(config, D, H, c, keys=False)  # its keys are the exact layer's
 
     def passes_on(self):

@@ -32,7 +32,14 @@ m_L = n_layer / base_depth:
 - the queries of Attention Residuals and the routers read a sum over the
   width, as a readout does: rate times 1/m_N, and a router starts at
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
-- AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
+- AdamW's epsilon times 1/m_N, so it stays below the gradients' size;
+- the multipliers of matrices (ModelConfig.multipliers, layers.Multipliers)
+  start at 1 and keep their rate whatever the width, as the norms' weights
+  do: each entry is a gain, AdamW moves it by about the rate per update
+  whatever its count, and the matrix it scales carries the width's rule
+  itself. Their rate is multiplier_rate times the vectors' and their
+  weight decay multiplier_decay times the order's, under either
+  parametrization, the one rule "standard" gives a parameter.
 
 The rules for width 256 and the depth of the reference are hypotheses of
 this work until a coordinate check and a sweep of rates at two widths
@@ -47,6 +54,7 @@ from dataclasses import dataclass
 import torch
 
 from .experts import Experts
+from .layers import Multipliers
 from .residuals import Mix
 
 STANDARD, COMPLETE = "standard", "complete"
@@ -96,12 +104,15 @@ def rule(config, role, kind, shape):
     """The Rule of one parameter: role as optimizer.roles names it
     ("matrix", "vector", "table"), kind "router", "mix" (a query of
     Attention Residuals), "vocabulary" (the embedding's or the output
-    head's table), "tied" (the one table of both) or None, shape the parameter's shape (a matrix's
+    head's table), "tied" (the one table of both), "multiplier" (a
+    matrix's learned scale) or None, shape the parameter's shape (a matrix's
     rows are its outputs, its columns its inputs; a stack of matrices
     reads its last two)."""
+    m = width_ratio(config)
+    if kind == "multiplier":  # under "standard" too: its own rate and decay (ModelConfig.multiplier_rate)
+        return Rule(rate=config.multiplier_rate, decay=config.multiplier_decay, eps=1 / m)
     if config.parametrization == STANDARD:
         return Rule()
-    m = width_ratio(config)
     if kind == "router":
         return Rule(start=m ** -0.5, rate=1 / m, eps=1 / m)
     if kind == "mix":
@@ -118,15 +129,17 @@ def rule(config, role, kind, shape):
 
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
-    routers' weights, the queries of Attention Residuals and the
-    vocabulary's tables."""
+    routers' weights, the queries of Attention Residuals, the
+    vocabulary's tables and the multipliers of matrices."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
     if isinstance(model.embedding, torch.nn.Embedding):
         found[id(model.embedding.weight)] = "vocabulary"
     for module in model.modules():
-        if isinstance(module, Mix):
+        if isinstance(module, Multipliers):
+            found.update((id(p), "multiplier") for p in module.parameters())
+        elif isinstance(module, Mix):
             found[id(module.query)] = "mix"
         elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
@@ -155,7 +168,7 @@ def start(model, config, roles):
 
 def scales(model, config, roles):
     """{id(parameter): (rate, decay, eps)} for NorMuonAdamW, or None under
-    "standard", where every parameter keeps the order's."""
-    if config.parametrization == STANDARD:
+    "standard" without multipliers, where every parameter keeps the order's."""
+    if config.parametrization == STANDARD and config.multipliers == "none":
         return None
     return {key: (r.rate, r.decay, r.eps) for key, r in rules(model, config, roles).items()}

@@ -41,6 +41,7 @@ import torch.nn as nn
 from .attention import ExactAttention, SparseAttention, WindowAttention
 from .engram import Engram
 from .key_memory import KeyMemory
+from .layers import Multipliers
 from .spelling import Spelling
 
 NEWTON_SCHULZ = [(3.4445, -4.7750, 2.0315)] * 8 + [(2.0, -1.5, 0.5)] * 2  # DeepSeek-V4's hybrid steps
@@ -70,8 +71,9 @@ def roles(module: nn.Module, vectors=()):
     gate projections, one per routed expert, one elsewhere (the one
     key-value head's projections among them). Role "vector" (AdamW): the
     parameters given in vectors, those of fewer than 2 dimensions (norms,
-    biases, sinks, gating factors, the queries of Attention Residuals) and
-    the convolutions. Role "table": Engram's tables. view is None for the
+    biases, sinks, gating factors, the queries of Attention Residuals), the
+    convolutions and the multipliers of matrices (layers.Multipliers, one
+    per routed expert in a stack). Role "table": Engram's tables. view is None for the
     last two."""
     heads, chosen, tables = {}, {id(p) for p in vectors}, set()
     for part in module.modules():
@@ -81,6 +83,8 @@ def roles(module: nn.Module, vectors=()):
                 heads[id(part.gate.weight)] = part.gate.weight.shape[0] // part.head_dim
         elif isinstance(part, nn.Conv1d):
             chosen.add(id(part.weight))
+        elif isinstance(part, Multipliers):
+            chosen.update(id(p) for p in part.parameters())
         elif isinstance(part, Engram):
             tables.update(id(table.weight) for table in part.tables)
         elif isinstance(part, Spelling):  # its table, read a few rows per token as Engram's are

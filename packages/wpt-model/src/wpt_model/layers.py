@@ -67,14 +67,88 @@ def _fused_situ():
     return _situ or None
 
 
-class FeedForward(nn.Module):
-    """One SiTU-GLU feed-forward block: width -> hidden -> width."""
+class Multipliers(nn.Module):
+    """The learned scale of a matrix, or of each matrix of a stack
+    (Learnable Multipliers, arXiv 2601.04890, its Eqs. 2 and 3): "scalar",
+    W -> s W; "vector", W_ij -> r_i W_ij c_j, r one per row (output) and c
+    one per column (input). Each starts at 1, so the matrix starts as it
+    would without them. shape: the matrix's, or the stack's (..., rows,
+    columns); s is then (..., 1), r (..., rows) and c (..., columns).
 
-    def __init__(self, width, hidden):
+    Called on the weight, it returns the matrix the layer computes with:
+    the product is taken on the weight, not on the activations, so what a
+    layer computes is one matrix, which a model shipped without
+    multipliers could hold merged (the paper's inference form).
+
+    Why under NorMuon: NorMuon sets the size of every update of W (each
+    row to the same running RMS, the whole matrix to UPDATE_RMS), so the
+    gradient's size never reaches W, and W's norm settles where its updates
+    and its weight decay balance, not where the loss wants it; the paper
+    finds the same of Adam and Muon. The multipliers give the scale back to
+    the loss: s, r and c are trained by AdamW (optimizer.roles' vectors),
+    whose step follows each one's own gradient, sum_j W_ij c_j G_ij for
+    r_i, a whole row's. NorMuon's row normalization makes every row of W
+    move alike; r then sets each row's size, which NorMuon cannot. An
+    update of W changes r_i W_ij c_j by r_i c_j times NorMuon's step, so the
+    change stays the same share of the scaled matrix. Their own weight
+    decay, small (ModelConfig.multiplier_decay), pulls them toward 0 and
+    settles the symmetries the paper names: a scale that a norm after the
+    matrix cancels (the queries' and keys' rows, read through q_norm and
+    k_norm), or that two multipliers share (a row of one matrix and the
+    column of the next)."""
+
+    def __init__(self, kind, shape):
         super().__init__()
-        self.gate = nn.Linear(width, hidden, bias=False)
-        self.up = nn.Linear(width, hidden, bias=False)
-        self.down = nn.Linear(hidden, width, bias=False)
+        *lead, rows, columns = shape
+        self.kind = kind
+        if kind == "scalar":
+            self.scale = nn.Parameter(torch.ones(*lead, 1))
+        else:
+            self.rows = nn.Parameter(torch.ones(*lead, rows))
+            self.columns = nn.Parameter(torch.ones(*lead, columns))
+
+    def forward(self, weight):
+        if self.kind == "scalar":
+            return weight * self.scale[..., None].to(weight.dtype)
+        return weight * self.rows[..., :, None].to(weight.dtype) * self.columns[..., None, :].to(weight.dtype)
+
+
+class Linear(nn.Linear):
+    """nn.Linear without a bias whose weight is read through its
+    Multipliers (scaled). Its weight is drawn as nn.Linear's, so a model
+    with multipliers starts from the same weights as one without."""
+
+    def __init__(self, width, out, multipliers):
+        super().__init__(width, out, bias=False)
+        self.multipliers = Multipliers(multipliers, self.weight.shape)
+
+    def scaled(self):
+        return self.multipliers(self.weight)
+
+    def forward(self, x):
+        return F.linear(x, self.scaled())
+
+
+def linear(width, out, multipliers=None):
+    """A matrix width -> out without a bias: nn.Linear, or with multipliers
+    ("scalar" or "vector") a Linear that learns its scale."""
+    return nn.Linear(width, out, bias=False) if multipliers is None else Linear(width, out, multipliers)
+
+
+def scaled(module):
+    """The weight a linear module computes with: a Linear's through its multipliers, else its own."""
+    return module.scaled() if isinstance(module, Linear) else module.weight
+
+
+class FeedForward(nn.Module):
+    """One SiTU-GLU feed-forward block: width -> hidden -> width.
+    multipliers: each matrix's (linear), or None."""
+
+    def __init__(self, width, hidden, multipliers=None):
+        super().__init__()
+        self.gate = linear(width, hidden, multipliers)
+        self.up = linear(width, hidden, multipliers)
+        self.down = linear(hidden, width, multipliers)
 
     def forward(self, x):
         return self.down(situ_glu(self.gate(x), self.up(x)))
