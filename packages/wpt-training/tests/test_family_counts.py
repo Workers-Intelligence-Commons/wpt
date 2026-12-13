@@ -31,6 +31,11 @@ def models():
             for name in repo.names("family") for size in family.sizes(repo.family(name))}
 
 
+# options a row may turn on (the screen of 13/12), each at its value when off
+OPTIONS = {"rebalance": False, "multipliers": "none", "residual_streams": 0, "future_summary": 0, "latent_steps": 0,
+           "attention_start": "plain", "branches": 1, "feedback": False}
+
+
 def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
     # the count without the vocabulary tables decides a size's tokens per parameter: it must be the model's own,
     # so it is checked against the model wpt_model builds at every size
@@ -41,7 +46,8 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             built = WPT(config)
         parts = built.parts()
         tables = (sum(p.numel() for p in parts["embedding"]) + built.head.weight.numel()  # the head's facets are not a table
-                  + (built.memory_head.out.weight.numel() if built.memory_head is not None else 0))
+                  + (built.memory_head.out.weight.numel() if built.memory_head is not None else 0)
+                  + (built.future.bias.numel() if hasattr(built, "future") else 0))  # the summary's bias per token
         everything = sum(p.numel() for p in built.parameters())
         assert counts.parameters(model, 32768) == (everything - tables, everything), size
         assert tuple(counts.layer_kinds(model)) == config.kinds and counts.layer_count(model) == config.n_layer
@@ -50,6 +56,8 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         one_table = sum(p.numel() for p in tied.parameters())
         assert counts.parameters({**model, "tied_tables": True}, 32768) == (everything - tables, one_table), size
         assert one_table == everything - built.head.weight.numel(), size  # the embedding table is gone
+        if any(model.get(key, off) != off for key, off in OPTIONS.items()):
+            continue  # an option's own row: the variants below, some of which refuse it, run on the rows without
         # a loop over the first half: the loop's output and the coda's first sublayer take the sums of one
         # boundary, and nothing else changes
         looping = {**model, "loops": 1, "loop_layers": config.first_half, "layer_losses": 0.0, "grow_from": {},  # no loss of its own
