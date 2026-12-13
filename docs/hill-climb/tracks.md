@@ -5000,3 +5000,64 @@ parameters, each with the same change.
 - Refuted (a) when the loop is not better than the half by one seed
   spread of a difference; then (b) stands as the reading, and the loop
   is closed on text below the sizes where its published gain was seen.
+
+### Everything paused while the work turns to loops (asked by the person, 13/12, ~13:00)
+
+The person asks to put every other track on pause and to dig into loops:
+if a loop gives back the depth it replaces, it must win on the
+cost-adjusted score, since it weighs less (the 6-layer loop's footprint
+term is 0.031 below the reference's). On 2-hop induction it does; on text
+it does not (+0.112). The seeds of `32-t100-through-split` were taken out
+of queue 8 before they started. What each paused track holds, so that
+none is lost:
+
+1. **The vocabulary trials** (`32-t100-v4k`, `32-t100-v64k`,
+   `32-t100-classes`). Wait for the person's word that the depot's server
+   is free. Then: learn each vocabulary there with `~/wpt-hill-tools/
+   learn.py` (nice, `taskset -c 2-7,10-15`), from the family's snapshot,
+   shares and 10 GB sample; set `total_tokens` from each vocabulary's
+   bytes per token on the training texts so each reads 367,423,007 bytes
+   (the reference: 3.359 bytes per token); queue with `--corpus
+   c5f8360e`. Predictions written above (4,096 gains on the cost-adjusted
+   score; 65,536 loses on both; classes -0.02 to -0.05). Side doubt: the
+   vocabulary's sample holds `\r\n` line ends the corpus texts do not.
+2. **Training through the store, cross-fitted** (`32-t100-through-split`,
+   `0336`): +0.028 against `0309` + store, one seed, after +0.079 with
+   leave-one-out (`0328`). To close it on its written rule: seeds 1 and
+   2 (train with `--seed 1`/`--seed 2`, `scripts/build_store.py`, eval
+   against `cobaye-0310-32-t100-seed1-store` and
+   `cobaye-0311-32-t100-seed2-store` with the other stores as seeds).
+   Reading left open: what the weights give up for the store costs as
+   much as the store gives back.
+3. **The store's prediction given to the model as input** and **tables
+   keyed by the last tokens' ids moved to storage and grown 100 times**
+   (candidates 2 and 3 of "Large architecture changes"): never built.
+   Ruled out by the person for now, with the other memory ideas.
+4. **The store's own open questions** (`counted-ngram-store.md`, Open):
+   the whole battery on a store model, a second size, the store as soft
+   targets, the pruned store under the storage rate.
+5. **The vocabulary curriculum as published** (a first stage that reads
+   and predicts the smaller vocabulary, arXiv 2502.17910, unchecked):
+   our tied-rows version showed nothing (mean -0.015 on three seeds); the
+   published one is not tested.
+6. **The start of rows from their parts** (`0329`, -0.011, one seed) and
+   **growth in depth** (mean -0.006 on three seeds): both read as speed
+   gains washed out at 100 tokens per parameter; to test where a model
+   reads few tokens per parameter (for example 10 to 20).
+7. **The half depth** (mean cost-adjusted -0.011 on three seeds): a
+   trade-off, not a gain; it becomes a candidate reference only if the
+   loops or another change make the deeper model pay.
+8. **The removals with no visible effect** (TTT, NorMuon's row
+   normalization, the selective decay; one seed each): candidates to drop
+   only if they cost compute that shows; none does now.
+9. **Gated DeltaNet** (`0322`, +0.004): neutral here; version 2 built
+   only if version 1 gains, and published gains start near 300M.
+10. **Hyperloop's remaining suspects** (the looped first layer kept
+    unshared): now part of the loop track below.
+
+What the loop track starts from: the code works (synthetic control), the
+rate is not the cause (`0337`), the decay is not (`0325`), and queue 8
+runs the half and the loop with one residual group and hashed experts
+(`0338`, `0339`) to test reading (a) against (b). A search of the
+published loop work is running; its findings and the next loop trials
+are written here before they run.
