@@ -561,8 +561,13 @@ class TextWindows(Environment):
 
     def batch(self, step, model, strategy):
         stage = self.stage_list[self.index]
-        if not isinstance(self.train_tokens, ShardStream):  # pass_starts for a method that reads the tokens' places
-            return self._split(self._ahead(step, stage), self._starts(step, stage))
+        if not isinstance(self.train_tokens, ShardStream):
+            # pass_starts, for a method that reads the tokens' places: read from the walk before _ahead starts
+            # the next draw, which reads the walk on its own thread
+            if self.drawing is not None:
+                self.drawing[1].result()
+            starts = self._starts(step, stage)
+            return self._split(self._ahead(step, stage), starts)
         starts = self._starts(step, stage)
         stream, total, found, base, joined = self.train_tokens, len(self.train_tokens), [], None, None
         for start in starts:  # the shards in use from a window's token file on, kept while they hold the next ones
