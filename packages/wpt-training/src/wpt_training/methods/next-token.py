@@ -59,7 +59,16 @@ token's id read each bag's last token's (wpt_model's _ids). Evaluations stay
 on tokens. Every stage the first phase reaches needs windows a multiple of
 superposition_bag long; through_store is refused with it, and so are
 a model's future_summary and latent_steps, which read one token at each
-place.
+place, and its window_memory, which keeps chunks of tokens.
+
+memory_soft: for a model with a window memory (ModelConfig.window_memory),
+the share of the step's updates (rounded half up) in which it reads its
+memory softly, every chunk outside the window weighed by the scorer's
+log weights, lambda rising to 1 and tau falling from 1 to 0.05; the
+updates after it read the retained chunks alone, the evicted chunk drawn
+at a temperature of 1 times 0.99 every 128 of them (wpt_model.window_memory's
+phase). 0: hard from the first update. A model without a window memory
+ignores it.
 
 grow_at: for a model grown in depth (ModelConfig.grow_from), the share of
 the step's updates it trains on its shallow layers; after that many
@@ -111,7 +120,7 @@ READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
             "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
             "grow_at": 0.0, "superposition_bag": 0, "superposition_share": 0.0,
-            "feedback_passes": [1], "feedback_jitter": 0.02, "feedback_mixin": True}
+            "feedback_passes": [1], "feedback_jitter": 0.02, "feedback_mixin": True, "memory_soft": 0.0}
 GOLDEN = (math.sqrt(5) - 1) / 2  # the golden ratio's inverse: u times it, modulo 1, spreads the updates evenly
 
 
@@ -130,6 +139,9 @@ def check(settings):
     rows = settings["parts_rows"]
     if type(rows) is not int or (rows != 0 and rows < 513):
         raise ValueError(f"parts_rows {rows!r}: 0 (off) or the free rows, from the 513 no merge makes")
+    if type(settings["memory_soft"]) not in (int, float) or not 0 <= settings["memory_soft"] <= 1:
+        raise ValueError(f"memory_soft {settings['memory_soft']!r}: the share of the step's updates that read the "
+                         "window memory softly, from 0 to 1")
     if type(settings["parts_free"]) not in (int, float) or not 0 <= settings["parts_free"] <= 1:
         raise ValueError(f"parts_free {settings['parts_free']!r}: the share of the step's updates after which "
                          "every row is free, from 0 to 1")
@@ -221,7 +233,8 @@ class NextToken(TextMethod):
         config = getattr(model, "config", None)
         for name, why in (("future_summary", "Future Summary Prediction's head reads one token at each place"),
                           ("latent_steps", "the latent steps' halting penalty reads the probability of one target "
-                                           "token")):
+                                           "token"),
+                          ("window_memory", "the window memory keeps chunks of 16 tokens at their own places")):
             if getattr(config, name, 0):
                 raise StepFailed(f"superposition_bag with the model's {name}: a place is a bag of tokens, and {why}: "
                                  "leave one of them out")
@@ -346,6 +359,7 @@ class NextToken(TextMethod):
 
     def _start(self, model):
         self._started = True
+        self._read_memory()
         if self.settings["parts_start"] and self.next_step == 1:
             model.start_table_from_parts()
         if self.settings["parts_rows"] and self.next_step <= self._tied_until():
@@ -360,9 +374,17 @@ class NextToken(TextMethod):
         share = self.settings["grow_at"]
         return max(1, math.floor(share * self.steps + 0.5)) if share else None
 
+    def _read_memory(self):
+        """How the next update reads the model's window memory, if it has one."""
+        if getattr(self.model, "memory_scorer", None) is not None:
+            from wpt_model.window_memory import phase
+            soft = math.floor(self.settings["memory_soft"] * self.steps + 0.5)
+            self.model.memory_phase = phase(soft, self.next_step)
+
     def after_update(self, step):
         self.next_step = step + 1
         self._weigh_mtp()
+        self._read_memory()
         self.pass_index = 0
         if self.store is not None:
             strategy = self.strategy

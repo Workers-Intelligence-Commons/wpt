@@ -84,7 +84,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .carry import Entries, Tail
+from .carry import Entries, State, Tail
 from .kernels import exact_attention, kernels, reference_only, sparse_attention
 from .layers import EPS, linear, rescaled, scaled
 from .sequence import WHOLE
@@ -410,9 +410,12 @@ def _plus(made, matching, rows, part):
 class WindowAttention(nn.Module):
     """A window layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, memory=True, mixes=False, number=1, matches=True):
+    def __init__(self, config, memory=True, mixes=False, number=1, matches=True, retains=True):
         """memory: whether it has a Memory in a loop KV model (the
-        multi-token prediction block's has none). mixes: whether its values
+        multi-token prediction block's has none). retains: whether it reads
+        the chunks the model keeps when it has a window memory
+        (ModelConfig.window_memory, window_memory.py; the multi-token
+        prediction block's does not). mixes: whether its values
         mix in the first layer's (ModelConfig.value_residual). number: its
         layer's, which sets a differential pair's lambda_init. matches:
         whether its queries and keys read the token's row when the model
@@ -441,10 +444,17 @@ class WindowAttention(nn.Module):
             with torch.no_grad():
                 self.out.weight.mul_(gamma.repeat_interleave(c))  # head h's columns h c .. (h + 1) c - 1
         self.probe = _probe(config, "window", D, H, c)
+        # g: a learned key per slot of the window memory, starting at zero; None without the memory
+        M = getattr(config, "window_memory", 0) if retains else 0
+        self.slot_keys = nn.Parameter(torch.zeros(M, c)) if M else None
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
-        in a loop KV model, also those its Memory made of them."""
+        in a loop KV model, also those its Memory made of them. With a
+        window memory, those of its last WINDOW tokens, where the next
+        candidate is taken from, and those of its slots (carry.State)."""
+        if self.slot_keys is not None:
+            return {"window": Tail(WINDOW), "slots": State()}
         return {"window": Tail(WINDOW - 1), **({} if self.memory is None else {"memory": Tail(WINDOW - 1)})}
 
     def queries(self, x, positions, rows=None):
@@ -468,8 +478,10 @@ class WindowAttention(nn.Module):
             o = self.differential(o)
         return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
-    def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None):
-        """(B, T, D) -> (B, T, D). first: the first layer's values at these
+    def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None, retained=None):
+        """(B, T, D) -> (B, T, D). retained: the model's decisions of which
+        chunks its window memory keeps (window_memory.Retention), which a
+        layer with slot keys reads. first: the first layer's values at these
         tokens (entries). rows: the tokens' rows of the vocabulary table, or
         None (queries). sequence: where these tokens sit in the
         window (sequence.py). memory: in a pass after the first of a loop KV
@@ -487,6 +499,8 @@ class WindowAttention(nn.Module):
         q = self.queries(x, positions, rows)
         if getattr(sequence, "steps", 0):  # a latent step (latent.py)
             return self.output(self._stepped(q, entries, sequence, positions), x)
+        if self.slot_keys is not None:
+            return self.output(self._remembered(q, entries, positions, sequence, retained), x)
         start = sequence.start
         probe = None if self.probe is None else rotate(self.probe(x), positions)  # turned as the queries are
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda and probe is None
@@ -528,6 +542,26 @@ class WindowAttention(nn.Module):
             return sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5,
                                     steps * WINDOW)
         return stepped_window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5, steps, m)
+
+    def _remembered(self, q, entries, positions, sequence, retained):
+        """The heads (B, T, H, c) of a layer with a window memory
+        (window_memory.memory_attention), and what it leaves its slots."""
+        from .window_memory import CHUNK, left, memory_attention
+        B, T = entries.shape[:2]
+        c, width = self.head_dim, self.slot_keys.shape[0] * CHUNK * 2 * self.head_dim
+        counts = getattr(sequence, "counts", None)  # a cache's reading: row b's first counts[b] tokens are its own
+        count = (entries.new_full((B, 1, 1), T, dtype=torch.float32) if counts is None
+                 else counts.to(entries.device, torch.float32).view(B, 1, 1))
+        slots = sequence.before(self, "slots", torch.cat([entries.new_zeros(B, 1, width, dtype=torch.float32), count],
+                                                         -1)).view(B, -1, 2 * c).to(entries.dtype)
+        table = sequence.joined(self, "window", entries)
+        positions = positions.expand(B, T)
+        start = positions[:, 0]
+        o = memory_attention(q, table, slots, positions, start, retained, self.slot_keys, self.sink, c ** -0.5)
+        if sequence is not WHOLE:  # what the pass leaves its slots, for the next one
+            kept = left(table, slots, start, retained).flatten(1).float()[:, None]
+            sequence.before(self, "slots", torch.cat([kept, count], -1))
+        return o
 
 
 class ExactAttention(nn.Module):

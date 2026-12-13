@@ -120,6 +120,8 @@ class ModelConfig:
     rebalance: bool = False  # Weight Scale Rebalancing (rebalance.py): a diagonal of scales between each attention's
                              # values and output and inside each feed-forward block, which training's rebalancing
                              # fills with the scales it takes off the weights it pins to a fixed norm
+    window_memory: int = 0  # above 0, every window layer also reads this many chunks of 16 tokens kept from before its
+                            # window, chosen by a scorer of its own (State Space Attention, window_memory.py); 0: none
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
     loop_decay: float | None = None  # lambda: a pass after the first starts from h0 + lambda (out - h0), h0 the
                                      # first pass's first source, out the pass before's output; None: from out
@@ -204,7 +206,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -297,6 +299,7 @@ class ModelConfig:
             problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
                             "layers")
         problems += self._sentinel_problems()
+        problems += self._memory_problems()
         problems += self._grow_problems()
         problems += self._feedback_problems()
         if problems:
@@ -576,6 +579,29 @@ class ModelConfig:
             problems.append("layer_losses reads each layer of one pass, and feedback makes several")
         return problems
 
+    def _memory_problems(self):
+        """Why window_memory cannot go with the rest of the config, one sentence each."""
+        if not self.window_memory:
+            return []
+        if self.window_memory < 0:
+            return ["window_memory is the chunks each window layer keeps: at least 0, 0 for none"]
+        problems = []
+        if self.d_model % 8:
+            problems.append("window_memory's scorer is half as wide as the model in 4 heads: d_model a multiple of 8")
+        if self.vocab_size > 2 ** 24:
+            problems.append("window_memory keeps its chunks' ids in a cache of FP32 values: a vocabulary of at most "
+                            "2^24 ids")
+        if self.loop_kv:
+            problems.append("window_memory keeps a window layer's own keys and values, and loop_kv's later passes "
+                            "read keys and values made of the pass before: leave one of them out")
+        if self.latent_steps or self.branches > 1 or self.feedback:
+            problems.append("window_memory decides once per pass over the layers which chunks they keep, and "
+                            "latent_steps, branches and feedback run them in passes of their own: leave them out")
+        if WINDOW in self.parallax:
+            problems.append("window_memory's window layers read their chunks without parallax's probe: leave "
+                            "window out of parallax")
+        return problems
+
     def _grow_problems(self):
         """Why grow_from cannot go with the rest of the config, one sentence each."""
         if self.grow_from is None:
@@ -664,16 +690,17 @@ class ModelConfig:
         multipliers (MULTIPLIERS), of Future Summary Prediction
         (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
         (BRANCHES), of latent feedback (FEEDBACK) and of the log-linear
-        layers (LOGLINEAR), rebalance,
-        residual_streams, attention_start and sentinels left out where they
-        are off, so a model that uses none of them is described as before
-        they existed."""
+        layers (LOGLINEAR), rebalance, residual_streams, attention_start,
+        sentinels, parallax and window_memory left out where they are off,
+        so a model that uses none of them is described as before they
+        existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)
                  and not (key == "attention_start" and value == "plain")
-                 and not (key == "sentinels" and value == 0)}
+                 and not (key == "sentinels" and value == 0) and not (key == "parallax" and not value)
+                 and not (key == "window_memory" and value == 0)}
         if "multiplied" in found:
             found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:

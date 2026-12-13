@@ -29,7 +29,8 @@ leaves (the tails after the pass, the scores, the hidden states) is copied
 out, so a cache never holds memory that the next replay writes over.
 
 Readings that record routes, a cache that holds nothing yet, a model in
-training mode, a loop KV model and any device but CUDA read as they come.
+training mode, a loop KV model, a model with a window memory and any device
+but CUDA read as they come.
 
 Calls records any call of tensors whose shapes stay the same, the same
 way: the drafter's backbone, whose sampling then runs as it comes.
@@ -63,7 +64,7 @@ class ReadGraphs:
         return (ids.is_cuda and torch.version.hip is None and not model.training and cache.routes is None
                 and bool(cache.text.values) and cache.text.pending is None and not model.config.loop_kv
                 and not model.config.latent_steps and model.memory_head is None and model.store is None
-                and model.feedback is None)
+                and model.feedback is None and not model.config.window_memory)
 
     def extend(self, model, ids, cache, counts, undoable, features):
         """WPT.extend's result, through a recording of its key, recorded

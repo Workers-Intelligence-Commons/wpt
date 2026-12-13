@@ -179,6 +179,11 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
                 fusing = WPT(ModelConfig(vocab_size=32768, block_size=32768, **fed))
             fusing = sum(p.numel() for p in fusing.parameters())
             assert fusing > everything and counts.parameters(fed, 32768) == (fusing - tables, fusing), size
+        # a window memory: its scorer, and each window layer's key per slot (not loop KV's)
+        remembering = {**model, "window_memory": 4, "loop_kv": False}
+        with torch.device("meta"):
+            kept = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **remembering)).parameters())
+        assert kept > everything and counts.parameters(remembering, 32768) == (kept - tables, kept), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():

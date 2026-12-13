@@ -33,12 +33,15 @@ m_L = n_layer / base_depth:
   so the input side's multiplier does not depend on the width and the
   width lives in the output multiplier alone (Cerebras' muP guide; Tensor
   Programs V with tied tables);
-- the queries of Attention Residuals and the routers (the experts' and the
-  latent steps' halting router, latent.Router) read a sum over the
-  width, as a readout does: rate times 1/m_N, and a router starts at
-  1/sqrt(m_N) times its usual draw, so its scores keep their size; a
-  log-linear layer's projections to its few numbers per head (each
-  level's weight, the origin branch's write and the branches' mix,
+- the queries of Attention Residuals, the routers (the experts' and the
+  latent steps' halting router, latent.Router) and the window memory
+  scorer's head read a sum over the width, as a readout does: rate times
+  1/m_N, and a router or that head starts at 1/sqrt(m_N) times its usual
+  draw, so its scores keep their size (the scorer is half the model's
+  width, so it scales with m_N too: its matrices are hidden matrices, its
+  embeddings of places and roles and the window layers' keys per slot
+  vectors); a log-linear layer's projections to its few numbers per head
+  (each level's weight, the origin branch's write and the branches' mix,
   loglinear.py) are routers of that kind, starting at zero;
 - the queries and gate vectors of Multi-Gate Residuals (multigate.py)
   read a sum over the width too, but divided by sqrt(d_model) already
@@ -93,6 +96,7 @@ from .multigate import Gate, Pool
 from .latent import Router
 from .loglinear import LogLinearDeltaNet
 from .residuals import Mix
+from .window_memory import Scorer
 
 STANDARD, COMPLETE = "standard", "complete"
 PARAMETRIZATIONS = (STANDARD, COMPLETE)
@@ -172,9 +176,10 @@ def rule(config, role, kind, shape):
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
     routers' weights (a log-linear layer's projections to its few numbers
-    per head among them), the queries of Attention Residuals, the queries
-    and gate vectors of Multi-Gate Residuals, the vocabulary's tables, the
-    multipliers of matrices and the window layers' rotary query-key biases."""
+    per head among them) and the window memory scorer's head, the queries
+    of Attention Residuals, the queries and gate vectors of Multi-Gate
+    Residuals, the vocabulary's tables, the multipliers of matrices and the
+    window layers' rotary query-key biases."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
@@ -191,6 +196,8 @@ def kinds(model):
             found[id(module.query if isinstance(module, Pool) else module.weight)] = "gate"
         elif isinstance(module, WindowAttention) and module.q_bias is not None:
             found.update({id(module.q_bias): "rotary bias", id(module.k_bias): "rotary bias"})
+        elif isinstance(module, Scorer):  # its head reads a sum over its width, as a router does
+            found[id(module.head.weight)] = "router"
         elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
                 if router is not None:

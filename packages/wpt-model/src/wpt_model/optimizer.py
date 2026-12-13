@@ -68,6 +68,7 @@ from .engram import Engram
 from .key_memory import KeyMemory
 from .layers import Multipliers
 from .spelling import Spelling
+from .window_memory import Scorer
 
 NEWTON_SCHULZ = [(3.4445, -4.7750, 2.0315)] * 8 + [(2.0, -1.5, 0.5)] * 2  # DeepSeek-V4's hybrid steps
 UPDATE_RMS = 0.18  # DeepSeek-V4's gamma: the RMS of a matrix's update
@@ -98,8 +99,9 @@ def roles(module: nn.Module, vectors=()):
     key-value head's projections among them). Role "vector" (AdamW): the
     parameters given in vectors, those of fewer than 2 dimensions (norms,
     biases, sinks, gating factors, the queries of Attention Residuals), the
-    convolutions and the multipliers of matrices (layers.Multipliers, one
-    per routed expert in a stack). Role "table": Engram's tables. view is None for the
+    convolutions, the multipliers of matrices (layers.Multipliers, one
+    per routed expert in a stack), and the window memory's keys per slot
+    and its scorer's embeddings of places and roles. Role "table": Engram's tables. view is None for the
     last two."""
     heads, chosen, tables = {}, {id(p) for p in vectors}, set()
     for part in module.modules():
@@ -109,6 +111,10 @@ def roles(module: nn.Module, vectors=()):
                 heads[id(part.probe.weight_r.weight)] = part.heads
             if hasattr(part, "gate"):  # the heads its output reads: pairs of them in differential attention
                 heads[id(part.gate.weight)] = part.gate.weight.shape[0] // part.head_dim
+            if getattr(part, "slot_keys", None) is not None:  # a window memory's key per slot: a few rows read each
+                chosen.add(id(part.slot_keys))
+        elif isinstance(part, Scorer):  # its embeddings of places and roles: rows added, as a table's
+            chosen.update((id(part.places), id(part.roles)))
         elif isinstance(part, nn.Conv1d):
             chosen.add(id(part.weight))
         elif isinstance(part, Multipliers):
