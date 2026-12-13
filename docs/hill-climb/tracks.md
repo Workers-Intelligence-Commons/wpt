@@ -5520,3 +5520,22 @@ at 0.032, a Zipf Markov chain of 1,024 tokens, CPU.
   the head's norm reads also ends at −0.30. Cause not found.
 - Next, as planned: a sweep of rates at two widths of 256 and more, which
   must give one best rate, before any ladder relies on "complete".
+
+### Queue 9 started 13/12 15:57: the rate sweeps at width 128
+
+- Rows `128-cT-lrR` (T = 5 then 20 tokens per parameter of the body,
+  rates 0.032, 0.016, 0.064, 0.008, 0.128 in that order, so the middle of
+  the grid comes first), each trained then read on bits per byte held
+  out and on the hand-written texts. Prediction and refutation: the
+  section "Next on the GPU" above.
+- Rows `256-c5-lrR` are written (28,008,744 parameters in the body, 140M
+  tokens each) and not queued: the first run of queue 9 gives the speed
+  at width 128, from which the width 256 runs' hours are counted before
+  they are queued, or moved to the rented card.
+- The order schema did not know the parametrization's settings (the
+  family check refused the rows); added to `model.schema.json`. Every
+  existing row now resolves with `parametrization: standard` written,
+  which trains the same weights bit for bit (the builder's check).
+- While it runs: count the speed and the hours of each rung; write the
+  rented card's setup; read the coordinate check's two doubts against
+  the attention's shape (one key-value head of a fixed 128).
