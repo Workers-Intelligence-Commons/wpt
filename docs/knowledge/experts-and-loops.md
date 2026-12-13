@@ -333,6 +333,40 @@ loops at small sizes, and half against it.
   what they weigh, so depth there is a trade-off on the cost-adjusted
   score, not a gain.
 
+- **On a cost-adjusted score, a loop can win only by keeping the depth
+  it runs and storing fewer layers, not by adding passes to the same
+  layers.** With the score bits per byte + 0.10·log2(footprint) +
+  0.02·log2(compute), a second pass over the same parameters doubles the
+  compute, so it must gain at least 0.02 bits per byte; the published
+  gains at equal parameters on perplexity are near 0.013 bits per byte
+  (8.16 to 7.90 perplexity at about 1B, arXiv 2502.17416, at an assumed
+  3.5 bytes per token). A loop that runs the same number of layer
+  applications from 40% of the non-table parameters (Loopback's shape)
+  saves 0.10·log2 of the footprint ratio, about 0.05 at about 1M
+  parameters where half the parameters are the table, and Loopback
+  loses no loss doing so at 191M. **proved**, the arithmetic; the gains
+  it uses are **published, one source** each.
+- **A loop adds computation, not storage.** Looped and plain models of 1M
+  to 40M parameters store about 2 bits per parameter alike, while the
+  looped one wins far on a task that composes stored facts (*Ouro*,
+  2025, arXiv 2510.25741, its capacity section, figures unchecked
+  here); every source that separates the two finds the knowledge
+  benchmarks follow the stored size and the reasoning ones gain from the
+  loop (arXiv 2502.17416, 2610.00673, 2604.21106). **published,
+  agreed**. Where text loss is bound by storage, as it should be at
+  about 0.5M parameters outside the table, a loop's gain on text is
+  small at best. **hypothesis** for that regime.
+- **A loop that loses at equal parameters is a fault of its shape, not of
+  looping.** Every published loop trained from scratch with ordinary
+  layers gains over the same layers run once (2502.17416, Parcae,
+  MoEUT at 44M), so our first-layers loop losing 0.066 against the same
+  six layers run once is an anomaly. What the published working shapes
+  have and ours lacked: an unshared prelude whose output the passes
+  start from or are pulled back to, the input re-injected each pass, and
+  mixing weights of the residual stream kept apart for each pass
+  (Loopback's per-application queries, Hyperloop's per-loop embedding).
+  **hypothesis**, being tested (cobaye `32-t100-loopback`).
+
 ## Evidence
 
 ### Counted from the model
@@ -716,6 +750,15 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   looped with the decay 0.928, 11 layers 0.976, looped with one residual
   group and hash-chosen experts 1.000; the looped arms at 1e-2: 0.348 and
   1.000, 0.350 and 1.000.
+
+- *Recurrent depth* (Geiping et al., 2025, arXiv 2502.05171). A prelude,
+  a looped core, a coda ((2, 4, 2) at scale, (1, 4, 1) small); the
+  embedding re-added every pass through a learned adapter, plain addition
+  enough for small models; sandwich norm; the loop state started from
+  noise. A first run with s + e at rate 4e-4 collapsed every token to
+  one state, a second learned to ignore the loop; sandwich norm and the
+  rate 4e-5 fixed it. No perplexity at equal parameters. (From a search
+  agent's reading, unchecked here.)
 
 ## Open
 
