@@ -68,20 +68,25 @@ def randomized(layer):
     return layer
 
 
-def test_a_window_layer_gives_the_formula_s_result():
+@pytest.mark.parametrize("start", ["plain", "poisson"])
+def test_a_window_layer_gives_the_formula_s_result(start):
     # QK-norm, rotary encoding of the last 64 dimensions of each query and
     # key, the last 128 tokens, a sink per head and a sigmoid gate; 300
-    # tokens, so the window crosses its blocks of 128
+    # tokens, so the window crosses its blocks of 128. Under the poisson
+    # start, the biases are added to those 64 dimensions before they turn
     torch.manual_seed(0)
-    layer = randomized(WindowAttention(CONFIG))
+    layer = randomized(WindowAttention(ModelConfig(**{**CONFIG.__dict__, "attention_start": start})))
     x = torch.randn(1, 300, CONFIG.d_model)
     scale = layer.head_dim ** -0.5
-    keys = torch.stack([rope(key(layer, x[0, t]), t) for t in range(300)])
+    rest = layer.head_dim - ROPE_DIMS
+    k_bias, q_bias = ((0, 0) if start == "plain" else
+                      (torch.cat([torch.zeros(rest), layer.k_bias]), torch.cat([torch.zeros(layer.heads, rest), layer.q_bias], -1)))
+    keys = torch.stack([rope(key(layer, x[0, t]) + k_bias, t) for t in range(300)])
     values = (layer.v.weight @ x[0].T).T
     expected = []
     for t in range(300):
         seen = slice(max(0, t - WINDOW + 1), t + 1)
-        o = attend(rope(heads(layer, x[0, t]), t), keys[seen], values[seen], layer.sink, scale)
+        o = attend(rope(heads(layer, x[0, t]) + q_bias, t), keys[seen], values[seen], layer.sink, scale)
         expected.append(gated_output(layer, o, x[0, t]))
     with torch.no_grad():
         assert torch.allclose(layer(x)[0], torch.stack(expected), atol=1e-5)
@@ -262,9 +267,46 @@ def test_the_mtp_block_sees_only_the_last_128_tokens():
     assert differs[10:10 + WINDOW].all() and not differs[:10].any() and not differs[10 + WINDOW:].any()
 
 
-@pytest.mark.parametrize("bad", [{"attention_head_dim": 32}, {"attention_head_dim": 65}, {"sparse_groups": 0}])
+@pytest.mark.parametrize("bad", [{"attention_head_dim": 32}, {"attention_head_dim": 65}, {"sparse_groups": 0},
+                                 {"attention_start": "rope"}, {"attention_start": "poisson", "differential": True}])
 def test_a_config_the_layers_cannot_have_is_refused(bad):
     # a window layer rotates 64 dimensions in pairs, and the second half
     # holds at least one group
     with pytest.raises(ValueError, match="model config"):
         ModelConfig(**{**CONFIG.__dict__, **bad})
+
+
+def lookbacks(layer, T=300):
+    """How far back each head of a window layer whose query and key
+    projections are zero reads from token T - 1 at its median weight, its
+    scores then made of the rotary biases alone: (H,)."""
+    with torch.no_grad():
+        for product in (layer.q, layer.k):
+            product.weight.zero_()
+        x, positions = torch.randn(1, T, CONFIG.d_model), torch.arange(T)
+        q = layer.queries(x, positions)[0, -1]
+        k = layer.entries(x, positions)[0, -WINDOW:, :layer.head_dim]
+        p = torch.softmax(q @ k.T * layer.head_dim ** -0.5, -1)
+    return (p.flip(-1).cumsum(-1) < 0.5).sum(-1)
+
+
+def test_the_poisson_start_gives_each_head_its_own_lookback_and_shrinks_the_sharp_heads_output():
+    # arXiv 2612.12933: biases alone make head h read a kernel of median lookback about 10000^(h/H) tokens, within
+    # the window (1, 10, 100, 1000 for 4 heads), where the plain start reads every token alike (median 63 of 128);
+    # gamma_h shrinks head h's slice of the output projection, the sharp heads' below 1, the wide heads' not at all,
+    # and nothing else of the layer changes
+    config = ModelConfig(**{**CONFIG.__dict__, "attention_start": "poisson"})
+    torch.manual_seed(0)
+    plain = WindowAttention(CONFIG)
+    torch.manual_seed(0)
+    poisson = WindowAttention(config)
+    _, _, gamma = attention.poisson_start(config.attention_heads, config.attention_head_dim, config.block_size)
+    c = config.attention_head_dim
+    assert torch.equal(poisson.out.weight, plain.out.weight * gamma.repeat_interleave(c))
+    assert gamma[0] < gamma[1] < 1 and torch.equal(gamma[2:], torch.ones(2))
+    assert all(torch.equal(p, poisson.state_dict()[name]) for name, p in plain.state_dict().items()
+               if name != "out.weight")
+    assert set(poisson.state_dict()) - set(plain.state_dict()) == {"q_bias", "k_bias"}
+    found = lookbacks(poisson)
+    assert found[0] <= 1 and 5 <= found[1] <= 15 and found[2] >= 40 and (found[1:] > found[:-1]).all(), found
+    assert (lookbacks(plain) == WINDOW // 2 - 1).all()

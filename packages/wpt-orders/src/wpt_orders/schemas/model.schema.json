@@ -171,6 +171,8 @@
                             "description": "below 1, each router-balanced layer sends only this share of its tokens through the shared experts, chosen by a router of its own balanced after each update, the output there weighted by the router's score (Mixture-of-Depths on the feed-forward sublayer); absent or 1: every token"},
         "expert_pool": {"type": "integer", "minimum": 1,
                         "description": "above 1, each run of this many router-balanced layers shares one pool of their routed experts, n_experts for each of them, every layer choosing among the whole pool with its own router (Mixture of Reused Experts); must divide the router-balanced layers; absent or 1: every layer has its own"},
+        "attention_start": {"enum": ["plain", "poisson"],
+                            "description": "poisson: each window layer's queries and keys get learned biases added before the rotation, set from the rotary frequencies so that head h starts attending over a Poisson kernel of median lookback 10000^(h/H) tokens, and each head's slice of the output projection starts rescaled to the variance of uniform attention (Poisson-Kernel Attention Initialization, arXiv 2612.12933); adds (heads + 1) x 64 parameters per window layer; not with differential; absent or plain: no biases"},
         "differential": {"type": "boolean",
                          "description": "the attention heads go in pairs, each pair's output RMSNorm(o_a - lambda o_b) (1 - lambda_init) with a learned lambda, the difference of two attention maps over the same values (Differential Transformer); attention_heads must be even; absent or false: every head on its own"},
         "layer_losses": {"type": "number", "minimum": 0,

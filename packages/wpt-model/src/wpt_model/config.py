@@ -90,6 +90,10 @@ class ModelConfig:
     grow_from: tuple | None = None  # a model grown in depth in training (shallow_layers): the layout it trains
                                     # first, {"window_layers", "sparse_layers"}; None: no growth. Its training
                                     # grows it (WPT.grow), and the grown model's config leaves it out
+    attention_start: str = "plain"  # "poisson": each window layer's queries and keys get learned biases before the
+                                    # rotation, set so each head starts attending over its own lookback, 1 token to
+                                    # wide, and each head's slice of the output projection is rescaled to match
+                                    # (Poisson-Kernel Attention Initialization, attention.poisson_start); "plain": none
     value_residual: bool = False  # every window and exact layer after the first mixes the first layer's values into
                                   # its own with two learned weights (ResFormer, arXiv 2410.17897)
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
@@ -132,7 +136,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -183,6 +187,11 @@ class ModelConfig:
             problems.append("expert_pool must divide the router-balanced layers, all but the first hash_layers")
         if self.expert_pool > 1 and self.expert_groups > 1:
             problems.append("expert_pool and expert_groups cannot be set together")
+        if self.attention_start not in ("plain", "poisson"):
+            problems.append('attention_start must be "plain" or "poisson"')
+        if self.attention_start == "poisson" and self.differential:
+            problems.append("attention_start poisson rescales each head's output, and differential attention's "
+                            "output reads pairs of heads through a norm: leave one of them out")
         if self.differential and self.attention_heads % 2:
             problems.append("differential attention pairs the heads: attention_heads must be even")
         if self.latent_width % self.expert_groups:
@@ -372,12 +381,12 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES) and of the parametrization (TRANSFER) left out
-        where they are off, so a model that uses none of them is described
-        as before they existed."""
+        loop (LOOP_RULES), of the parametrization (TRANSFER) and
+        attention_start left out where they are off, so a model that uses
+        none of them is described as before they existed."""
         found = {key: value for key, value in asdict(self).items()
                  if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
-                 and not (key == "grow_from" and value is None)}
+                 and not (key == "grow_from" and value is None) and not (key == "attention_start" and value == "plain")}
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
         return found

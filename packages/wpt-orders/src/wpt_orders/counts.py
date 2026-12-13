@@ -43,6 +43,7 @@ FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass 
 DELTA_CHUNK = 64                # tokens per chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 MTP_HEADS = 1                    # the multi-token prediction block's scores, read through the output head
+ROPE_DIMS = 64                   # the rotary dimensions of a window layer's queries and keys (wpt_model.attention)
 
 
 def layer_kinds(model: dict) -> list[str]:
@@ -107,7 +108,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # and the norm of its heads
     delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
     matching = (D * H * c, D * c) if model.get("token_matching") else (0, 0)  # the token's row, read by q and k
-    attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching),
+    biases = (H + 1) * ROPE_DIMS if model.get("attention_start") == "poisson" else 0  # rotary query-key biases
+    attention = {"window": queries + keys + D * c + gated + read * c * D + paired + sum(matching) + biases,
                  "exact": queries + keys + D * c + read * c * D + paired + sum(matching),
                  "sparse": queries + gated + read * c * D + paired + matching[0], "delta": delta}
 

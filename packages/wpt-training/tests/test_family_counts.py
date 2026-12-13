@@ -69,6 +69,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         memory = model.get("memory_head", 0) * 32768 + (sum(p.numel() for p in built.memory_head.parameters())
                                                        if built.memory_head is not None else 0)
         assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
+        # the poisson start: each window layer's and the MTP block's rotary query and key biases
+        biased = {**model, "attention_start": "poisson", "differential": False}
+        with torch.device("meta"):
+            plain = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768,
+                                                           **{**biased, "attention_start": "plain"})).parameters())
+            poisson = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **biased)).parameters())
+        assert poisson > plain and counts.parameters(biased, 32768) == (poisson - tables, poisson), size
         # grouped experts: a router per group, so twice the groups hold more
         grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
         if grouped.get("latent_width") is None or grouped["latent_width"] % grouped["expert_groups"] == 0:

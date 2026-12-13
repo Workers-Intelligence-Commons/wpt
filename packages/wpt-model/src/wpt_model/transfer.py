@@ -32,7 +32,11 @@ m_L = n_layer / base_depth:
 - the queries of Attention Residuals and the routers read a sum over the
   width, as a readout does: rate times 1/m_N, and a router starts at
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
-- AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
+- AdamW's epsilon times 1/m_N, so it stays below the gradients' size;
+- the rotary query-key biases of attention_start "poisson"
+  (attention.poisson_start) take no weight decay under either
+  parametrization, as the paper trains them, and keep their start, whose
+  size follows the head's width alone.
 
 The rules for width 256 and the depth of the reference are hypotheses of
 this work until a coordinate check and a sweep of rates at two widths
@@ -46,6 +50,7 @@ from dataclasses import dataclass
 
 import torch
 
+from .attention import WindowAttention
 from .experts import Experts
 from .residuals import Mix
 
@@ -99,6 +104,8 @@ def rule(config, role, kind, shape):
     head's table), "tied" (the one table of both) or None, shape the parameter's shape (a matrix's
     rows are its outputs, its columns its inputs; a stack of matrices
     reads its last two)."""
+    if kind == "rotary bias":  # no weight decay, as arXiv 2612.12933 trains them
+        return Rule(decay=0.0, eps=1.0 if config.parametrization == STANDARD else 1 / width_ratio(config))
     if config.parametrization == STANDARD:
         return Rule()
     m = width_ratio(config)
@@ -118,8 +125,8 @@ def rule(config, role, kind, shape):
 
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
-    routers' weights, the queries of Attention Residuals and the
-    vocabulary's tables."""
+    routers' weights, the queries of Attention Residuals, the
+    vocabulary's tables and the window layers' rotary query-key biases."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
@@ -128,6 +135,8 @@ def kinds(model):
     for module in model.modules():
         if isinstance(module, Mix):
             found[id(module.query)] = "mix"
+        elif isinstance(module, WindowAttention) and module.q_bias is not None:
+            found.update({id(module.q_bias): "rotary bias", id(module.k_bias): "rotary bias"})
         elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
                 if router is not None:
@@ -155,7 +164,8 @@ def start(model, config, roles):
 
 def scales(model, config, roles):
     """{id(parameter): (rate, decay, eps)} for NorMuonAdamW, or None under
-    "standard", where every parameter keeps the order's."""
-    if config.parametrization == STANDARD:
+    "standard", where every parameter keeps the order's but the rotary
+    query-key biases' weight decay."""
+    if config.parametrization == STANDARD and config.attention_start != "poisson":
         return None
     return {key: (r.rate, r.decay, r.eps) for key, r in rules(model, config, roles).items()}
