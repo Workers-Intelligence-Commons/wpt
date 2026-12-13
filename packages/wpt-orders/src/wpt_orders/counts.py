@@ -52,6 +52,7 @@ KEY_MEMORY_TOP = 16              # the rows each of its heads reads
 TTT_EVERY, TTT_KERNEL = 6, 5     # In-Place TTT in layers 1, 7, 13, ...; its target's convolution
 FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass through each weight
 DELTA_CHUNK = 64                # tokens per chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
+LOGLINEAR_LEVELS = 16           # levels of each hierarchy of a log-linear layer (wpt_model.loglinear.LEVELS)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 MTP_HEADS = 1                    # the multi-token prediction block's scores, read through the output head
 ROPE_DIMS = 64                   # the rotary dimensions of a window layer's queries and keys (wpt_model.attention)
@@ -147,6 +148,10 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # a Gated DeltaNet: q, k, v, gate and output, the convolutions of q, k and v, b and a with a's two vectors,
     # and the norm of its heads
     delta = 5 * D * H * c + 3 * H * c * CONV_KERNEL + 2 * D * H + 2 * H + c
+    # a log-linear one adds its levels' weights (a projection with its bias); a bilateral one the origin levels'
+    # weights the same way, its write (D -> H) and its mix of the two branches (D -> 2 H), each with a bias
+    levels = (D + 1) * H * LOGLINEAR_LEVELS
+    loglinear = levels + (levels + (D + 1) * H + (D + 1) * 2 * H if model.get("loglinear_mode") == "bilateral" else 0)
     matching = (D * H * c, D * c) if model.get("token_matching") else (0, 0)  # the token's row, read by q and k
     biases = (H + 1) * ROPE_DIMS if model.get("attention_start") == "poisson" else 0  # rotary query-key biases
     probed = set(model.get("parallax", ()))  # the kinds whose layers hold a Parallax probe: W_R and its norm
@@ -200,6 +205,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     for number in built_layers(model):
         kind = kinds[number - 1]
         own = attention["delta" if number in model.get("delta_layers", ()) else kind]
+        own += loglinear if number in model.get("loglinear_layers", ()) else 0
         gates = _gated(model, number) * stream_gate
         count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix + gates
         count += memory(model) if kind != "sparse" else 0
@@ -355,11 +361,19 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     # (q k^T, its scores by the values, the gathered keys, values and rewrites: about 10 x DELTA_CHUNK x c) and
     # three products with the state (6 c^2), in place of attention's term
     delta = 3 * H * (10 * DELTA_CHUNK * c + 6 * c * c)
+    loglinears = set(model.get("loglinear_layers", ()))
+    loglinear = 3 * H * loglinear_flops(c, loglinear_levels(block_size), model.get("loglinear_mode") == "bilateral")
+
+    def mixing_of(number):
+        if number in loglinears:
+            return loglinear
+        if number in deltas:
+            return delta
+        return ATTENTION_FLOPS * model["d_model"] * block_size * (2 if kinds[number - 1] in probed else 1)
 
     def work(numbers, parameters):
         ttt = sum(_changes(number) for number in numbers)
-        mixing = sum(delta if number in deltas else ATTENTION_FLOPS * model["d_model"] * block_size
-                     * (2 if kinds[number - 1] in probed else 1) for number in numbers)
+        mixing = sum(mixing_of(number) for number in numbers)
         return (FLOPS_PER_PARAMETER * parameters + mixing
                 + FLOPS_PER_PARAMETER * ttt * 2 * model["d_model"] * SHARED_EXPERTS * model["shared_width"])
 
@@ -380,6 +394,27 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     coda = range(end + 1, len(layers) + 1)
     return (work(every, sum(layers)) + model["loops"] * work(range(start + 1, end + 1), sum(layers[start:end]))
             + (weighed_passes(model) - 1) * work(coda, sum(layers[end:])))
+
+
+def loglinear_levels(block_size: int) -> int:
+    """The levels a log-linear layer computes over a window of block_size
+    tokens: ceil(log2 block_size) + 1, at most LOGLINEAR_LEVELS."""
+    return min(LOGLINEAR_LEVELS, (block_size - 1).bit_length() + 1)
+
+
+def loglinear_flops(c: int, levels: int, bilateral: bool) -> int:
+    """The forward FLOPs of a log-linear layer's mixing of tokens, per head
+    and token, at head width c over `levels` levels (wpt_model.loglinear):
+    the Gated DeltaNet's chunk with each read weighed by its level (about
+    12 x DELTA_CHUNK x c and 2 x DELTA_CHUNK^2), the state's move through a
+    chunk (2 c^2), and at each level a read of its matrices and a write
+    into them (4 c^2) and their move through the chunk (2 c^3 /
+    DELTA_CHUNK). A bilateral one adds its origin branch: the chunk's own
+    reads (4 x DELTA_CHUNK x c), and a read and a write at each level
+    (4 c^2)."""
+    C = DELTA_CHUNK
+    found = 12 * C * c + 2 * C * C + 2 * c * c + levels * (4 * c * c + 2 * c ** 3 // C)
+    return found + (4 * C * c + levels * 4 * c * c if bilateral else 0)
 
 
 def scored_pass_compute(model: dict, vocab_size: int, rows: int, width: int, scored: int,

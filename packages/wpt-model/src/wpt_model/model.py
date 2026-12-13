@@ -184,6 +184,7 @@ from .store import Store
 from . import rebalance, table_parts, transfer
 from .bag import bag_loss
 from .delta import GatedDeltaNet
+from .loglinear import LogLinearDeltaNet
 from .key_memory import KeyMemory
 from .latent import Router, Stepped, Thoughts, exits, mixture
 from .spelling import Spelled, Spelling
@@ -269,7 +270,7 @@ class Layer(nn.Module):
             elif self.kind == SPARSE:  # it reads the exact layer's values, mixed there
                 self.attention = SparseAttention(config, number=number)
             elif number in config.delta_layers:  # a recurrent layer in the window layer's place
-                self.attention = GatedDeltaNet(config)
+                self.attention = (LogLinearDeltaNet if number in config.loglinear_layers else GatedDeltaNet)(config)
             else:
                 self.attention = WindowAttention(config, mixes=mixes, number=number)
         with drawn_as("experts"):

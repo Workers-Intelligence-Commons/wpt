@@ -36,7 +36,10 @@ m_L = n_layer / base_depth:
 - the queries of Attention Residuals and the routers (the experts' and the
   latent steps' halting router, latent.Router) read a sum over the
   width, as a readout does: rate times 1/m_N, and a router starts at
-  1/sqrt(m_N) times its usual draw, so its scores keep their size;
+  1/sqrt(m_N) times its usual draw, so its scores keep their size; a
+  log-linear layer's projections to its few numbers per head (each
+  level's weight, the origin branch's write and the branches' mix,
+  loglinear.py) are routers of that kind, starting at zero;
 - the queries and gate vectors of Multi-Gate Residuals (multigate.py)
   read a sum over the width too, but divided by sqrt(d_model) already
   (the paper's 1/sqrt(d)): rate times m_N^-1/2, so that an update moves
@@ -88,6 +91,7 @@ from .experts import Experts
 from .layers import Multipliers
 from .multigate import Gate, Pool
 from .latent import Router
+from .loglinear import LogLinearDeltaNet
 from .residuals import Mix
 
 STANDARD, COMPLETE = "standard", "complete"
@@ -167,8 +171,9 @@ def rule(config, role, kind, shape):
 
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
-    routers' weights, the queries of Attention Residuals, the queries and
-    gate vectors of Multi-Gate Residuals, the vocabulary's tables, the
+    routers' weights (a log-linear layer's projections to its few numbers
+    per head among them), the queries of Attention Residuals, the queries
+    and gate vectors of Multi-Gate Residuals, the vocabulary's tables, the
     multipliers of matrices and the window layers' rotary query-key biases."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
@@ -192,6 +197,10 @@ def kinds(model):
                     found[id(router.weight)] = "router"
         elif isinstance(module, Router):  # the latent steps' halting router
             found[id(module.linear.weight)] = "router"
+        elif isinstance(module, LogLinearDeltaNet):
+            for name in ("level", "origin_level", "write", "route"):
+                if hasattr(module, name):
+                    found[id(getattr(module, name).weight)] = "router"
     return found
 
 

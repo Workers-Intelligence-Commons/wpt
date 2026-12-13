@@ -31,6 +31,8 @@ BRANCHES = {"branches": 1, "branch_from": 0, "branch_layers": 0, "branch_fusion"
 FUSIONS = ("concat", "sum")  # how the branches' outputs become one (model.Fusion)
 # latent feedback (feedback.py), with its value when it is off
 FEEDBACK = {"feedback": False}
+# the log-linear Gated DeltaNet's settings (loglinear.py), each with its value when it is off
+LOGLINEAR = {"loglinear_layers": (), "loglinear_mode": "forward"}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -84,6 +86,10 @@ class ModelConfig:
     hash_layers: int = 3    # the first layers whose experts are chosen by a fixed hash of the token id, without a
                             # router (experts.py); 0: every layer routed; n_layer or more: none routed
     delta_layers: tuple = ()  # window layers (numbered from 1) whose attention is a Gated DeltaNet (delta.py)
+    loglinear_layers: tuple = ()  # delta layers whose Gated DeltaNet keeps a matrix per level of a Fenwick tree,
+                                  # read finely near the token and coarsely far from it (loglinear.py)
+    loglinear_mode: str = "forward"  # "forward": that hierarchy alone (Log-Linear Attention); "bilateral": also a
+                                     # second one anchored at the text's start (Bilateral Log-Linear Attention)
     key_memory_layers: tuple = ()  # layers (numbered from 1) whose experts sublayer reads a memory of product keys
     key_memory_rows: int = 0  # that memory's rows, a square (key_memory.KeyMemory)
     spelling: str = ""  # "input" or "both": each token's byte n-grams added to its row (spelling.Spelling)
@@ -185,6 +191,7 @@ class ModelConfig:
         object.__setattr__(self, "key_memory_layers", tuple(self.key_memory_layers))
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         object.__setattr__(self, "parallax", tuple(self.parallax))
+        object.__setattr__(self, "loglinear_layers", tuple(self.loglinear_layers))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
         if self.multiplied is not None:
@@ -197,7 +204,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -275,6 +282,12 @@ class ModelConfig:
             problems.append("delta_layers takes neither value_residual nor loop_kv: a Gated DeltaNet has no "
                             "window layer's values or keys")
         problems += self._parallax_problems()
+        problems += [f"loglinear layer {n} is not one of delta_layers: a log-linear layer is a Gated DeltaNet's "
+                     "form" for n in self.loglinear_layers if n not in self.delta_layers]
+        if self.loglinear_mode not in ("forward", "bilateral"):
+            problems.append(f"loglinear_mode {self.loglinear_mode!r}: forward or bilateral")
+        elif self.loglinear_mode != "forward" and not self.loglinear_layers:
+            problems.append("loglinear_mode shapes the loglinear_layers, and there are none")
         if self.spelling not in ("", "input", "both"):
             problems.append('spelling must be "", "input" or "both"')
         if self.spelling and self.spelling_buckets < 1:
@@ -650,11 +663,12 @@ class ModelConfig:
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
         multipliers (MULTIPLIERS), of Future Summary Prediction
         (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
-        (BRANCHES) and of latent feedback (FEEDBACK), rebalance,
+        (BRANCHES), of latent feedback (FEEDBACK) and of the log-linear
+        layers (LOGLINEAR), rebalance,
         residual_streams, attention_start and sentinels left out where they
         are off, so a model that uses none of them is described as before
         they existed."""
-        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK}
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)

@@ -126,7 +126,8 @@ def model(**changes):
                                      {"expert_pool": 3}, {"delta_layers": [1]}, {"token_matching": True},
                                      {"hash_layers": 0}, {"rebalance": True}, {"multipliers": "vector"},
                                      {"residual_streams": 4, "residual_groups": 12},
-                                     {"attention_start": "poisson"}, {"parallax": ["window", "exact", "sparse"]}])
+                                     {"attention_start": "poisson"}, {"parallax": ["window", "exact", "sparse"]},
+                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
 def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
     # (hidden state, next token) pairs as they come. On a GPU, BF16's
@@ -277,9 +278,11 @@ def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
     assert not torch.equal(longer[1:4], shorter[1:4])
 
 
-def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass():
-    # wpt eval reads texts of different lengths together, padded to the longest
-    wpt = model(delta_layers=[1])
+@pytest.mark.parametrize("changes", [{}, {"loglinear_layers": [1], "loglinear_mode": "bilateral"}])
+def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass(changes):
+    # wpt eval reads texts of different lengths together, padded to the longest; a log-linear one levels each row's
+    # state from its own last token
+    wpt = model(delta_layers=[1], **changes)
     generator = torch.Generator().manual_seed(0)
     texts = torch.randint(50, (2, 40), generator=generator)
     with torch.no_grad():

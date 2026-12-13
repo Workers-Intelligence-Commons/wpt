@@ -31,7 +31,10 @@ it. In the generation cache, rows of different lengths read in one call
 each leave S at their own last token, and a call is taken back only whole.
 
 Documents: S does not start over at an end of document, as a window layer
-reads across one."""
+reads across one.
+
+A log-linear Gated DeltaNet (loglinear.py) cuts S into a matrix per level
+of a hierarchy, through mix() and state_size()."""
 
 import torch
 import torch.nn as nn
@@ -88,12 +91,24 @@ class GatedDeltaNet(nn.Module):
             own = torch.arange(T, device=x.device) < counts.to(x.device)[:, None]  # (B, T)
             b, g = b * own[:, None], g * own[:, None]
             count = counts.to(x.device, torch.float32).view(B, 1, 1)
-        state = sequence.before(self, "state", torch.cat([x.new_zeros(B, 1, H * c * c, dtype=torch.float32), count],
-                                                         -1))  # S before the pass
-        o, last = delta_chunks(q, k, v, b, g, state.view(B, H, c, c).float())
-        sequence.before(self, "state", torch.cat([last.reshape(B, 1, H * c * c), count], -1))  # what it leaves
+        state = sequence.before(self, "state", torch.cat([x.new_zeros(B, 1, self.state_size(), dtype=torch.float32),
+                                                          count], -1))  # S before the pass
+        o, last = self.mix(x, q, k, v, b, g, state.float(), sequence, counts)
+        sequence.before(self, "state", torch.cat([last.reshape(B, 1, -1), count], -1))  # what it leaves
         o = self.norm(o.transpose(1, 2).to(x.dtype))  # (B, T, H, c)
         return self.out((o * F.silu(self.gate(x)).view(B, T, H, c)).flatten(2))
+
+    def state_size(self):
+        """The numbers of the state one row passes on: S, H matrices c x c."""
+        return self.heads * self.head_dim * self.head_dim
+
+    def mix(self, x, q, k, v, b, g, state, sequence, counts):
+        """The heads' outputs (B, H, T, c) and the state the pass leaves,
+        from the state before it (B, state_size()). x, sequence and counts
+        (the tokens of each row that are its own, None for all) are for a
+        form that reads more than q, k, v, b and g (loglinear.py)."""
+        B, H, c = x.shape[0], self.heads, self.head_dim
+        return delta_chunks(q, k, v, b, g, state.view(B, H, c, c))
 
 
 def delta_chunks(q, k, v, b, g, S):

@@ -31,7 +31,8 @@ def few_chosen(monkeypatch):
 
 @pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
                                      {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"},
-                                     {"parallax": ["window", "exact", "sparse"]}])
+                                     {"parallax": ["window", "exact", "sparse"]},
+                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the
@@ -968,6 +969,80 @@ def test_segments_carry_a_gated_deltanet_s_state_and_convolutions():
 
     torch.manual_seed(0)
     layer = GatedDeltaNet(ModelConfig(**{**TINY, "delta_layers": [1]}))
+    x = torch.randn(2, 150, TINY["d_model"])
+    with torch.no_grad():
+        expected = layer(x, WHOLE)
+        carried, out, start = {}, [], 0
+        for size in (5, 70, 1, 64, 10):
+            place = Carried(start, carried)
+            out.append(layer(x[:, start:start + size], place))
+            carried, start = place.passed, start + size
+    assert torch.allclose(torch.cat(out, 1), expected, atol=1e-4)
+
+
+def test_a_log_linear_gated_deltanet_by_chunks_follows_its_formula_token_by_token():
+    # loglinear.loglinear_chunks against loglinear_steps, both hierarchies, from states not zero, on a length that is
+    # not whole chunks, one row from a place that is not a chunk's start and one past 2^16, where the levels beyond
+    # the last merge into it
+    from wpt_model.loglinear import LEVELS, loglinear_chunks, loglinear_steps
+
+    torch.manual_seed(0)
+    B, H, T, c, L = 2, 3, 150, 8, LEVELS
+    q = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
+    k = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
+    v, b, g = torch.randn(B, H, T, c), torch.rand(B, H, T), -torch.rand(B, H, T) * 0.3
+    lam, mu, eta = torch.rand(B, H, T, L) * 2, torch.rand(B, H, T, L) * 2, torch.rand(B, H, T) * 2
+    S, R = torch.randn(B, H, L, c, c) * 0.1, torch.randn(B, H, L, c, c) * 0.1
+    positions = torch.stack([torch.arange(T) + 37, torch.arange(T) + 65500])
+    found = loglinear_chunks(q, k, v, b, g, lam, S, positions, positions[:, -1], mu, eta, R)
+    expected = loglinear_steps(q, k, v, b, g, lam, S, positions, mu, eta, R)
+    assert all(torch.allclose(x, y, atol=1e-4) for x, y in zip(found, expected))
+
+
+def test_a_log_linear_gated_deltanet_starts_as_its_gated_deltanet_and_weighs_each_level_apart():
+    # every level's weight starts at 1, where the levels add up to the Gated DeltaNet's one state; a weight of level
+    # 3 changes only the tokens that read a token 4 or more places before them in another block of 4
+    from wpt_model.delta import GatedDeltaNet
+    from wpt_model.loglinear import LEVELS, LogLinearDeltaNet
+
+    config = ModelConfig(**{**TINY, "delta_layers": [1], "loglinear_layers": [1]})
+    torch.manual_seed(0)
+    plain = GatedDeltaNet(config)
+    torch.manual_seed(0)
+    layer = LogLinearDeltaNet(config)
+    x = torch.randn(2, 150, TINY["d_model"])
+    with torch.no_grad():
+        start = layer(x)
+        assert torch.allclose(start, plain(x), atol=1e-5)
+        layer.level.bias.view(-1, LEVELS)[:, 3] += 1.0
+        changed = layer(x)
+    assert torch.allclose(changed[:, :4], start[:, :4], atol=1e-6)
+    assert not torch.allclose(changed[:, 4:], start[:, 4:], atol=1e-3)
+
+
+def test_a_log_linear_layer_is_a_delta_layer_and_its_mode_needs_one():
+    with pytest.raises(ValueError, match="loglinear layer 1 is not one of delta_layers"):
+        ModelConfig(**{**TINY, "loglinear_layers": [1]})
+    with pytest.raises(ValueError, match="loglinear_mode shapes the loglinear_layers"):
+        ModelConfig(**{**TINY, "loglinear_mode": "bilateral"})
+    with pytest.raises(ValueError, match="loglinear_mode 'backward'"):
+        ModelConfig(**{**TINY, "delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "backward"})
+    assert "loglinear_layers" not in ModelConfig(**TINY).numbers()  # off, config.json is as before
+
+
+@pytest.mark.parametrize("mode", ["forward", "bilateral"])
+def test_segments_carry_a_log_linear_gated_deltanet_s_levels(mode):
+    # carry.State holds every level, levelled from the segment's last token: segments of any length give what the
+    # window gives whole
+    from wpt_model.loglinear import LogLinearDeltaNet
+    from wpt_model.sequence import WHOLE, Carried
+
+    torch.manual_seed(0)
+    layer = LogLinearDeltaNet(ModelConfig(**{**TINY, "delta_layers": [1], "loglinear_layers": [1],
+                                             "loglinear_mode": mode}))
+    with torch.no_grad():
+        for p in layer.parameters():
+            p.add_(torch.randn_like(p) * 0.1)  # the level weights, the write and the mix away from their start
     x = torch.randn(2, 150, TINY["d_model"])
     with torch.no_grad():
         expected = layer(x, WHOLE)

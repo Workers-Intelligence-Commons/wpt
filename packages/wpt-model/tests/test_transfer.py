@@ -41,17 +41,22 @@ def test_the_settings_of_complete_are_refused_under_standard_and_an_unknown_para
     assert complete.numbers()["parametrization"] == "complete" and complete.numbers()["base_width"] == 16
 
 
-@pytest.mark.parametrize("exponent", [0.0, -0.5])
-def test_complete_scales_each_kind_of_parameter_by_its_rule(exponent):
+LOGLINEAR = {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}
+# a log-linear layer's projections to its few numbers per head, which read the width as a router does
+LEVEL_WEIGHTS = tuple(f"attention.{name}.weight" for name in ("level", "origin_level", "write", "route"))
+
+
+@pytest.mark.parametrize("exponent,layers", [(0.0, {}), (-0.5, {}), (0.0, LOGLINEAR)])
+def test_complete_scales_each_kind_of_parameter_by_its_rule(exponent, layers):
     # twice the base width: m_N = 2
-    standard = built()
-    complete = built(parametrization="complete", base_width=16, table_rate_exponent=exponent)
+    standard = built(**layers)
+    complete = built(parametrization="complete", base_width=16, table_rate_exponent=exponent, **layers)
     m = 2.0
     scales, before = complete.optimizer_scales(), dict(standard.named_parameters())
     seen = set()
     for name, p, role, _ in complete.optimizer_roles():
         start, scale = p / before[name], scales[id(p)]
-        if name.endswith(("router.weight", "depth.weight")):
+        if name.endswith(("router.weight", "depth.weight", *LEVEL_WEIGHTS)):
             kind, expected = "router", (m ** -0.5, (1 / m, 1.0, 1 / m))
         elif name.endswith(".query"):
             kind, expected = "mix", (1.0, (1 / m, 1.0, 1 / m))
