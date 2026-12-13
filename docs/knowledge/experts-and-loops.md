@@ -773,6 +773,27 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   rate 4e-5 fixed it. No perplexity at equal parameters. (From a search
   agent's reading, unchecked here.)
 
+- *Inkling 2 Mini* (Thinking Machines, 2026; thinkingmachines.ai/news/
+  inkling-2-mini, huggingface.co/blog/inkling2mini, and Goodfire's
+  *Interpreting Inkling 2 Mini*; read through a fetching agent, figures
+  unchecked here). 26.4B parameters, 3.4B active, 24 layers in four
+  blocks of six: the first runs once, the middle two (12 layers) run 3
+  times with shared weights, the last once, 48 layer applications. No
+  single residual stream: each layer reads a learned mix of the earlier
+  blocks' outputs, RMS-normalized (depth-wise Attention Residuals), each
+  looped layer with its own learned queries. Every pass starts from the
+  first block's output; passes 2 and 3 also read a message, a softmax mix
+  of the previous pass's blocks, through a per-token gate x' = κ⊙x + γ⊙m,
+  κ = 1 − tanh(Fz), γ = tanh(Gz), z a 64-wide projection of the two
+  normalized inputs; the gate starts closed, so the looped model starts
+  as the plain one and opens the message as it trains. Each pass keeps
+  its own keys, values and convolution state. Experts: 8 of 128 per
+  token, every pass. Ablations: looping the middle 12 layers beat looping
+  the last 12 on 27 of 28 evaluations; the plain model needed 1.51 to
+  1.91 times the compute to match the middle loop, 1.24 to 1.36 times for
+  the last loop. No comparison at equal parameters is given; the reasons
+  given are serial depth without parameters, for local hardware.
+
 ## Open
 
 - **What makes the loop stable: the residual mix or the routers.** A

@@ -5183,3 +5183,19 @@ one replaces it.)
   (arXiv 2604.21106; 2610.00673). Not the instrument: a shape fault the
   literature predicts. Not rerun; the Loopback trials (`0343`, `0344`,
   queued) carry the injection.
+
+### Inkling 2 Mini's loop, asked for by the person (13/12, afternoon)
+
+Read and written in `docs/knowledge/experts-and-loops.md` (Evidence). It
+uses Attention Residuals like our model, and its loop is shaped to fix
+exactly what broke ours: each pass starts from the first block's output
+(not the previous pass's output), the previous pass reaches it only as a
+gated message, and the gate starts closed, so the looped model starts as
+the plain one. Each looped layer has its own mixing queries (our
+`loop_own_mix` is near that). Prelude, loop and coda are a quarter, a
+half and a quarter of the layers, looped 3 times. Candidate after the
+Loopback trials, written before it is built: `32-t100-inkling`, our
+Loopback layout with each pass starting from the prelude's output and a
+per-token gate on the previous pass's message (64-wide bottleneck, a
+little under it at width 32), started closed, in place of the fixed
+decay. Its prediction is written once `0343`/`0344` are read.
