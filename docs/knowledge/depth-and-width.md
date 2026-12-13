@@ -70,6 +70,16 @@ layers and what width (`d_model`) a language model should have.
   the best learning rate falls as the depth grows, and that scaling each
   layer's output down with the depth makes it carry.
 
+- **Growing a model in depth after the first ninth of training gives
+  neither gain nor loss at 100 tokens per parameter.** Six layers trained
+  for 1/9 of the updates then stacked to eleven (G_stack, *Stacking your
+  transformers*, 2024, arXiv 2405.15319): hand-written texts +0.012,
+  +0.016, -0.045 bits per byte on three seeds, mean -0.006. **measured
+  here**, at about 1M parameters. Growth saves compute early, a speed
+  gain, and at 100 tokens per parameter the run is long enough to wash it
+  out; it should count where a model reads few tokens per parameter.
+  **hypothesis**
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**.

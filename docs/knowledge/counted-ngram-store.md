@@ -59,6 +59,17 @@ the tokens the model read. Learned tables read by the last tokens, as in
   new text. A store that training reads must be blind to the text being
   trained on, as cross-fitting makes it (Open).
 
+- **Counting the store on the other half of the text removes most of the
+  loss, not all of it.** With each training place reading a store counted
+  only on the half of the tokens it is not in (split between documents),
+  the pair of weights and store read hand-written texts 0.028 bits per
+  byte worse than weights trained alone and given the full store after,
+  against 0.079 worse with leave-one-out counts. **measured here**, one
+  seed, at about 1M parameters and 100 tokens per parameter. So the leak
+  through repeats was most of the loss, and what remains says the weights
+  gain nothing from knowing the store during training at this size;
+  seeds are running to close it.
+
 ## Evidence
 
 - **The store as a model part** (cobaye `32-t100`: about 1.09M
@@ -94,13 +105,6 @@ the tokens the model read. Learned tables read by the last tokens, as in
   from `0309`'s, so the mix's weights are not the cause.
 
 ## Open
-
-- **Cross-fitting.** The store a training place reads counted only on
-  the other half of the tokens, split at a document's end: training then
-  sees the store as new text sees it. Better than the plain model with
-  its store says the leak was the cause and training through a store is
-  worth having; still worse by a seed spread or more closes training
-  through the store at this size.
 
 - The whole `pretraining` battery on a model with a store: its
   guardrails, recall and copying above all, which a store could help or

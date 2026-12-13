@@ -110,6 +110,15 @@ is one run of the model with two tables and two of the model with one.
   parameter, a larger vocabulary against the text read) it should count
   for more. **hypothesis**
 
+- **Holding the rare rows tied to the common ones for the first 30% of
+  training, then freeing them, gives no visible gain.** Rows 4,096 to
+  16,384 made from the first 4,096 for 30% of the updates: hand-written
+  texts +0.015, -0.008, -0.052 bits per byte on three seeds, mean -0.015,
+  under three seed spreads of a difference. **measured here**, at about
+  1M parameters, width 32, 100 tokens per parameter. The published
+  curriculum, which also reads and predicts the smaller vocabulary in its
+  first stage, is not tested by this.
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they
