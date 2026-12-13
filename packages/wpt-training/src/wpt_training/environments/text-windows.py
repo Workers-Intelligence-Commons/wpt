@@ -492,16 +492,21 @@ class TextWindows(Environment):
         their tokens."""
         return tokens.at(self._used(step)) if hasattr(tokens, "at") else tokens
 
-    def _split(self, batch):
-        """This process's passes of one global batch of the current stage."""
+    def _split(self, batch, starts=None):
+        """This process's passes of one global batch of the current stage;
+        with starts, where each of the batch's windows starts in the
+        tokens, also kept as pass_starts, one tensor per pass."""
         strategy, split = self.data.strategy, self.batches[self.index]
         shared, rank = (1, 0) if strategy.splits_windows else (strategy.world_size, strategy.rank)
         micro, found = split["micro_batch"], []
+        self.pass_starts = [] if starts is not None else None
         for a in range(split["accumulation"]):
             start = (a * shared + rank) * micro
             # from page-locked memory the copy waits for nothing: the device takes it in its turn
             part = batch[start:start + micro].to(strategy.device, non_blocking=batch.is_pinned())
             found.append((part[:, :-1], part[:, 1:]))
+            if starts is not None:
+                self.pass_starts.append(torch.tensor(starts[start:start + micro], dtype=torch.long))
         return found
 
     def _passes(self, tokens, step, *seed_parts):
@@ -556,8 +561,8 @@ class TextWindows(Environment):
 
     def batch(self, step, model, strategy):
         stage = self.stage_list[self.index]
-        if not isinstance(self.train_tokens, ShardStream):
-            return self._split(self._ahead(step, stage))
+        if not isinstance(self.train_tokens, ShardStream):  # pass_starts for a method that reads the tokens' places
+            return self._split(self._ahead(step, stage), self._starts(step, stage))
         starts = self._starts(step, stage)
         stream, total, found, base, joined = self.train_tokens, len(self.train_tokens), [], None, None
         for start in starts:  # the shards in use from a window's token file on, kept while they hold the next ones

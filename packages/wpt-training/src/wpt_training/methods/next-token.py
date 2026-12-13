@@ -12,7 +12,9 @@ that many tokens, counted from the step's own training tokens, the
 continuations seen at least through_store_min_count times
 (wpt_training.through_store): each place's next-token loss is the model's
 mixed with the store's, each place reading the store without itself, the
-mixing weights following the model by expectation-maximization. The
+mixing weights following the model by expectation-maximization. With
+through_store_split, the tokens are counted in two halves split between
+documents, and each place reads the store of the half it is not in. The
 multi-token prediction loss and the evaluations stay the model's own.
 
 The vocabulary's rows can learn from their parts (wpt_model.table_parts),
@@ -45,7 +47,7 @@ from wpt_training.plugins import PluginError
 
 READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
-            "through_store_min_count": 2, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
+            "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
             "grow_at": 0.0}
 
 
@@ -57,6 +59,8 @@ def check(settings):
         raise ValueError(f"through_store {settings['through_store']}: the longest context of the store, 0 for none")
     if settings["through_store_min_count"] < 1:
         raise ValueError("through_store_min_count: at least 1")
+    if type(settings["through_store_split"]) is not bool:
+        raise ValueError(f"through_store_split {settings['through_store_split']!r}: true or false")
     if type(settings["parts_start"]) is not bool:
         raise ValueError(f"parts_start {settings['parts_start']!r}: true or false")
     rows = settings["parts_rows"]
@@ -92,7 +96,11 @@ class NextToken(TextMethod):
                 raise PluginError("through_store counts the step's training tokens, which only a step that holds "
                                   "them whole reads (not with --stream)")
             run.log(f"through_store: counting the contexts of 1 to {orders} tokens of {len(tokens):,} training tokens")
-            self.store = ThroughStore(tokens[:], orders, self.settings["through_store_min_count"])
+            split = self.settings["through_store_split"]
+            self.store = ThroughStore(tokens[:], orders, self.settings["through_store_min_count"], split)
+            if split:
+                run.log(f"through_store: split at token {self.store.middle:,}, each half read through the other's")
+            self.environment, self.pass_index = environment, 0
             run.log(f"through_store: {len(self.store.keys):,} contexts, {len(self.store.pairs):,} continuations")
         self.strategy = strategy
 
@@ -102,7 +110,15 @@ class NextToken(TextMethod):
         if self.store is None:
             return super().learn(model, wrapped, examples, passes, strategy, segment, quiet)
         x, y = examples
-        cell, share = self.store.lookup(x, y)
+        places = None
+        if self.store.split:  # where each target sits in the tokens, which picks the store it reads
+            starts = getattr(self.environment, "pass_starts", None)
+            if starts is None:
+                raise StepFailed("through_store_split needs the places of the windows in the tokens, which "
+                                 "this environment does not give")
+            places = starts[self.pass_index][:, None] + 1 + torch.arange(x.shape[1])
+            self.pass_index += 1
+        cell, share = self.store.lookup(x, y, places)
         table = self.store.table(x.device, True)
         self.pass_mix = (x, cell.to(x.device), share.float().to(x.device), table)
         try:
@@ -160,6 +176,7 @@ class NextToken(TextMethod):
     def after_update(self, step):
         self.next_step = step + 1
         self._weigh_mtp()
+        self.pass_index = 0
         if self.store is not None:
             strategy = self.strategy
             self.store.update(lambda sums: strategy.reduce(sums.to(strategy.device)).cpu())

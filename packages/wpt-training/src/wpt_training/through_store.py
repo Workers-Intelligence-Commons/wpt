@@ -10,6 +10,17 @@ least `min_count` times. It is built once, on the processor, when the step
 begins, and kept there; every pass looks up its windows' places on the
 processor and hands the device a weight and a share per place.
 
+Cross-fitting (split). Leave-one-out still leaves a place's text counted
+through its other places: a phrase repeated within a document, a copy of
+a text in another. So with split, the tokens are cut in two at the end of
+a document nearest their middle, each half counted into a store of its
+own, and each training place reads the store of the half it is not in:
+the store sees no text of the place's own, as a text the model never read
+finds it at use. Each store holds half the counts, a little weaker than
+the store fitted at use. No place is then left out of a count. A pass
+says which half each of its places is in (the environment's
+`pass_starts`); a lookup without it (validation) reads the first store.
+
 Leave-one-out. Every training place was itself counted into the store, so
 the store's count of the place's (context, target) includes the place
 being predicted: read as it is, the store would be trusted for what it
@@ -43,6 +54,7 @@ import numpy as np
 import torch
 
 from wpt_model.store import BEFORE, BUCKETS, build, context_hashes
+from wpt_model.ttt import END_OF_DOCUMENT as END
 
 START = 0.3  # every weight before the first update: the store trusted a little, so its posterior is not 0
 RATE = 0.05  # each update moves a weight this share of the way to its posterior mean: about 20 updates' memory
@@ -54,51 +66,55 @@ class ThroughStore:
     """The store of the training tokens, its leave-one-out lookups (mix)
     and its weights, updated after each update (update)."""
 
-    def __init__(self, tokens, orders: int, min_count: int):
+    def __init__(self, tokens, orders: int, min_count: int, split: bool = False):
         tokens = np.asarray(tokens)
         if len(tokens) and int(tokens.max()) >= PAIR // 2:
             raise ValueError(f"the store keeps token ids under {PAIR // 2:,}, and the training tokens reach "
                              f"{int(tokens.max()):,}")
-        found = build(tokens, orders, min_count)
-        self.orders = orders
-        self.keys = torch.from_numpy(found["keys"])
-        starts = torch.from_numpy(found["starts"]).long()
-        self.totals = torch.from_numpy(found["totals"]).long()
-        self.counts = torch.from_numpy(found["next_counts"]).long()
-        context = torch.repeat_interleave(torch.arange(len(self.keys)), starts.diff())
-        self.pairs = context * PAIR + torch.from_numpy(found["next_tokens"]).long()
-        if len(self.pairs) > 1 and not bool((self.pairs.diff() > 0).all()):
-            raise ValueError("the store's continuations are not in the order of their contexts and tokens")
+        self.orders, self.split = orders, split
+        if split:
+            self.middle = middle(tokens)
+            halves = (tokens[:self.middle], tokens[self.middle:])
+        else:
+            self.middle, halves = len(tokens), (tokens,)
+        self.stores = [_Counts(build(half, orders, min_count)) for half in halves]
         self.edges = torch.tensor(BUCKETS)
         self.cells = (orders + 1) * (len(BUCKETS) + 1)  # cell order * (buckets) + bucket; order 0 is no context
         self.weights = torch.full((self.cells,), START, dtype=torch.float64)
         self.weights[:len(BUCKETS) + 1] = 0.0
         self.sums = torch.zeros(2, self.cells, dtype=torch.float64)  # the update's posterior sums and places
 
-    def lookup(self, x, y):
+    @property
+    def keys(self):
+        return torch.cat([store.keys for store in self.stores])
+
+    @property
+    def pairs(self):
+        return torch.cat([store.pairs for store in self.stores])
+
+    def lookup(self, x, y, places=None):
         """(cell, share) of each place of windows x and their targets y (B,
         T), on the processor: the cell (order and bucket) of the longest
-        context found once the place itself is left out, 0 where none, and
-        the store's probability of the target there (module docstring)."""
+        context found, 0 where none, and the store's probability of the
+        target there (module docstring). places (B, T): where each place's
+        target sits in the training tokens, which picks the store of the
+        other half when split; without, the first store."""
         x, y = x.long().cpu(), y.long().cpu()
-        known = torch.cat([torch.full((x.shape[0], self.orders - 1), BEFORE, dtype=torch.long), x], 1)
+        if not self.split:
+            return self.stores[0].lookup(x, y, self.orders, self.edges, leave_out=True)
+        if places is None:
+            return self.stores[0].lookup(x, y, self.orders, self.edges, leave_out=False)
+        other = (places.cpu() < self.middle).long()  # a place of the first half reads the second store
         cell = torch.zeros_like(x)
         share = torch.zeros(x.shape, dtype=torch.float64)
-        C, P = len(self.keys), len(self.pairs)
-        if C == 0:
-            return cell, share
-        for order, (key, inside) in enumerate(context_hashes(known, self.orders), 1):
-            at = torch.searchsorted(self.keys, key).clamp(max=C - 1)
-            hit = inside & (self.keys[at] == key)
-            pair = at * PAIR + y
-            spot = torch.searchsorted(self.pairs, pair).clamp(max=P - 1)
-            held = hit & (self.pairs[spot] == pair)
-            total = self.totals[at] - held.long()  # the context's total without this place
-            count = torch.where(held, self.counts[spot] - 1, 0)
-            found = hit & (total > 0)
-            bucket = torch.bucketize(total, self.edges, right=True)
-            cell = torch.where(found, order * (len(BUCKETS) + 1) + bucket, cell)
-            share = torch.where(found, count.double() / total.clamp(min=1).double(), share)
+        for index, store in enumerate(self.stores):
+            rows = (other == index).any(1)
+            if not bool(rows.any()):
+                continue
+            c, q = store.lookup(x[rows], y[rows], self.orders, self.edges, leave_out=False)
+            mine = other[rows] == index
+            cell[rows] = torch.where(mine, c, cell[rows])
+            share[rows] = torch.where(mine, q, share[rows])
         return cell, share
 
     def table(self, device, grads: bool):
@@ -136,3 +152,52 @@ class ThroughStore:
 
     def load_state_dict(self, state):
         self.weights = torch.tensor(state["weights"], dtype=torch.float64)
+
+
+def middle(tokens) -> int:
+    """Where the tokens are cut in two: just after the end of a document
+    nearest their middle, so no document is in both halves; the middle
+    itself when no document ends."""
+    ends = np.flatnonzero(np.asarray(tokens) == END) + 1
+    half = len(tokens) // 2
+    if not len(ends):
+        return half
+    return int(ends[np.abs(ends - half).argmin()])
+
+
+class _Counts:
+    """One store's contexts and continuations, sorted for lookups."""
+
+    def __init__(self, found):
+        self.keys = torch.from_numpy(found["keys"])
+        starts = torch.from_numpy(found["starts"]).long()
+        self.totals = torch.from_numpy(found["totals"]).long()
+        self.counts = torch.from_numpy(found["next_counts"]).long()
+        context = torch.repeat_interleave(torch.arange(len(self.keys)), starts.diff())
+        self.pairs = context * PAIR + torch.from_numpy(found["next_tokens"]).long()
+        if len(self.pairs) > 1 and not bool((self.pairs.diff() > 0).all()):
+            raise ValueError("the store's continuations are not in the order of their contexts and tokens")
+
+    def lookup(self, x, y, orders, edges, leave_out):
+        """(cell, share) of each place, each place left out of the counts
+        with leave_out (module docstring)."""
+        known = torch.cat([torch.full((x.shape[0], orders - 1), BEFORE, dtype=torch.long), x], 1)
+        cell = torch.zeros_like(x)
+        share = torch.zeros(x.shape, dtype=torch.float64)
+        C, P = len(self.keys), len(self.pairs)
+        if C == 0 or P == 0:
+            return cell, share
+        out = int(leave_out)
+        for order, (key, inside) in enumerate(context_hashes(known, orders), 1):
+            at = torch.searchsorted(self.keys, key).clamp(max=C - 1)
+            hit = inside & (self.keys[at] == key)
+            pair = at * PAIR + y
+            spot = torch.searchsorted(self.pairs, pair).clamp(max=P - 1)
+            held = hit & (self.pairs[spot] == pair)
+            total = self.totals[at] - held.long() * out  # the context's total, without this place under leave_out
+            count = torch.where(held, self.counts[spot] - out, 0)
+            found = hit & (total > 0)
+            bucket = torch.bucketize(total, edges, right=True)
+            cell = torch.where(found, order * (len(BUCKETS) + 1) + bucket, cell)
+            share = torch.where(found, count.double() / total.clamp(min=1).double(), share)
+        return cell, share
