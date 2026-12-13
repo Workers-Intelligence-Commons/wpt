@@ -111,7 +111,9 @@ def _save_shards(shards, state, directory, metadata):
 def load_model(directory, device="cpu") -> WPT:
     """Rebuild the model from config.json and load its weights, split or
     not; DrafterMismatch when its drafter is missing or was trained against
-    other weights (check_drafter)."""
+    other weights (check_drafter). A model trained with rebalance loads
+    with its scales folded into its weights (WPT.merge_scales): the same
+    function, plain weights."""
     directory = Path(directory)
     check_drafter(directory)
     config = ModelConfig.load(directory / CONFIG_NAME)
@@ -120,6 +122,7 @@ def load_model(directory, device="cpu") -> WPT:
         state.update(load_file(directory / name))
     model = WPT(config)
     model.load_state_dict(state)
+    model.merge_scales()
     return model.to(device)
 
 

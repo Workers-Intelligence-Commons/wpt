@@ -46,7 +46,7 @@ what it writes.
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import torch
@@ -170,7 +170,8 @@ class Drafter(nn.Module):
         self.fuse = nn.Linear(len(config.features) * D, D, bias=False)  # W_c
         self.fuse_norm = nn.RMSNorm(D, eps=EPS)
         self.mask = nn.Parameter(torch.randn(D))  # the masked places' input, at the embedding's scale
-        self.layers = nn.ModuleList(DrafterLayer(model_config) for _ in range(config.layers))
+        layered = replace(model_config, rebalance=False)  # the model's rebalancing reaches none of its weights
+        self.layers = nn.ModuleList(DrafterLayer(layered) for _ in range(config.layers))
         self.residuals = Residuals(D, 2 * config.layers, 2 * config.layers)
         self.final_norm = nn.RMSNorm(D, eps=EPS)
         self.markov_in = nn.Embedding(V, config.markov_rank)  # W1

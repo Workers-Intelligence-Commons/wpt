@@ -120,7 +120,7 @@ from .config import EXACT, SPARSE, ModelConfig
 from .drawing import drawn_as
 from .engram import Engram, MemoryHead
 from .store import Store
-from . import table_parts, transfer
+from . import rebalance, table_parts, transfer
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
@@ -432,7 +432,7 @@ class MultiTokenPrediction(nn.Module):
         self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1,
                                                                              matches=False)
         self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
-        self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
+        self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width, config.rebalance)
         self.final_norm = output_norm(config)
 
     def forward(self, hidden, next_embedding, sequence=WHOLE):
@@ -565,6 +565,8 @@ class WPT(nn.Module):
         self.merges = None  # the vocabulary's merges, for its rows made from their parts (set_merges, table_parts.py)
         self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
         transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
+        if config.rebalance:  # the factors pinned before training, as after every update (rebalance.py)
+            rebalance.rebalance(self)
 
     def train(self, mode=True):
         """nn.Module's; going back to training drops extend's recordings
@@ -1247,12 +1249,32 @@ class WPT(nn.Module):
         embedding = head if self.config.tied_tables else self.embedding.weight
         return roles(self, (embedding, head))
 
-    def optimizer_scales(self):
+    def optimizer_scales(self, rebalance_rate=0.0, lr=None):
         """{id(parameter): (rate, weight decay, epsilon)}: what the
         parametrization multiplies the optimizer's settings by for each
         parameter of optimizer_roles, or None when it keeps them
-        (transfer.scales)."""
-        return transfer.scales(self, self.config, self.optimizer_roles())
+        (transfer.scales); with rebalance, the pairs' factors' as
+        rebalance.scales changes them, with rebalance_rate the paper's
+        constant C (0: the order's rates) and lr the order's rate."""
+        roles = list(self.optimizer_roles())
+        found = transfer.scales(self, self.config, roles)
+        if not self.config.rebalance:
+            return found
+        return rebalance.scales(self, roles, found, rebalance_rate, lr)
+
+    def rebalance(self):
+        """After an update, with ModelConfig.rebalance: each pair's factors
+        pinned to their norm, the norms moved into the scales between them
+        (rebalance.py). Training calls it (wpt_training's by-part)."""
+        if self.config.rebalance:
+            rebalance.rebalance(self)
+
+    def merge_scales(self):
+        """For inference: every scale of rebalance folded into its weights,
+        the same function with plain weights and a config without
+        rebalance (rebalance.merge)."""
+        if self.config.rebalance:
+            rebalance.merge(self)
 
 
 class _Shallow:

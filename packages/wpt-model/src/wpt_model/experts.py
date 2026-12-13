@@ -58,7 +58,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .drawing import drawn_as
-from .layers import EPS, FeedForward, expert_forward, grouped_experts, situ_glu
+from .layers import EPS, FeedForward, expert_forward, grouped_experts, scaled
 from .sequence import WHOLE
 from .ttt import InPlaceTTT
 
@@ -125,6 +125,15 @@ class ExpertPool(nn.Module):
             self.w_gate = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
             self.w_up = nn.Parameter(torch.empty(n, E, S).uniform_(-S ** -0.5, S ** -0.5))
             self.w_down = nn.Parameter(torch.empty(n, S, E).uniform_(-E ** -0.5, E ** -0.5))
+        _scales(self, config, n)
+
+
+def _scales(owner, config, n):
+    """The scales of each routed expert's hidden units, gate_scale and
+    up_scale (n, E), on the module that holds the experts' weights, with
+    rebalance (rebalance.py); None without."""
+    for name in ("gate_scale", "up_scale"):
+        owner.register_buffer(name, torch.ones(n, config.expert_width) if config.rebalance else None)
 
 
 class Experts(nn.Module):
@@ -144,7 +153,8 @@ class Experts(nn.Module):
         self.slots = n if hashed else n + config.null_experts  # a group's choices: its experts, then its nulls
         S = L // G  # the width of a group's slice of the latent
         with drawn_as("shared"):
-            self.shared = nn.ModuleList(FeedForward(D, config.shared_width) for _ in range(SHARED_EXPERTS))
+            self.shared = nn.ModuleList(FeedForward(D, config.shared_width, config.rebalance)
+                                        for _ in range(SHARED_EXPERTS))
         with drawn_as("ttt"):
             self.ttt = InPlaceTTT(D) if ttt else None
         with drawn_as("latent"):
@@ -157,6 +167,7 @@ class Experts(nn.Module):
                 self.w_gate = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
                 self.w_up = nn.Parameter(torch.empty(G * n, E, S).uniform_(-S ** -0.5, S ** -0.5))
                 self.w_down = nn.Parameter(torch.empty(G * n, S, E).uniform_(-E ** -0.5, E ** -0.5))
+            _scales(self, config, G * n)
         if not hashed:
             with drawn_as("router"):
                 self.router = nn.Linear(D, G * self.slots, bias=False)
@@ -174,9 +185,10 @@ class Experts(nn.Module):
 
     def weights(self):
         """(w_gate, w_up, w_down) of the routed experts this layer chooses
-        among: its own, or its pool's."""
+        among: its own, or its pool's, each hidden unit's gate and up rows
+        times its scales with rebalance."""
         source = self if self.pool is None else self.pool
-        return source.w_gate, source.w_up, source.w_down
+        return scaled(source.w_gate, source.gate_scale, 1), scaled(source.w_up, source.up_scale, 1), source.w_down
 
     def route(self, x, ids, collect=True, record=None, replay=None, loop=0):
         """(chosen experts (m G, k), their weights (m G, k)) for m tokens,
@@ -288,7 +300,7 @@ class Experts(nn.Module):
             for expert in others:
                 y = y + expert(flat)
         else:  # the two down projections as one matrix, which In-Place TTT changes
-            z = torch.cat([situ_glu(expert.gate(flat), expert.up(flat)) for expert in self.shared], -1)
+            z = torch.cat([expert.hidden(flat) for expert in self.shared], -1)
             y = F.linear(z, torch.cat([expert.down.weight for expert in self.shared], 1))
             change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
             y = y + change.reshape(-1, D).to(y.dtype)

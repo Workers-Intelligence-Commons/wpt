@@ -67,17 +67,40 @@ def _fused_situ():
     return _situ or None
 
 
-class FeedForward(nn.Module):
-    """One SiTU-GLU feed-forward block: width -> hidden -> width."""
+def scaled(weight, scale, dim):
+    """weight with each of its slices along dim multiplied by scale's
+    entry (rebalance.py), or weight itself when scale is None. scale's
+    shape is weight's up to dim: one entry per slice of each matrix of a
+    stack."""
+    if scale is None:
+        return weight
+    after = weight.ndim - 1 - dim % weight.ndim
+    return weight * scale.view(*scale.shape, *(1,) * after).to(weight.dtype)
 
-    def __init__(self, width, hidden):
+
+class FeedForward(nn.Module):
+    """One SiTU-GLU feed-forward block: width -> hidden -> width. With
+    rebalance, each hidden unit's gate and up pre-activations are
+    multiplied by scales of their own (gate_scale, up_scale), which only
+    rebalancing changes (rebalance.py)."""
+
+    def __init__(self, width, hidden, rebalance=False):
         super().__init__()
         self.gate = nn.Linear(width, hidden, bias=False)
         self.up = nn.Linear(width, hidden, bias=False)
         self.down = nn.Linear(hidden, width, bias=False)
+        for name in ("gate_scale", "up_scale"):
+            self.register_buffer(name, torch.ones(hidden) if rebalance else None)
+
+    def hidden(self, x):
+        """The hidden units' outputs, before the down projection."""
+        if self.gate_scale is None:
+            return situ_glu(self.gate(x), self.up(x))
+        return situ_glu(F.linear(x, scaled(self.gate.weight, self.gate_scale, 0)),
+                        F.linear(x, scaled(self.up.weight, self.up_scale, 0)))
 
     def forward(self, x):
-        return self.down(situ_glu(self.gate(x), self.up(x)))
+        return self.down(self.hidden(x))
 
 
 def expert_forward(x, w_gate, w_up, w_down):

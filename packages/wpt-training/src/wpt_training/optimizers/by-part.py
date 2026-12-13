@@ -60,6 +60,15 @@ toward "never stop early, memorizing is the only available mode". An early
 stop ends the stage: the next one starts, with its own count. A step
 without evaluations never stops early and keeps its last weights.
 
+Weight Scale Rebalancing (wpt_model.rebalance), when the model has
+rebalance: after every `rebalance_every` updates (default 1, the paper's
+every update), each pair's factors are pinned to their norm and the norms
+moved into the scales between them. `rebalance_rate` above 0 is the
+paper's constant C: each factor then trains at the rate its shape gives
+(C ||W||_F / d, converted to NorMuon's update) instead of lr, under the
+same schedule; 0, the default, keeps lr. Both are refused for a model
+without rebalance.
+
 lr and weight_decay default to Kimi Linear's smallest model (2.006e-3) and
 Moonlight (0.1); an order sets its own.
 """
@@ -81,6 +90,7 @@ SETTINGS = {
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
     "neurons": True, "cautious": True,
+    "rebalance_every": 1, "rebalance_rate": 0.0,
 }
 SCHEDULES = ("steps", "linear", "constant")
 
@@ -104,6 +114,10 @@ def check(settings):
         raise ValueError(f"average_states {settings['average_states']}: 0 or more states")
     if not 0 <= settings["average_beta"] < 1:
         raise ValueError(f"average_beta {settings['average_beta']}: from 0 to less than 1")
+    if not (isinstance(settings["rebalance_every"], int) and settings["rebalance_every"] >= 1):
+        raise ValueError(f"rebalance_every {settings['rebalance_every']}: a number of updates, at least 1")
+    if settings["rebalance_rate"] < 0:
+        raise ValueError(f"rebalance_rate {settings['rebalance_rate']}: 0 (the order's rates) or the paper's C above 0")
     if settings["average_states"] and settings["patience"]:
         raise ValueError("average_states and patience: the average counts back from the step's last update, "
                          "which an early stop moves; set one of them to 0")
@@ -119,18 +133,28 @@ class ByPart(Optimizer):
         self.every = updates(settings["average_every"], run.steps)
         # the value of one reading: the learning rate times the weight decay times the updates stays the same
         self.weight_decay = settings["weight_decay"] / run.readings
+        self.rebalancing = getattr(getattr(model, "config", None), "rebalance", False)
+        if not self.rebalancing and (settings["rebalance_every"] != 1 or settings["rebalance_rate"]):
+            raise PluginError("by-part: rebalance_every and rebalance_rate rebalance a model with rebalance, "
+                              "and this model has none")
+        if self.rebalancing:
+            scales = model.optimizer_scales(settings["rebalance_rate"], settings["lr"])
+        else:
+            scales = model.optimizer_scales() if hasattr(model, "optimizer_scales") else None
         self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
                                       settings["table_lr_factor"], settings["vector_lr_factor"],
-                                      bool(settings["neurons"]), bool(settings["cautious"]),
-                                      model.optimizer_scales() if hasattr(model, "optimizer_scales") else None)
+                                      bool(settings["neurons"]), bool(settings["cautious"]), scales)
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"
                 + (f", warm-up {self.warmup:,} updates" if settings["schedule"] != "constant" else "")
                 + f"; weight decay {self.weight_decay:g}"
                 + (f" (weight_decay {settings['weight_decay']:g} over {run.readings} readings)"
-                   if run.readings > 1 else ""))
+                   if run.readings > 1 else "")
+                + (f"; rebalances every {settings['rebalance_every']} updates"
+                   + (f", factors at the rate of C {settings['rebalance_rate']:g}" if settings["rebalance_rate"] else "")
+                   if self.rebalancing else ""))
         self.oldest = None  # the update of the average's oldest state
         if settings["average_states"]:
             every = self.every
@@ -167,6 +191,8 @@ class ByPart(Optimizer):
             group["lr"] = self.settings["lr"] * group["lr_factor"] * self.factor(step)
 
     def after_update(self, step, reduce):
+        if self.rebalancing and step % self.settings["rebalance_every"] == 0:
+            self.model.rebalance()
         if self.oldest is None or step < self.oldest or (self.steps - step) % self.every:
             return
         state = {name: t.detach() for name, t in self.model.state_dict().items() if t.is_floating_point()}

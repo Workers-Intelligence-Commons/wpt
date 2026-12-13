@@ -65,7 +65,7 @@ import torch.nn.functional as F
 
 from .carry import Entries, Tail
 from .kernels import exact_attention, kernels, sparse_attention
-from .layers import EPS
+from .layers import EPS, scaled
 from .sequence import WHOLE
 
 WINDOW = 128      # tokens a window layer reads, itself included; a sparse layer reads them too
@@ -209,6 +209,21 @@ def _mixed(mix, values, first):
     return mix[0] * values + mix[1] * first
 
 
+def _out_scale(attention, config, width):
+    """With rebalance, the scales of the output projection's inputs,
+    out_scale (width,): one per dimension of each head it reads, which only
+    rebalancing changes (rebalance.py); None without."""
+    attention.register_buffer("out_scale", torch.ones(width) if config.rebalance else None)
+
+
+def _project(attention, o):
+    """The output projection of the heads o (B, T, width), each input
+    times its scale with rebalance."""
+    if attention.out_scale is None:
+        return attention.out(o)
+    return F.linear(o, scaled(attention.out.weight, attention.out_scale, 1))
+
+
 class Matching(nn.Module):
     """What a layer's queries and keys read of each token's own row of the
     vocabulary table (ModelConfig.token_matching), added to what they read
@@ -267,6 +282,7 @@ class WindowAttention(nn.Module):
         self.gate = nn.Linear(D, read * c, bias=False)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
         self.out = nn.Linear(read * c, D, bias=False)
+        _out_scale(self, config, read * c)
         self.memory = _memory(config) if memory else None
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c, matches=matches)
@@ -295,7 +311,7 @@ class WindowAttention(nn.Module):
         projected back to the width."""
         if self.differential is not None:
             o = self.differential(o)
-        return self.out((o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
+        return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
     def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None):
         """(B, T, D) -> (B, T, D). first: the first layer's values at these
@@ -352,6 +368,7 @@ class ExactAttention(nn.Module):
         self.k_norm = nn.RMSNorm(c, eps=EPS)
         self.v = nn.Linear(D, c, bias=False)
         self.out = nn.Linear(read * c, D, bias=False)
+        _out_scale(self, config, read * c)
         self.memory = _memory(config)
         self.mix = _mix() if mixes else None
         self.matching = _matching(config, D, H, c)
@@ -387,7 +404,7 @@ class ExactAttention(nn.Module):
             o, handoff = sequence.outside(self._attend, q, new, positions)
         if self.differential is not None:
             o = self.differential(o)
-        return self.out(o.flatten(2)), handoff
+        return _project(self, o.flatten(2)), handoff
 
     def _attend(self, sequence, q, new, positions, own=None):
         """(the attention's output, what the sparse layers read): the work
@@ -414,6 +431,7 @@ class SparseAttention(nn.Module):
         self.gate = nn.Linear(D, read * c, bias=False)
         self.sink = nn.Parameter(torch.zeros(H))  # one sink logit per head, starting at 0
         self.out = nn.Linear(read * c, D, bias=False)
+        _out_scale(self, config, read * c)
         self.matching = _matching(config, D, H, c, keys=False)  # its keys are the exact layer's
 
     def passes_on(self):
@@ -431,7 +449,7 @@ class SparseAttention(nn.Module):
         o, _ = sequence.outside(self._attend, q, handoff, positions)
         if self.differential is not None:
             o = self.differential(o)
-        return self.out((o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
+        return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
     def _attend(self, sequence, q, handoff, positions):
         """(the attention's output, nothing): the work whose shapes follow
