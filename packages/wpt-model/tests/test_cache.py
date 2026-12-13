@@ -273,3 +273,16 @@ def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
     longer, shorter = word_rows([40, 1, 2, 3, 4]), word_rows([40, 9, 2, 3, 4])
     assert torch.equal(longer[4:], shorter[4:])  # at most 3 tokens of the word
     assert not torch.equal(longer[1:4], shorter[1:4])
+
+
+def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass():
+    # wpt eval reads texts of different lengths together, padded to the longest
+    wpt = model(delta_layers=[1])
+    generator = torch.Generator().manual_seed(0)
+    texts = torch.randint(50, (2, 40), generator=generator)
+    with torch.no_grad():
+        cache = wpt.new_cache(2)
+        wpt.extend(texts[:, :20], cache, counts=[20, 9])
+        scores, _ = wpt.extend(torch.stack([texts[0, 20:30], texts[1, 9:19]]), cache)
+    assert close(scores[0], by_itself(wpt, texts[0, :30].tolist())[20:])
+    assert close(scores[1], by_itself(wpt, texts[1, :19].tolist())[9:])

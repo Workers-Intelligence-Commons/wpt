@@ -27,8 +27,8 @@ What it passes on (carry.py): each convolution's last inputs, and S
 ("state", a State): segments of a window and a generation that reads its
 tokens in several calls give what the whole text gives. A window split
 across processes cannot run it, since a slice's S needs the slices before
-it, and the generation cache keeps it only when every row reads all of a
-call's tokens, with no token taken back.
+it. In the generation cache, rows of different lengths read in one call
+each leave S at their own last token, and a call is taken back only whole.
 
 Documents: S does not start over at an end of document, as a window layer
 reads across one."""
@@ -81,7 +81,13 @@ class GatedDeltaNet(nn.Module):
         v = heads(conv(self.v_conv, self.v(x)))
         b = torch.sigmoid(self.b(x).float()).transpose(1, 2)  # (B, H, T)
         g = (-self.a_log.float().exp() * F.softplus(self.a(x).float() + self.a_bias.float())).transpose(1, 2)
-        count = x.new_full((B, 1, 1), T, dtype=torch.float32)  # the tokens the pass reads (carry.State)
+        counts = getattr(sequence, "counts", None)  # a cache's reading: row b's first counts[b] tokens are its own
+        if counts is None:
+            count = x.new_full((B, 1, 1), T, dtype=torch.float32)  # the tokens the pass reads (carry.State)
+        else:  # the padding after a row's own tokens changes nothing, so S is the one its last own token leaves
+            own = torch.arange(T, device=x.device) < counts.to(x.device)[:, None]  # (B, T)
+            b, g = b * own[:, None], g * own[:, None]
+            count = counts.to(x.device, torch.float32).view(B, 1, 1)
         state = sequence.before(self, "state", torch.cat([x.new_zeros(B, 1, H * c * c, dtype=torch.float32), count],
                                                          -1))  # S before the pass
         o, last = delta_chunks(q, k, v, b, g, state.view(B, H, c, c).float())

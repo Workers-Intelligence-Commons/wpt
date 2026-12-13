@@ -145,8 +145,8 @@ class State:
     on; the generation cache keeps it when every row read all of the pass's
     tokens. Before the text, zeros (FP32). A window split across processes
     cannot carry it, since a slice's value needs every slice before it, nor
-    can the cache take tokens back from it or read rows of different
-    lengths in one pass."""
+    can the cache take tokens back from it. The pass gives each row's value
+    at its own last token, so rows of different lengths read in one pass."""
 
     def start(self, x, rows):
         return torch.zeros(rows, x.shape[-1] - 1, dtype=torch.float32, device=x.device)
