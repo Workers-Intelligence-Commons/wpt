@@ -26,10 +26,39 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   seeds is -0.0007 bits per byte on hand-written texts, standard error
   0.006. **measured here**, three seeds each. A schedule that falls to
   zero spends a lower mean rate, so it needs a higher peak to match one
-  that ends at a tenth: at one seed, the straight fall at 0.032 is 0.004
-  worse than at 0.064, and at 0.128 it loses 0.034. **measured here**,
-  one seed per peak. A rate held for half the updates before the fall
-  gained 0.015 at one seed, not shown at a spread of 0.0125 per run.
+  that ends at a tenth: at one seed, the straight fall at 0.032 is 0.008
+  worse than at 0.064 (and 0.004 better than the steps at 0.032), and at
+  0.128 it loses 0.034. **measured here**, one seed per peak.
+- A rate held at its peak for half the updates, then falling in a
+  straight line to zero, ends 0.011 bits per byte under the steps
+  schedule at the same peak of 0.032, over three seeds (-0.015, -0.011,
+  -0.008), at 2.9M parameters and 37 tokens per parameter. Against the
+  spread of one run, 0.0125, that is not shown; the two schedules share
+  their first half, so their paired gaps vary less (0.004 between
+  seeds), which makes a real gain likely without proving it.
+  **measured here**, three seeds. Holding the peak longer loses: held
+  for 80% of the updates, the fall over the last 20% ends 0.024 worse
+  than held for half, so too short a fall leaves part of the wandering.
+  A higher held peak, 0.064, ends 0.010 worse than 0.032. **measured
+  here**, one seed each, inside one seed's noise of 0.032; so the best
+  hold lies near half the run or less, and a held peak does not move the
+  best rate up as a fall from the start does. **hypothesis** for both
+  readings.
+- An average of the last states adds nothing visible at 2.9M parameters
+  and 37 tokens per parameter, after either schedule: removed, it moves
+  hand-written texts by +0.001 after steps to a tenth and +0.006 after a
+  straight fall to zero. **measured here**, one seed each, inside one
+  seed's noise. A longer average, about the last 20% of the updates in
+  place of 10%, loses 0.008 over three seeds and does not shrink the
+  spread between them (0.016 against 0.0125): the wandering an average
+  removes is not where the spread between seeds comes from. **measured
+  here**, three seeds, refuting the hypothesis that it was.
+- **Nine stages of windows against six.** Six stages, windows from 128
+  to 2,048 tokens then 32,768, each a sixth of the tokens, in place of
+  nine doubling from 128 to 32,768, at 2.9M parameters: +0.025 bits per
+  byte on hand-written texts, under one seed's noise of 0.032.
+  **measured here**, one seed. So dropping the windows of 4,096 to 16,384
+  does not show a gain at this size; it leans toward a loss.
 - An average of a model's last checkpoints raises the mean benchmark score
   of a 430M model from 0.560 to 0.574. **published, one source**,
   **unchecked**. An average of weights that wander around one point
@@ -127,7 +156,14 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   plain model reads both ways within 0.03 nats. Why some changes are
   hurt and not others is a **hypothesis**: a change that gives every
   layer the first positions' values directly lets a token that never
-  sat there in training reach every layer.
+  sat there in training reach every layer. A first suspect, the average
+  of the last states, which is not a state the model passed through,
+  was wrong: without it the break grew, from 0.06 to 0.13 bits per byte
+  at 2.9M and to 0.81 at width 96. **measured here**, one seed each.
+  Opening every training window with END ended the break at 2.9M: no
+  seed of three loses to its reference, and a plain model moves by
+  -0.014 over the same three seeds, within one run's spread.
+  **measured here**, three seeds each.
 - The opposite fails too: a model whose every training window opens on
   END leans on it, as on an attention sink, and a window that starts
   inside a text, as a reader gives it past the training windows' length,
@@ -139,7 +175,25 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   the size, so a larger model is hurt more. Opening a share of the
   windows with END and the rest inside a text, drawn window by window,
   is meant to teach both places; that it does is a **hypothesis** until
-  a model trained so reads both within the spread.
+  a model trained so reads both within the spread. On texts read from
+  their start, half the windows opened by END puts the model between the
+  two: 2.3054 bits per byte on hand-written texts at 2.9M parameters,
+  against 2.3151 never opened by END and 2.2832 always. **measured
+  here**, one seed each, so the gaps of 0.010 and 0.022 sit within about
+  one and two seed spreads; the reading inside a text is not measured
+  for it.
+
+- **Weighting the loss toward the tokens whose loss stands above a
+  reference's (*Rho-1*, 2024, arXiv 2404.07965) needs a reference that
+  knows something the model does not.** Its selection works because its
+  reference was trained on text chosen for its quality, so the excess
+  loss marks what that text teaches. A model's own average of recent
+  weights follows the model within a few hundred updates, so its excess
+  loss is mostly noise, for one more forward pass per update, about a
+  third more compute. **hypothesis**, set aside without a trial; it
+  predicts that a self-reference selects no better than chance, and that
+  the method returns only with a reference trained on the kind of text
+  the model is judged on.
 
 - **A next-token loss at every layer, at full weight, costs a small model
   far more than it gives.** Read through the final norm and the tied head
@@ -169,7 +223,13 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   three seed spreads of a difference. None of the three saves enough
   footprint or compute for its removal to show on the cost-adjusted
   score, so their worth is not settled here and is left to sizes where
-  their published gains were measured.
+  their published gains were measured. The learned residual mix
+  (Attention Residuals) was taken out a second time, at half the depth
+  (6 layers) and with every layer's experts chosen by hash: it cost
+  0.035 bits per byte there (0.081 against the half depth's 0.046 over
+  the reference), so two measures at 6 and 11 layers agree on about 0.03.
+  **measured here**, one seed each; the second also changed the routers,
+  a confound.
 
 ## Evidence
 
@@ -222,7 +282,14 @@ exists under the id or address given.
   steps at 0.032, 2.3151, 2.2907, 2.3089; straight fall at 0.064, 2.3026,
   2.2926, 2.3174. At the first seed only: straight fall at 0.032, 2.3107,
   and at 0.128, 2.3367; held for half then straight fall at 0.032,
-  2.3001.
+  2.3001, and against the steps at seeds 1 and 2, -0.0107 and -0.0075;
+  held for 80% at 0.032, 2.3236; held for half at 0.064, 2.3098. Without
+  the average of the last states, at the first seed: steps at 0.032,
+  2.3162; straight fall at 0.064, 2.3087. The average over 20 states at
+  0.9 in place of 10 at 0.8, steps at 0.032, three seeds: +0.0063,
+  +0.0031, +0.0142 against the ten-state average at the same seed. Six
+  stages of windows in place of nine (row `64-short-lr3.2e-2`), first
+  seed: 2.3402.
 
 - Cobaye family at sizes 64 and 96 with the value residual (branch
   `hill-climb`, 2026-12-05): 12 French hand-written texts read three
@@ -283,11 +350,15 @@ exists under the id or address given.
   parameter at every size, and a run of one size at 2, 5, 10 and 20 would
   place that point.
 - **How long to hold the peak before the fall to zero.** Half the updates
-  beats none at 2.9M; holds of 80% and peaks of 0.064 are running.
+  leans better than none and than 80% at 2.9M (Answer), on one to three
+  seeds; holds of a quarter and of half, at five seeds each, would
+  place the best hold and show whether half beats steps beyond the
+  spread.
 - **Whether an average of the last weights gains after a decay to zero.**
-  If both remove the same wandering, the average gains less after a decay
-  to zero than after a decay to a tenth. One order run both ways, each
-  measured with and without the average, would say.
+  Measured at one seed each, it gains nothing visible after either
+  decay at 2.9M (Answer); a gain smaller than one seed's noise of 0.032
+  stays possible, and only more seeds, or a size with a smaller spread,
+  would show it.
 - **The saving of optimizers on whole matrices below 130M.** It falls from
   1.4 to 1.1 between 130M and 1.2B; one order under 30M trained with each,
   each tuned, would say whether it keeps growing as the model shrinks.
@@ -317,4 +388,5 @@ exists under the id or address given.
   (2,048, 8,192 and 32,768 tokens). It compares the bits per byte on one
   held-out text read in windows of 32,768 tokens, and the copying test.
   A gap larger than the spread between two runs at every size, of one
-  sign, closes the question for these sizes.
+  sign, closes the question for these sizes. One point is measured: six
+  stages in place of nine at 2.9M, one seed, +0.025, not shown (Answer).

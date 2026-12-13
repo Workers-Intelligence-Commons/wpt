@@ -145,6 +145,53 @@ The question is open at small sizes.
   router reads: a router fed its input less the token's normalized
   embedding chooses by the token more (87 to 99% of the entropy) and
   gains nothing. **measured here**, one run.
+- Counted at an equal usage footprint, a table is a tweak at about 23
+  tokens per footprint parameter: on a curve of loss against footprint
+  and tokens fitted on the family's references, Engram's raw gain of
+  0.017 bits per byte at a width of 96 is 0.009 below the curve, the
+  word gram's 0.020 also 0.009, the table read by the output 0.003 and
+  half the experts moved into rows 0.002, each under a tenth of a size
+  step from 64 to 96 (0.023). Most of the raw gain is the 17% of
+  footprint the table adds. **measured here**, one run each; the curve
+  passes exactly through its three points, so it carries no error of
+  its own, and the gaps sit within the spread between seeds.
+- Which N-grams key the table matters little once the table holds
+  bigrams and trigrams: N-grams up to 4 tokens (24 tables instead of 16)
+  read the same as the word gram, both within 0.003 bits per byte, at a
+  width of 96 and about 23 tokens per footprint parameter. **measured
+  here**, one run each.
+- A second table read by a later layer (layer 6 of 11, beside one at
+  layer 2) trained worse: its validation loss was 0.150 above the
+  reference's at update 656, and the early stop ended it there.
+  **measured here**, one run, stopped before its end; whether the run
+  had a fault of its own is not checked, so this is a doubt against
+  later tables rather than a result.
+- At four times those tokens, about 92 per footprint parameter, the raw
+  gains hold: Engram 0.012 bits per byte on hand-written texts and 0.015
+  on the corpus's held-out part, the word gram 0.017 and 0.023, against
+  the mean of three seeds of the reference (2.2 to 3.9 standard errors),
+  where at 23 tokens per parameter they were 0.017 and 0.020 written.
+  **measured here**, one run of each table against three of the
+  reference, before the footprint they add is charged. A raw gain that
+  does not fade with four times the tokens reads as a lower ceiling
+  rather than faster learning ([size-and-tokens.md](size-and-tokens.md)).
+  **hypothesis**, since the gain at equal footprint is not yet counted
+  at that length.
+- A memory read by meaning, product keys in the design of *Memory Layers
+  at Scale* (4 heads, the 16 best of 10,000 rows of width 96, at layer 6
+  of 11), does not pay at a width of 96 and about 23 tokens per footprint
+  parameter. In place of half the routed experts at an equal footprint
+  it loses 0.011 bits per byte on hand-written texts and 0.013 on the
+  held-out part, on tokens inside words and at word starts alike; beside
+  all the experts (10% more footprint) it gains 0.008 and loses 0.002;
+  at the base learning rate instead of the tables' five times it reads
+  0.002 and 0.008 better than at five times. Each of these is one run,
+  the last two within the spread between seeds. **measured here**, one
+  run each. In place of half the experts it led early in validation
+  loss (0.12 nats at update 192) and lost by the end, as every capacity
+  added in this regime led early and ended level or behind. A memory of about 1M numbers that the text read does not fill is
+  the reading. **hypothesis**; it predicts the memory pays only at a
+  larger ratio of tokens to memory size.
 
 ## Evidence
 
@@ -257,6 +304,19 @@ this model, not what its parameters would do elsewhere.
   with a table of 16 × 5,003 rows of width 16 at layer 2, 2.1710 with the
   word gram added. The split by word start reads each text from its
   start over at most 1,023 tokens, 688,490 tokens in nine languages.
+- Our measures at a width of 96 on half its tokens (107M, about 23 per
+  footprint parameter), one seed (195936478) each, branch hill-climb:
+  the reference `cobaye-0200` reads 2.1910 bits per byte on hand-written
+  texts and 1.4711 on the held-out part; Engram up to 4-grams (`0212`)
+  2.1721 and 1.4527; product keys in place of 16 of 32 experts (`0221`)
+  2.2020 and 1.4838, beside all 32 (`0229`) 2.1827 and 1.4733, the same
+  at the base rate (`0235`) 2.1811 and 1.4657. Engram at layers 2 and 6
+  (`0213`) read 3.9065 in validation loss at update 656 against
+  3.7563. The curve: size 64 at 107M (`0191`, 2.3054), size 96 at 107M
+  (`0200`) and at 214M (`0197`, 2.0746), fitted exactly. At 428M tokens
+  (`96x4`), the reference at three seeds reads 2.0192, 2.0210 and 2.0121
+  (held-out 1.2981, 1.3015, 1.2913); Engram (`0250`) 2.0054 and 1.2820,
+  with the word gram (`0251`) 2.0008 and 1.2738.
 - Routing against the token, our own (cobaye, 32 routed experts of a
   latent half the width, top 2, layers 4 to 11, models of widths 64, 96
   and 128, one each): the mutual information between the token id and the

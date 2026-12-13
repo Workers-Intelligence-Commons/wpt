@@ -75,6 +75,39 @@ that way, and which must be set by a rule of their own.
   weighs each by about 1/L, close to CompleteP's 1/L, while sources that
   are sums of L/G outputs grow with L/G. **hypothesis**, by analogy; no
   source treats this mix. A coordinate check across depth settles it.
+- **Measured: with a learned softmax mix of earlier outputs, the
+  residual branches need no depth factor.** In a coordinate check at 5,
+  9 and 17 layers (width 256, three seeds, 15 updates), CompleteP's
+  branch multiplier 1/m_L on top of the mix left 2 of 8 kinds of
+  activation flat within ±0.1 in the slope of log size against log
+  depth: the stream the head reads shrank at a slope near −1 and the
+  embedding came to dominate. With no depth factor, 4 of 8 were flat and
+  the final stream went from −0.57 at the start to +0.14 by update 15.
+  **measured here**, one check; the depth was added with layers of one
+  kind only, and the last attention layer (+0.14 to +0.32) and the
+  scores (−0.29 at the first update) were not flat. It confirms the
+  hypothesis above: the softmax's weight of about 1/(number of sources)
+  already is CompleteP's 1/L, and a second 1/L counts it twice.
+- **Measured: a µP-type rule makes a mixture-of-experts model with
+  normalized updates flat across width, and the standard rule does
+  not.** Coordinate check from width 64 to 1,024, 10 updates, at one
+  rate: under the standard parametrization attention outputs grew at a
+  slope near +1, the scores at +0.65, the experts at +0.6, and the loss
+  after 10 updates rose with width (7.10 to 13.1); under a rule with
+  hidden rates × m^−1/2, hidden starts at (1/√(3·fan_in))·min(1,
+  √(fan_out/fan_in)), the head's input × 1/m and routers and mixing
+  queries treated as readouts, the embedding and experts stayed within
+  ±0.1 and the loss fell with width (7.97 to 7.27). **measured here**,
+  one check. A table read by both the input and the tied head must keep
+  a multiplier on the input side that does not depend on the width (rows
+  started at 1/√(3·base) and multiplied back by √(3·base)); without it the
+  embedding drifted at +0.47 to +0.50, as the coupling of one table read
+  by both sides predicts. **measured here**. Doubts left: attention
+  outputs at −0.42 at the start and −0.20 on average at update 10, with a
+  likely cause in a key-value head of fixed size 128 (min(1,
+  √(fan_out/fan_in)) then shrinks it as the width grows, where the
+  spectral rule assumes both sides grow); and a late drift of some
+  experts (−0.07 on average, −0.16 in the last layer), cause not found.
 
 ## Evidence
 
@@ -120,6 +153,13 @@ that way, and which must be set by a rule of their own.
 - *MiniCPM* (2024, arXiv 2404.06395). Tuned at 9M on 10 tokens per
   parameter; the best rate stayed near 0.01 from 40M to 0.5B and held at
   2.1B. **unchecked**: its depth multiplier's form.
+- The coordinate checks (`scripts/coordinate_check.py`, branch
+  `hill-transfer`, processor): the cobaye shape (NorMuon on matrices,
+  AdamW on vectors, rate 0.032, 32 routed experts with 4 per token,
+  Attention Residuals) on a Zipf Markov chain of 1,024 tokens; base width
+  256 and base depth 11; for each kind of place, the slope of log
+  mean|x| against log width or log depth, at the start and after each
+  update, a kind passing within ±0.1.
 - A search agent read these sources (13/12); figures not checked here
   against the papers' text beyond its reading, and it did not check
   Essential AI's µP with Muon (arXiv 2505.02222) nor the Attention
@@ -132,8 +172,11 @@ that way, and which must be set by a rule of their own.
   about 6 rates at each.
 - The tied table's rate: constant (µP, CompleteP) or ∝ 1/√width (Muon's
   spectral rule, u-µP); one sweep settles it for our optimizer.
-- Attention Residuals across depth: a coordinate check at 4, 8 and 16
-  layers, with the number of sources per group fixed or growing.
+- Attention Residuals across depth with the layer kinds kept in
+  proportion: the check above added depth with one kind of layer only.
+- The attention outputs' drift with width: a key-value head grown with
+  the width (or more key-value heads) says whether the fixed head size
+  causes it.
 - How far the rate still falls with the tokens read under a
   parametrization that carries width: fitted across our rungs at a
   fixed number of tokens per parameter, not assumed.

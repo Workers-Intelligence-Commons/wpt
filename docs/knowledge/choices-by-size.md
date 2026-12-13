@@ -110,13 +110,18 @@ direction for most choices and a value for few.
   best at a peak rate near 0.026 to 0.032, eight times the rate it took
   from a model 4 to 16 times wider, and gains 0.07 bits per byte from it
   ([learning-rate.md](learning-rate.md)). **measured here**, three seeds.
-  How the best rate moves with the width is open.
+  At width 96 the same rate gains only 0.017 held-out and 0.009 on
+  hand-written texts, so the gap to the inherited rate shrinks as the
+  width grows; how the best rate itself moves is open.
 - **Width before depth under a large vocabulary.** At 2.9M parameters and
   16,384 entries, trading 3 of 11 layers and a third of the experts for a
   width of 80 instead of 64 gains 0.024 bits per byte on hand-written
   texts at the same footprint, and the gain shrinks again at 112
   ([width-and-vocabulary.md](width-and-vocabulary.md)). **measured
-  here**, five seeds at 80, one at the other widths.
+  here**, five seeds at 80, one at the other widths. One size up, at a
+  width of 96 (171 entries per dimension), the same trade gains nothing
+  shown (three seeds), so it pays only past a ratio of entries per
+  dimension that lies between 171 and 256.
 - **Small updates to bring copying.** At a fixed window, the tokens until
   a model copies from its context grow as the tokens per update to the
   power 0.63, about the same from 70M to 2.8B, so a model that reads few
@@ -135,7 +140,17 @@ direction for most choices and a value for few.
 - **One seed does not sharpen a gap.** Two models of one seed differ by a
   gap as noisy as two runs that share nothing, at 2.9M
   ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**, three
-  changes at two seeds each
+  changes at two seeds each. A rerun of one order at one seed that does
+  not repeat bit for bit spreads two to three times less than a new
+  seed, at 2.9M and 37 tokens per parameter (same file); **measured
+  here**, three runs of each kind
+- **A weight changed while reading (In-Place TTT) pays at 4B and not
+  under 10M.** At 4B with window attention it raises a long-context test
+  by 17 points; at 2.9M with attention that also reads distant tokens,
+  switched off at use it costs under 0.01 bits per byte
+  ([long-context.md](long-context.md)). **published, one source**,
+  **unchecked**, at 4B; **measured here**, one model, at 2.9M. Whether
+  the size or the attention makes the difference is not separated
 - **A ranking at a smaller size is right four times in five.** The
   ranking of two training recipes at 150M gives the better one at 1B in
   about 80% of the comparisons
@@ -175,7 +190,12 @@ direction for most choices and a value for few.
   **hypothesis**
 - **Fewer experts.** A mixture of experts needs tokens before each expert
   pays, and a small model reads few
-  ([experts-and-loops.md](experts-and-loops.md)). **hypothesis**
+  ([experts-and-loops.md](experts-and-loops.md)). **hypothesis**. At
+  2.9M and 37 tokens per parameter, a near-dense layer of the same
+  footprint ends where 32 experts end on text outside the corpus, and
+  dropping 30 of the experts loses more on the corpus's own held-out
+  text than outside it. **measured here**, one seed each, every gap
+  under one seed's noise.
 - **Shared layers with many small experts, if the limit is the number of
   parameters.** At an equal number of parameters they beat a dense model
   by 0.036 nats at 44M and 0.012 at 244M, for about 1.7 times the
@@ -202,7 +222,9 @@ direction for most choices and a value for few.
   by 0.14 for 3 times the compute. **measured here**, one run each. At
   about 1M parameters and width 32, a loop over the first layers loses
   about 0.11 bits per byte against the deeper model, with or without the
-  decay. **measured here**, one seed each
+  decay, at a quarter of the rate, or in Loopback's shape storing 18%
+  fewer layers, where the cost-adjusted score still lost 0.041 (two
+  seeds). **measured here**, one or two seeds each
 - **The shape of a loop, at every size.** Loop the middle layers, with
   unshared layers before and after; start every pass from the prelude's
   output with the previous pass gated in from zero; give each pass its
@@ -242,6 +264,13 @@ direction for most choices and a value for few.
   timescale and the batch follow rules of their own
   ([settings-that-transfer.md](settings-that-transfer.md)). **published,
   agreed**
+
+- **What a size step buys at small widths.** From a width of 64 to 96 at
+  171 to 256 vocabulary entries per dimension, 71% of the gain falls on
+  tokens inside a word, copying gains under half of what unseen tokens
+  gain, and the gain is the same at every position in the context
+  ([where-small-models-lose.md](where-small-models-lose.md)). **measured
+  here**, three seeds per width; past 96 not measured
 
 - **Depth.** The best depth rises with the size. With subwords it is
   about 5 layers at 40M, 12 at 130M and 24 at 370M, as N^0.71; with
@@ -330,7 +359,9 @@ direction for most choices and a value for few.
   (**published, agreed**, **unchecked**). The best mix is 3 to 6 of them
   for one layer of attention, at 340M and 1.3B
   ([layer-changes.md](layer-changes.md)). **published, one source**,
-  **unchecked**
+  **unchecked**. At about 1M parameters and 100 tokens per parameter,
+  two window layers made Gated DeltaNets change nothing visible
+  (+0.004 bits per byte). **measured here**, one seed
 - **Fewer readings of a scarce text.** On 200M tokens the best number of
   passes is 16 at 150M and 300M parameters and 8 at 600M and 1.4B
   ([reading-scarce-text.md](reading-scarce-text.md)). **published,

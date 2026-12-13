@@ -61,6 +61,61 @@ by two sources.
   195936478, branch hill-climb, commit 3696a70925: 2.0693 and 2.0716
   bits per byte on the hand-written texts against 2.0746)
 
+### Measured here at 2.9M parameters
+
+At 2.9M parameters, width 64, 37 tokens per parameter, a tied table of
+256 entries per dimension of width and the best rate of
+[learning-rate.md](learning-rate.md), where one seed shows a gap only past
+about 0.032 bits per byte on hand-written texts and three seeds past
+about 0.019:
+
+- **The first layer's values in every later layer lean toward a gain,
+  not shown.** With every training window opening on the end-of-text
+  token, they lower bits per byte on hand-written texts by 0.054, 0.003
+  and 0.053 at three seeds, a mean of 0.037 with a standard error of
+  0.017 (2.2 errors), about a quarter of what one step of size gives;
+  held-out 0.030, error 0.014. **measured here**, three seeds. The
+  seed that gains nothing also lost without that fix, so its failure
+  follows the seed and not chance. Its validation loss led by 0.14 at
+  update 480 of 864, as at a good seed, then lost the lead while the
+  rate fell (0.027 at the end, against 0.135 kept at a good seed), and
+  its learned mixing weights ended like the good seeds'. Mechanism of
+  that failure, a **hypothesis**: the mixed values make a direction that
+  the falling rate does not hold from some starts or orders of data.
+  Without the fix, the same change broke on texts read from their
+  start at some seeds ([training-recipe.md](training-recipe.md)).
+- **A convolution over the last 4 tokens** before every attention and
+  every feed-forward part (Canon layers), paid for by a slightly
+  narrower shared expert: -0.009. **measured here**, one seed, not
+  shown.
+- **The heads.** One head of 64 in place of one of 128: +0.012; the
+  same with the parameters saved spent on two more layers: -0.010; two
+  heads of 64 in place of one of 128: -0.030 then +0.036 at a second
+  seed, a mean of +0.003. **measured here**, one or two seeds, none
+  shown. So at this width neither the head's width nor the number of
+  heads is where the model is short; the width of the table is
+  ([width-and-vocabulary.md](width-and-vocabulary.md)).
+- **The token-after-next loss, removed** (weight 0.3, then 0.1 for the
+  last fifth, set to 0, the block kept so the footprint stays): -0.006.
+  **measured here**, one seed, not shown. The published threshold
+  under which predicting further tokens hurts lies between 0.3B and
+  1.3B (below); at 2.9M its harm, if any, is under one seed's noise.
+- **A soft cap on the output scores**, each score z read as
+  15·tanh(z/15): -0.004 over three seeds (-0.011, +0.002, -0.004).
+  **measured here**, three seeds, not shown.
+- **A second exact attention layer** choosing the tokens the next
+  sparse layers read, two groups of one exact and two sparse layers in
+  place of one exact and five sparse: +0.002 over three seeds, error
+  0.015, after a first seed at -0.024. **measured here**, three seeds;
+  no gain. A poor choice by the one exact layer is not where the model
+  is short.
+
+Every change here that alters what a layer computes stays within the
+spread. Of the two that give a layer something already computed, the
+first layer's values lean toward a gain and the convolution over recent
+tokens stays within noise. That neither supports nor refutes the
+working assumption below: the noise is too large to rank them.
+
 ### State-keeping layers against attention
 
 - A state-keeping layer holds a state of fixed size whatever the length
@@ -76,6 +131,28 @@ by two sources.
   against 18.53. **published, agreed**, **unchecked**
 - The best mix is 3 to 6 state-keeping layers for one of attention, at
   340M and 1.3B. **published, one source**, **unchecked**
+- Two of a small model's layers that read a window of 128 tokens, made
+  Gated DeltaNets (a matrix state per head that reads every earlier
+  token at a fixed cost), change nothing visible at about 1M parameters,
+  width 32 and 100 tokens per parameter: hand-written texts +0.004 bits
+  per byte, cost-adjusted +0.001, against a prediction of -0.01 to
+  -0.04. **measured here**, one seed. It agrees with the published floor
+  of about 300M for such hybrids. Mechanism, a **hypothesis**: the
+  state's capacity to recall beyond the window shows only when the loss
+  is bound by what the context holds, and a model this small is bound by
+  what its weights hold.
+- At 4.7M parameters of usage footprint, width 96, the same change (two
+  of four window layers made Gated DeltaNets) leads early and how far its
+  lead lasts follows the tokens read: at 46 tokens per footprint
+  parameter it led by 0.34 nats of validation loss after an eighth of
+  training and ended level (+0.003); at 92 it still led by 0.032 nats at
+  its end. **measured here**, one run at each length; the bits per byte
+  of neither were read, both runs failing after training in the
+  generation cache. A lead that grows with the tokens is the opposite
+  of faster learning alone, which fades as the data term shrinks
+  ([size-and-tokens.md](size-and-tokens.md)), so the state may lower
+  the ceiling once the model has read enough. **hypothesis**, to test
+  with bits per byte at two lengths and several seeds.
 
 ### Measured on larger models only
 
@@ -195,6 +272,29 @@ exists under the id or address given.
   the two models differ in parameters and in training text as well as in
   their layers.
 
+### Measures of our own at 2.9M parameters
+
+Cobaye family at size 64 (`data/orders/cobaye.json`, branch
+`hill-climb`, 2026-12-04 and 05): width 64, 11 layers, one query head of
+128, 32 routed experts with 4 per token, tied table of 16,384 entries,
+107M tokens, peak rate 0.032 held then dropped in steps, against
+`64-lr3.2e-2` at the same seed; one seed shows a gap past about 0.032
+at this rate ([run-to-run-spread.md](run-to-run-spread.md)).
+
+- `64-vres-lr3.2e-2`, ResFormer's learnable form (two weights per layer
+  starting at 0.5), every training window opening on END (commit
+  `54ee0b6c22`): 2.2300, 2.2535 and 2.2805 bits per byte on hand-written
+  texts at seeds 195936478, 1 and 2, against 2.2832, 2.3075 and 2.2836.
+  The validation loss's lead at seed 2: 0.14 at update 480, 0.08 at
+  656, 0.027 at 816; at the first seed 0.17 and 0.135 at the end.
+- Gaps on hand-written texts at the first seed: `64-canon-lr3.2e-2`
+  -0.0093 (shared width 62 to pay for 5,632 parameters);
+  `64-head64-lr3.2e-2` +0.0117; `64-head64-deep-lr3.2e-2` -0.0099;
+  `64-h2x64-lr3.2e-2` -0.0296, then +0.0357 at seed 1;
+  `64-nomtp-lr3.2e-2` -0.0058. `64-cap15-lr3.2e-2` at three seeds:
+  -0.0109, +0.0023, -0.0043. `64-groups2-lr3.2e-2` at three seeds:
+  -0.0242, +0.0293, +0.0005 (shared width 60, a small confound).
+
 ### Measured on larger models only
 
 - *MUDDFormer* (2025, arXiv 2502.12170). 405M, 7B tokens: perplexity 11.68
@@ -216,6 +316,18 @@ exists under the id or address given.
   attention alone, 10.70 for state-keeping layers alone.
 - arXiv 2507.06457 (2025). 340M and 1.3B. The best mix is 3 to 6
   state-keeping layers for one of attention.
+- Gated DeltaNet in window layers 2 and 5 (cobaye `32-t100-delta2`,
+  order `0322`, one seed): +0.004 bits per byte on hand-written texts
+  against `0309`'s 2.5047, cost-adjusted +0.001. Its
+  first two evaluations failed on the layer's state, which could not be
+  undone after a timed pass nor kept per row when rows differ in length.
+- Gated DeltaNet in window layers 2 and 5 at width 96 (cobaye
+  `96-delta2`, `cobaye-0248`, 214M tokens, and `96x4-delta2`,
+  `cobaye-0252`, 428M tokens, seed 195936478, branch hill-climb):
+  validation loss 3.1896 against the reference's 3.1862 at the last
+  update of the first, after 4.944 against 5.282 at update 192; 3.0176
+  against 3.0491 at the last update of the second. Four DeltaNet layers
+  (`96-delta4`) were stopped before they could be read.
 - *Gated Delta Networks* (2024, arXiv 2412.06464). From 400M: perplexity
   16.42 against 18.53 for attention.
 - *nGPT* (2024, arXiv 2410.01131). 0.5B and 1B: 4 to 20 times fewer
@@ -282,7 +394,9 @@ exists under the id or address given.
 
 - **The first layer's values, with what a model already carries between
   layers.** A measure trains one order with and without them, twice each
-  with different seeds, and compares the loss. If the mechanism above
+  with different seeds, and compares the loss; at 2.9M three seeds lean
+  toward a gain at 2.2 errors (Answer), so two more seeds there, and
+  three at the next sizes, would show it or not. If the mechanism above
   holds, the gain grows with the depth and shrinks when the input and
   output share one table, and it is largest on a test of copying.
 - **Paths from every earlier layer, under 100M.** The same measure with

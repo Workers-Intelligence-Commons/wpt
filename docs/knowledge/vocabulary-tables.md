@@ -119,6 +119,25 @@ is one run of the model with two tables and two of the model with one.
   curriculum, which also reads and predicts the smaller vocabulary in its
   first stage, is not tested by this.
 
+- **An input table generated from the token's index pays only past a
+  crossing in tokens read.** *Leviathan* replaces the input table by a
+  small network of the index written in three base-b digits, keeps a
+  whole head, and gains on one shared table 0.021 nats at 200M, 0.060 at
+  400M and 0.087 at 1.2B, almost all on tokens seen fewer than 1,000
+  times; but it starts behind and crosses the shared table only near 3B
+  tokens at 200M and 2.5B at 400M, and it holds a second V·d table.
+  **published, one source**, **unchecked**. So a model of a few million
+  parameters whose tables already outweigh its body, read on about 100M
+  tokens, would be judged before that crossing if the crossing stays
+  near a few billion tokens, and would pay a second table: predicted to
+  lose there, not run. **hypothesis**. Doubt: the crossing falls from
+  about 15 to about 6 tokens per parameter between the two sizes, so it
+  follows neither a fixed number of tokens nor a fixed ratio, and two
+  sizes do not say where it sits for a small model. What it suggests: a shared table's cost falls on
+  rare tokens, so a code of the index added to the shared row, rather
+  than replacing it, is the cheaper form to test at small sizes.
+  **hypothesis**
+
 ## Evidence
 
 All figures from published sources in this section are **unchecked**: they

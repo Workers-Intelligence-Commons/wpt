@@ -38,6 +38,24 @@ the tokens the model read. Learned tables read by the last tokens, as in
   m times shrinks the store faster than the gain: m = 2 keeps 21% of the
   entries and 92% of the gain, m = 4 keeps 7% and 75%, m = 8 keeps 3%
   and 58%. **measured here**, one model.
+- **Byte for byte, weights give more than a store.** Per doubling of
+  the footprint, a model twice as large gained about six times what the
+  store gains per doubling of its bytes counted as parameters: 0.23 bits
+  per byte for the step from width 64 to 96 against about 0.04 for the
+  store. **hypothesis**, read from two measures at 37 tokens per
+  parameter, one run each, with a confound: the larger model also read
+  twice the tokens, the store none. So a store earns its place only
+  where its bytes cost less than the weights' (storage read by a few
+  lookups, not fast memory), or by what weights lack: it changes after
+  training and holds a sequence read once exactly. **hypothesis** for
+  the second.
+- **Which pruning pays depends on the rate a store's byte is counted
+  at.** Counted at a hundredth of a byte of fast memory, the stores
+  keeping pairs seen 2 to 4 times net about +0.09 on the cost-adjusted
+  score; at a quarter, only the store of pairs seen 32 times nets
+  anything (+0.011); at a full byte, none does. **measured here**, one
+  model at 2.9M parameters and 37 tokens per parameter, the net counted
+  from its measured gains at each rate.
 - **The gain should shrink as the model grows**, since a wider model
   holds more of the pairs and triples itself. **hypothesis**: nothing here
   measures it at a second size. Published interpolations of N-gram counts
@@ -67,8 +85,8 @@ the tokens the model read. Learned tables read by the last tokens, as in
   against 0.079 worse with leave-one-out counts. **measured here**, one
   seed, at about 1M parameters and 100 tokens per parameter. So the leak
   through repeats was most of the loss, and what remains says the weights
-  gain nothing from knowing the store during training at this size;
-  seeds are running to close it.
+  gain nothing from knowing the store during training at this size.
+  Its other seeds were not run, so the remaining 0.028 is not shown.
 
 ## Evidence
 
@@ -90,7 +108,14 @@ the tokens the model read. Learned tables read by the last tokens, as in
   tokens, contexts of 1 to 8: gains 0.005, 0.071 and 0.132 bits per byte
   on held-out text. Contexts of 1 to 4 with continuations seen at least
   m = 1, 2, 4, 8, 32 times: 170M, 35.0M, 11.8M, 5.0M and 1.07M entries,
-  gains 0.134, 0.124, 0.101, 0.078 and 0.034.
+  gains 0.134, 0.124, 0.101, 0.078 and 0.034. Under the strict count,
+  an entry as 4 parameters held, the store of pairs seen 32 times costs
+  0.065 on the cost-adjusted score against its gain of 0.034, and the
+  whole store about 10.5 times the footprint, about 0.04 of gain per
+  doubling.
+  The comparison with weights takes the family's step from width 64 to
+  96 (about twice the parameters, each at the family's own tokens),
+  0.231 bits per byte on hand-written texts.
 - A confound named before every measure: the store is counted from the
   model's own training text. The gain says what the weights did not
   keep; on a text far from the corpus the store finds fewer contexts,
@@ -102,7 +127,14 @@ the tokens the model read. Learned tables read by the last tokens, as in
   2.4188 bits per byte on hand-written texts against `0309` with its
   store 2.3399; held-out 6.855 bits per token alone and 5.492 mixed,
   against 6.252 and 5.335. The λ refit at use moved by a few hundredths
-  from `0309`'s, so the mix's weights are not the cause.
+  from `0309`'s, so the mix's weights are not the cause. The model alone
+  read hand-written texts 0.173 bits per byte worse than `0309` alone.
+
+- Training through a cross-fitted store (cobaye `32-t100-through-split`,
+  order `0336`, one seed): with its store 2.3679 bits per byte on
+  hand-written texts against `0309` with its store 2.3399 (+0.028,
+  predicted -0.00 to -0.05, refuted only past +0.034). Its seeds 1 and 2
+  were not run: the track was paused, so it stays at one seed.
 
 ## Open
 

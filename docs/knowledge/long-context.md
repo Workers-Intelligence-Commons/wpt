@@ -47,6 +47,23 @@ from there up, and this file gives its figures at 4B only.
   points and the one with full attention 5.7. The change stores what the
   window does not reach, and full attention already reaches it.
   **hypothesis**; Open says what would test it.
+- Under 10M parameters, with attention that also picks distant tokens,
+  the change carries under a hundredth of a bit per byte. Switched off at
+  use in a model trained with it (2.9M parameters, 37 tokens read per
+  parameter, chunks of 1,024 tokens, two layers of eleven), it raises
+  bits per byte by 0.0065 on the positions past the first chunk, 0.0044
+  in the second chunk and 0.0087 past the second, 0.0035 over all
+  tokens, and leaves the first chunk exactly as it was. **measured
+  here**, one model, errors 0.0002 to 0.0006. The gain grows with the
+  number of chunks already read, as a state that gathers the text
+  should, but at this size it is about a fortieth of what a step of width
+  gives. Switching a part off at use bounds what it carries from above,
+  since the model leaned on it in training; removed from training at
+  about 1M parameters and 100 tokens per parameter it cost +0.003
+  ([training-recipe.md](training-recipe.md)), so both measures agree that
+  in this regime it holds too little to be worth prolonging past one
+  text. Whether the gain at 4B comes from window attention alone, which
+  leaves the change all it can carry, is the working assumption above.
 
 ## Evidence
 
@@ -69,6 +86,14 @@ WPT's documentation, not the paper.
 - The count of work. One step on a matrix of fixed size per chunk costs
   about as much per token as running that matrix on the token, and it
   does not grow with the number of chunks already read.
+- Measured here (branch `hill-climb`, 2026-12-08): the saved reference
+  of order `cobaye` at width 64 (`cobaye-0260`, sparse attention with
+  window and distant tokens, the change in two layers at a trained rate
+  of 0.3), the loss of every token of 707 hand-written texts, each read
+  in one window, with the update's rate at 0.3 and at 0, on a processor.
+  The first 1,024 positions hold 46.7% of the bytes. One model, no
+  training; the prediction written before was a rise under 0.005 past
+  the first chunk, refuted at 0.02.
 
 ## Open
 

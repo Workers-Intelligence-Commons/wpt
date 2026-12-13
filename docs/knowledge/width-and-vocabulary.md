@@ -78,6 +78,20 @@ language model stop learning, and what sets that floor.
   more than a layer. **hypothesis**; it predicts that the gain of a wider
   shape shrinks as the width grows at a fixed vocabulary, and turns once
   the body left is too small.
+- Both predictions held. At the same footprint, widths of 80 and 96
+  with 7 to 9 layers gain 0.030 to 0.047 at one seed each and differ
+  among themselves by less than one seed separates, so the width matters
+  more than the shape's details; a width of 112 with 7 layers, where the
+  table is 78% of the parameters, gains only 0.023. **measured here**,
+  one seed per shape, so the turn past 96 is a lean. And the same trade
+  one size up, from a width of 96 with 11 layers to 120 with 8 at 4.7M
+  parameters and 46 tokens per parameter (171 entries per dimension),
+  gains 0.005 on hand-written texts over three seeds and nothing on the
+  held-out part. **measured here**, three seeds, not shown. So the rank
+  of the head stops limiting somewhere between 256 and 171 entries per
+  dimension at these sizes and token counts, and the trade is a trait of
+  narrow models, whose table is a large share of the parameters, not a
+  rule for large ones.
 - At a width of 96 with 16,384 entries (171 per dimension), a head whose
   rank is not bound by the width learns faster early and ends where the
   plain head ends: a mixture of four softmaxes leads by 0.031 nats of
@@ -92,6 +106,26 @@ language model stop learning, and what sets that floor.
   early learning, as the gradient bottleneck predicts. **hypothesis**
   for the reading; it predicts a lead that lasts longer in a shorter
   training or at a larger ratio of entries per dimension.
+- A trained head uses nearly all its width at both 171 and 256 entries
+  per dimension: effective ranks (the exponential of the entropy of the
+  normalized singular values) of 60.1 of 64 and 90.4 of 96 for the head,
+  51.6 and 78.4 for the last hidden states, 45.3 and 67.4 for the
+  centred log-probabilities. **measured here**, one model per width, on
+  18 hand-written texts. A head with rank to spare would leave
+  dimensions unused, so this fits a saturated head without proving the
+  rank binds, and the trainings above say it does not bind the final
+  loss.
+- A wrong turn, as a principle: a head retrained on frozen hidden
+  states cannot test the output's rank unless it reads about as many
+  tokens as the model did. A nonlinear head of 16.8M parameters retrained
+  on 4.4M tokens learned them by heart and lost to the original head
+  (6.15 against 5.24 nats on held-out text at width 96); even a linear
+  head of the original's shape, retrained on the same tokens, lost
+  (5.36). **measured here**, one probe at each of widths 64 and 96. A
+  probe of a part trained on far fewer tokens than the part's
+  parameters measures its overfitting, not what the part can express;
+  the question is answered by training the model with the changed head,
+  as above.
 
 ## Evidence
 
@@ -204,6 +238,11 @@ in [size-and-tokens.md](size-and-tokens.md).
   and 4: 2.2998 and 2.3034 against 2.2734 and 2.2882. At seed
   195936478 only: width 80 with 9 layers 2.2717, width 96 with 7 layers
   2.2733 and with 8 layers 2.2848, width 112 with 7 layers 2.2918.
+- Cobaye family at size 96 (4.7M parameters, 214M tokens, cap
+  4,666,411), `96-w120-l8-lr3.2e-2` (width 120, 8 layers, 28 experts,
+  footprint 4,584,854) against `96-lr3.2e-2` at seeds 195936478, 1, 2:
+  hand-written +0.0011, -0.0049, -0.0123; held-out +0.0003, +0.0014,
+  +0.0120.
 
 ## Open
 

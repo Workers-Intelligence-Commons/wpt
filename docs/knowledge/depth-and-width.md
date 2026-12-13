@@ -59,6 +59,17 @@ layers and what width (`d_model`) a language model should have.
   that grow as L. **proved**, by counting. Which of the three gives the
   linear growth is a **hypothesis**: the fixed costs, on a device whose
   matrix products stay above the intensity it sustains.
+- At a width far below what a device's matrix units are built for, the
+  time of a training update is set by fixed costs per update and per
+  kernel, not by the operations: a model of width 32 and 11 layers took
+  the same time per update whether its windows held 128 or 1,024 tokens,
+  for a model compute about a twentieth of what the device sustains, and
+  no kernel took more than about a quarter of the GPU's time; the many
+  small kernels of the layers and the optimizer's step per matrix took
+  most of it. **measured here**, one size, one profiled update and the
+  times of four stages. So at such widths a change that adds operations
+  per token costs little time, and one that adds kernels or matrices
+  costs more than its operations say. **hypothesis**, from that one size.
 - The keys and values a model keeps per token grow as L·d when the width
   of the keys follows the width, so at a fixed N as √L: a model 4 times
   deeper keeps twice the cache per token. **proved**, by counting
@@ -159,6 +170,15 @@ of the comparison:
   proportional to 1/√L. The norms and additions between layers read and
   write about L·d numbers per token, proportional to √(N·L / k).
   **proved**
+- Measured with WPT (`cobaye:32-t100`, width 32, 11 layers, 1.1M
+  parameters, 131,072 tokens per update; branch hill-climb, record of
+  2026-12-12, RTX 5080 Laptop GPU): stages 1 to 4, windows of 128 to
+  1,024 tokens, took about 75 s each for the same 12.6M tokens, about
+  1 TFLOP/s of model compute on a device that sustains tens. One
+  profiled update: GPU busy about 80% of it, the forward and backward
+  passes as recorded graphs, the table's ordered gradient about 23% of
+  the GPU's time, the optimizer 15%, the fused head and loss 7%, the
+  rest small kernels of the layers.
 
 ## Open
 

@@ -107,7 +107,14 @@ tokens and C the compute of a training.
   The changes that led the cobaye 96 early in a run and ended level
   (Engram, the word gram, a Gated DeltaNet) read as speed at most;
   **inferred**, since a point early in one run also sits early in its
-  schedule, which a run of that length would not.
+  schedule, which a run of that length would not. Doubt: at four times
+  the tokens (92 per footprint parameter) Engram and the word gram keep
+  raw gains of 0.012 and 0.017 bits per byte, near their 0.017 and 0.020
+  at a quarter of those tokens, and a Gated DeltaNet that ended level at
+  half that length leads by 0.032 nats of validation loss at its end
+  ([lookup-memory.md](lookup-memory.md), [layer-changes.md](layer-changes.md));
+  a gain that holds as the tokens grow belongs to the ceiling, so these
+  may not be speed alone. One run each, before the footprint is charged.
 - Released models are trained far past the best ratio: the median dense
   model under 1B parameters reads about 6,800 tokens per parameter, from
   1B to 10B about 1,040, from 10B to 100B about 210, over 257 base

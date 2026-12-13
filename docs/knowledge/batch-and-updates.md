@@ -79,6 +79,17 @@ training tokens and N the number of parameters.
 - Where a model has not learnt to copy yet, an update 4 times smaller
   brings copying about 2.4 times sooner in tokens (4^0.63). What it costs
   in final loss is not measured. **hypothesis**
+- **Four times smaller updates at half the rate lost, at 2.9M
+  parameters.** With 37 tokens per parameter and NorMuon on the
+  matrices, updates of 32,768 tokens (four times as many updates) at a
+  peak rate of 0.016 ended 0.134 bits per byte worse on hand-written
+  texts than updates of 131,072 tokens at 0.032, the reference's best rate, about four times one seed's noise
+  at that rate. **measured here**, one seed. The prediction, a rate that
+  falls as the square root of the update and a gain of up to 0.03, is
+  refuted for that pair of settings. Whether smaller updates lose at
+  their own best rate, or the square-root rule set their rate too low
+  for an optimizer whose step per entry is normalized, this one run
+  cannot say; the same updates at 0.032 tell the two apart.
 
 ## Evidence
 
@@ -143,6 +154,12 @@ exists under the id or address given.
   of AdamW reads each parameter, its gradient and its two moments once,
   and an orthogonalizing step such as Muon's runs a fixed number of
   products of a d by d matrix, each of order d³.
+- Cobaye family at size 64 (`data/orders/cobaye.json`, row
+  `64-b32k-lr1.6e-2`, branch `hill-climb`, 2026-12-04): 2.9M
+  parameters, 107M tokens, warm-up 4%, rate held then dropped in steps,
+  seed 195936478: 2.4494 bits per byte on hand-written texts against
+  2.3151 for `64-lr3.2e-2`. The spread of one run at that rate is about
+  0.0125 ([run-to-run-spread.md](run-to-run-spread.md)).
 
 ## Open
 

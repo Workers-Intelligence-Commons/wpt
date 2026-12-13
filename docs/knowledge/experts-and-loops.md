@@ -38,10 +38,50 @@ loops at small sizes, and half against it.
   about 0.034, and these gaps are 1.0 to 2.1 times that: their direction
   agrees with every removal measured at larger sizes, but none is shown
   beyond seed noise. Two more seeds of each trial would settle it.
+- Routed experts that compute at a latent half the model's width are not
+  short of width: at a width of 96 and about 23 tokens per footprint
+  parameter, letting them work at the full width (1.26 times the
+  footprint) gains 0.006 bits per byte on hand-written texts and 0.007
+  on the held-out part, on or above the curve of loss against footprint
+  once the added parameters are paid. **measured here**, one run
+  (`cobaye-0202` against `0200`, branch hill-climb), a gap within the
+  spread between seeds. Their small worth per parameter held comes from
+  what they hold, mostly a memory keyed by the current token
+  ([lookup-memory.md](lookup-memory.md)), not from their width.
+  **hypothesis**
+- **Fewer experts at 2.9M parameters and 37 tokens per parameter.**
+  With 32 routed experts of which 4 act per token as the reference: 16
+  experts with 2 per token, the same active share, +0.009 bits per byte
+  on hand-written texts (one seed); 2 experts with 1 per token, almost a
+  dense layer, +0.020 on hand-written texts and +0.049 on the corpus's
+  held-out part for a footprint 22% smaller, so its cost-adjusted score
+  gains 0.017 (one seed); a near-dense layer at the reference's
+  footprint (2 routed experts, shared experts 176 wide in place of 64),
+  -0.0002 (one seed); that dense layer with two heads of 64 and no
+  token-after-next loss together, +0.010 (one seed). **measured here**,
+  each under one seed's noise (about 0.032 on hand-written texts and
+  0.07 on the held-out part at this rate). So at this size, as far as
+  one seed reads, the mixture and a dense layer of equal
+  footprint end alike on text outside the corpus, and the 30 experts
+  dropped from the smaller model cost it on the corpus's own held-out
+  text more than twice what they cost on text outside it. That they hold the
+  corpus's own facts and phrasings is a **hypothesis**, which agrees with
+  the memory reading above.
+- **Grouped experts at 2.9M**: the experts' latent of 32 cut into 2
+  slices of 16, each with 30 experts and its own choice of 4 (*Grouped
+  Mixture-of-Experts*, 2026, arXiv 2611.36205, read from its abstract,
+  which reaches the fine-grained mixture's loss with 1.79 times less
+  sparsity at 69B), at the same footprint: +0.007 over three seeds,
+  error 0.012, and +0.006 held-out. **measured here**, three seeds, no
+  gain. The mechanism, more combinations of experts per token at the
+  same compute, did not pay with slices 16 wide; that an expert reading
+  16 numbers tells too few things apart for the extra combinations to
+  matter is a **hypothesis**, which predicts a gain growing with the
+  slice's width.
 - What a loop is compared with decides its verdict. Kept at the same
   parameters and given more compute, one loop over every layer of a
-  2.9M model gained nothing beyond one seed's noise (-0.009, 1.82 times
-  the training compute). **measured here**, one run. Kept at the same
+  2.9M model gained nothing beyond one seed's noise (it lost 0.009 bits
+  per byte on hand-written texts, for 1.82 times the training compute). **measured here**, one run. Kept at the same
   depth with fewer unique parameters, a model whose middle half loops 3
   times beats a plain model of that depth with about half its
   parameters, from 240M to 2B (*Hyperloop Transformers*, 2026, arXiv
@@ -302,6 +342,26 @@ loops at small sizes, and half against it.
   layers loses whether or not its passes drift, and the loss comes from
   sharing itself: the looped first layer, or the shared weights' rate.
   **measured here**, one seed each; the cause left is a **hypothesis**.
+- **A lower learning rate does not save that loop.** A shared weight
+  sums the gradients of its passes while a normalized update sets the
+  step per matrix, not per use, so its effective step on what one pass
+  computes is about P times a layer's own (**hypothesis**). The decayed
+  loop trained at a quarter of the rate read hand-written texts only
+  0.022 bits per byte better than at the full rate (predicted about 0.07,
+  refuted under 0.034), still about 0.10 worse than the deeper
+  reference, at about 1M parameters, width 32 and 100 tokens per
+  parameter. **measured here**, one seed; the whole model's rate moved,
+  not only the shared weights', a confound. So the rate is not what
+  makes a first-layers loop lose on text at that size.
+- **That loop's gap to the deeper model opens as training goes on; it
+  is not a slower learner that catches up.** In validation loss the
+  decayed loop led the 11-layer reference near a third of training
+  (-0.05 nats), then fell behind more and more, to +0.41 nats at the
+  end, already before the rate's drops; the half depth's gap, run once,
+  settled near +0.13. **measured here**, one seed each, at about 1M
+  parameters and 100 tokens per parameter. A model that only learns more
+  slowly closes its gap as it reads, so more tokens per parameter would
+  widen this gap, not close it (choices-by-size.md has the relation).
 - **On a task that needs depth, a loop gives back most of the depth it
   replaces, even at about 300,000 parameters.** On 2-hop induction (8
   symbols, 64 positions), 6 layers of width 32 reached 0.68 accuracy run
@@ -345,7 +405,17 @@ loops at small sizes, and half against it.
   saves 0.10·log2 of the footprint ratio, about 0.05 at about 1M
   parameters where half the parameters are the table, and Loopback
   loses no loss doing so at 191M. **proved**, the arithmetic; the gains
-  it uses are **published, one source** each.
+  it uses are **published, one source** each. Measured at about 1M
+  parameters and 100 tokens per parameter, Loopback's shape (a prelude
+  layer, 2 layers run 3 times decayed toward its output, 4 layers once:
+  11 applications from 7 stored layers, 18% fewer parameters) saved
+  0.024 on the footprint term and lost 0.057 and 0.074 bits per byte on
+  hand-written texts, so the cost-adjusted score lost 0.033 and 0.049
+  (mean +0.041), against a prediction of -0.024 to +0.006. **measured
+  here**, two seeds. It also read 0.028 worse than the plain half depth,
+  which stores one layer fewer and runs 4 fewer applications: there the
+  shared applications did not buy what the stored layers they replace
+  gave.
 - **A loop adds computation, not storage.** Looped and plain models of 1M
   to 40M parameters store about 2 bits per parameter alike, while the
   looped one wins far on a task that composes stored facts (*Ouro*,
@@ -414,7 +484,19 @@ loops at small sizes, and half against it.
   message gated to zero, pass k reads exactly pass 1's input, so the
   shared weights see one distribution of inputs and every pass gives the
   plain model's output; the path between passes then opens only as fast
-  as the gradient finds it useful.
+  as the gradient finds it useful. Measured here at about 1M parameters,
+  width 32 and 100 tokens per parameter, Inkling's closed gate (each
+  pass from the prelude's output, the previous pass gated in per token)
+  read hand-written texts 0.039 bits per byte worse than a fixed decay
+  of 1/4 toward the prelude's output in the same layout (predicted 0.00
+  to 0.03 better; refuted), one seed. Its weights after 834 updates show
+  why the gate did not act as a soft mix: the gates' pre-activations
+  had an RMS of 4.5 to 5.5 for inputs of unit RMS, where tanh saturates,
+  so each coordinate ended as a hard switch that drops or doubles the
+  prelude's output and takes or subtracts the whole message. **measured
+  here**, one model. A gate whose pre-activation grows freely becomes a
+  binary switch; whether a bounded or slower-opening gate helps at that
+  size is not measured.
 - **Each pass needs its own reading of the residual stream and its own
   keys and values.** *Inkling 2 Mini* gives each looped layer its own
   mixing queries and each pass its own keys, values and convolution
@@ -422,7 +504,11 @@ loops at small sizes, and half against it.
   a per-loop embedding; *Ouro* loses 10 points when the prompt is read
   with shared keys and values. Measured here, a mix shared by every pass
   cost a first-layers loop 0.066 bits per byte, and taking the mix out
-  made it level. **published, agreed**, and **measured here**, one seed.
+  made it level. In Loopback's shape, removing each pass's own residual
+  sums (the passes sharing one set of mixing queries) cost 0.033 bits
+  per byte on hand-written texts, about one seed spread of a difference,
+  in the same direction. **published, agreed**, and **measured here**,
+  one seed each.
   The parameters this needs are of the order of the width per layer and
   per pass, negligible against the layers' matrices, so they cost
   nothing on a footprint. **proved**, by counting.
@@ -686,6 +772,16 @@ Transformer* and *Loopback Transformer*, except the gap between the
 
 ### Measured with WPT
 
+- The experts at 2.9M (cobaye size 64, `data/orders/cobaye.json`,
+  branch `hill-climb`, 2026-12-04 and 05, peak rate 0.032, 107M tokens,
+  against `64-lr3.2e-2` at 2.3151 bits per byte on hand-written texts at
+  the first seed): `64-e16k2-lr3.2e-2` 2.3240; `64-e2k1-lr3.2e-2`
+  2.3347, held-out +0.0488, footprint 1,857,821 against 2,384,345;
+  `64-dense-sw176-lr3.2e-2` 2.3149; `64-combo-a-lr3.2e-2` 2.3246;
+  `64-loop1-lr3.2e-2` 2.3242. `64-groups-of-experts-lr3.2e-2` at seeds
+  195936478, 1 and 2: -0.0163, +0.0151, +0.0212 on hand-written texts,
+  -0.0172, +0.0163, +0.0196 held-out, footprint 2,371,018.
+
 Two models of width 256, 11 layers, 32 routed experts, a vocabulary of
 65,536 and one shared vocabulary table, trained once each on the same
 1.18B tokens with the same stages (windows of 2,048, 8,192 then 32,768
@@ -809,7 +905,26 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   mean accuracy past the first quarter, 6 layers once 0.677, looped 0.947,
   looped with the decay 0.928, 11 layers 0.976, looped with one residual
   group and hash-chosen experts 1.000; the looped arms at 1e-2: 0.348 and
-  1.000, 0.350 and 1.000.
+  1.000, 0.350 and 1.000. Two tasks were set aside before any arm was
+  read, as too hard for the budget: composing permutations of 3 elements
+  stayed at chance past the fourth position after 600 updates, and
+  4-hop induction left both 6 and 11 layers near 0.36. At 2 hops, 6
+  layers reached 0.674 and 11 layers 0.901 in the calibration, one seed.
+
+- **The loop shapes on text** (cobaye `32-t100`, one seed each against
+  `0309`'s 2.5047 bits per byte on hand-written texts unless said):
+  decayed loop at a quarter of the rate (`0337`) 2.6015 against `0325`'s
+  2.6240; half depth with one residual group and hash-chosen experts
+  (`0338`) 2.5859, its first 3 layers looped 3 times the same way
+  (`0339`) 2.5847, the whole half run twice with nothing re-added
+  (`0342`) 2.8987, its validation loss stalling near 5.5 nats from update
+  384 while `0338`'s fell to 4.54; Loopback (`0343`) 2.5785, cost-adjusted
+  +0.049, and seed 1 (`0345`, against `0310`) +0.057, cost-adjusted
+  +0.033; Loopback without each pass's own sums (`0344`) 2.6113; Inkling's
+  gate, loop on layers 2 and 3 (`0347`) 2.6179; the same gate with 3
+  middle layers looped twice from 8 stored (`0348`) 2.6079, footprint
+  term -0.016. The validation-loss gaps of `0325` and `0323` to `0309`
+  at ten points of training are in the record of tracks.
 
 - *Recurrent depth* (Geiping et al., 2025, arXiv 2502.05171). A prelude,
   a looped core, a coda ((2, 4, 2) at scale, (1, 4, 1) small); the
@@ -848,9 +963,9 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   mix and hash-chosen experts, on the same task at the highest rate: the
   one that collapses names the cause.
 
-- **Why a loop loses below 1M parameters.** The decay did not help
-  (Answer), so the suspects are the looped first layer, which Hyperloop
-  keeps unshared, and the shared weights' learning rate. Not worth a run
+- **Why a loop loses below 1M parameters.** The decay, a lower rate, a
+  prelude, a gate and the middle position did not help (Answer); the
+  reading left is a loss bound by storage. Not worth a run
   at this size while a loop costs about 0.11 bits per byte and the half
   depth it would replace costs 0.03; worth one at a size where the
   published gain holds (240M and up), to find where the crossover lies.

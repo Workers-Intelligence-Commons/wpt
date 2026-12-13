@@ -13,10 +13,12 @@ and which gap between two models one run of each can show.
   order: two runs of one order with one seed, one code and one GPU can
   end with the same weights to the last bit, every tensor equal, in the
   same time as any other run. **measured here**, two runs at 2.9M
-  parameters. Doubt: two later runs of one order at one seed, at a later
-  code, each trained (none given back by a cache of results), differ
+  parameters. Two later runs of one order at one seed, at a later
+  code, each trained (none given back by a cache of results), differed
   from each other and from a third in 306 of 307 tensors and by 0.008
-  bits per byte; where the repeat broke is not found. A repeat check has
+  bits per byte; the causes were sums in no fixed order and kernels
+  chosen by timing, and with both removed two whole trainings repeat
+  again (the statements below). A repeat check has
   to show in its log that it trained: a cache that gives back a kept
   result under the same order and seed makes any run look repeatable
 - Under 10M parameters the spread between seeds is several times the
@@ -66,9 +68,18 @@ and which gap between two models one run of each can show.
   the first batch, before any weight moved, about 1.5e-5 of the loss
   apart, and two runs that began on one value gave the same loss to the
   last digit over the 40 updates both made. **measured here**, seven
-  runs at 1.1M parameters. That the timed choice of block sizes is the
-  cause is a **hypothesis**: it is what the code's own notes say, and it
-  is not yet tested by fixing the choice. Two things follow for any
+  runs at 1.1M parameters. That the timed choice is the cause is
+  **measured here**: two runs that read their choices from one kept
+  record, instead of timing them, gave equal losses to the last digit
+  over every update whose windows held at most two blocks of keys,
+  while two runs that each timed their own differed from update 1, by
+  1.5e-5 of the loss. One pair of each, at 1.1M parameters. The
+  variants are not bounded by a count of the candidates: the run that
+  filled the kept record opened on a fourth value of the first loss,
+  where three forward tile sizes had suggested at most three. A choice
+  between two whole ways of computing a pass, timed per process, flips
+  as well: one process of eight kept the other way on the same shape.
+  **measured here**, eight processes on one saved model. Two things follow for any
   code that tunes itself by timing. A check that two runs repeat can
   pass by chance, when both draw the same variant, so it takes several
   runs, or the first losses compared to the last digit. And the first
@@ -83,7 +94,50 @@ and which gap between two models one run of each can show.
   read the same kernels and tiles gave equal losses to the last digit
   through windows of two blocks and parted, at rounding level, at the
   first update of windows of four, nine updates later growing to 4e-2.
-  **measured here**, one pair at 1.1M parameters.
+  **measured here**, one pair at 1.1M parameters. The same holds of a
+  library's scatter-add, not only of hand-written kernels: one backward
+  pass repeated four times on one batch gave all its gradients equal at
+  windows of one block and up to about half of them different, by up to
+  5e-3 of a tensor's largest value, at windows of 256 to 2,048 tokens,
+  both with atomic additions in a custom kernel and with the framework's
+  own index-add; with the framework's deterministic mode, none differed.
+  **measured here**, one saved model of 2.9M parameters, four repeats
+  per setting.
+- Once two runs part at rounding level, training carries the gap to the
+  whole weights within a few tens of updates: two runs of one seed whose
+  losses differed by 1e-5 of their value at the first update held 890 of
+  their 903 tensors different by 1% to 15% of each tensor's largest
+  value after 40 updates, all but the parts that never train. **measured
+  here**, one pair at 1.1M parameters. Its weights are then far from
+  its twin's, yet its scores stay closer to them than another seed's
+  do, as the next statement measures: what the seed fixes, the starting
+  weights and the windows, keeps a share of the result that rounding
+  does not undo.
+- At 2.9M parameters, 37 tokens read per parameter and a rate an eighth
+  of the best, three runs of one seed that did not repeat spread two to
+  three times less than three seeds: a deviation of one run of 0.0106
+  against 0.0322 bits per byte on the corpus's held-out part, 0.0049
+  against 0.0093 on hand-written texts, 0.0151 against 0.0405 on other
+  fixed texts. **measured here**, three runs of each kind; a deviation
+  from three runs is known to about a factor of two, so the ratio of
+  1.9 on hand-written texts is at the edge of what they can show. The
+  two other seeds lay below the family's seed on all three measures, by
+  about 0.05 on the held-out part, while the reruns lay within 0.012 of
+  it: a seed carries a level of its own. Yet over twelve settings, each
+  trained at the same three seeds, the seeds carry only 14% to 23% of
+  the variance the settings leave, under the 5% point of an F test, and
+  the rest keeps nearly the whole spread between seeds (0.015 against
+  0.016 on the held-out part). **measured here**, 36 runs at 2.9M
+  parameters and 37 tokens per parameter. So the seed's level holds for
+  one setting and mostly not across settings. Read after the count, so a
+  **hypothesis**: the level belongs to the draw of the starting weights
+  and the windows, which a change of a part's shape redraws; the six
+  settings that change only the training (the rate, its schedule, a cap
+  on the scores, an average of the last states) had the same seed lowest
+  six times in six on the held-out part, the six that change a shape
+  once. If it holds, a trial that changes no shape may be read at its
+  reference's seed against the reruns' spread, and one that changes a
+  shape against the seeds'.
 - A training repeats bit for bit only when every choice the hardware
   could make differently is taken out: each sum done in a fixed order
   (one program per tile of queries summing over the keys, 7 tile products
@@ -95,8 +149,11 @@ and which gap between two models one run of each can show.
   the host reads. **proved** for what each form computes. That nothing
   else parts two runs is **measured here**: two whole trainings of the
   ordered form, at two commits of the same files, gave every weight the
-  same to the last bit (one pair, 1.1M parameters, nine stages of
-  windows from 128 to 32,768 tokens).
+  same to the last bit (one pair at 1.1M parameters and one at 2.9M,
+  nine stages of windows from 128 to 32,768 tokens). A third run of the
+  same order without the ordered form parted from them at the first
+  measure of its loss and ended 0.0056 nats above in validation loss,
+  inside the spread between seeds.
 - What the order costs follows the length of the window: a tile of
   queries that sums over every block of keys does work that grows with
   the blocks a window holds, where adding into the queries spread it over
@@ -105,6 +162,17 @@ and which gap between two models one run of each can show.
   each kernel by a rule rather than by timing every candidate saves more
   than that in a short run: the whole run was 7% shorter ordered.
   **measured here**.
+- The gradient of a vocabulary table, summed in a fixed order, costs a
+  sort of every token id of the update, so its cost follows the tokens
+  per update and not the model's arithmetic: in a model whose table is
+  about half its parameters (width 32, 16,384 entries, 131,072 tokens per
+  update) that sort and gather took about 23% of the GPU's time in an
+  update, the largest single part. **measured here**, one profiled
+  update. The same sum as a dense product of the ids' one-hot rows by the
+  gradient is ordered by construction and needs no sort, for about
+  2·T·V·d operations (T tokens, V entries, d the width); that it is
+  faster where the table is large against the layers is a
+  **hypothesis**, not built.
 - A rule that asks a gap for k spreads means what it says only when the
   spread is known. With the spread estimated from n runs, the gap over
   the estimate follows Student's t with n - 1 degrees of freedom, whose
@@ -117,7 +185,13 @@ and which gap between two models one run of each can show.
   of t for the runs it has, or the spread is given about 10 runs. The
   error compounds with the number of scores judged: when m scores can
   each move, the chance that one does without cause is about m times
-  that of one.
+  that of one. A measured pair of controls agrees: with the spread
+  from 4 runs, a rerun of the reference with no change was judged worse
+  on one score of about a hundred, a false move, while a known effect
+  (a rate eight times higher, 0.096 bits per byte lower on hand-written
+  texts) was found as a gain on every measure of bits. **measured
+  here**, one verdict each, at 2.9M parameters; one false move in one
+  control fits the 3 in 10 the count predicts and does not measure it.
 - That spread is in the models, not in the text that measures them: the
   validation loss reads the same 2.6M tokens for every seed, and bits per
   byte on 15M tokens, six times more, give nearly the same spread.
@@ -127,7 +201,12 @@ and which gap between two models one run of each can show.
   with no measure always the noisiest and no steady fall from one size to
   the next. Three seeds give a standard deviation only to within a factor
   of about two either way, so a threshold read from three seeds needs a
-  margin. **measured here**, three runs at each of three sizes
+  margin. **measured here**, three runs at each of three sizes. At 1.1M
+  parameters, width 32 and 100 tokens read per parameter, at the best
+  rate, three seeds differ by 0.024 on hand-written texts (2.505, 2.552,
+  2.523), four times the 0.0053 of the 2.9M model at 37 tokens per
+  parameter. **measured here**, three runs. Whether the narrower width or
+  the longer training widens it is not told apart.
 - Training two different models at one seed does not shrink the noise
   of their gap at 2.9M parameters: three changes, each at two seeds, gave
   gaps on the held-out part that moved by 0.001, 0.022 and 0.047 bits per
@@ -277,7 +356,35 @@ and which gap between two models one run of each can show.
   cost carries to a transformer.
 - Nothing published measures initial weights without randomness, or an
   average of the last weights, as a way to shrink the spread between seeds
-  of a language model.
+  of a language model. Measured here, a longer average does not: at 2.9M
+  parameters, 37 tokens per parameter and a high rate, averaging about
+  the last 20% of the updates in place of 10% left the deviation of one
+  run on hand-written texts at 0.016 against 0.0125, and raised the mean
+  by 0.008 ([training-recipe.md](training-recipe.md)). **measured
+  here**, three seeds. So the spread comes from where each seed's
+  training goes, not from the wandering of its last updates.
+  **hypothesis**, the reading of that refutation.
+- A single best result among several tried at one seed owes part of its
+  lead to luck. At 2.9M parameters, a schedule that led the reference by
+  0.0125 bits per byte at its first seed led by +0.002 and -0.009 (a
+  loss) at the next two, a mean of 0.0007; a shape of two heads that led
+  by 0.030 lost 0.036 at its second seed; two exact attention layers
+  that led by 0.024 ended +0.002 over three seeds. **measured here**,
+  three cases. Each first lead was under the 0.032 one seed needs at
+  that spread, and each was chosen because it led, which is the
+  winner's curse: a lead read at one seed is a sorting, and only fresh
+  seeds judge it.
+- The evaluation itself repeats: run twice on the same saved weights at
+  one commit, the battery gives the same figures to the last digit, so
+  its noise is all in the models. **measured here**, two models. A
+  probe that reads otherwise is no check of it: six texts read by hand
+  gave a model 0.02 to 0.14 nats per token less than its reference,
+  while the battery's 707 texts gave it 0.24 bits per byte more. The
+  probe held few texts, and it read them without the end-of-text token
+  the battery puts first, which turned out to be the cause
+  ([training-recipe.md](training-recipe.md)). **measured here**, one
+  model pair. So a check of an instrument reads the instrument's own
+  texts, in the instrument's own way, before it doubts the instrument.
 
 ## Evidence
 
@@ -452,22 +559,65 @@ optimizer state. At width 64 with compiled passes three runs gave one
 loss at update 1 and two of them parted at update 2. Between two seeds
 the loss of update 1 differs by 9e-3.
 
+The timed choices fixed (branch `hill-climb`, 2026-12-08, order
+`cobaye` at width 32, 304 updates, passes not compiled): a first run
+filled a kept record of the kernels' choices and opened on a fourth
+value of the first loss, 12.8287563; two runs reading that record gave
+equal losses on updates 1 to 88 (windows of 128 and 256 tokens) and
+first differed at update 89, by 1.1e-4 on a loss of 9.26, then on 215
+of the 224 updates left, by up to 4.2e-2. Two runs of the same order
+stopped after 40 updates, each timing its own choices, differed in 890
+of 903 tensors. The one-pass probe used the saved reference at width 64
+on random tokens, windows of 128 to 2,048 tokens, four repeats in one
+process and across processes.
+
+The two spreads (same branch, order `cobaye` at width 64, rate 0.004,
+2026-12-08): the reference at the family's seed three times
+(`cobaye-0260`, `0261`, `0271`) and at seeds 1 and 2; the five kept
+reports of the pretraining battery give the deviations of the Answer.
+The count over twelve settings read the kept reports of 36 runs of
+2026-12-04 and 12-05 at the same width, a two-way layout of settings by
+seeds without repeats; F ratios of the seeds 2.96 (held-out part), 3.37
+(hand-written texts) and 1.80 (depot fixed texts), against 3.44 for the
+5% point at 2 and 22 degrees of freedom. The reference retrained at the
+later code (windows that open on the end-of-text token, another system)
+lay above its own earlier runs at the same seed by 0.035 to 0.047 on the
+held-out part and 0.013 to 0.020 on hand-written texts, so a spread or
+a reference measured at one commit is measured again after a change to
+the windows or the system. The two controls of the verdict were judged
+against `cobaye-0260` with those four runs as the spread.
+
+The ordered form's control (branch hill-climb, record of 2026-12-12,
+RTX 5080 Laptop GPU, each run without the cache of compiled kernels, so
+every compilation started from nothing): `cobaye:32` twice with the
+ordered form and once without (runs `0303`, `0304`, `0305`), and
+`cobaye:64-lr3.2e-2` twice with it (`0293`, `0294`), each at its own
+commit of the same files. Each ordered pair gave its 307 tensors equal
+bit for bit. The run without the ordered form took 620 s against 576 and
+574, its first three stages 229 s against 159 s, its stages of 16,384
+and 32,768 tokens 68 and 89 s against 93 and 108 s. The cost of the
+table's gradient comes from one profiled update of `cobaye:32-t100`
+(update 50, stage 1): 0.295 s of GPU time in 0.369 s of wall time, the
+sort and gather of the table's gradient about 23%, the optimizer 15%,
+the fused head and loss 7%. The three seeds at 1.1M are `0309`, `0311`
+and `0312` (`cobaye:32-t100`, rate 0.032).
+
 ## Open
 
-- **Whether fixing the timed choices makes a run repeat, and how far.**
-  A measure trains one order three times with the choices read from one
-  kept record instead of timed, and compares the losses of each update
-  to the last digit. Sums by atomic additions still act where three or
-  more blocks add into one place, since only a sum of two terms is
-  exact whatever its order, so the repeat may hold only up to the window
-  length at which a third block appears.
-- **Whether a rerun moves as much as another seed at every size.** One
-  pair at 2.9M parameters lies within the spread of three seeds. If the
-  two are the same everywhere, keeping the seed between a trial and its
-  reference buys nothing once runs stop repeating.
+- **Whether a rerun moves less than another seed at other sizes and
+  rates.** At 2.9M parameters and a low rate, three reruns spread two to
+  three times less than three seeds; whether the ratio holds at the best
+  rate, or at another size, is not measured. Once runs repeat bit for
+  bit the question is moot for reruns, and stays for runs of one seed
+  that differ by one setting.
 - **Whether one seed shrinks the noise at larger sizes**, or for a
   change that leaves every shape alone, such as a learning rate: two
-  seeds of each, against the reference of each seed, would say.
+  seeds of each, against the reference of each seed, would say. A count
+  over twelve settings already made found the seed's level six times in
+  six for settings that change only the training and once in six for
+  those that change a shape, a lead read after the fact: the next
+  training-only settings run at three seeds predict the same seed
+  lowest again.
 - **The spread at 40M to 200M parameters on 1B to 4B tokens.** One pair
   of runs at 45M gives 0.001; a spread needs three runs at least, and
   another size.

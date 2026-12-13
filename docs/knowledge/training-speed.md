@@ -52,6 +52,14 @@ A change belongs to one of two kinds, and each kind has its own proof.
   by no more than a second seed of the unchanged code does, and the gap
   between the two codes grows over the updates until it reaches that
   spread, then stops growing.
+  One case agrees: a mixture-of-softmaxes head computed by a fused loss
+  in place of chunks in 32-bit floats trained to validation losses
+  within 0.011 and 0.009 nats of the unfused run after 96 and 192
+  updates (5.8202 against 5.8089, 4.9449 against 4.9363); the spread
+  of two seeds' validation loss so early is not measured, so the figures
+  fit the hypothesis without testing it. **measured here**, one run of
+  each (cobaye 96 on 107M tokens, `cobaye-0216` and `0220`, branch
+  hill-climb).
 
 ## Evidence
 
