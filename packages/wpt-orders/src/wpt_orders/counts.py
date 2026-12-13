@@ -17,7 +17,8 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   LLM's attention term), plus In-Place TTT's work, for each
                   pass of the loop, plus 6 x vocabulary x d_model for each
                   time the output head reads a token (every pass the loss
-                  weighs, and the multi-token prediction block), plus the
+                  weighs, the multi-token prediction block, and Future
+                  Summary Prediction's head), plus the
                   layers after a loop that run again for each earlier pass
                   the loss weighs; a loop KV model's Memories run in the
                   passes after the first only
@@ -73,9 +74,11 @@ def parameters(model: dict, vocab_size: int) -> tuple[int, int]:
     """(parameters without the vocabulary tables, every parameter) of the
     model wpt_model builds from these numbers (a model order's `model`):
     two tables, the embedding and the output head, or one with
-    `tied_tables`, and the memory head's W₂ of memory_head rows."""
+    `tied_tables`, the memory head's W₂ of memory_head rows, and Future
+    Summary Prediction's bias, one per token (future_summary)."""
     count = _count(model, active=False)
-    tables = (1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
+    tables = ((1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
+              + (1 if model.get("future_summary") else 0))
     return count, count + tables * vocab_size
 
 
@@ -156,6 +159,9 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         layers.append(count)
     multi_token = (2 * norm + 2 * D * D + norm + attention["window"] - sum(matching) + norm
                    + feed_forward(D, SHARED_EXPERTS * model["shared_width"]) + norm)
+    # Future Summary Prediction's head: the multi-token prediction block's layer without its join and its two norms
+    # (its bias, one per token, is counted with the vocabulary's tables)
+    summary = multi_token - 2 * norm - 2 * D * D if model.get("future_summary") else 0
     # the first sublayer reads the embedding without a sum, and the output head reads one: 2 sums per layer (with
     # loop_layers, the loop's output and the coda's first sublayer stand for them)
     r = model.get("memory_head", 0)
@@ -168,9 +174,9 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     spelling = 0 if active or not model.get("spelling") else (model["spelling_buckets"] + 1) * D
     b = model.get("loop_message", 0)  # each later pass's gate: its two norms, P (2D -> b), F and G (b -> D)
     gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
-    # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
-    # the loop's gates
-    return layers, norm + multi_token + facets + memory_head + spelling + gates
+    # the final norm, the multi-token prediction block, Future Summary Prediction's head, the head's facets, the
+    # memory head (its tables held only), the loop's gates
+    return layers, norm + multi_token + summary + facets + memory_head + spelling + gates
 
 
 def _looped(model: dict, number: int) -> bool:
@@ -207,12 +213,15 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
     (layers_compute_per_token), the final norm's and the multi-token
     prediction block's 6 x their parameters, and the output head's, 6 x
     vocab_size x d_model each time it reads a token, once for each pass
-    the loss weighs, once for the multi-token prediction block, and with
+    the loss weighs, once for the multi-token prediction block, once for
+    Future Summary Prediction's head (and 6 x its bias), and with
     layer_losses once for each layer before the last."""
     _, rest = _counts(model, active=True)
     layered = layer_count(model) - 1 if model.get("layer_losses") else 0  # each layer before the last read too
+    summary = 1 if model.get("future_summary") else 0  # the summary head's scores read the table, and its bias
     heads = ((weighed_passes(model) + MTP_HEADS + layered) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
              * model.get("head_facets", 1)  # each facet reads the table of rows
+             + summary * FLOPS_PER_PARAMETER * vocab_size * (model["d_model"] + 1)
              + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
     return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
 

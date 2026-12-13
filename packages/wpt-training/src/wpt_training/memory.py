@@ -251,6 +251,7 @@ def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
     and backward, with its layers recomputed or not, over `tokens`
     synthetic tokens in `windows` windows of equal length; leaves no trace
     (the module's docstring)."""
+    from .future_summary import targets as summary_targets
     device = next(model.parameters()).device
     trained = [p for p in model.parameters() if p.requires_grad]
     ids = torch.randint(model.config.vocab_size, (windows, tokens // windows + 2), generator=generator).to(device)
@@ -262,10 +263,10 @@ def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
         base = memory.allocated()
         memory.start()
         place = model.carried(0, {}, collect=False)  # uncompiled, and no statistic collected
-        next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, after), sequence=place)
-        grads = torch.autograd.grad(next_sum + ahead_sum, trained, allow_unused=True)
+        sums = model(x, next_tokens=y, targets=(y, after) + summary_targets(model.config, y), sequence=place)
+        grads = torch.autograd.grad(sum(sums), trained, allow_unused=True)
         found = memory.peak() - base
-        del next_sum, ahead_sum, grads
+        del sums, grads
         return found
     finally:
         model.recompute, model.replayed = recomputes, replayed

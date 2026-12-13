@@ -103,8 +103,16 @@ take back the last tokens of an undoable extend, and extend_mtp for the
 multi-token prediction block. extend is forward's own pass through the
 cache's place, so the same scores within rounding, and it has no length
 limit.
+
+With config.future_summary = tau (Future Summary Prediction, bag of words,
+arXiv 2510.14751), a head of its own (FutureSummary) reads the final
+hidden state in training and predicts which tokens come 2 to tau places
+later (bag.py): its loss joins the summed cross-entropies. It is a
+training signal alone: generation never runs it, and the cache holds
+nothing of it.
 """
 
+import math
 from functools import partial
 
 import torch
@@ -121,6 +129,7 @@ from .drawing import drawn_as
 from .engram import Engram, MemoryHead
 from .store import Store
 from . import table_parts, transfer
+from .bag import bag_loss
 from .delta import GatedDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
@@ -141,14 +150,16 @@ MIX_CHUNK = CHUNK // 4
 COMPILED_FORMS = 256  # torch.compile's forms of one piece of code: kinds of layer, times window lengths, times steps
 
 # the model's parts, by the names a training step locks them by: every parameter
-# belongs to exactly one, and BALANCING is the routers' balancing biases, which change after each update
+# belongs to exactly one, and BALANCING is the routers' balancing biases, which change after each update.
+# MULTI_TOKEN_PREDICTION holds every head that reads beyond the next token and only training runs: the multi-token
+# prediction block, and Future Summary Prediction's head
 EMBEDDING, ATTENTION, ROUTERS, BALANCING = "embedding", "attention", "routers", "balancing"
 EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM = "experts", "engram", "residuals", "final-norm"
 OUTPUT_HEAD, MULTI_TOKEN_PREDICTION = "output-head", "multi-token-prediction"
 PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, FINAL_NORM, OUTPUT_HEAD,
          MULTI_TOKEN_PREDICTION)
 # the first module names of a parameter's name, in order of precedence, and the part they make it
-_PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("head",), OUTPUT_HEAD),
+_PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
             (("attention",), ATTENTION), (("attention_norm",), ATTENTION),
             (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
@@ -442,6 +453,51 @@ class MultiTokenPrediction(nn.Module):
         return self.final_norm(h)
 
 
+class FutureSummary(nn.Module):
+    """Future Summary Prediction's head, bag of words (arXiv 2510.14751,
+    FSP-BoW; ModelConfig.future_summary = tau): from the final hidden
+    state, one layer of its own, a window attention over the last 128
+    tokens and a dense SiTU-GLU as wide as the shared experts together, on
+    one stream, as the multi-token prediction block's, then the output
+    head's norm. Its scores of the vocabulary are those hidden states
+    through the output head's table, plus a bias of its own per token; each
+    is the logit that its token is among the tokens 2 to tau places later
+    (bag.bag_loss).
+
+    The paper attaches one auxiliary head to the trunk, "consistent with
+    the multi-token prediction architecture" of Gloeckle et al. (one
+    transformer layer per head, the unembedding shared), and does not say
+    more of its shape: the layer here, the shared table and the bias are
+    this work's choice. The bias lets the head learn how common each token
+    is without moving the table the next-token scores read; it starts at
+    the logit of a bag of tau - 1 tokens drawn evenly from the vocabulary,
+    log((tau - 1) / (V - tau + 1)), so that the first loss is near what
+    predicting that rate gives, not the V log 2 of scores of zero."""
+
+    def __init__(self, config):
+        super().__init__()
+        D, V, tau = config.d_model, config.vocab_size, config.future_summary
+        self.attention_norm, self.attention = nn.RMSNorm(D, eps=EPS), WindowAttention(config, memory=False, number=config.n_layer + 1,
+                                                                             matches=False)
+        self.feed_forward_norm = nn.RMSNorm(D, eps=EPS)
+        self.feed_forward = FeedForward(D, SHARED_EXPERTS * config.shared_width)
+        self.final_norm = output_norm(config)
+        rate = min((tau - 1) / V, 0.5)
+        self.bias = nn.Parameter(torch.full((V,), math.log(rate / (1 - rate))))
+
+    def forward(self, hidden, sequence=WHOLE):
+        """The hidden states (..., d_model) its scores read (scores)."""
+        h = hidden + self.attention(self.attention_norm(hidden), sequence)
+        h = h + self.feed_forward(self.feed_forward_norm(h))
+        return self.final_norm(h)
+
+
+def _bag_chunk(head, bias, hidden, bag, weights):
+    """A chunk's summed bag loss: hidden (n, d_model) through the output
+    head's table, plus the summary's bias, against bag (n, k)."""
+    return bag_loss(F.linear(hidden, head.weight).float() + bias.float(), bag, weights)
+
+
 class TiedEmbedding(nn.Module):
     """The embedding of a model with one vocabulary table
     (ModelConfig.tied_tables): the output head's row of each token, times a
@@ -553,6 +609,12 @@ class WPT(nn.Module):
         self.spells_input = config.spelling == "input" or (config.spelling == "both" and not config.tied_tables)
         with drawn_as("mtp"):
             self.mtp = MultiTokenPrediction(config)
+        if config.future_summary:
+            with drawn_as("future"):
+                self.future = FutureSummary(config)
+            if config.future_summary_idf:  # each token's weight in its loss, 1 until training sets them once
+                self.register_buffer("summary_weights", torch.ones(config.vocab_size))  # (set_summary_weights)
+                self.register_buffer("summary_weighed", torch.tensor(False))  # whether it has
         # Engram's canonical id of each token id, from the vocabulary (engram.canonical_ids); saved with the weights
         self.register_buffer("canonical", torch.arange(config.vocab_size))
         self.recompute = False  # how training uses memory, not part of the model: see the module's docstring
@@ -585,6 +647,8 @@ class WPT(nn.Module):
             self._graph_hooks = [p.register_hook(partial(_kept, self, p)) for p in self.parameters()
                                  if p.requires_grad]
             self.compiled = {self.mtp: torch.compile(self.mtp, dynamic=False)}
+            if self.config.future_summary:
+                self.compiled[self.future] = torch.compile(self.future, dynamic=False)
             for layer in self.layers:
                 self.compiled[layer] = (torch.compile(layer.attend, dynamic=False),
                                         torch.compile(layer.feed, dynamic=False))
@@ -611,6 +675,13 @@ class WPT(nn.Module):
     def set_spelling(self, grams: torch.Tensor):
         """Each token's hashed byte n-grams (spelling.spelling_grams), from the vocabulary."""
         self.spelling.grams.copy_(grams)
+
+    def set_summary_weights(self, weights: torch.Tensor):
+        """Each token's weight (vocab_size,) in Future Summary Prediction's
+        loss (ModelConfig.future_summary_idf), saved with the weights, as
+        is that they are set (summary_weighed)."""
+        self.summary_weights.copy_(weights)
+        self.summary_weighed.fill_(True)
 
     def set_canonical_ids(self, ids: torch.Tensor, starts: torch.Tensor | None = None):
         """Engram's canonical id of each token id, and with engram_word whether each starts a word
@@ -675,7 +746,12 @@ class WPT(nn.Module):
         pass computing each chunk's scores again; see _summed). targets may
         also be (tokens,) alone, with or without next_tokens: the tuple then
         starts with the next-token cross-entropy alone, and the multi-token
-        prediction block does not run. With targets, mix may be a pair
+        prediction block does not run. With a model that has
+        Future Summary Prediction's head (config.future_summary), targets may
+        hold a third tensor, (B, t, k) bags of token ids (bag.py), each
+        place's tokens 2 to tau places later: the tuple then holds after the
+        two cross-entropies that head's bag loss, summed over the places
+        whose bag holds a token (_bag_summed). With targets, mix may be a pair
         (weights, shares) of (B, t) FP32 tensors: each next-token cross-
         entropy ce is then read as -log((1 - w) e^-ce + w s), the model's
         probability of its target mixed with another distribution's
@@ -787,7 +863,8 @@ class WPT(nn.Module):
         head's (_code), which the next-token scores add. states: the hidden
         states of the layers before the last (_layered), whose next-token
         cross-entropies the next-token one adds at the weight
-        ModelConfig.layer_losses. mix: forward's, applied to each pass's
+        ModelConfig.layer_losses. With bags in targets (forward's), Future
+        Summary Prediction's loss after the multi-token prediction one. mix: forward's, applied to each pass's
         next-token cross-entropy, not to the layers' nor the multi-token
         prediction one."""
         if len(targets) > 1:
@@ -805,9 +882,30 @@ class WPT(nn.Module):
                 self._summed(self.final_norm(state.to(hidden.dtype)), targets[0], code) for state in states)
         if len(targets) > 1:
             found.append(self._summed(ahead[:, :targets[1].shape[1]], targets[1]))
+        if len(targets) > 2:
+            summary = self._running(self.future, sequence)(hidden, sequence)
+            found.append(self._bag_summed(summary[:, :targets[2].shape[1]], targets[2]))
         if by_pass:
             found.append(torch.stack([torch.as_tensor(one).detach().float() for one in each]))
         return tuple(found)
+
+    def _bag_summed(self, hidden, bags):
+        """Future Summary Prediction's loss: the summary head's hidden states
+        (B, t, d_model) through the output head's table plus its bias,
+        against bags (B, t, k), summed (bag.bag_loss, each token weighed by
+        summary_weights under future_summary_idf), MIX_CHUNK places at a
+        time: with gradients each chunk is a checkpoint, which keeps only
+        its hidden states and computes its scores again in the backward
+        pass, so that the scores of every place are never held at once."""
+        if not hasattr(self, "future"):
+            raise ValueError("bags of coming tokens need Future Summary Prediction's head (config.future_summary)")
+        hidden, bags = hidden.reshape(-1, hidden.shape[-1]), bags.reshape(-1, bags.shape[-1])
+        weights = getattr(self, "summary_weights", None)
+        grads, total = torch.is_grad_enabled(), 0
+        for a in range(0, len(bags), MIX_CHUNK):
+            args = (self.head, self.future.bias, hidden[a:a + MIX_CHUNK], bags[a:a + MIX_CHUNK], weights)
+            total = total + (checkpoint(_bag_chunk, *args, use_reentrant=False) if grads else _bag_chunk(*args))
+        return total
 
     def _summed(self, hidden, targets, code=None, mix=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)

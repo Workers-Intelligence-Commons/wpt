@@ -146,16 +146,7 @@ class NextToken(TextMethod):
     def part_loss(self, model, x, y, following, window):
         if self.store is None:
             return super().part_loss(model, x, y, following, window)
-        B, t = y.shape
-        targets = y[:, 1:] if following is None else torch.cat([y[:, 1:], following], 1)  # the token after next
-        mix = self._mix(x, y)
-        if self.passes:
-            next_sum, ahead_sum, each = model(x, next_tokens=y, targets=(y, targets), by_pass=True, mix=mix)
-            if torch.is_grad_enabled():
-                self._add("training", each, B * t)
-        else:
-            next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, targets), mix=mix)
-        return next_sum / (B * window) + self.mtp_weight * ahead_sum / (B * (window - 1))
+        return self._share(model, self._losses(model, x, y, following, mix=self._mix(x, y)), y.shape[0], window)
 
     def _start(self, model):
         self._started = True

@@ -34,6 +34,12 @@ m_L = n_layer / base_depth:
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
 
+The training heads (the multi-token prediction block, Future Summary
+Prediction's head) take the same rules as the rest: their matrices are
+hidden matrices, their norms and the summary's bias per token vectors,
+and their scores read the output head's table through a norm with its
+multiplier.
+
 The rules for width 256 and the depth of the reference are hypotheses of
 this work until a coordinate check and a sweep of rates at two widths
 confirm them (docs/knowledge/settings-that-transfer.md). All of them live

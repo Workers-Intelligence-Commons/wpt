@@ -188,7 +188,13 @@
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
-                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"}
+                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"},
+        "future_summary": {"type": "integer", "minimum": 0,
+                           "description": "tau: in training, a head of its own (one window attention layer and a dense feed-forward on the final hidden state, scored through the output head's table plus a bias per token) predicts which tokens come 2 to tau places after each token, a multi-hot target under binary cross-entropy summed over the vocabulary (Future Summary Prediction, bag of words, arXiv 2510.14751); generation never runs it; from 2 to the window; whole windows only (no --segment shorter than the window, no window split across processes); absent or 0: no head"},
+        "future_summary_weight": {"type": "number", "exclusiveMinimum": 0,
+                                  "description": "the weight of future_summary's loss, its mean over the places whose tokens 2 to tau places later are all in the window, beside the next-token loss; only with future_summary; absent: 1, the paper's"},
+        "future_summary_idf": {"type": "boolean",
+                               "description": "each token's term of future_summary's loss weighted by its smoothed inverse document frequency in the first step's training tokens, ln((1 + N) / (1 + df)) + 1 over its mean (the paper's tf-idf, a bag being a set); not with --stream; only with future_summary; absent or false: every token weighs 1"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

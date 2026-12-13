@@ -250,16 +250,21 @@ class TextMethod(Method):
     parts (parts.py), which need part_loss. A model whose config weighs
     several passes of its loop (wpt_model.ModelConfig.pass_weights) gives
     the weighted next-token loss, and each weighted pass's own, which
-    pass_losses gives."""
+    pass_losses gives. A model with Future Summary Prediction's head
+    (ModelConfig.future_summary) adds its loss at future_summary_weight
+    (future_summary.py), and trains whole windows only."""
 
     mtp_weight = 0.3  # DeepSeek-V3's first weight; a method may change it as training goes
     passes = ()  # the passes (from 0) whose next-token losses the model weighs, when it weighs several
     _shares = 1  # the processes each window is split across
     _sums = None  # {kind: each weighted pass's summed loss, then the tokens they cover} since pass_losses
+    _config = None  # the model's config, from begin: the model the losses are given may be wrapped (DDP)
 
     def begin(self, model, environment, run, segment, strategy):
-        from . import parts
+        from . import future_summary, parts
         parts.check(model, self, environment.stage_list, segment, strategy)
+        future_summary.set_weights(model, environment, run)
+        self._config = getattr(model, "config", None)
         self._shares = strategy.world_size if strategy.splits_windows else 1
         weights = getattr(getattr(model, "config", None), "pass_weights", (1,))
         weighed = tuple(number for number, weight in enumerate(weights) if weight > 0)
@@ -320,15 +325,35 @@ class TextMethod(Method):
         end; window is the windows' length. A method that defines its own
         loss defines this too, or trains whole windows only."""
         B, t = y.shape
+        found = self._losses(model, x, y, following)
+        return self._share(model, found, B, window)
+
+    def _losses(self, model, x, y, following, **given):
+        """The model's summed losses of a part (part_loss's x, y,
+        following): the next-token one, the multi-token prediction one, and
+        Future Summary Prediction's when the model has its head; each
+        weighted pass's added to pass_losses. given: more of forward's
+        arguments."""
+        from . import future_summary
+        B, t = y.shape
         targets = y[:, 1:] if following is None else torch.cat([y[:, 1:], following], 1)  # the token after next
-        # the model sums the two cross-entropies without holding every token's scores at once
+        targets = (y, targets) + future_summary.targets(self._config or getattr(model, "config", None), y)
+        # the model sums the cross-entropies without holding every token's scores at once
         if self.passes:
-            next_sum, ahead_sum, each = model(x, next_tokens=y, targets=(y, targets), by_pass=True)
+            *found, each = model(x, next_tokens=y, targets=targets, by_pass=True, **given)
             if torch.is_grad_enabled():  # not the first run of a window in parts, which runs again with gradients
                 self._add("training", each, B * t)
-        else:
-            next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, targets))
-        return next_sum / (B * window) + self.mtp_weight * ahead_sum / (B * (window - 1))
+            return found
+        return model(x, next_tokens=y, targets=targets, **given)
+
+    def _share(self, model, found, B, window):
+        """part_loss's share from _losses' sums."""
+        next_sum, ahead_sum = found[0], found[1]
+        loss = next_sum / (B * window) + self.mtp_weight * ahead_sum / (B * (window - 1))
+        if len(found) > 2:
+            from . import future_summary
+            loss = loss + future_summary.share(self._config or model.config, found[2], B, window)
+        return loss
 
     def validation_loss(self, model, x, y):
         """The next-token loss alone, which evaluations compare: the mean

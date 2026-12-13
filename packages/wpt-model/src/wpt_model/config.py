@@ -18,6 +18,8 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
+# Future Summary Prediction's head (model.FutureSummary), each setting with its value when it is off
+FUTURE_SUMMARY = {"future_summary": 0, "future_summary_weight": 1.0, "future_summary_idf": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -117,6 +119,13 @@ class ModelConfig:
     depth_scale: str = "none"  # "complete": "none", no factor of depth (Attention Residuals' softmax already
                                # weighs each source near 1/L; measured); "branch", each sublayer's output times
                                # base_depth / n_layer (CompleteP's)
+    # Future Summary Prediction, bag of words (arXiv 2510.14751, FSP-BoW; model.FutureSummary): each off at its value
+    # in FUTURE_SUMMARY
+    future_summary: int = 0  # tau: in training, a head of its own predicts which tokens come 2 to tau places after
+                             # each token, a multi-hot target under binary cross-entropy; 0: no head
+    future_summary_weight: float = 1.0  # that loss's weight beside the next-token loss (the paper's Eq. 7: 1)
+    future_summary_idf: bool = False  # each token's term of that loss weighted by its inverse document frequency in
+                                      # the training tokens (the paper's tf-idf), set once by training
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -132,12 +141,13 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER, *FUTURE_SUMMARY)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
         problems += self._loop_problems()
         problems += self._transfer_problems()
+        problems += self._future_summary_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -209,6 +219,22 @@ class ModelConfig:
         problems += self._grow_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
+
+    def _future_summary_problems(self):
+        """What is wrong in Future Summary Prediction's settings."""
+        tau = self.future_summary
+        if not tau:
+            return [f"{key} is read only with future_summary above 0" for key, off in FUTURE_SUMMARY.items()
+                    if key != "future_summary" and getattr(self, key) != off]
+        problems = []
+        if type(tau) is not int or not 2 <= tau <= self.block_size:
+            problems.append(f"future_summary {tau!r}: 0 (off) or tau, the last place of the summary after a token, "
+                            f"from 2 (its first is the token after next) to the window, {self.block_size}")
+        if not self.future_summary_weight > 0:
+            problems.append("future_summary_weight must be above 0 (future_summary 0 turns the head off)")
+        if type(self.future_summary_idf) is not bool:
+            problems.append("future_summary_idf must be true or false")
+        return problems
 
     def _transfer_problems(self):
         """What is wrong in the parametrization's settings."""
@@ -372,12 +398,13 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES) and of the parametrization (TRANSFER) left out
-        where they are off, so a model that uses none of them is described
-        as before they existed."""
+        loop (LOOP_RULES), of the parametrization (TRANSFER) and of Future
+        Summary Prediction (FUTURE_SUMMARY) left out where they are off, so
+        a model that uses none of them is described as before they
+        existed."""
+        off = {**LOOP_RULES, **TRANSFER, **FUTURE_SUMMARY}
         found = {key: value for key, value in asdict(self).items()
-                 if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
-                 and not (key == "grow_from" and value is None)}
+                 if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)}
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
         return found
