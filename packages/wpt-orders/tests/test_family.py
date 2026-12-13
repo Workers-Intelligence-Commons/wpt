@@ -221,6 +221,20 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 
 
+def test_each_feedback_pass_after_the_first_pays_the_layers_the_final_norm_the_head_and_the_fusion_again():
+    model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
+    vocab, window, head = 16384, 4096, 6 * 16384 * 256
+    fed = {**model, "feedback": True}
+    fusion = 2 * 256 * 256 + 2 * 256  # W^U, W^G and their two norms
+    assert counts.parameters(fed, vocab)[0] - counts.parameters(model, vocab)[0] == fusion
+    assert counts.active_parameters(fed) - counts.active_parameters(model) == fusion
+    one = counts.compute_per_token(model, vocab, window)
+    # one pass never runs the fusion: a model with feedback costs what it does without
+    assert counts.compute_per_token(fed, vocab, window) == one == counts.compute_per_token(fed, vocab, window, 1)
+    again = counts.layers_compute_per_token(fed, window) + 6 * 256 + head + 6 * fusion
+    assert counts.compute_per_token(fed, vocab, window, 3) == one + 2 * again
+
+
 def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
     model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
     vocab, head = 16384, 6 * 16384 * 256

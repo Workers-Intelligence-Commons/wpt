@@ -51,6 +51,20 @@ outcomes, when given a list, receives one entry per row and speculative
 step: (the confidences of the drafts the model verified, how many of them
 it kept), what a drafter's calibration learns from (wpt_inference.drafting).
 
+A model with latent feedback (wpt_model's ModelConfig.feedback, the
+Full-bandwidth transformer, arXiv 2608.08888) reads the tokens it writes
+with one pass each, each from the top state of the token before it. The
+writer's feedback says how (the paper's names): "off", every token read
+with its plain embedding (the paper's standard decoding); "soft", the
+prompt but its last token read plain in one pass, then every token from
+the last of the prompt on with feedback; "fused", the prompt but its last
+token read twice (plain, then each token from that reading's top state of
+the token before it, which alone the cache keeps), then as "soft". The
+paper reads the prompt's last token plain under "soft" and from the first
+reading's state under "fused": the writer reads it with the next token,
+from the cache, as every later token. None: "fused" for a model with
+latent feedback, "off" for any other.
+
 The writer has no idea what the tokens mean; the caller says which tokens
 end a turn (stops) and how many tokens each row may write. next_message
 is the one exception, shared by wpt chat --chat and the text measures: the
@@ -67,6 +81,7 @@ import torch.nn.functional as F
 from wpt_model.carry import Tail
 from wpt_utils.device import processor_name
 
+FEEDBACK = ("off", "soft", "fused")  # how a writer reads tokens with latent feedback (the module's docstring)
 DRAFT = 5  # draft tokens per row and step: the most DSpark's production drafter proposes
 TEMPERATURE, TOP_K = 0.8, 40  # the sampling a writer uses unless told otherwise: wpt chat's, and that of wpt eval's tests that sample
 COSTS_FILE = "scheduler-costs.json"  # a run's measured costs, in its record (costs_file, replayed_costs)
@@ -82,12 +97,20 @@ class Writer:
     record each row's routed experts (R3) in the model's cache (routes).
     drafter, draft, costs, outcomes: speculative decoding (module
     docstring); then rounds counts the steps that drafted, verified the
-    drafts the model checked, and accepted those it kept."""
+    drafts the model checked, and accepted those it kept. feedback: how a
+    model with latent feedback reads (FEEDBACK, the module's docstring)."""
 
     def __init__(self, model, prompt, rows=1, *, temperature=TEMPERATURE, top_k=TOP_K, generator=None, stops=(),
-                 drafter=None, draft=DRAFT, costs=None, outcomes=None, routes=False):
+                 drafter=None, draft=DRAFT, costs=None, outcomes=None, routes=False, feedback=None):
         if not prompt:
             raise ValueError("a prompt holds at least one token")
+        fed = getattr(model, "feedback", None) is not None and hasattr(model, "new_cache")
+        feedback = ("fused" if fed else "off") if feedback is None else feedback
+        if feedback not in FEEDBACK:
+            raise ValueError(f"feedback {feedback!r}: one of {', '.join(FEEDBACK)}")
+        if feedback != "off" and not fed:
+            raise ValueError(f"feedback {feedback!r}: the model has no latent feedback read through a cache")
+        self.feedback = None if feedback == "off" else "token"  # extend's, for every token after the prompt's first
         if costs is not None and len(costs) < draft + 1:
             raise ValueError(f"costs gives {len(costs)} pass times; drafting {draft} tokens needs {draft + 1}")
         self.model, self.temperature, self.top_k, self.generator = model, temperature, top_k, generator
@@ -102,7 +125,8 @@ class Writer:
         if hasattr(model, "new_cache"):
             shared = model.new_cache(1, routes=routes)
             if len(prompt) > 1:
-                read = model.extend(self._tensor([prompt[:-1]]), shared, features=self.features)
+                read = model.extend(self._tensor([prompt[:-1]]), shared, features=self.features,
+                                    **({"feedback": "prompt"} if feedback == "fused" else {}))
                 self._remember(read, [len(prompt) - 1])
             self.cache = shared.select([0] * rows)  # the prompt read once, copied into every row
             if self.context is not None:
@@ -163,8 +187,12 @@ class Writer:
         for i, row in enumerate(rows):
             feeds[row] = self.pending[row] + (extra[i] if extra is not None else [])
         read = self.model.extend(self._tensor(feeds), self.cache, [len(feed) for feed in feeds], undoable,
-                                 features=self.features)
+                                 features=self.features, **self._fed())
         return read[0][rows], read
+
+    def _fed(self):
+        """extend's options for the tokens after the prompt's first: its feedback, or none."""
+        return {} if self.feedback is None else {"feedback": self.feedback}
 
     def _scores(self, rows):
         """The next-token scores (len(rows), vocab) of each row."""
@@ -188,7 +216,8 @@ class Writer:
             return
         feeds = [self.pending[row][:-1] if row in behind else [] for row in range(len(self.pending))]
         counts = [len(feed) for feed in feeds]
-        self._remember(self.model.extend(self._tensor(feeds), self.cache, counts, features=self.features), counts)
+        read = self.model.extend(self._tensor(feeds), self.cache, counts, features=self.features, **self._fed())
+        self._remember(read, counts)
         for row in behind:
             self.pending[row] = self.pending[row][-1:]
 
@@ -358,7 +387,7 @@ def _cut(tokens, stops, limit):
 
 
 def next_message(model, tokenizer, conversation, *, max_new_tokens, effort=None, temperature=TEMPERATURE,
-                 top_k=TOP_K, generator=None, drafter=None, costs=None) -> list[int]:
+                 top_k=TOP_K, generator=None, drafter=None, costs=None, feedback=None) -> list[int]:
     """The tokens the model writes for the assistant's next message after
     conversation (docs/chat-format.md), its prompt rendered at the reasoning
     level effort (wpt_formats.render; None: the default level): up to <|im_end|>
@@ -371,7 +400,7 @@ def next_message(model, tokenizer, conversation, *, max_new_tokens, effort=None,
     written = []
     for token in sample_tokens(model, render(tokenizer, conversation, prompt=True, effort=effort).ids,
                                max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
-                               generator=generator, drafter=drafter, costs=costs):
+                               generator=generator, drafter=drafter, costs=costs, feedback=feedback):
         if token in (TURN_END, END):
             break
         written.append(token)
@@ -380,12 +409,14 @@ def next_message(model, tokenizer, conversation, *, max_new_tokens, effort=None,
 
 @torch.no_grad()
 def sample_tokens(model, ids, *, max_new_tokens, temperature=TEMPERATURE, top_k=TOP_K, generator=None, drafter=None,
-                  costs=None):
+                  costs=None, feedback=None):
     """Yield up to max_new_tokens sampled token ids, one at a time, after ids
-    (a list of ints, at least one), through a Writer of one row. The caller
-    decides when to stop by breaking out of the iteration."""
+    (a list of ints, at least one), through a Writer of one row (its
+    feedback, Writer's). The caller decides when to stop by breaking out of
+    the iteration."""
     writer = Writer(model, ids, temperature=temperature, top_k=top_k, generator=generator, drafter=drafter,
-                    draft=drafter.block if drafter is not None else DRAFT, costs=costs)  # as many as the drafter makes
+                    draft=drafter.block if drafter is not None else DRAFT, costs=costs,  # as many as the drafter makes
+                    feedback=feedback)
     written = 0
     while written < max_new_tokens:
         for token in writer.write({}, {0: max_new_tokens - written})[0]:

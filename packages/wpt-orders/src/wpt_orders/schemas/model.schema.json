@@ -188,7 +188,9 @@
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
-                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"}
+                           "description": "every window and exact layer after the first sums its values and the first layer's with two learned weights starting at 0.5 (ResFormer); not with loop_kv, nor with Engram on layer 1; absent or false: each layer's own values"},
+        "feedback": {"type": "boolean",
+                     "description": "latent feedback (Full-bandwidth transformer, arXiv 2608.08888): two d_model x d_model matrices W^U and W^G and two norms, with which a pass may read at each token the top state of the token before, gated by the token's embedding, RMSNorm(W^U h ⊙ σ(W^G RMSNorm(e))); training runs the passes the next-token method's feedback_passes asks, generation one pass per token; not with loops or layer_losses; absent or false: none"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

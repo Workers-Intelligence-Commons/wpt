@@ -180,6 +180,7 @@ class Method:
     processes' gradient exchange."""
 
     unreached: tuple = ()
+    deepest = 1  # the most passes of the model one training pass runs (latent feedback's): what memory.py probes
 
     def begin(self, model, environment, run, segment, strategy):
         """Called once before the step's first update, the step's Run known:

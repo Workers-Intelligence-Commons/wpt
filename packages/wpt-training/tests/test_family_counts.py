@@ -102,6 +102,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **nulls)).parameters())
         routed = config.n_layer > config.hash_layers  # a model whose every layer routes by hash has no router
         assert (held > everything or not routed) and counts.parameters(nulls, 32768) == (held - tables, held), size
+        # latent feedback: W^U, W^G and their two norms, beside the rest (no loop, no loss per layer)
+        if not model.get("loops") and not model.get("layer_losses"):
+            fed = {**model, "feedback": True}
+            with torch.device("meta"):
+                fusing = WPT(ModelConfig(vocab_size=32768, block_size=32768, **fed))
+            fusing = sum(p.numel() for p in fusing.parameters())
+            assert fusing > everything and counts.parameters(fed, 32768) == (fusing - tables, fusing), size
 
 
 def test_the_counts_of_the_parameters_one_token_uses_are_those_of_the_model_each_size_builds():

@@ -20,7 +20,10 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   weighs, and the multi-token prediction block), plus the
                   layers after a loop that run again for each earlier pass
                   the loss weighs; a loop KV model's Memories run in the
-                  passes after the first only
+                  passes after the first only; with latent feedback's
+                  passes, the layers, the final norm and the output head
+                  again for each pass after the first, with the fusion's
+                  W^U and W^G (feedback_parameters)
     layers_compute_per_token
                   the part of it the layers compute
     scored_pass_compute
@@ -73,7 +76,9 @@ def parameters(model: dict, vocab_size: int) -> tuple[int, int]:
     """(parameters without the vocabulary tables, every parameter) of the
     model wpt_model builds from these numbers (a model order's `model`):
     two tables, the embedding and the output head, or one with
-    `tied_tables`, and the memory head's W₂ of memory_head rows."""
+    `tied_tables`, and the memory head's W₂ of memory_head rows. Latent
+    feedback's matrices and norms (feedback_parameters) count among the
+    first."""
     count = _count(model, active=False)
     tables = (1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
     return count, count + tables * vocab_size
@@ -169,8 +174,16 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     b = model.get("loop_message", 0)  # each later pass's gate: its two norms, P (2D -> b), F and G (b -> D)
     gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
     # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only),
-    # the loop's gates
-    return layers, norm + multi_token + facets + memory_head + spelling + gates
+    # the loop's gates, latent feedback's fusion
+    return layers, norm + multi_token + facets + memory_head + spelling + gates + feedback_parameters(model)
+
+
+def feedback_parameters(model: dict) -> int:
+    """The parameters of latent feedback (`feedback`, wpt_model.feedback):
+    W^U and W^G, each d_model x d_model, and the norms of the embedding
+    before the gate and of the fused input; 0 without it."""
+    D = model["d_model"]
+    return 2 * D * D + 2 * D if model.get("feedback") else 0
 
 
 def _looped(model: dict, number: int) -> bool:
@@ -201,20 +214,30 @@ def weighed_passes(model: dict) -> int:
     return 1 if weights is None else sum(1 for weight in weights if weight > 0)
 
 
-def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
+def compute_per_token(model: dict, vocab_size: int, block_size: int, passes: int = 1) -> int:
     """The FLOPs of training the model on one token in windows of
     block_size tokens (the module's docstring): its layers'
     (layers_compute_per_token), the final norm's and the multi-token
     prediction block's 6 x their parameters, and the output head's, 6 x
     vocab_size x d_model each time it reads a token, once for each pass
     the loss weighs, once for the multi-token prediction block, and with
-    layer_losses once for each layer before the last."""
+    layer_losses once for each layer before the last. passes: latent
+    feedback's passes (wpt_model.WPT.forward's feedback_passes), each after
+    the first running the layers, the final norm, the output head (and the
+    memory head's W₂) again, and the fusion's parameters, which the first
+    pass does not run."""
     _, rest = _counts(model, active=True)
+    fused = feedback_parameters(model)
+    rest -= fused
     layered = layer_count(model) - 1 if model.get("layer_losses") else 0  # each layer before the last read too
     heads = ((weighed_passes(model) + MTP_HEADS + layered) * FLOPS_PER_PARAMETER * vocab_size * model["d_model"]
              * model.get("head_facets", 1)  # each facet reads the table of rows
              + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
-    return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
+    # each pass after the first: the layers, the final norm, the fusion, the head (and the memory head's W₂)
+    head = model["d_model"] * model.get("head_facets", 1) + model.get("memory_head", 0)
+    again = (layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * (model["d_model"] + fused)
+             + FLOPS_PER_PARAMETER * vocab_size * head)
+    return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads + (passes - 1) * again
 
 
 def layers_compute_per_token(model: dict, block_size: int) -> int:

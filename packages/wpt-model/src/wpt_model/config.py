@@ -18,6 +18,8 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
+# latent feedback (feedback.py), with its value when it is off
+FEEDBACK = {"feedback": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -117,6 +119,8 @@ class ModelConfig:
     depth_scale: str = "none"  # "complete": "none", no factor of depth (Attention Residuals' softmax already
                                # weighs each source near 1/L; measured); "branch", each sublayer's output times
                                # base_depth / n_layer (CompleteP's)
+    feedback: bool = False  # latent feedback (Full-bandwidth transformer, arXiv 2608.08888; feedback.py): a pass may
+                            # read, at each token, the top state of the token before, gated by the token's embedding
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -132,7 +136,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER, *FEEDBACK)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -207,6 +211,7 @@ class ModelConfig:
             problems.append("key_memory_rows must be the square of 16 or more, and d_model even, with key memory "
                             "layers")
         problems += self._grow_problems()
+        problems += self._feedback_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
 
@@ -286,6 +291,20 @@ class ModelConfig:
             if self.loop_layers is not None:
                 problems.append("loop_kv loops every layer: the layers after a loop of the first ones would read "
                                 "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
+        return problems
+
+    def _feedback_problems(self):
+        """Why latent feedback cannot go with the rest of the config, one sentence each."""
+        if not self.feedback:
+            return []
+        problems = []
+        if type(self.feedback) is not bool:
+            problems.append("feedback is true or false")
+        if self.loops or self.loop_kv:
+            problems.append("feedback runs the whole stack again for each feedback pass, and a loop's passes would "
+                            "run inside each of them: leave loops out")
+        if self.layer_losses:
+            problems.append("layer_losses reads each layer of one pass, and feedback makes several")
         return problems
 
     def _grow_problems(self):
@@ -372,11 +391,12 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES) and of the parametrization (TRANSFER) left out
-        where they are off, so a model that uses none of them is described
+        loop (LOOP_RULES), of the parametrization (TRANSFER) and latent
+        feedback (FEEDBACK) left out where they are off, so a model that uses none of them is described
         as before they existed."""
         found = {key: value for key, value in asdict(self).items()
                  if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
+                 and (key not in FEEDBACK or value != FEEDBACK[key])
                  and not (key == "grow_from" and value is None)}
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])

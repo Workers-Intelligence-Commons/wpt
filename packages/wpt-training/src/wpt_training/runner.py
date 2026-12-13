@@ -343,7 +343,7 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
     # an environment that cannot take another number of windows per pass keeps its own
     windows = options.micro_batch or (0 if hasattr(environment, "per_pass") else share)
     own = memory.measure(model, optimizer.optimizer, share, length, found, windows, options.segment,
-                         _part(model, method, stage, strategy), asked)
+                         _part(model, method, stage, strategy), asked, getattr(method, "deepest", 1))
     choice = own
     if strategy.world_size > 1:  # every process runs the same way
         flags = torch.tensor([float(own.recompute), -float(own.windows), -float(own.segment or length),

@@ -246,11 +246,12 @@ class DeviceMemory:
         return free, reserved, total
 
 
-def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
+def probe(model, tokens, memory, generator, recompute=False, windows=1, passes=1) -> int:
     """The peak bytes above what is held now of one training pass, forward
     and backward, with its layers recomputed or not, over `tokens`
     synthetic tokens in `windows` windows of equal length; leaves no trace
-    (the module's docstring)."""
+    (the module's docstring). passes: above 1, the model's latent feedback
+    passes (its feedback_passes), each holding its own activations."""
     device = next(model.parameters()).device
     trained = [p for p in model.parameters() if p.requires_grad]
     ids = torch.randint(model.config.vocab_size, (windows, tokens // windows + 2), generator=generator).to(device)
@@ -262,7 +263,8 @@ def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
         base = memory.allocated()
         memory.start()
         place = model.carried(0, {}, collect=False)  # uncompiled, and no statistic collected
-        next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, after), sequence=place)
+        fed = {"feedback_passes": passes} if passes > 1 else {}
+        next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, after), sequence=place, **fed)
         grads = torch.autograd.grad(next_sum + ahead_sum, trained, allow_unused=True)
         found = memory.peak() - base
         del next_sum, ahead_sum, grads
@@ -287,28 +289,31 @@ def _per_token(peaks) -> tuple[float, float]:
     return peaks[shorter] - per_token * shorter, per_token
 
 
-def _peak(model, tokens, memory, generator, recompute, windows) -> int | None:
+def _peak(model, tokens, memory, generator, recompute, windows, passes=1) -> int | None:
     """probe's peak, None when the pass ran out of the device's memory."""
     try:
-        return probe(model, tokens, memory, generator, recompute, windows=windows)
+        fed = {"passes": passes} if passes > 1 else {}
+        return probe(model, tokens, memory, generator, recompute, windows=windows, **fed)
     except torch.OutOfMemoryError:
         return None
 
 
-def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None) -> Choice:
+def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None,
+            passes=1) -> Choice:
     """The choice for a stage that gives this process `share` windows of
     `length` tokens, of model on memory's device, from probe passes in
     windows no longer than the stage's or the options' segment, then tried:
     windows, segment, part and recompute as choose reads them (the
-    module's docstring)."""
+    module's docstring). passes: the most passes of latent feedback a
+    training pass runs (the method's deepest), which every probe runs."""
     window = min(PROBE_TOKENS, length, segment or length)
     count = max(1, PROBE_TOKENS // window)  # windows of the longer probe
     shapes = {(count, window), (count // 2, window)} if count > 1 else {(1, window), (1, max(1, window // 2))}
     shapes = sorted(shapes, key=lambda shape: shape[0] * shape[1])  # (windows, their length), the shorter first
     generator = torch.Generator().manual_seed(0)
     for n, w in shapes:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
-        _peak(model, n * w, memory, generator, False, n)
-    kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n) for n, w in shapes})
+        _peak(model, n * w, memory, generator, False, n, passes)
+    kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n, passes) for n, w in shapes})
                         for way in (False, True))
     state, ceiling, tried = state_to_come(optimizer), math.inf, []
     while True:
@@ -320,7 +325,7 @@ def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=
         tokens = choice.pass_tokens
         found = None
         for _ in range(2):  # a second time when the first is over: its first pass at a shape may tune a kernel
-            found = _peak(model, tokens, memory, generator, choice.recompute, choice.windows)
+            found = _peak(model, tokens, memory, generator, choice.recompute, choice.windows, passes)
             if found is None or choice.allocated + state + found <= choice.usable:
                 break
         if found is not None and choice.allocated + state + found <= choice.usable:

@@ -33,6 +33,12 @@ m_L = n_layer / base_depth:
   width, as a readout does: rate times 1/m_N, and a router starts at
   1/sqrt(m_N) times its usual draw, so its scores keep their size;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
+- latent feedback's W^U and W^G (feedback.py) are hidden matrices, d_model
+  to d_model, under the hidden matrix's rule above: each reads a state of
+  RMS near 1 at every width (the top state before the output multiplier,
+  the embedding through a norm), and the fused input goes through a norm
+  before the layers read it, so its size does not follow the width
+  either; its two norms' weights are vectors, as every norm's.
 
 The rules for width 256 and the depth of the reference are hypotheses of
 this work until a coordinate check and a sweep of rates at two widths
