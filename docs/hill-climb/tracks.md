@@ -5692,3 +5692,41 @@ them; arXiv identifiers):
   Regularization and Scaling Laws*, arXiv 2606.06888; *Revisiting the
   16x Pretraining Compute Gap between Diffusion and Autoregressive
   Language Models*, arXiv 2610.17590.
+
+### Papers of October to December 2026, read from the arXiv API (13/12, ~18:30)
+
+505 papers from cs.CL and cs.LG (2026-10-01 to 2026-12-13) matching
+pretraining, language model or architecture; titles filtered, 14
+abstracts read (abstracts only). Kept as tracks:
+- **Multi-Branch Transformer** (arXiv 2611.19800): shared first layers,
+  then independent branches of full blocks in parallel, fused before
+  shared last layers. At 0.8B to 2.1B total (mixture of experts), at
+  matched parameters and training compute, 2-branch models beat the
+  sequential ones; fitted curves say a standard transformer needs up to
+  1.26 times the training compute for the same validation loss. A new
+  axis: the number of branches, between width and depth.
+- **Poisson-kernel attention initialization** (*Poisson-Kernel Attention
+  Initialization for Sparse MoE Pretraining*, arXiv 2612.12933): routed
+  experts in shallow layers stop learning early because their attention
+  starts at a zero-gradient saddle and passes them single tokens; the
+  fix starts each head's rotary query-key bias at its own lookback
+  window, local to global, and rescales its output. At 5B (8 of 512
+  experts), the 20k-step loss with 39% fewer tokens. Our model has
+  routed experts in every layer; whether its shallow experts starve is
+  measurable on a trained model (their updates and usage).
+- **Weight scale rebalancing** (*Weight Scale Rebalancing: Transferable
+  Training Recipes for Transformers*, arXiv 2611.32866): a diagonal D
+  between paired matrices (U, V), rebalanced so U's columns and V's rows
+  stay of unit norm; one setting transfers across sizes to 1.3B and
+  matches a baseline swept on each model. Few parameters that steer the
+  flow, and settings that transfer: both of today's questions.
+Read and set aside: *Language Denoising Objectives Extend the Value of
+Limited Data* (arXiv 2612.16107; helps under repeated data, which our
+corpus is not); *Thoughtful Prediction for Data-Efficient Pretraining*
+(arXiv 2612.05253; reinforcement learning, not now); *DepthGraft*
+(arXiv 2611.03142; cross-layer KV sharing, which our second half
+already does); *MuonGS* (arXiv 2610.37647; Muon's norm control, near
+our cautious decay); *Bilateral Log-Linear Attention* (arXiv 2611.18974;
+long-context recall); *State Space Attention* (arXiv 2611.33625;
+bounded memory); *Manifold Pretraining Engineering* (arXiv 2611.38504;
+concept priors with answer-bearing targets).
