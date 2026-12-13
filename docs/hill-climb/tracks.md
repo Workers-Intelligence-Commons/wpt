@@ -5563,3 +5563,27 @@ corpus with matches of any length: refused, "a hack", and the work
 are changes of the network's architecture, not stores beside it. The
 rule that every list of next trials holds such a change went into the
 skill (main).
+
+### Tracks noted for later, at the person's word (13/12, ~17:15), not started
+
+- **Token-Superposition Training** (*Efficient Pre-Training with Token
+  Superposition*, 2026, arXiv 2605.06546; abstract only read): a first
+  phase trains on bags of contiguous tokens with a multi-hot
+  cross-entropy, then standard training; up to 2.5 times less
+  pretraining time at equal loss on a 10B mixture of experts (1B
+  active), evaluated at 270M and 600M, validated at 3B. Unread: the bag
+  size, the phase's share, the trend with size. A training method, aimed
+  at the final training's budget.
+- **Latent thoughts in pretraining.** PonderLM-2 (arXiv 2509.23184,
+  ICML 2026): each token's last-layer state is fed back as an extra
+  position after it, trained in parallel by Jacobi iteration; +4.3
+  zero-shot points at 410M and +4.4 at 1.4B at equal parameters.
+  Adaptive latent chain of thought (arXiv 2602.08220): a router gives
+  each token 0 to ℓmax latent steps; at 1.4B, 53.1 against 47.7, at
+  3.4 times the vanilla training compute, above PonderLM-2's 52.3 at
+  less than half its compute. Unlike our loops, a thought is a position
+  attention can read again, and the compute goes where the token is
+  hard. Unread: the losses at iso-compute.
+- The person's direction: changes of the network's architecture and of
+  the way it trains that reach a lower loss faster; not stores beside
+  the model, not ideas from years ago that did not last.
