@@ -69,6 +69,13 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         memory = model.get("memory_head", 0) * 32768 + (sum(p.numel() for p in built.memory_head.parameters())
                                                        if built.memory_head is not None else 0)
         assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
+        # latent steps: the halting router, a weight and a bias
+        thinking = {**model, "latent_steps": 2, "loops": 0, "layer_losses": 0.0, "loop_decay": 1, "loop_layers": None,
+                    "loop_from": 0, "loop_own_mix": False, "loop_message": 0, "loop_kv": False}
+        with torch.device("meta"):
+            steps = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **thinking)).parameters())
+        assert steps == everything - own + model["d_model"] + 1 and \
+            counts.parameters(thinking, 32768) == (steps - tables, steps), size
         # grouped experts: a router per group, so twice the groups hold more
         grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
         if grouped.get("latent_width") is None or grouped["latent_width"] % grouped["expert_groups"] == 0:

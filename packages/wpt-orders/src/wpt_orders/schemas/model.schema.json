@@ -207,7 +207,13 @@
         "future_summary_weight": {"type": "number", "exclusiveMinimum": 0,
                                   "description": "the weight of future_summary's loss, its mean over the places whose tokens 2 to tau places later are all in the window, beside the next-token loss; only with future_summary; absent: 1, the paper's"},
         "future_summary_idf": {"type": "boolean",
-                               "description": "each token's term of future_summary's loss weighted by its smoothed inverse document frequency in the first step's training tokens, ln((1 + N) / (1 + df)) + 1 over its mean (the paper's tf-idf, a bag being a set); not with --stream; only with future_summary; absent or false: every token weighs 1"}
+                               "description": "each token's term of future_summary's loss weighted by its smoothed inverse document frequency in the first step's training tokens, ln((1 + N) / (1 + df)) + 1 over its mean (the paper's tf-idf, a bag being a set); not with --stream; only with future_summary; absent or false: every token weighs 1"},
+        "latent_steps": {"type": "integer", "minimum": 0,
+                         "description": "l_max: each token runs this many latent steps after its own pass, each a pass of every layer from the step before's output at the token, its attention layers reading every step so far of the tokens so far; the output head reads a mixture of the steps weighed by a router's probabilities of going on, and the training loss adds the router's halting penalty (Pretraining with Token-Level Adaptive Latent CoT, arXiv 2602.08220); every step runs, in training and in generation: the layers' training compute times l_max + 1, the attention's more; not with loops or layer_losses; absent or 0: none"},
+        "latent_weight": {"type": "number", "minimum": 0,
+                          "description": "with latent_steps: lambda, the weight of the halting penalty in the training loss; absent: 0.4"},
+        "latent_power": {"type": "number", "exclusiveMinimum": 0,
+                         "description": "with latent_steps: beta, the power of the target's probability that weighs each step's halting penalty; absent: 10"}
       }
     },
     "seed": {"type": "integer", "minimum": 0, "description": "the initial weights (without a start) and every step's draws (text windows, the order of conversations and tasks, the tools offered, the sampled tokens) come from it, each step mixing its number in the list into it, and every step's fingerprint names it"},

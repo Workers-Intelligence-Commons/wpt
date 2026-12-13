@@ -221,6 +221,21 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 
 
+def test_the_compute_of_a_token_with_latent_steps_runs_every_layer_once_per_step():
+    # every layer l + 1 times, step k's attention term k times (it reads k steps of every token), the head once more
+    # forward only (2 x vocab x width) for each step but the last, and the router (width + 1) at each of them
+    model = {**MODEL, "d_model": 256, "attention_heads": 4, "expert_width": 128, "latent_width": 128,
+             "shared_width": 256, "window_layers": 2, "sparse_layers": 5, "residual_groups": 22}
+    vocab, window = 16384, 32768
+    plain = counts.layers_compute_per_token(model, window)
+    attention = 12 * 256 * window * counts.layer_count(model)
+    three = {**model, "latent_steps": 2}
+    assert counts.layers_compute_per_token(three, window) == 3 * plain + (2 + 1) * attention
+    assert counts.parameters(three, vocab)[0] == counts.parameters(model, vocab)[0] + 257
+    assert counts.compute_per_token(three, vocab, window) - counts.layers_compute_per_token(three, window) == \
+        counts.compute_per_token(model, vocab, window) - plain + 2 * 2 * vocab * 256 + 6 * 2 * 257
+
+
 def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
     model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
     vocab, head = 16384, 6 * 16384 * 256

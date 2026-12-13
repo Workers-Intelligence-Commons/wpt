@@ -24,6 +24,8 @@ MULTIPLIERS = {"multipliers": "none", "multiplied": None, "multiplier_rate": 1.0
 MULTIPLIED = ("attention", "shared", "latent", "routed")  # the matrices multipliers can scale
 # Future Summary Prediction's head (model.FutureSummary), each setting with its value when it is off
 FUTURE_SUMMARY = {"future_summary": 0, "future_summary_weight": 1.0, "future_summary_idf": False}
+# the latent steps each token runs before its scores (latent.py), each with its value when it is off
+LATENT = {"latent_steps": 0, "latent_weight": 0.4, "latent_power": 10.0}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -145,6 +147,12 @@ class ModelConfig:
     future_summary_weight: float = 1.0  # that loss's weight beside the next-token loss (the paper's Eq. 7: 1)
     future_summary_idf: bool = False  # each token's term of that loss weighted by its inverse document frequency in
                                       # the training tokens (the paper's tf-idf), set once by training
+    # the latent steps (latent.py); each off at its value in LATENT
+    latent_steps: int = 0  # l_max: each token runs up to this many latent steps after its own pass, each step a
+                           # pass of every layer from the step before's output, the head reading a mixture of the
+                           # steps that a router weighs (Pretraining with Token-Level Adaptive Latent CoT); 0: none
+    latent_weight: float = 0.4  # lambda: the weight of the halting penalty in the training loss
+    latent_power: float = 10.0  # beta: the power of the target's probability that weighs each step's penalty
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -162,7 +170,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", "residual_streams", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -171,6 +179,7 @@ class ModelConfig:
         problems += self._multiplier_problems()
         problems += self._stream_problems()
         problems += self._future_summary_problems()
+        problems += self._latent_problems()
         if self.value_residual and self.canon_layers:
             problems.append("value_residual remakes the first layer's values from its input without its Canon "
                             "convolution: leave one of them out")
@@ -340,6 +349,24 @@ class ModelConfig:
             return (2 * L,)
         return tuple(2 * part for part in (P, K, L - P - K) if part)
 
+    def _latent_problems(self):
+        """Why the latent steps (LATENT) cannot go with the rest of the config, one sentence each."""
+        if self.latent_steps < 0:
+            return ["latent_steps must be at least 0 (0: no latent step)"]
+        if not self.latent_steps:
+            return [f"{key} shapes the latent steps, and latent_steps is 0: none" for key, off in LATENT.items()
+                    if key != "latent_steps" and getattr(self, key) != off]
+        problems = []
+        if self.latent_weight < 0 or not self.latent_power > 0:
+            problems.append("latent_weight must be at least 0 and latent_power above 0")
+        if self.loops:
+            problems.append("latent_steps runs every layer again for each latent step, from the step before's "
+                            "output, and a loop runs them again from the pass before's: leave one of them out")
+        if self.layer_losses:
+            problems.append("layer_losses reads each layer of one pass, and latent steps make several: leave one of "
+                            "them out")
+        return problems
+
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
         the rest of the config, one sentence each."""
@@ -491,11 +518,11 @@ class ModelConfig:
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
-        multipliers (MULTIPLIERS) and of Future Summary Prediction
-        (FUTURE_SUMMARY), rebalance and residual_streams left out where they
-        are off, so a model that uses none of them is described as before
-        they existed."""
-        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY}
+        multipliers (MULTIPLIERS), of Future Summary Prediction
+        (FUTURE_SUMMARY) and of the latent steps (LATENT), rebalance and
+        residual_streams left out where they are off, so a model that uses
+        none of them is described as before they existed."""
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)}

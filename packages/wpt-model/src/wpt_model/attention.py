@@ -148,6 +148,41 @@ def window_attention(q, k, v, sink, positions, scale, own=None):
     return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own).reshape(B, n * R, H, c)[:, :T]
 
 
+# latent steps (latent.py): a table of every step so far, the steps of each token one after the other
+
+
+def interleave(tables):
+    """k tables (B, N, ...) -> (B, N k, ...): row t k + j is table j's row t."""
+    return torch.stack(tables, 2).flatten(1, 2)
+
+
+def query_rows(positions, steps):
+    """The row of each query of the last of `steps` steps at token rows positions."""
+    return positions * steps + (steps - 1)
+
+
+def stepped_window_attention(q, k, v, sink, positions, scale, steps, m):
+    """A window layer's attention at latent step `steps`: q (B, T, H, c) at
+    positions (T,) or (B, T); k and v (B, (m + T) steps, c), interleaved
+    (interleave): the m tokens before the pass's first, then its own. Each
+    query reads every step of its last WINDOW tokens, itself included,
+    none before the text: (B, T, H, c). In blocks of WINDOW queries, each
+    reading the rows of the tokens its queries see, so that a block's
+    scores stay small."""
+    B, T, H, c = q.shape
+    W = WINDOW
+    found = []
+    for a in range(0, T, W):
+        b = min(a + W, T)
+        first, end = max(0, m + a - (W - 1)), m + b  # the table's tokens the block reads
+        token = first + torch.arange((end - first) * steps, device=q.device) // steps
+        distance = (m + torch.arange(a, b, device=q.device))[:, None] - token  # (R, rows)
+        visible = (distance >= 0) & (distance < W) & (positions[..., a:b, None] >= distance)
+        rows = slice(first * steps, end * steps)
+        found.append(dense_attention(q[:, a:b], k[:, rows], v[:, rows], sink, visible, scale))
+    return torch.cat(found, 1)
+
+
 class Memory(nn.Module):
     """A loop KV layer's projections of the pass before's output into the
     keys and values its later passes read of the earlier tokens
@@ -331,6 +366,8 @@ class WindowAttention(nn.Module):
             name, made, own = "memory", self.memory(memory, positions), entries
         c = self.head_dim
         q = self.queries(x, positions, rows)
+        if getattr(sequence, "steps", 0):  # a latent step (latent.py)
+            return self.output(self._stepped(q, entries, sequence, positions), x)
         start = sequence.start
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda
                 and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
@@ -349,6 +386,26 @@ class WindowAttention(nn.Module):
             o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5,
                                  None if own is None else (own[..., :c], own[..., c:]))
         return self.output(o, x)
+
+    def _stepped(self, q, entries, sequence, positions):
+        """The heads' output at a latent step (latent.py): each query reads
+        every step so far of its last WINDOW tokens. On a GPU where the
+        kernels run, outside torch.compile, a pass whose tokens all sit at
+        one place reads them through sparse_attention's rows."""
+        tables = sequence.stepped(self, "window", entries)
+        steps, T, c = len(tables), q.shape[1], self.head_dim
+        m = tables[0].shape[1] - T  # the tokens before the pass's first in each table
+        start = sequence.start
+        if isinstance(start, int) and start == 0:  # nothing before the text: no row of it
+            tables, m = [table[:, m:] for table in tables], 0
+        table = interleave(tables)
+        if (isinstance(start, int) and (start == 0 or m >= WINDOW - 1) and q.is_cuda
+                and not torch.compiler.is_compiling() and kernels(q.device) is not None):
+            rows = query_rows(positions - start + m, steps)
+            chosen = positions.new_empty((q.shape[0], T, 0))
+            return sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5,
+                                    steps * WINDOW)
+        return stepped_window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5, steps, m)
 
 
 class ExactAttention(nn.Module):
@@ -414,6 +471,13 @@ class ExactAttention(nn.Module):
         after the first of a loop KV model, these tokens' own keys and
         values, new then being the Memory's."""
         c = self.head_dim
+        steps = getattr(sequence, "steps", 0)
+        if steps:  # a latent step (latent.py): every step so far, each query at its step's row
+            table = interleave(sequence.stepped(self, "entries", new))
+            keys, values = table[..., :c], table[..., c:]
+            o, chosen = exact_attention(q, keys, values, query_rows(positions, steps), c ** -0.5,
+                                        steps * TOP_K if self.chooses else 0, steps * WINDOW)
+            return o, (keys, values, chosen)
         table = sequence.everything(self, "entries" if own is None else "memory", new)
         keys, values = table[..., :c], table[..., c:]
         o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, TOP_K if self.chooses else 0, WINDOW, own)
@@ -460,5 +524,9 @@ class SparseAttention(nn.Module):
         first of a loop KV model also holds the exact layer's own key and
         value at each query's token, read in place of its row."""
         keys, values, chosen, *own = handoff
+        steps = getattr(sequence, "steps", 0)
+        if steps:  # a latent step (latent.py): the exact layer's rows of every step so far
+            return sparse_attention(q, keys, values, self.sink, chosen, query_rows(positions, steps),
+                                    self.head_dim ** -0.5, steps * WINDOW), None
         return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
                                 *own), None

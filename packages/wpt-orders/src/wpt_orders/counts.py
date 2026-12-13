@@ -21,7 +21,11 @@ Pure functions of the numbers, counted as wpt_model builds the model
                   Summary Prediction's head), plus the
                   layers after a loop that run again for each earlier pass
                   the loss weighs; a loop KV model's Memories run in the
-                  passes after the first only
+                  passes after the first only; with latent_steps l,
+                  every layer l + 1 times, the attention term of step k
+                  k times (it reads k steps of every token), and the head
+                  once more for each step but the last, forward only (the
+                  halting penalty's target probabilities)
     layers_compute_per_token
                   the part of it the layers compute
     scored_pass_compute
@@ -187,9 +191,10 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     spelling = 0 if active or not model.get("spelling") else (model["spelling_buckets"] + 1) * D
     b = model.get("loop_message", 0)  # each later pass's gate: its two norms, P (2D -> b), F and G (b -> D)
     gates = model.get("loops", 0) * (2 * D + 4 * D * b) if b else 0
+    router = D + 1 if model.get("latent_steps") else 0  # the latent steps' halting router: a weight and a bias
     # the final norm, the multi-token prediction block, Future Summary Prediction's head, the head's facets, the
-    # memory head (its tables held only), the loop's gates
-    return layers, norm + multi_token + summary + facets + memory_head + spelling + gates
+    # memory head (its tables held only), the loop's gates, the latent steps' router
+    return layers, norm + multi_token + summary + facets + memory_head + spelling + gates + router
 
 
 def multipliers(model: dict, matrices: str, *shapes: tuple) -> int:
@@ -263,6 +268,11 @@ def compute_per_token(model: dict, vocab_size: int, block_size: int) -> int:
              * model.get("head_facets", 1)  # each facet reads the table of rows
              + summary * FLOPS_PER_PARAMETER * vocab_size * (model["d_model"] + 1)
              + FLOPS_PER_PARAMETER * vocab_size * model.get("memory_head", 0))  # the memory head's W₂, once
+    latent = model.get("latent_steps", 0)
+    if latent:  # the head read forward only (a third of training's) at each step but the last, and the router run
+        # there, where rest counts it once
+        heads += latent * FLOPS_PER_PARAMETER // 3 * vocab_size * model["d_model"] * model.get("head_facets", 1)
+        rest += (latent - 1) * (model["d_model"] + 1)
     return layers_compute_per_token(model, block_size) + FLOPS_PER_PARAMETER * rest + heads
 
 
@@ -274,7 +284,8 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     layer once per pass of the loop (loops + 1), or with loop_layers the
     looped layers once per pass and the others once (loop_from's prelude
     included), and those after the loop again for each other pass the loss
-    weighs."""
+    weighs. With latent_steps l, every layer l + 1 times, step k's
+    attention term k times: step k reads k steps of every token."""
     layers, _ = _counts(model, active=True)
 
     deltas = set(model.get("delta_layers", ()))
@@ -292,6 +303,10 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
                 + FLOPS_PER_PARAMETER * ttt * 2 * model["d_model"] * SHARED_EXPERTS * model["shared_width"])
 
     every = range(1, len(layers) + 1)
+    steps = model.get("latent_steps", 0) + 1
+    if steps > 1:  # never with a loop: step k reads k steps of every token, k - 1 attention terms more than work counts
+        attention = sum(ATTENTION_FLOPS * model["d_model"] * block_size for number in every if number not in deltas)
+        return steps * work(every, sum(layers)) + (steps * (steps + 1) // 2 - steps) * attention
     looped = model.get("loop_layers")
     if model.get("loop_kv"):  # each Memory runs in the passes after the first, on the pass before's output
         memories = memory(model) * sum(kind != "sparse" for kind in layer_kinds(model))
