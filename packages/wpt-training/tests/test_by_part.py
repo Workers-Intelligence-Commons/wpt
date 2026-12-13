@@ -565,3 +565,43 @@ def test_the_test_family_s_model_trains_with_a_falling_loss():
     assert all(math.isfinite(value) for value in losses)
     assert losses[-1] < 0.5 * losses[0]
 
+
+
+def pinned(model):
+    """Whether each shared expert's gate rows sit at the norm rebalancing pins them at."""
+    gate = model.layers[0].experts.shared[0].gate.weight
+    return torch.allclose(gate.norm(dim=1), torch.full((gate.shape[0],), 1 / math.sqrt(3)), rtol=1e-5)
+
+
+def test_a_model_with_rebalance_is_rebalanced_after_every_rebalance_every_updates():
+    # the period counts the updates; a model without rebalance refuses the settings
+    model = WPT(ModelConfig(**TINY, rebalance=True))
+    method = by_part(model, rebalance_every=2)
+    for update in (1, 2):
+        with torch.no_grad():
+            for p in model.parameters():
+                p.mul_(1.5)  # what an update would do to their norms
+        method.after_update(update, None)
+        assert pinned(model) == (update == 2)
+    with pytest.raises(PluginError, match="rebalance_every and rebalance_rate rebalance a model with rebalance"):
+        by_part(WPT(ModelConfig(**TINY)), rebalance_rate=0.0217)
+    with pytest.raises(PluginError, match="rebalance_every 0"):
+        read_text(rebalance_every=0)
+
+
+def test_a_model_with_rebalance_trains_through_the_runner_its_factors_pinned_after_each_update(dataset):
+    dock, record = dataset
+    step = load_step({"step": "read-text", "optimizer": {"name": "by-part", "settings": {
+        "lr": 0.01, "warmup": 0.34, "average_states": 0, "rebalance_rate": 0.0217}}, "settings": {
+        "stages": [{"block_size": 16, "share": 1}], "tokens_per_update": 32, "prefix_tokens": 96}}, PARTS)
+    torch.manual_seed(1337)
+    model = WPT(ModelConfig(**TINY, rebalance=True))
+    scales = {name: b.clone() for name, b in model.named_buffers() if name.endswith("_scale")}
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    try:
+        train(model, CPU, step, step.start_method(), environment, 1337, 1, identity=1, log=lambda *_: None)
+    finally:
+        environment.close()
+    assert pinned(model)
+    assert all(not torch.equal(b, scales[name]) for name, b in model.named_buffers() if name in scales)

@@ -92,6 +92,9 @@ class ModelConfig:
                                     # grows it (WPT.grow), and the grown model's config leaves it out
     value_residual: bool = False  # every window and exact layer after the first mixes the first layer's values into
                                   # its own with two learned weights (ResFormer, arXiv 2410.17897)
+    rebalance: bool = False  # Weight Scale Rebalancing (rebalance.py): a diagonal of scales between each attention's
+                             # values and output and inside each feed-forward block, which training's rebalancing
+                             # fills with the scales it takes off the weights it pins to a fixed norm
     # how the passes of the loop follow each other; each off at its value in LOOP_RULES
     loop_decay: float | None = None  # lambda: a pass after the first starts from h0 + lambda (out - h0), h0 the
                                      # first pass's first source, out the pass before's output; None: from out
@@ -132,7 +135,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", *LOOP_RULES, *TRANSFER)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "grow_from", "rebalance", *LOOP_RULES, *TRANSFER)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -147,6 +150,7 @@ class ModelConfig:
         if self.value_residual and self.loop_kv:
             problems.append("value_residual mixes the first layer's values of the pass, and loop_kv's passes read "
                             "the pass before's: leave one of them out")
+        problems += self._rebalance_problems()
         if self.block_size < 2:
             problems.append("block_size must be at least 2: multi-token prediction reads the token after next")
         if not self.top_k < self.n_experts + self.null_experts:
@@ -221,6 +225,19 @@ class ModelConfig:
         if self.depth_scale not in ("branch", "none"):
             problems.append(f"depth_scale {self.depth_scale!r}: branch or none")
         return problems
+
+    def _rebalance_problems(self):
+        """Why rebalance cannot go with the rest of the config: the parts
+        whose values a rebalancing could not rescale without changing what
+        the model computes (rebalance.py)."""
+        if not self.rebalance:
+            return []
+        reasons = {"differential": "differential attention normalizes each pair of heads, which undoes a scale of "
+                                   "the values",
+                   "value_residual": "value_residual mixes the first layer's values into the others'",
+                   "loop_kv": "loop_kv's Memories make values that the layer's own scales would not follow"}
+        return [f"rebalance rescales each attention's values into its output's scales, and {why}: leave one of "
+                "them out" for name, why in reasons.items() if getattr(self, name)]
 
     def _loop_problems(self):
         """Why the rules of the loop (LOOP_RULES) cannot go together with
@@ -372,12 +389,12 @@ class ModelConfig:
 
     def numbers(self) -> dict:
         """The config as config.json holds it: every number, the rules of the
-        loop (LOOP_RULES) and of the parametrization (TRANSFER) left out
-        where they are off, so a model that uses none of them is described
+        loop (LOOP_RULES), of the parametrization (TRANSFER) and rebalance
+        left out where they are off, so a model that uses none of them is described
         as before they existed."""
         found = {key: value for key, value in asdict(self).items()
                  if (key not in LOOP_RULES or value != LOOP_RULES[key]) and (key not in TRANSFER or value != TRANSFER[key])
-                 and not (key == "grow_from" and value is None)}
+                 and not (key == "grow_from" and value is None) and not (key == "rebalance" and not value)}
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
         return found
