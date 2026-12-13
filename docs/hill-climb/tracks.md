@@ -5271,3 +5271,55 @@ footprint term about 0.015 lower.
 - Refuted: no better than `0347` by one seed spread of a difference
   (0.034): then where the loop sits does not matter at this size, and
   the loop on text closes here with reading (b), storage-bound.
+
+### Toward settings that transfer to 600M: the person's three asks (13/12, ~15:30)
+
+The person's aim, restated: the best pretraining for a small model of up
+to about 600M parameters, with its settings known by reasoning before
+the run, never searched at 600M. Three asks, answered here as proposals.
+
+**1. Bytes per parameter in the score.** Today the usage footprint counts
+parameters and assumes two bytes each (`docs/evaluation.md`, the store at
+a hundredth of a byte per byte). The precision a model is used at is
+neither measured nor counted, so a model shipped at 4 bits gets no
+credit, and the bits per byte are measured at full precision whatever the
+model ships at. Proposed: the footprint in bytes (memory held at use, at
+each tensor's precision at use, and bytes one token reads; the disk tier
+as today), and the bits per byte measured with the weights at that
+precision, so a coarse model pays for what it loses. The precision at use
+is then a model setting like any other, and quantization becomes an axis.
+Every earlier comparison stays valid, since every model so far is used at
+16 bits. Waiting for the person's word on the definition.
+
+**2. What the method and skills need for settings that transfer.**
+Proposed, waiting for the person's word (skill changes are theirs):
+- trials run on a ladder of sizes above the floor where laws hold (about
+  4M parameters outside the tables, `small-to-large.md`), never at one
+  size; the 1M cobaye stays for checks of faults and code;
+- the nuisance settings follow a parametrization under which their best
+  value does not move with width and depth (µP / CompleteP-style: per
+  layer scales of initialization, of the output and of each matrix's
+  rate), checked before any ladder by a coordinate check and a rate
+  sweep at two widths that must give one best rate;
+- a gain is written as a compute multiplier at each size and as its
+  trend with size; kept for the target size only if the trend holds or
+  grows toward it;
+- a law is fitted on the smaller rungs and must predict the largest
+  before it is trusted (out-of-sample), and it is trusted no further
+  than that distance.
+Nothing in `docs/knowledge` covers µP or its kin yet: a reading of the
+published work (µP, depth-µP, CompleteP, u-µP, and what is known for
+Muon-type optimizers) comes first, since the optimizer here normalizes
+each matrix's update, which changes what must scale.
+
+**3. A faster card, planned before it is bought or rented.** See the
+plan in the person's report of 13/12; the record keeps its phases:
+A. no GPU: footprint in bytes, the parametrization, the ladder's family;
+B. the parametrization checked: rates at 2 to 3 widths, a few hours;
+C. the reference on 4 to 5 rungs (about 3M to 50M outside the tables) at
+   20 tokens per parameter, seeds on the small rungs, the largest
+   predicted from the others;
+D. the axes most likely to pay for a small model, each on 3 rungs: the
+   vocabulary's size, the store, width against depth, tokens per
+   parameter, the loop in the middle, precision at use;
+E. the joint law over those axes, checked on a rung kept out.
