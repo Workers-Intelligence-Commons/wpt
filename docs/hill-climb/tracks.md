@@ -4839,3 +4839,35 @@ counts and fits the full store as for any store model.
   seeds and makes the store a part trained with the model, not added
   after; level with `0309` + store says the leak was `0328`'s whole loss
   and the method buys nothing here; a loss closes it.
+
+**The loop's gap against training time (asked by the person, 13/12).**
+Does the loop learn slower and end lower, so that a longer run would let
+it catch up? The validation curves already say no. The decayed loop
+(`0325`) against `0309`, in nats per token at updates 96, 192, 256, 288,
+384, 480, 576, 672, 752, 832: +0.17, +0.08, -0.03, -0.05, +0.08, +0.13,
++0.23, +0.30, +0.38, +0.41. The half depth (`0323`): 0.00, +0.05, +0.11,
++0.22, +0.21, +0.13, +0.16, +0.13, +0.13, +0.13. The loop leads the
+reference near update 256, then falls behind more and more, already
+before the rate's drops, while the half depth's gap settles. A model
+that is only slower closes its gap as it reads; this one opens it, so a
+longer run is not run (it would widen the gap, by the curve).
+
+**`32-t100-hyperloop-decay-lr4` (written before it runs).** The decayed
+loop at a quarter of the rate (0.008 in place of 0.032), every other
+value the same.
+- Mechanism: a shared weight sums the gradients of its 3 passes, and the
+  update rules normalize the step per matrix, not per use, so each pass's
+  share of the change is pushed by the other two; the effective step on
+  what one pass computes is about 3 times the reference's. That fits an
+  early lead (large steps help at first) and a later loss (they keep the
+  model from settling).
+- Predicted: the final validation loss within 0.05 nats of `0309`, and
+  hand-written texts within 0.05 bits per byte of `0309` (2.50 to 2.56),
+  so about 0.07 better than `0325`.
+- Refuted: no better than `0325` by one seed spread of a difference
+  (0.034). Then the rate is not the cause, the loop closes at this size,
+  and the confound is named: the whole model's rate moved, not only the
+  shared weights'.
+- What it changes: a gain says shared weights need their rate divided by
+  their number of uses (a rule to build per group, then test at the
+  reference's rate elsewhere); no gain closes the loop here.
