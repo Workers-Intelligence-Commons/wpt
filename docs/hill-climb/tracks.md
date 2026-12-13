@@ -5604,3 +5604,29 @@ skill (main).
   largely gone with gated feed-forward layers; IMU-1 (arXiv 2602.02522),
   whose gains come from QK-norm, a normalized value residual, NorMuon
   and cautious decay, all already in or tried in this model.
+- **Parallax, the person's doubt (13/12, ~17:40).** It changes the
+  weights over every pair a query reads, the same family as
+  differential attention and sigsoftmax tried here, which this record
+  already judged (2026-12-05) to answer the noise of a full softmax
+  that the sparse layers already cut. Its extra term ρ_iᵀk_j is one more
+  dot product per pair, so it fits a flash kernel, but our exact
+  attention runs in Triton and TileLang kernels of our own that would
+  both need it, and its gain is shown only from 0.6B up. Kept low,
+  behind the other tracks.
+- **Future summary prediction** (arXiv 2510.14751; sections 1 to 3 not
+  read): an extra head, dropped at inference, predicts a summary of the
+  next τ tokens, either their bag of words (multi-hot, binary
+  cross-entropy) or a reverse model's hidden state (about twice the
+  training compute). At 8B and 1T tokens, against multi-token
+  prediction: ARC-Easy 76.6% against 73.6%, GSM8K 70.5% against 67.8%; at
+  3B, DeepSeek's multi-token prediction was stronger on most tasks. Its
+  bag-of-words target is the same object as Token Superposition's
+  multi-hot target: two papers that gain by asking the model for the
+  set of coming tokens rather than their order. A track joined to Token
+  Superposition: one mechanism, two uses.
+- **Learnable multipliers** (arXiv 2601.04890; formulas not read): a
+  learned scale per row and per column of some matrices, merged into the
+  weights at inference; about +1.1 to +1.2 average points over a tuned
+  µP Falcon-H1 0.5B, under Adam and Muon alike. Bears on the
+  parametrization work: whether learned scales replace part of what
+  "complete" sets by rule.
