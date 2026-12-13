@@ -57,7 +57,9 @@ prediction block reads the next bag and is scored against the bag after
 it, which the paper does not have (WPT's choice). The parts that read a
 token's id read each bag's last token's (wpt_model's _ids). Evaluations stay
 on tokens. Every stage the first phase reaches needs windows a multiple of
-superposition_bag long; through_store is refused with it.
+superposition_bag long; through_store is refused with it, and so are
+a model's future_summary and latent_steps, which read one token at each
+place.
 
 grow_at: for a model grown in depth (ModelConfig.grow_from), the share of
 the step's updates it trains on its shallow layers; after that many
@@ -216,6 +218,13 @@ class NextToken(TextMethod):
         until = self._superposed_until()
         if not until:
             return
+        config = getattr(model, "config", None)
+        for name, why in (("future_summary", "Future Summary Prediction's head reads one token at each place"),
+                          ("latent_steps", "the latent steps' halting penalty reads the probability of one target "
+                                           "token")):
+            if getattr(config, name, 0):
+                raise StepFailed(f"superposition_bag with the model's {name}: a place is a bag of tokens, and {why}: "
+                                 "leave one of them out")
         bag, first = self.settings["superposition_bag"], 1
         for number, stage in enumerate(environment.stage_list, 1):
             if first > until:

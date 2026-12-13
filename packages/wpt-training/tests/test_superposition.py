@@ -22,7 +22,7 @@ TINY = dict(vocab_size=300, block_size=16, window_layers=2, sparse_groups=1, spa
 CPU = Strategy(torch.device("cpu"))
 
 
-def run(dataset, bag=4, share=0.5, block=16, folder=None, limit=None, resume=False):
+def run(dataset, bag=4, share=0.5, block=16, folder=None, limit=None, resume=False, **rules):
     """6 updates of 2 windows of 16 tokens, on bags until the third: (the model, what the step reached)."""
     dock, record = dataset
     settings = {"stages": [{"block_size": block, "share": 1}], "tokens_per_update": 32, "prefix_tokens": 192,
@@ -33,7 +33,7 @@ def run(dataset, bag=4, share=0.5, block=16, folder=None, limit=None, resume=Fal
                       "settings": settings}, PARTS)
     [draws] = draw_numbers([step])
     torch.manual_seed(1337)
-    model = WPT(ModelConfig(**TINY))
+    model = WPT(ModelConfig(**TINY, **rules))
     environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
                                               1337, draws))
     try:
@@ -88,6 +88,12 @@ def test_a_run_stopped_before_or_after_the_switch_and_resumed_ends_as_the_unbrok
 def test_windows_that_do_not_cut_into_bags_are_refused(dataset, on_the_cpu):
     with pytest.raises(StepFailed, match="superposition_bag"):
         run(dataset, bag=3)
+
+
+@pytest.mark.parametrize("rules", [{"future_summary": 4}, {"latent_steps": 2}])
+def test_a_model_whose_parts_read_one_token_at_each_place_is_refused(dataset, rules):
+    with pytest.raises(StepFailed, match=f"superposition_bag with the model's {next(iter(rules))}"):
+        run(dataset, **rules)
 
 
 @pytest.mark.parametrize("settings, words", [({"superposition_bag": 4}, "both on"),

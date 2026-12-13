@@ -5783,3 +5783,157 @@ So from 5 to 20 tokens per parameter the best rate moves from 0.016 to
 if the bowl's floor is at 0.008, but 0.008 is the grid's lowest point,
 so the floor is not bracketed. `128-c20-lr004` is added at the queue's
 end to bracket it. One seed each.
+
+## Screen of the new ideas at width 128 (13/12)
+
+Written before any of it runs. Eleven ideas were built on branches of
+their own, each an option off by default, and merged into this branch
+(`feat-superposition` to `feat-muongs`). Off, the model is unchanged:
+the smallest cobaye order, `cobaye:32` and `128-c5-lr016`, each built
+and trained 3 updates on the CPU by the code of 7de69f5f8a and by this
+commit, give the same weights bit for bit at the start and after the
+updates.
+
+**What the screen is.** One row per idea, `128-c5-lr016-IDEA`, which is
+`128-c5-lr016` (width 128, parametrization complete, rate 0.016) with
+that idea's settings alone turned on, at the papers' settings. Every row
+reads exactly the base's tokens: `data.total_tokens` 35,703,460 (5 ×
+7,140,692, five tokens per parameter of the base's body) and the base's
+nine stages, checked on the resolved orders; a row whose body grows
+reads fewer tokens per parameter of its own body (column "tokens per
+parameter" below), and the cost-adjusted score counts its extra size.
+Each row is judged against `cobaye-128-c5-lr016` (seed 195936478, the
+run of queue 9: written 2.9590, held-out 2.1556) with the base's seeds 1
+and 2 (`128-c5-lr016-seed1`, `-seed2`, new rows; the family's seed is
+now a column, the same 195936478 on every earlier row) as `--seeds`.
+
+**The screen sorts, it does not keep.** One seed, about 272 updates, and
+width 128 sits under the floor of 256 where the ladder decides: a row
+here says only whether an idea is worth its rungs at 256 and above. At
+lr 0.004 the base's spread at 128 was 0.0100 written for one run, so a
+one-seed gap stands at 3 standard errors only past about 0.042 written;
+at the rate 0.016 the spread may be larger (five times at 64 at the high
+rate), which seeds 1 and 2 measure. A gap under that is written as not
+shown, either way.
+
+Counts (`wpt_orders.counts`; the body is the parameters outside the
+vocabulary's tables; compute is training FLOPs over the 35.7M tokens,
+each stage at its window length; latent feedback's at its mean of
+passes; superposition's bag phase at its places):
+
+| row | body | × base | active | × base | tokens per parameter | compute × base |
+| --- | --- | --- | --- | --- | --- | --- |
+| `128-c5-lr016` (and `-seed1`, `-seed2`) | 7,140,692 | 1.000 | 3,355,988 | 1.000 | 5.00 | 1.000 (6.03e15) |
+| `-superposition` | 7,140,692 | 1.000 | 3,355,988 | 1.000 | 5.00 | 0.957 |
+| `-rebalance` | 7,140,692 | 1.000 | 3,355,988 | 1.000 | 5.00 | 1.000 |
+| `-multipliers` | 7,314,772 | 1.024 | 3,411,796 | 1.017 | 4.88 | 1.002 |
+| `-multigate` | 7,140,403 | 1.000 | 3,355,699 | 1.000 | 5.00 | 1.000 |
+| `-futuresummary` | 7,370,710 | 1.032 | 3,586,006 | 1.069 | 4.84 | 1.083 |
+| `-latentthoughts` | 7,140,821 | 1.000 | 3,356,117 | 1.000 | 5.00 | 7.962 |
+| `-poissonstart` | 7,141,652 | 1.000 | 3,356,948 | 1.000 | 5.00 | 1.000 |
+| `-branches` | 8,462,040 | 1.185 | 3,989,208 | 1.189 | 4.22 | 1.155 |
+| `-fullbandwidth` | 7,173,716 | 1.005 | 3,389,012 | 1.010 | 4.98 | 1.257 |
+| `-muongs` | 7,140,692 | 1.000 | 3,355,988 | 1.000 | 5.00 | 1.000 |
+| `-combined` | 7,581,622 | 1.062 | 3,678,646 | 1.096 | 4.71 | 10.241 |
+
+The latent steps' FLOPs count step k's attention k times, which the
+32,768-token stages make dominant: 8.0 times the FLOPs; its time is
+expected near 4 times the base's, the figure given when it was built.
+
+Predictions, on the hand-written texts' bits per byte (written; lower is
+better), from the papers and our regime (7M body, 5 tokens per
+parameter, data-limited, 272 updates, one seed):
+
+- `-seed1`, `-seed2`: the base again at seeds 1 and 2. Prediction: each
+  within 0.03 of 2.9590. Refuted (the spread is larger than the 0.042
+  threshold assumes) if either is more than 0.04 away.
+- `-superposition`: Token-Superposition Training (arXiv 2605.06546),
+  bags of 16 tokens for the first 30% of the updates, the paper's
+  setting for mixtures of experts, then tokens. With our stages the bag
+  phase covers the windows of 128, 256 and 512 tokens (8 to 32 places).
+  Its gain in the paper is compute at the same data; ours is
+  data-limited and keeps the tokens, so the bag phase trades 30% of the
+  token-level reading for 4% less compute. Prediction: worse by about
+  0.02 (from -0.01 to +0.05). Refuted if it gains more than 0.04, or
+  loses more than 0.10. Bag 6 would not run here: 128, 256 and 512 are
+  not multiples of 6, and the step refuses such stages; the safer bag
+  under these stages is 8 (or 4), which keeps 16 places in the first
+  windows.
+- `-rebalance`: Weight Scale Rebalancing (arXiv 2611.32866), every
+  update, the order's rates. Its claim is settings that transfer, at
+  the quality of a tuned baseline; ours is tuned at this width.
+  Prediction: no gap (within ±0.02). Refuted if it moves more than 0.04
+  either way.
+- `-multipliers`: learnable multipliers per row and column of every
+  attention, shared, latent and routed matrix (arXiv 2601.04890), +2.4%
+  body. Under NorMuon a matrix's norm is set by its updates and decay,
+  and the multipliers hand the scale back to the loss. Prediction: a
+  small gain, about -0.01 (0 to -0.03). Refuted if it loses more than
+  0.03 or gains more than 0.06.
+- `-multigate`: Multi-Gate Residuals over 4 streams (arXiv 2605.23259)
+  in place of Attention Residuals, which already mix every earlier
+  sublayer. Prediction: no gap (±0.02). Refuted beyond ±0.04.
+- `-futuresummary`: Future Summary Prediction, bag of the tokens 2 to 12
+  places ahead (arXiv 2510.14751), +3.2% body, +8.3% compute. Its gains
+  are on reasoning at billions of parameters; at 7M and 5 tokens per
+  parameter an extra loss competes for capacity. Prediction: slightly
+  worse, about +0.01 (0 to +0.03). Refuted if it gains more than 0.03 or
+  loses more than 0.06.
+- `-latentthoughts`: 3 latent steps per token (arXiv 2602.08220), the
+  same weights, 8 times the FLOPs. In a data-limited regime more
+  compute per token read is what can help, as a loop does; a loop over
+  every layer lost 0.009 at 2.9M, though. Prediction: a gain of about
+  0.03 (from -0.01 to -0.08). Refuted if it does not gain (written at or
+  above the base's).
+- `-poissonstart`: window attention started from Poisson kernels (arXiv
+  2612.12933). A better start matters most in a short training, and
+  ours is 272 updates. Prediction: a small gain, about -0.015 (0 to
+  -0.03). Refuted if it loses more than 0.03.
+- `-branches`: 2 branches of layers 4 and 5 (the two window layers after
+  the first exact layer), fused by concatenation and projection, then
+  the 6 shared layers; the prelude is layers 1 to 3. The cut is where
+  the layout rule allows nearest the paper's Wide-Shallow (block width
+  kept, about a third of the blocks in branches, a quarter before them):
+  a branch may not start on a sparse layer nor end before one, nor cut
+  the second half's exact layers from the input they read. Unlike the
+  paper's Wide-Shallow, which spreads the middle blocks so the parameters
+  stay matched and the path gets shallower, this row keeps the 11
+  sequential layers and adds 2: +18.5% body, +15.5% compute. The paper's
+  2-branch gain is about 1.23 times compute at matched parameters.
+  Prediction: a gain of about 0.03 (-0.01 to -0.05) on written, much of
+  it from the extra parameters, which the cost-adjusted score charges.
+  Refuted if it does not gain.
+- `-fullbandwidth`: latent feedback (arXiv 2608.08888), 1, 2 and 3 passes
+  in 75%, 22% and 3% of the updates, the paper's mix; +26% compute.
+  Prediction: a small gain, about -0.015 (0 to -0.04). Refuted if it
+  loses more than 0.03.
+- `-muongs`: MuonGS (arXiv 2610.37647), the radial step taken out of the
+  matrices' updates and their decay off. Near our cautious decay in what
+  it controls. Prediction: no gap (±0.02). Refuted beyond ±0.04.
+- `-combined`: every idea above the configs accept together: rebalance,
+  multipliers, Multi-Gate Residuals, Future Summary Prediction, latent
+  steps, the Poisson start, latent feedback and MuonGS. Left out:
+  branches, which the model's config refuses with `residual_streams`
+  ("residual_streams gives each run of the layers streams of its own,
+  and the branches' parts are not such runs yet") and with
+  `latent_steps` ("latent_steps runs every layer again for each step,
+  and the branches run some of them side by side"); superposition, which
+  the step refuses with `future_summary` and `latent_steps` (a place is
+  a bag of tokens, and both read one token at each place); denoising,
+  out of the whole screen (below). Gains do not add: prediction, about
+  the latent steps' gain, -0.03 to -0.08. Refuted if it is worse than
+  the best single row by more than 0.04 (the ideas then hurt each
+  other).
+
+Left out of the screen: denoising (arXiv 2612.16107, `feat-denoising`,
+merged). It helps when the corpus repeats, and at 5 tokens per parameter
+nothing repeats, so the screen could not see what it is for.
+
+Order on the GPU, ahead of the remaining width-256 runs: the base's two
+seeds first, then the ideas, the combined row last; each run is read at
+once on held-out and hand-written bits per byte against the base with
+the two seeds. About 6 hours of training and 40 minutes of evaluation
+(base 17 minutes, the latent steps about 4 times, latent feedback 1.28
+times, the combined row about 5.5 times). While it runs, a later pass
+merges and screens `feat-parallax`, `feat-loglinear` and
+`feat-statespaceattention`, built in parallel.
