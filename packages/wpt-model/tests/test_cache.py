@@ -124,6 +124,7 @@ def model(**changes):
 
 @pytest.mark.parametrize("changes", [{}, {"canon_layers": True}, {"value_residual": True}, {"differential": True}, {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64},
                                      {"expert_pool": 3}, {"delta_layers": [1]}, {"token_matching": True},
+                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"},
                                      {"hash_layers": 0}])
 def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
@@ -275,9 +276,11 @@ def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
     assert not torch.equal(longer[1:4], shorter[1:4])
 
 
-def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass():
-    # wpt eval reads texts of different lengths together, padded to the longest
-    wpt = model(delta_layers=[1])
+@pytest.mark.parametrize("changes", [{}, {"loglinear_layers": [1], "loglinear_mode": "bilateral"}])
+def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass(changes):
+    # wpt eval reads texts of different lengths together, padded to the longest; a log-linear one levels each row's
+    # state from its own last token
+    wpt = model(delta_layers=[1], **changes)
     generator = torch.Generator().manual_seed(0)
     texts = torch.randint(50, (2, 40), generator=generator)
     with torch.no_grad():

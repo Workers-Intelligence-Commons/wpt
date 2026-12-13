@@ -31,7 +31,10 @@ m_L = n_layer / base_depth:
   Programs V with tied tables);
 - the queries of Attention Residuals and the routers read a sum over the
   width, as a readout does: rate times 1/m_N, and a router starts at
-  1/sqrt(m_N) times its usual draw, so its scores keep their size;
+  1/sqrt(m_N) times its usual draw, so its scores keep their size; a
+  log-linear layer's projections to its few numbers per head (each
+  level's weight, the origin branch's write and the branches' mix,
+  loglinear.py) are routers of that kind, starting at zero;
 - AdamW's epsilon times 1/m_N, so it stays below the gradients' size.
 
 The rules for width 256 and the depth of the reference are hypotheses of
@@ -47,6 +50,7 @@ from dataclasses import dataclass
 import torch
 
 from .experts import Experts
+from .loglinear import LogLinearDeltaNet
 from .residuals import Mix
 
 STANDARD, COMPLETE = "standard", "complete"
@@ -118,7 +122,8 @@ def rule(config, role, kind, shape):
 
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
-    routers' weights, the queries of Attention Residuals and the
+    routers' weights (a log-linear layer's projections to its few numbers
+    per head among them), the queries of Attention Residuals and the
     vocabulary's tables."""
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
@@ -132,6 +137,10 @@ def kinds(model):
             for router in (getattr(module, "router", None), getattr(module, "depth", None)):
                 if router is not None:
                     found[id(router.weight)] = "router"
+        elif isinstance(module, LogLinearDeltaNet):
+            for name in ("level", "origin_level", "write", "route"):
+                if hasattr(module, name):
+                    found[id(getattr(module, name).weight)] = "router"
     return found
 
 

@@ -122,6 +122,7 @@ from .engram import Engram, MemoryHead
 from .store import Store
 from . import table_parts, transfer
 from .delta import GatedDeltaNet
+from .loglinear import LogLinearDeltaNet
 from .key_memory import KeyMemory
 from .spelling import Spelled, Spelling
 from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
@@ -188,7 +189,7 @@ class Layer(nn.Module):
             elif self.kind == SPARSE:  # it reads the exact layer's values, mixed there
                 self.attention = SparseAttention(config, number=number)
             elif number in config.delta_layers:  # a recurrent layer in the window layer's place
-                self.attention = GatedDeltaNet(config)
+                self.attention = (LogLinearDeltaNet if number in config.loglinear_layers else GatedDeltaNet)(config)
             else:
                 self.attention = WindowAttention(config, mixes=mixes, number=number)
         with drawn_as("experts"):

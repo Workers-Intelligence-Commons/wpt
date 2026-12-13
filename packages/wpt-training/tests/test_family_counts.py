@@ -69,6 +69,14 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
         memory = model.get("memory_head", 0) * 32768 + (sum(p.numel() for p in built.memory_head.parameters())
                                                        if built.memory_head is not None else 0)
         assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
+        # log-linear Gated DeltaNets, forward and bilateral, in the first window layer: each holds its levels'
+        # weights, and a bilateral one its origin branch's too
+        for mode in ("forward", "bilateral"):
+            leveled = {**model, "delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": mode,
+                       "value_residual": False, "loop_kv": False, "grow_from": {}}
+            with torch.device("meta"):
+                held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **leveled)).parameters())
+            assert counts.parameters(leveled, 32768) == (held - tables, held), size
         # grouped experts: a router per group, so twice the groups hold more
         grouped = {**model, "expert_groups": 2 * model.get("expert_groups", 1), "expert_pool": 1}
         if grouped.get("latent_width") is None or grouped["latent_width"] % grouped["expert_groups"] == 0:
