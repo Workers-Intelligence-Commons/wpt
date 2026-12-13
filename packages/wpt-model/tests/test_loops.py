@@ -14,6 +14,7 @@ import torch.nn.functional as F
 
 from wpt_model import WPT, ModelConfig, Routes
 from wpt_model import attention, ttt
+from wpt_model.model import RESIDUALS, part_of
 from wpt_model.sequence import WHOLE, Carried
 
 CONFIG = dict(vocab_size=300, block_size=64, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
@@ -156,6 +157,41 @@ def test_with_loop_layers_the_loop_runs_the_first_layers_and_the_rest_run_once_a
             assert torch.allclose(by_pass, torch.stack(each), rtol=1e-5)
 
 
+@pytest.mark.parametrize("own_mix", [False, True])
+def test_with_loop_from_a_prelude_runs_once_and_the_decay_starts_from_its_output(own_mix):
+    # Loopback's shape: layer 1 once, layers 2 and 3 on every pass, each pass after the first from h0 + 0.25 (out -
+    # h0), h0 the prelude's output; then layers 4 and 5 once. With loop_own_mix each later pass reads its own sums
+    found = model(2, loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=own_mix)
+    ids = text()[:, :90]
+    with torch.no_grad():
+        h0, bridge = through(found, [1], found.prelude_residuals, found.embedding(ids), ids, 0)
+        hidden = h0
+        for loop in range(3):
+            residuals = found.pass_residuals[loop - 1] if own_mix and loop else found.residuals
+            read = hidden
+            out, bridge = through(found, [2, 3], residuals, hidden, ids, loop)
+            hidden = h0 + 0.25 * (out - h0) if loop < 2 else out
+        final, _ = through(found, [4, 5], found.coda_residuals, hidden, ids, 2, bridge)
+        got, features = found(ids, features=(0, 1))
+        assert torch.allclose(got, found.head(found.final_norm(final)).float(), atol=1e-5)
+        # a feature is a layer's input: layer 1's the embedding, in the prelude; layer 2's what the last pass read
+        assert torch.allclose(features[..., :16], found.embedding(ids).float(), atol=1e-5)
+        assert torch.allclose(features[..., 16:], read.float(), atol=1e-5)
+
+
+def test_with_loop_own_mix_each_later_pass_has_sums_of_its_own_that_start_as_the_first_pass_s():
+    shared, own = model(2, loop_layers=3), model(2, loop_layers=3, loop_own_mix=True)
+    torch.manual_seed(0)
+    fresh = WPT(ModelConfig(**CONFIG, loops=2, loop_layers=3, loop_own_mix=True))
+    extra = sum(p.numel() for p in own.parameters()) - sum(p.numel() for p in shared.parameters())
+    assert extra == 2 * sum(p.numel() for p in own.residuals.parameters())  # two later passes, a set each
+    sets = [fresh.residuals, *fresh.pass_residuals]
+    assert len({id(p) for s in sets for p in s.parameters()}) == 3 * len(list(fresh.residuals.parameters()))
+    for later in fresh.pass_residuals:  # each starts where the first pass's sums start: queries at zero, norms at 1
+        assert all(torch.equal(a, b) for a, b in zip(later.parameters(), fresh.residuals.parameters()))
+    assert {part_of(name) for name, _ in own.named_parameters() if name.startswith("pass_residuals")} == {RESIDUALS}
+
+
 def test_a_loop_of_the_first_layers_has_the_parameters_of_a_loop_of_every_layer():
     every, first = model(1), model(1, loop_layers=2)
     assert sum(p.numel() for p in every.parameters()) == sum(p.numel() for p in first.parameters())
@@ -185,6 +221,13 @@ def test_a_config_without_the_rules_of_the_loop_is_saved_as_before_they_existed(
     (dict(loops=1, loop_layers=5), "loop_layers must be between 1 and 4"),
     (dict(loops=1, loop_layers=-1), "loop_layers must be between 1 and 4"),
     (dict(loops=1, loop_layers=4), "would run sparse layer 5 once after the loop, while exact layer 4"),
+    (dict(loops=0, loop_from=1), "loop_from shapes the passes of a loop, and loops is 0"),
+    (dict(loops=0, loop_own_mix=True), "loop_own_mix shapes the passes of a loop, and loops is 0"),
+    (dict(loops=1, loop_from=1), "with loop_layers"),
+    (dict(loops=1, loop_from=2, loop_layers=3), "leave no layer after the loop: together at most 4"),
+    (dict(loops=1, loop_from=1, loop_layers=3), "the loop would end before sparse layer 5"),
+    (dict(loops=1, loop_from=1, loop_layers=2, value_residual=True), "loop_from runs the first layer once"),
+    (dict(loops=1, loop_from=1, loop_layers=2, loop_kv=True), "leave loop_from out"),
 ])
 def test_rules_of_the_loop_that_cannot_hold_are_refused(rules, problem):
     with pytest.raises(ValueError, match=problem):
@@ -208,7 +251,8 @@ def test_each_pass_routes_on_its_own_and_replays_its_own_choices(loop_layers):
 
 
 @pytest.mark.parametrize("rules", [{}, dict(loop_decay=0.25), dict(loop_decay=0.25, decay_last_pass=True),
-                                   dict(loop_layers=1), dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True)])
+                                   dict(loop_layers=1), dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True),
+                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True)])
 def test_a_text_read_through_the_cache_in_pieces_gives_the_forward_pass(monkeypatch, rules, routing):
     # the cache's routes may differ from the whole text's at near ties only: a row is compared before the first
     # position that went to other experts (without rules, one token's experts lie 4e-6 apart, and the two routes'
@@ -231,10 +275,11 @@ def test_a_text_read_through_the_cache_in_pieces_gives_the_forward_pass(monkeypa
         # each pass keeps its own values of the earlier tokens; the layers after the loop, the last pass's only
         modules = {id(module): number for number, layer in enumerate(looped.layers, start=1)
                    for module in layer.modules()}
-        loop_part = rules.get("loop_layers", 5)
-        for module, name, loop in cache.text.values:
-            assert modules[module] <= loop_part or loop == 2
-        kept = {key[:2] for key in cache.text.values if modules[key[0]] <= loop_part}
+        start = rules.get("loop_from", 0)
+        loop_part = start + rules.get("loop_layers", 5)
+        for module, name, loop in cache.text.values:  # the prelude's values once, at the first pass
+            assert (modules[module] <= start and loop == 0) or start < modules[module] <= loop_part or loop == 2
+        kept = {key[:2] for key in cache.text.values if start < modules[key[0]] <= loop_part}
         assert kept and {key for key in cache.text.values if key[:2] in kept} == \
             {(*key, loop) for key in kept for loop in range(3)}
 
@@ -260,7 +305,8 @@ def trained(rules, updates=12):
 
 @pytest.mark.parametrize("rules", [dict(loop_decay=0.25), dict(loop_decay=0.25, decay_last_pass=True),
                                    dict(loop_losses=[1, 1, 1]), dict(loop_decay=0.25, loop_losses=[1, 0, 2]),
-                                   dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True, loop_losses=[1, 1, 1])])
+                                   dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True, loop_losses=[1, 1, 1]),
+                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True)])
 def test_a_looping_model_with_its_rules_learns(rules):
     losses = trained(rules)
     assert losses[-1] < losses[0] - 0.1

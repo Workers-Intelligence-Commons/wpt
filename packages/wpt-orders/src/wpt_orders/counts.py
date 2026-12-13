@@ -148,6 +148,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count += memory(model) if kind != "sparse" else 0
         count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
         count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
+        if model.get("loop_own_mix") and _looped(model, number):  # each later pass's own two sums, read by its
+            count += model["loops"] * 2 * mix                    # tokens (the compute counts each pass's as all's)
         count += engram() if number in model["engram_layers"] else 0
         count += key_memory() if number in model.get("key_memory_layers", ()) else 0
         count += ttt if model.get("ttt", True) and _changes(number) else 0
@@ -166,6 +168,14 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     spelling = 0 if active or not model.get("spelling") else (model["spelling_buckets"] + 1) * D
     # the final norm, the multi-token prediction block, the head's facets, the memory head (its tables held only)
     return layers, norm + multi_token + facets + memory_head + spelling
+
+
+def _looped(model: dict, number: int) -> bool:
+    """Whether the loop runs layer number (from 1) on every pass: those after
+    the loop_from layers of its prelude, loop_layers of them, or all."""
+    start = model.get("loop_from", 0)
+    looped = model.get("loop_layers") or layer_count(model) - start
+    return start < number <= start + looped
 
 
 def memory(model: dict) -> int:
@@ -210,8 +220,9 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     block_size each, plus In-Place TTT's update and change, two more
     d_model x 2 shared_width matrices in each layer that has it; every
     layer once per pass of the loop (loops + 1), or with loop_layers the
-    looped layers once per pass and the others once, and those again for
-    each other pass the loss weighs."""
+    looped layers once per pass and the others once (loop_from's prelude
+    included), and those after the loop again for each other pass the loss
+    weighs."""
     layers, _ = _counts(model, active=True)
 
     deltas = set(model.get("delta_layers", ()))
@@ -236,9 +247,11 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
                 + model["loops"] * FLOPS_PER_PARAMETER * memories)
     if looped is None:
         return (model["loops"] + 1) * work(every, sum(layers))
-    coda = range(looped + 1, len(layers) + 1)
-    return (work(every, sum(layers)) + model["loops"] * work(range(1, looped + 1), sum(layers[:looped]))
-            + (weighed_passes(model) - 1) * work(coda, sum(layers[looped:])))
+    start = model.get("loop_from", 0)
+    end = start + looped
+    coda = range(end + 1, len(layers) + 1)
+    return (work(every, sum(layers)) + model["loops"] * work(range(start + 1, end + 1), sum(layers[start:end]))
+            + (weighed_passes(model) - 1) * work(coda, sum(layers[end:])))
 
 
 def scored_pass_compute(model: dict, vocab_size: int, rows: int, width: int, scored: int,
