@@ -157,7 +157,7 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   abstract), so the harm grows with the weight given to early layers;
   the weight at which it vanishes is not measured.
 
-- **Four parts of the recipe each do nothing visible at about 1M
+- **Three parts of the recipe each do nothing visible at about 1M
   parameters and 100 tokens per parameter**, each removed from the
   reference once: In-Place TTT (+0.003 bits per byte on hand-written
   texts), NorMuon's row normalization (+0.004), weight decay only where
@@ -166,7 +166,7 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
   averaged in place of the drops (+0.055, predicted +0.02 to +0.06), and
   one residual group in place of the reference's 22 (+0.031, predicted
   +0.01 to +0.05). **measured here**, one seed each, every gap under
-  three seed spreads of a difference. None of the four saves enough
+  three seed spreads of a difference. None of the three saves enough
   footprint or compute for its removal to show on the cost-adjusted
   score, so their worth is not settled here and is left to sizes where
   their published gains were measured.
