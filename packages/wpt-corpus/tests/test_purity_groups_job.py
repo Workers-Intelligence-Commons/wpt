@@ -320,6 +320,21 @@ def test_buckets_make_every_pair_of_a_small_one_and_a_star_of_a_big_one():
     assert big_first.tolist() == [5] * (size - 1) and big_second.tolist() == list(range(6, 5 + size))
 
 
+def test_paragraphs_read_back_with_no_shingle_share_nothing_and_are_counted_and_named():
+    """Two paragraphs of a near pair signed with their words, then read back as punctuation alone: the pair is
+    measured at 0, and the summary counts them and the log names them."""
+    texts = _texts()
+    made = {"slice-0": run(jobs.purity_job, Snapshot(texts), {})["files"]}
+    blank = [dict(one, content=one["content"].replace(BASE, "." * len(BASE)).replace(NEAR, "." * len(NEAR)))
+             for one in texts]
+    done = run(jobs.groups_job, Snapshot(blank), {}, made)
+    assert json.loads(done["files"][SUMMARY])["counts"]["shingleless"] == 2
+    (named,) = [one for one in done["log"] if "no shingle" in one]
+    assert "d-0 revision" in named and "d-1 revision" in named
+    pairs = lines(done["files"][PAIRS])
+    assert all(one["similarity"] > 0 for one in pairs)
+
+
 def test_the_clock_tells_the_log_how_far_a_step_is_and_decides_no_call(monkeypatch):
     """Lines of progress each time a step goes on, or none: the same calls of the job, and the same files."""
     texts = _texts()
@@ -393,7 +408,15 @@ def test_sets_give_back_each_paragraphs_shingles_by_place_and_their_pairs_simila
             measured = grouping.similarities((first, second, offsets, laid)).tolist()
             for (one, two), found in zip(zip(first.tolist(), second.tolist()), measured):
                 a, b = set(held[int(places[one])].tolist()), set(held[int(places[two])].tolist())
-                assert found == (len(a & b) / len(a | b) if a | b else found)
+                assert found == (len(a & b) / len(a | b) if a | b else 0.0)
+
+
+def test_two_paragraphs_with_no_shingle_are_measured_as_sharing_nothing():
+    np = grouping.np
+    offsets = np.array([0, 0, 0, 2])  # places 0 and 1 hold no shingle, place 2 holds two
+    values = np.array([3, 7], dtype=np.uint64)
+    measured = grouping.similarities((np.array([0, 0, 2]), np.array([1, 2, 2]), offsets, values)).tolist()
+    assert measured == [0.0, 0.0, 1.0]
 
 
 def _commit(sha: str, day: int, message: str, diffs: dict) -> str:

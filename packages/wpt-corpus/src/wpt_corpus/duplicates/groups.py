@@ -103,9 +103,11 @@ def packed(sizes: np.ndarray, most: int) -> np.ndarray:
 def similarities(item: tuple) -> np.ndarray:
     """The Jaccard similarity of each pair of an item (first, second, offsets, values): the shingles of the place p
     are values[offsets[p]:offsets[p + 1]], sorted and unique, and the pair n is (first[n], second[n]). What a worker
-    process of the check gives back."""
+    process of the check gives back. Two places with no shingle share none: their similarity is 0, since nothing
+    shows them near (an exact copy is found by its hash, not here)."""
     first, second, offsets, values = item
     return np.array([similarity(values[offsets[one]:offsets[one + 1]], values[offsets[two]:offsets[two + 1]])
+                     if offsets[one + 1] > offsets[one] or offsets[two + 1] > offsets[two] else 0.0
                      for one, two in zip(first.tolist(), second.tolist())], dtype=np.float64)
 
 

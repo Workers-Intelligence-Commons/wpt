@@ -106,6 +106,7 @@ CHECK_PAIRS = 1 << 17  # the pairs one worker's item of the check measures, with
 SET_BYTES = 2 << 30  # about the bytes of shingles a partition of the check holds: a paragraph's, about its characters
 LOG_SECONDS = 60.0  # the least seconds between two lines of a step's progress in the job's log
 READ_AHEAD = 64  # the reads of the check asked before the first is read
+SHOWN = 20  # the paragraphs read back with no shingle the log names
 SIMILARITIES = (0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0)  # the least similarity of each row of the checked pairs
 GROUP_SIZES = (2, 3, 10, 100, 1000)  # the least paragraphs of each row of the groups' sizes
 WRITE_PAIRS = 1 << 23  # the pairs, or members, counted at once when the groups are written
@@ -507,16 +508,26 @@ def _checked(freight, inputs: _Inputs, pairs: grouping.Spill, counts: dict) -> t
         "MB/s on average"))
     began = time.monotonic()
     inputs_told = _Progress(freight, "check: inputs read", len(inputs.names), "inputs")
+    shingleless, shown = 0, []  # paragraphs read back with no shingle, though signed with MIN_WORDS words or more
     for done in worked(wanted_shingles, items(_contents(freight, _reads(inputs, nodes, inputs_told), spent)),
                        freight.threads, "duplicates check workers"):
         for indexes, found in done:
             places = np.searchsorted(nodes, np.array(indexes, dtype=np.int64))
             for place, one in zip(places.tolist(), found):
                 sets.add(int(part[place]), place, one)
+                if not len(one):
+                    shingleless += 1
+                    if len(shown) < SHOWN:
+                        shown.append(int(nodes[place]))
             told.add()
     sets.flush()
     inputs_told.end()
     told.end()
+    counts["shingleless"] = shingleless
+    if shingleless:
+        freight.log(f"check: {shingleless:,} paragraphs read back with no shingle, among them: " + "; ".join(
+            f"{entry[0]} revision {entry[1]} piece {entry[2]} [{start}, {end}]"
+            for _, entry, start, end in inputs.located(np.array(sorted(shown), dtype=np.int64))))
     rows_of = np.zeros(len(SIMILARITIES), dtype=np.int64)
     kept_first, kept_second, kept_similarity = [], [], []
     told = _Progress(freight, "check: pairs measured", len(first), "pairs")
