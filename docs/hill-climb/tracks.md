@@ -5323,3 +5323,14 @@ D. the axes most likely to pay for a small model, each on 3 rungs: the
    vocabulary's size, the store, width against depth, tokens per
    parameter, the loop in the middle, precision at use;
 E. the joint law over those axes, checked on a rung kept out.
+
+**The person's answers (13/12, ~15:45).** The footprint in bytes is
+approved (being built on `hill-bytes`); it also serves later to choose a
+quantization for larger models. The parametrizations: a full search and
+report first (running). The card: rented on RunPod, never bought; the
+budget for this phase is **50 dollars**, since the final training's
+budget must not be eaten. At about 2 to 3 dollars an hour for an H100
+and about 1 dollar for a 5090, that is 15 to 50 hours: the plan above
+(150 to 250 H100 hours) does not fit, and is cut once the parametrization
+report says what is the least that must run on the faster card. The
+first rented hour measures how fast our models of 3M to 50M run there.
