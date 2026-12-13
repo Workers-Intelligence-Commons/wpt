@@ -5199,3 +5199,34 @@ Loopback layout with each pass starting from the prelude's output and a
 per-token gate on the previous pass's message (64-wide bottleneck, a
 little under it at width 32), started closed, in place of the fixed
 decay. Its prediction is written once `0343`/`0344` are read.
+
+**`32-t100-inkling` (written before it runs).** `32-t100-loopback`'s
+layout (a window layer once, the next exact and window layers 3 times,
+the exact layer and 3 sparse layers once; 11 layer applications from 7
+stored layers; each pass with Attention Residuals sums of its own), with
+Inkling 2 Mini's gated message in place of the fixed decay
+(`loop_message` 16): each pass after the first starts from h0, the
+prelude's output, and takes the pass before's output m through a
+per-token gate of its own, x' = (1 - tanh(F z)) h0 + tanh(G z) m, z = P
+[RMSNorm(h0); RMSNorm(m)], F and G at zero, so the gate starts closed.
+Departure from Inkling, the builder's: the message is the pass before's
+output itself, not a learned mix of its blocks. 900,278 parameters:
+4,224 more than `32-t100-loopback` (the two gates, 0.5%), 17.7% fewer
+than `0309` (1,093,754); footprint term about -0.023 against `0309`.
+- Mechanism: a closed gate keeps early training on the path of the
+  plain model (each pass reading h0) and lets each pass choose, per token
+  and per coordinate, how much of the pass before to take, where a fixed
+  decay imposes 1/4 everywhere. The last gate must open before the first
+  gets any gradient (what the first lets through reaches the head only
+  through the second), so the passes join in from the last.
+- Predicted (written knowing `0343`: 2.5785, +0.074 against `0309`,
+  cost-adjusted +0.049): hand-written texts better than `0343` by 0.00 to
+  0.03 bits per byte (2.55 to 2.58); against `0309`, +0.045 to +0.075
+  bits per byte and a cost-adjusted score +0.02 to +0.05, so still worse
+  than the reference.
+- Refuted: worse than `0343` by 0.034 or more (the free gate costs more
+  than the decay's fixed pull toward h0 gives).
+- What it changes: a gain over `0343` makes the gated message the loop's
+  rule here and sends a learned mix of the pass before's blocks (Inkling's
+  full message) to be built; level says the pull toward h0, decayed or
+  gated, is what matters, and the cheaper decay stays.

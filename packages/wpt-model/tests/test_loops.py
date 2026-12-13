@@ -192,6 +192,53 @@ def test_with_loop_own_mix_each_later_pass_has_sums_of_its_own_that_start_as_the
     assert {part_of(name) for name, _ in own.named_parameters() if name.startswith("pass_residuals")} == {RESIDUALS}
 
 
+@pytest.mark.parametrize("own_mix", [False, True])
+def test_with_loop_message_each_pass_starts_from_h0_and_takes_the_pass_before_through_its_gate(own_mix):
+    # Inkling 2 Mini's gated message: layer 1 once (h0), layers 2 and 3 on every pass, each pass after the first
+    # from (1 - tanh(F z)) h0 + tanh(G z) out, z = P [RMSNorm(h0); RMSNorm(out)], out the pass before's output
+    found = model(2, loop_from=1, loop_layers=2, loop_message=4, loop_own_mix=own_mix)
+    ids = text()[:, :90]
+    with torch.no_grad():
+        h0, bridge = through(found, [1], found.prelude_residuals, found.embedding(ids), ids, 0)
+        hidden = h0
+        for loop in range(3):
+            residuals = found.pass_residuals[loop - 1] if own_mix and loop else found.residuals
+            out, bridge = through(found, [2, 3], residuals, hidden, ids, loop)
+            if loop < 2:
+                gate = found.loop_gates[loop]
+                z = gate.p(torch.cat([gate.x_norm(h0), gate.m_norm(out)], -1))
+                hidden = (1 - torch.tanh(gate.f(z))) * h0 + torch.tanh(gate.g(z)) * out
+        final, _ = through(found, [4, 5], found.coda_residuals, out, ids, 2, bridge)
+        assert torch.allclose(found(ids), found.head(found.final_norm(final)).float(), atol=1e-5)
+
+
+def test_the_gate_of_loop_message_starts_closed_and_learns():
+    torch.manual_seed(0)
+    fresh = WPT(ModelConfig(**CONFIG, loops=2, loop_from=1, loop_layers=2, loop_message=4))
+    x, m = torch.randn(2, 5, 16), torch.randn(2, 5, 16)
+    for gate in fresh.loop_gates:  # closed: the pass reads h0 alone, whatever the pass before wrote
+        assert torch.equal(gate(x, m), x)
+    assert len(fresh.loop_gates) == 2 and len({id(g.p.weight) for g in fresh.loop_gates}) == 2
+    assert {part_of(name) for name, _ in fresh.named_parameters() if name.startswith("loop_gates")} == {RESIDUALS}
+    ids = text()[:, :66]
+    fresh.train()
+
+    def gradients():
+        fresh.zero_grad()
+        F.cross_entropy(fresh(ids[:, :-1]).flatten(0, 1), ids[:, 1:].flatten()).backward()
+        return [(gate.f.weight.grad.abs().max().item(), gate.g.weight.grad.abs().max().item())
+                for gate in fresh.loop_gates]
+
+    # the last gate's F and G get a gradient at zero, so it can open; the first's waits for it, since what the
+    # first gate lets through reaches the head only through the pass that the closed last gate leaves out
+    first, last = gradients()
+    assert min(last) > 0 and max(first) == 0
+    with torch.no_grad():
+        fresh.loop_gates[1].g.weight.normal_(std=0.1)  # the last gate opened a little, as one update opens it
+    first, last = gradients()
+    assert min(first) > 0
+
+
 def test_a_loop_of_the_first_layers_has_the_parameters_of_a_loop_of_every_layer():
     every, first = model(1), model(1, loop_layers=2)
     assert sum(p.numel() for p in every.parameters()) == sum(p.numel() for p in first.parameters())
@@ -228,6 +275,9 @@ def test_a_config_without_the_rules_of_the_loop_is_saved_as_before_they_existed(
     (dict(loops=1, loop_from=1, loop_layers=3), "the loop would end before sparse layer 5"),
     (dict(loops=1, loop_from=1, loop_layers=2, value_residual=True), "loop_from runs the first layer once"),
     (dict(loops=1, loop_from=1, loop_layers=2, loop_kv=True), "leave loop_from out"),
+    (dict(loops=0, loop_message=4), "loop_message shapes the passes of a loop, and loops is 0"),
+    (dict(loops=1, loop_message=4, loop_decay=0.25), "leave loop_decay out"),
+    (dict(loops=1, loop_message=4, loop_kv=True), "leave loop_message out"),
 ])
 def test_rules_of_the_loop_that_cannot_hold_are_refused(rules, problem):
     with pytest.raises(ValueError, match=problem):
@@ -252,7 +302,8 @@ def test_each_pass_routes_on_its_own_and_replays_its_own_choices(loop_layers):
 
 @pytest.mark.parametrize("rules", [{}, dict(loop_decay=0.25), dict(loop_decay=0.25, decay_last_pass=True),
                                    dict(loop_layers=1), dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True),
-                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True)])
+                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True),
+                                   dict(loop_from=1, loop_layers=2, loop_message=4, loop_own_mix=True)])
 def test_a_text_read_through_the_cache_in_pieces_gives_the_forward_pass(monkeypatch, rules, routing):
     # the cache's routes may differ from the whole text's at near ties only: a row is compared before the first
     # position that went to other experts (without rules, one token's experts lie 4e-6 apart, and the two routes'
@@ -306,7 +357,8 @@ def trained(rules, updates=12):
 @pytest.mark.parametrize("rules", [dict(loop_decay=0.25), dict(loop_decay=0.25, decay_last_pass=True),
                                    dict(loop_losses=[1, 1, 1]), dict(loop_decay=0.25, loop_losses=[1, 0, 2]),
                                    dict(loop_layers=3, loop_decay=0.25, decay_last_pass=True, loop_losses=[1, 1, 1]),
-                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True)])
+                                   dict(loop_from=1, loop_layers=2, loop_decay=0.25, loop_own_mix=True),
+                                   dict(loop_from=1, loop_layers=2, loop_message=4, loop_own_mix=True)])
 def test_a_looping_model_with_its_rules_learns(rules):
     losses = trained(rules)
     assert losses[-1] < losses[0] - 0.1

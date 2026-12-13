@@ -14,7 +14,7 @@ from .attention import ROPE_DIMS
 WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
 # the rules of how a loop's passes follow each other, each with its value when it is off: today's loop
 LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None, "loop_layers": None,
-              "loop_kv": False, "loop_from": 0, "loop_own_mix": False}
+              "loop_kv": False, "loop_from": 0, "loop_own_mix": False, "loop_message": 0}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -103,6 +103,9 @@ class ModelConfig:
                         # runs the loop_layers layers after them, and h0 is the prelude's output (Loopback)
     loop_own_mix: bool = False  # each pass of the loop reads its own Attention Residuals sums (their queries and
                                 # norms), each starting as the shared ones do, at zero: a plain average (Loopback)
+    loop_message: int = 0  # above 0: each pass after the first starts from h0 again and takes the pass before's
+                           # output as a message through a per-token gate, closed at the start, whose bottleneck is
+                           # this wide (Inkling 2 Mini's gated message); 0: the pass before's output is the start
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -241,6 +244,15 @@ class ModelConfig:
             if self.value_residual:
                 problems.append("value_residual mixes the first layer's values into every pass, and loop_from runs "
                                 "the first layer once before the loop: leave one of them out")
+        if self.loop_message and self.loops:
+            if self.loop_message < 0:
+                problems.append("loop_message is the gate's bottleneck width: at least 0, 0 for no message")
+            if self.loop_decay is not None:
+                problems.append("loop_message starts every pass from h0 and lets the gate choose how much of the "
+                                "pass before to take, which a fixed decay would also set: leave loop_decay out")
+            if self.loop_kv:
+                problems.append("loop_kv starts every pass from the embedding and reads the pass before through "
+                                "keys and values: leave loop_message out")
         if self.loop_kv and self.loops:
             if self.loop_from:
                 problems.append("loop_kv loops every layer from the embedding: leave loop_from out")

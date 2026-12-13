@@ -47,6 +47,11 @@ that end with their output, which is the loop's first source and h0 of
 loop_decay. With config.loop_own_mix, each pass after the first reads
 its own sums (pass_residuals), which start, as the first pass's do, at a
 plain average; the layers' weights stay shared.
+With config.loop_message (Inkling 2 Mini, Thinking Machines, 2026), each
+pass after the first starts from h0 again and takes the pass before's
+output as a message through a per-token gate of its own (LoopGate),
+closed at the start; the message here is that output itself, where
+Inkling's is a learned mix of the pass before's blocks.
 Open to review: no exit gate learns when to stop (Ouro's).
 
 Loop KV (Mixture-of-Loops' MoLT-KV, arXiv 2611.34923, its Eqs. 2 to 5): with config.loop_kv, every pass starts from the
@@ -150,7 +155,7 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("
             (("experts", "depth"), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
-            (("pass_residuals",), RESIDUALS))
+            (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS))
 
 
 def part_of(name: str) -> str:
@@ -442,6 +447,31 @@ class TiedEmbedding(nn.Module):
         return F.embedding(ids, self.head.weight) * self.scale
 
 
+class LoopGate(nn.Module):
+    """Inkling 2 Mini's gated message (ModelConfig.loop_message): a pass
+    after the first starts from x, h0, and takes m, the pass before's
+    output, through a per-token gate: z = P [RMSNorm(x); RMSNorm(m)], of
+    width the bottleneck, then x' = (1 - tanh(F z)) x + tanh(G z) m. F and G
+    start at zero, so the gate starts closed (x' = x): a looping model
+    starts as each pass reading h0, and learns how much of the pass before
+    to take, token by token and coordinate by coordinate. Computed in FP32."""
+
+    def __init__(self, width: int, bottleneck: int):
+        super().__init__()
+        self.x_norm, self.m_norm = nn.RMSNorm(width, eps=EPS), nn.RMSNorm(width, eps=EPS)
+        self.p = nn.Linear(2 * width, bottleneck, bias=False)
+        self.f, self.g = nn.Linear(bottleneck, width, bias=False), nn.Linear(bottleneck, width, bias=False)
+        nn.init.zeros_(self.f.weight)
+        nn.init.zeros_(self.g.weight)
+
+    def forward(self, x, m):
+        x32, m32 = x.float(), m.float()
+        z = self.p(torch.cat([self.x_norm(x32), self.m_norm(m32)], -1).to(self.p.weight.dtype)).float()
+        kept = 1 - torch.tanh(F.linear(z, self.f.weight.float()))
+        taken = torch.tanh(F.linear(z, self.g.weight.float()))
+        return (kept * x32 + taken * m32).to(x.dtype)
+
+
 class WPT(nn.Module):
     PART = WINDOW  # a segment or a slice of a window holds a multiple of this many tokens
 
@@ -479,6 +509,10 @@ class WPT(nn.Module):
                 with drawn_as("passes"):
                     self.pass_residuals = nn.ModuleList(
                         Residuals(config.d_model, 2 * K, ends=self.residuals.ends) for _ in range(config.loops))
+        if config.loop_message:  # the gate of each pass after the first, its own
+            with drawn_as("loop-gates"):
+                self.loop_gates = nn.ModuleList(LoopGate(config.d_model, config.loop_message)
+                                                for _ in range(config.loops))
         self.final_norm = nn.RMSNorm(config.d_model, eps=EPS)
         with drawn_as("head"):
             self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
@@ -848,7 +882,7 @@ class WPT(nn.Module):
                 found.update(after)
             if weighed:
                 exited.append(hidden)
-            first = follows
+            first = self.loop_gates[loop](start, out) if self.config.loop_message and loop < last else follows
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited
