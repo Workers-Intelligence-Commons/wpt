@@ -5929,10 +5929,11 @@ Left out of the screen: denoising (arXiv 2612.16107, `feat-denoising`,
 merged). It helps when the corpus repeats, and at 5 tokens per parameter
 nothing repeats, so the screen could not see what it is for.
 
-Order on the GPU, ahead of the remaining width-256 runs: the base's two
-seeds first, then the ideas, the combined row last; each run is read at
-once on held-out and hand-written bits per byte against the base with
-the two seeds. About 6 hours of training and 40 minutes of evaluation
+Order on the GPU (queue 9), right after the width-256 run in progress
+(`256-c5-lr016`) and ahead of the three other width-256 runs and
+`128-c20-lr004`: the base's two seeds first, then the ideas, the
+combined row last; each run is read at once on held-out and hand-written
+bits per byte against the base with the two seeds. About 6 hours of training and 40 minutes of evaluation
 (base 17 minutes, the latent steps about 4 times, latent feedback 1.28
 times, the combined row about 5.5 times). While it runs, a later pass
 merges and screens `feat-parallax`, `feat-loglinear` and
