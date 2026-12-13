@@ -5334,3 +5334,21 @@ and about 1 dollar for a 5090, that is 15 to 50 hours: the plan above
 (150 to 250 H100 hours) does not fit, and is cut once the parametrization
 report says what is the least that must run on the faster card. The
 first rented hour measures how fast our models of 3M to 50M run there.
+
+### Results of `0345` and `0347` (read 13/12, 15:05)
+
+- **`0345` Loopback, seed 1** (against `0310`): +0.057 bits per byte,
+  cost-adjusted +0.033, "not shown". With `0343` (+0.074, +0.049): mean
+  +0.066 and +0.041 on two seeds; the prediction (+0.00 to +0.03 and
+  -0.024 to +0.006) is refuted on both.
+- **`0347` Inkling's gate, loop near the start**: 2.6179, +0.113 against
+  `0309`, cost-adjusted +0.090, "worse"; against `0343` (2.5785), +0.039.
+  Predicted better than `0343` by 0.00 to 0.03; refuted (worse by 0.034
+  or more). Each pass restarting from the prelude's output with a gate
+  that opens slowly lost against a fixed pull of 1/4 toward it, at this
+  size and with the loop on layers 2 and 3. A doubt on the reading: the
+  builder found only the last gate gets gradient at the start, the first
+  waiting for it to open, so in 834 updates the passes may have stayed
+  near-copies of the first; the gates' values at the end of training,
+  read from the model folder, would say how far they opened.
+- `0348`, the same gate with the loop in the middle, ends near 15:20.
