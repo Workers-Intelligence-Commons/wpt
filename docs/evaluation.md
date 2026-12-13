@@ -144,13 +144,25 @@ fixed texts:
 Lower is better. Only the difference between two models means
 something: a model wins when its gain in bits per byte pays for 0.10 bit
 per byte per doubling of its usage footprint and 0.02 per doubling of its
-training compute. The usage footprint is the geometric mean of the
-parameters held in memory at use and of those one token computes with.
+training compute.
+
+The usage footprint is the geometric mean of the bytes held in memory at
+use and of the bytes one token reads. Memory is what the device computes
+from: a GPU's memory, or the one memory of a device that shares it between
+its processors, system memory included. Each weight counts the bytes of
+the precision the model ships at, which its folder records in
+`precision.json` as the bits of its vocabulary tables and of the rest of
+its body. A folder without that file ships at 16 bits, two bytes a weight.
 What the model reads from a disk or flash by a few lookups per token, its
-folder's `store/`, counts among the parameters held at a hundredth of a
-byte of memory per byte, two bytes a parameter: memory being what the
-device computes from, a GPU's memory or the one memory of a device that
-shares it between its processors, system memory included. The training compute is the FLOPs of every training step, the start
+folder's `store/`, counts among the bytes held at a hundredth of a byte of
+memory per byte.
+
+The bits per byte are measured on the model as it ships: before the tests
+run, its weights are rounded to the precision its folder records. A
+coarse model therefore pays in bits per byte for what its precision
+loses, and gains in footprint for the bytes it saves.
+
+The training compute is the FLOPs of every training step, the start
 models' included. The difference's error is that of the paired bits per
 byte, as the size and the compute are counted, not sampled.
 

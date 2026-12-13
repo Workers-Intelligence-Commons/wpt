@@ -46,6 +46,7 @@ import numpy as np
 from wpt_orders import Orders
 from wpt_model import ModelConfig, weight_files
 from wpt_model.checkpoint import CONFIG_NAME
+from wpt_model import precision
 from wic_utils.lines import say
 from wpt_worker.link import LinkError
 from wpt_worker.evaluation import MEASURES
@@ -82,7 +83,7 @@ class Remote:
             self.files = Files(Path(tempfile.mkdtemp(prefix="wpt-eval-link-")))
             weights = {name: self.files.offer(self.folder / name) for name in weight_files(self.folder)}
             spec = {"task": "wpt-eval", "model": asdict(self.config), "weights": weights,
-                    "kernels": self.kernels}
+                    "kernels": self.kernels, "precision": precision.read(self.folder)}
             self.thread = threading.Thread(target=self._serve, args=(spec,), name="eval-job", daemon=True)
             self.thread.start()
             while not self.ready.wait(0.2):
