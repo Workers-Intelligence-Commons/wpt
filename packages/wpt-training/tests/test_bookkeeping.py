@@ -73,3 +73,24 @@ def test_an_update_that_waits_for_the_next_one_trains_and_records_the_same(datas
         assert position[("training.step", update)] < position[("batch", update + 1)]
     for update in range(1, 10):  # an environment that reads the loss has it before the next batch
         assert order_alone.index(("loss read", update)) < order_alone.index(("batch", update + 1))
+
+
+def test_the_log_says_the_work_goes_on_once_it_has_been_silent_for_progress_seconds(dataset, monkeypatch):
+    # a queue stops a run whose log is silent for long: with no line for PROGRESS seconds (0 here), each pass done
+    # says so, between the lines an update and a stage write anyway
+    from wpt_training import runner
+    monkeypatch.setattr(runner, "PROGRESS", 0)
+    dock, record = dataset
+    step = load_step({"step": "read-text", "optimizer": {"name": "by-part", "settings": {"lr": 0.01}},
+                      "settings": {"stages": [{"block_size": 16, "share": 1}], "tokens_per_update": 32,
+                                   "prefix_tokens": 96}}, PARTS)
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    lines = []
+    torch.manual_seed(1337)
+    try:
+        train(WPT(ModelConfig(**TINY)), CPU, step, step.start_method(), environment, 1337, 1,
+              identity=1, log=lambda text, *_: lines.append(text))
+    finally:
+        environment.close()
+    assert [line for line in lines if " done" in line] == [f"update {update}: pass 1 of 1 done" for update in (1, 2, 3)]

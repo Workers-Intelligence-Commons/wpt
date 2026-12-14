@@ -23,6 +23,9 @@ from .profiling import profiled
 from .states import load_state, save_state
 
 CHECKPOINT = "checkpoint.safetensors"
+# seconds the log may go without a line while the work goes on: a queue stops a run whose log is silent for long
+# (scripts/run_queue.py, 20 minutes), and a stage's updates, or the measure of its memory, can take longer than that
+PROGRESS = 300
 
 
 class SettingsMismatch(Exception):
@@ -319,7 +322,7 @@ def _part(model, method, stage, strategy) -> int:
 
 
 def _automatic(model, method, environment, optimizer, stage, index, options, strategy, record,
-               asked=None) -> tuple[bool, int, int, str]:
+               asked=None, progress=None) -> tuple[bool, int, int, str]:
     """How a stage runs its passes, left to the runner (Options.automatic):
     (whether it recomputes its layers, as asked when the run asks for it,
     the windows per pass the rule chose in place of the process's whole
@@ -327,7 +330,7 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
     whole windows, the log's words). From a measure of the device's memory
     (memory.py), one choice for every process: each part of it as the
     process with the least memory left chose it. ValueError when no pass
-    fits."""
+    fits. progress: what the measure says as it goes (memory.measure)."""
     from . import memory
 
     found = memory.reader(strategy.device)
@@ -343,7 +346,8 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
     # an environment that cannot take another number of windows per pass keeps its own
     windows = options.micro_batch or (0 if hasattr(environment, "per_pass") else share)
     own = memory.measure(model, optimizer.optimizer, share, length, found, windows, options.segment,
-                         _part(model, method, stage, strategy), asked, getattr(method, "deepest", 1))
+                         _part(model, method, stage, strategy), asked, getattr(method, "deepest", 1),
+                         None if progress is None else lambda text: progress(f"stage {index + 1}: {text}"))
     choice = own
     if strategy.world_size > 1:  # every process runs the same way
         flags = torch.tensor([float(own.recompute), -float(own.windows), -float(own.segment or length),
@@ -387,6 +391,7 @@ def _freeze(model, names) -> list:
 def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws, options, checkpoint, state,
           signature, log, record, save_last, stages, updates, balance, continued=None, limit=None, signals=None,
           recomputes=False, points=None):
+    log = _Paced(log)
     first_step, best_val, best_state, best_step, reached, skipped = 1, None, None, None, {}, 0
     flops = 0  # spent by the step's updates, over every process; None once an update's method counts none
     energy = {"joules": 0.0}  # spent before the meter opened: by the step before it stopped, when it resumes
@@ -486,6 +491,7 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                     return (contextlib.nullcontext() if final and a == len(passes) - 1
                             else strategy.no_sync(wrapped))
                 losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
+                log.progress(f"update {update}: pass {a + 1} of {len(passes)} done")
                 counted = method.compute(model, examples)
                 spent = None if counted is None or spent is None else spent + counted
             flops = None if spent is None or flops is None else flops + _summed(spent, strategy)
@@ -572,7 +578,8 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                     model.graphs.drop()
                 asked = bool(getattr(model, "recompute", False)) if options.recompute_asked else None
                 model.recompute, windows, segment, chosen = _automatic(model, method, environment, optimizer, stage,
-                                                                       index, options, strategy, record, asked)
+                                                                       index, options, strategy, record, asked,
+                                                                       log.progress)
             log(f"{step.name}: "
                 + (f"stage {index + 1} of {len(stages)}: windows of {stage.block_size:,} tokens, "
                    if stage.block_size is not None else "")
@@ -648,6 +655,23 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
     if record.broken is not None:  # at the last event, once training ended: the last checkpoint written stays
         raise record.broken
     return trained
+
+
+class _Paced:
+    """The run's log, which knows when it last wrote a line."""
+
+    def __init__(self, log):
+        self.log, self.last = log, time.monotonic()
+
+    def __call__(self, text, *args):
+        self.last = time.monotonic()
+        self.log(text, *args)
+
+    def progress(self, text):
+        """Writes text when the log has had no line for PROGRESS seconds:
+        the work says it goes on, and a run that hangs still goes silent."""
+        if time.monotonic() - self.last >= PROGRESS:
+            self(text)
 
 
 def _summed(value: int, strategy) -> int:

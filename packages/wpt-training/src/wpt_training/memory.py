@@ -327,13 +327,16 @@ def _let_go(earlier):
 
 
 def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None,
-            passes=1) -> Choice:
+            passes=1, progress=None) -> Choice:
     """The choice for a stage that gives this process `share` windows of
     `length` tokens, of model on memory's device, from probe passes in
     windows no longer than the stage's or the options' segment, then tried:
     windows, segment, part and recompute as choose reads them (the
     module's docstring). passes: the most passes of latent feedback a
-    training pass runs (the method's deepest), which every probe runs."""
+    training pass runs (the method's deepest), which every probe runs.
+    progress: given a line for the log after the probes and after each
+    pass tried, which may take long."""
+    said = progress or (lambda text: None)
     window = min(PROBE_TOKENS, length, segment or length)
     count = max(1, PROBE_TOKENS // window)  # windows of the longer probe
     shapes = {(count, window), (count // 2, window)} if count > 1 else {(1, window), (1, max(1, window // 2))}
@@ -343,6 +346,7 @@ def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=
         _peak(model, n * w, memory, generator, False, n, passes)
     kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n, passes) for n, w in shapes})
                         for way in (False, True))
+    said("memory measured by the probe passes")
     state, ceiling, tried = state_to_come(optimizer), math.inf, []
     while True:
         free, reserved, total = memory.left()
@@ -359,5 +363,7 @@ def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=
         if found is not None and choice.allocated + state + found <= choice.usable:
             break
         tried.append((tokens, choice.recompute, found))
+        said(f"a pass of {tokens:,} tokens " + ("recomputing" if choice.recompute else "with every activation kept")
+             + " did not fit")
         ceiling = choice.peak(choice.recompute, tokens) - 1  # only a pass foreseen smaller is tried next
     return replace(choice, tried=tuple(tried))
