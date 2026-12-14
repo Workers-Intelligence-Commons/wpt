@@ -20,7 +20,10 @@ trained is open.
 
 - Multi-gate residuals over 4 streams, in place of paths from every
   earlier layer: -0.41 bits per byte; a second seed ends at the same
-  validation loss (4.116 against 4.096).
+  validation loss (4.116 against 4.096). At 100 tokens per parameter,
+  at a width of 32, it gains nothing (2.5043 against 2.5047): a gain of
+  **speed**, which fades as training goes on. **measured here**, one
+  run at each length.
 - Window attention started from Poisson kernels, so each head starts by
   weighting near tokens most: -0.40.
 - Two of the window layers made Gated DeltaNets: -0.38. At 100 tokens per

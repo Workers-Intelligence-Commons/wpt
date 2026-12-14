@@ -6196,3 +6196,11 @@ goes up the ladder) or loses as much as at 5 tokens per parameter (the
 cause is in the idea; its hypothesis is replaced). Rebalancing is left
 out: its hypothesis needs a width far from the tuned one, which waits for
 the width-256 sweep.
+
+**`32-t100-multigate` (read 14/12 13:30): written 2.5043, held-out
+1.7959, against `0309`'s 2.5047; verdict "not shown" against the
+reference and its three seeds.** The -0.41 at 5 tokens per parameter
+is gone at 100: multi-gate residuals give a gain of speed, not of
+ceiling, as predicted. It still counts for models that read few tokens
+per parameter. The four losers are moved ahead of the width-256 sweep in
+queue 10, so they read before the night.
