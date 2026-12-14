@@ -6204,3 +6204,61 @@ is gone at 100: multi-gate residuals give a gain of speed, not of
 ceiling, as predicted. It still counts for models that read few tokens
 per parameter. The four losers are moved ahead of the width-256 sweep in
 queue 10, so they read before the night.
+
+### Read 14/12 18:40: width 32 and the seeds at width 128
+
+Results waited unread from 13:30 to 18:40: the person was away and I had
+no turn to read them in. The GPU ran throughout.
+
+- **Width 32, 100 tokens per parameter, against `0309` (written 2.5047,
+  held-out 1.8102), verdict "not shown" for all three:** multi-gate
+  2.5043 / 1.7959, Poisson start 2.5141 / 1.8129, multipliers 2.5409 /
+  1.8489. None of the three keeps a gain once the model reads 100 tokens
+  per parameter: all three are gains of speed, as predicted for multi-gate
+  and against the prediction for the Poisson start, whose mechanism (a
+  saddle broken at the start) was a speed mechanism too. Multipliers lean
+  worse (+0.036 written), inside the noise of one run.
+- **Width 128, 5 tokens per parameter, seeds 1 and 2 (base 2.959 /
+  2.156; its seeds 2.928 and 2.945):** multi-gate 2.504 and 2.495
+  written, 1.735 and 1.716 held-out; Poisson 2.529 and 2.546, 1.765 and
+  1.733; delta 2.536 and 2.573, 1.772 and 1.791. Each is "better" on all
+  four scores on every seed. The screen's gains hold on fresh seeds.
+  Multipliers' two seeds ran out of memory at e1f146fdb8, before the
+  leak's fix; queued again.
+- **Repaired ideas:** loglinear attention 2.587 / 1.765, "better" on all
+  four scores, a fourth winner of the same size. Future summary 3.379 /
+  2.606, "worse" on all four. Parallax and SSA died on a bug of the
+  leak's fix (`isinstance` on a dead weak proxy in the frame scan),
+  repaired in 5dd55ee91b, and queued again.
+
+**Why do four unrelated changes gain the same 0.4?** The validation
+curves answer it. Up to update 128 (windows up to 1,024 tokens) the base
+and every winner sit within 0.1 of one another (5.58 to 5.78 at update
+96). From stage 5 (windows of 2,048) the base's validation loss rises,
+5.58 to 5.81, while its training loss still falls (4.87 at update 160),
+and it never makes the gap up (5.13 at the end). Multi-gate, Poisson and
+delta keep falling through the same stages (5.28, 5.05, 4.61, 4.40, 4.16,
+4.12 for multi-gate). So the winners do not learn faster in general:
+they get past something the base trips on once the windows pass about
+1,024 tokens, early in training.
+
+Hypothesis (mine): early in training, the base's attention cannot use
+windows longer than about 1,024 tokens, and lengthening them makes its
+predictions worse; each winner changes how a position reads far tokens
+(Poisson's positional start, delta layers' memory, loglinear's
+hierarchy) or keeps the token's own embedding undiluted (multi-gate),
+which survives the long windows. At 100 tokens per parameter the base has
+time to learn long windows, so the gain fades, which fits width 32.
+
+Two measures, written before they run:
+
+1. `128-c5-lr016-short`: the base reading the same tokens in windows of
+   128 to 1,024 only. Predicted: written about 2.6 or lower, near the
+   winners, since the stall never comes. Refuted if it stays near 2.95:
+   then the long stages are not the cause, and the winners help in
+   another way. Confound: its fixed texts are read with a context of
+   1,024 at most.
+2. `128-c5-lr016-winners` (multi-gate, Poisson, delta together, the
+   person's choice): predicted about 2.50, no better than multi-gate
+   alone, if all four cure the same stall; below 2.45 would mean they
+   add, and that the stall is not the whole story.
