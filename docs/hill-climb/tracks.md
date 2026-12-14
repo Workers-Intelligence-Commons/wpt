@@ -6021,3 +6021,49 @@ better):
   long contexts, which bits per byte at 7M hardly weigh. Prediction: no
   gap against `-delta` (±0.02), and so the same as `-delta` against the
   base. Refuted if it differs from `-delta` by more than 0.04 either way.
+
+### Screen results (read 14/12 12:20)
+
+Hand-written bits per byte (held-out in brackets), one seed, against the
+base at three seeds: 2.9590, 2.9283, 2.9450 (2.1556, 2.1780, 2.1845);
+base spread 0.015 written.
+
+- `-multigate` **2.5307** (1.7299), `-poissonstart` **2.5409** (1.7389),
+  `-delta` **2.5669** (1.7570): about -0.40, more than twenty times the
+  spread; final validation loss 4.10 to 4.17 nats against 5.20 to 5.22.
+  Every prediction (±0.02 to ±0.04) is refuted by an order of magnitude.
+  So the result is treated as surprising, and checked before it is read:
+  the three at seeds 1 and 2 (queue 10, started 12:19), so that a
+  three-seed gap exists. A gap that size at 272 updates and 5 tokens per
+  parameter (the base ends at 5.2 nats, far from trained) may be a gain
+  of speed, not of ceiling: the c20 base reaches 2.10, so a 20-token
+  check of the winner follows.
+- `-multipliers` 2.6834 (1.8910): -0.27, same caveat, also at seeds 1
+  and 2 in queue 10.
+- `-muongs` 3.0002, `-fullbandwidth` 3.0178, `-branches` 3.0319: +0.04 to
+  +0.07, losses past the spread on one seed.
+- `-superposition` 3.1837, `-rebalance` 3.1885: +0.22 to +0.23, losses.
+- Failed, nothing read:
+  - `-futuresummary`: out of GPU memory;
+  - `-parallax`: the CUDA graph capture fails (its PyTorch path is
+    captured where it should not be);
+  - `-ssa`: refused by its own check (window_memory forbids segments,
+    which the long stages use);
+  - `-loglinear`: no pass fits memory at stage 7 (131,072 tokens);
+  - `-latentthoughts`: stopped by the queue's 20-minute silence at update
+    272 of 272, before saving (its checkpoint holds the end); about 83
+    minutes of training;
+  - `-combined`: training loss 60 and the passes' losses NaN from the
+    start, stopped by silence at update 224: broken, not a result.
+- Width 256: every run of the sweep but `256-c5-lr032` (2.0296) failed.
+  `lr016` ran out of memory at once (13/12 21:05); `lr064`, `lr008` and
+  `lr128` reached update 960 and stopped at stage 9: a pass of 131,072
+  tokens is foreseen at 49 to 54 GiB, more than the 16 GiB card, even at
+  one window. **The width-256 rung does not fit this GPU at the family's
+  longest stage**: a fault of the instrument for the ladder, reported.
+- `128-c20-lr004`: 2.1075 (1.3852), against 2.0964 at 0.008: the best
+  rate at 20 tokens per parameter is 0.008, bracketed. From 5 to 20
+  tokens per parameter the best rate halves (0.016 to 0.008), inside the
+  predicted factor 1.7 to 2.6.
+- The GPU sat idle from 07:44 to 12:19: the queue ran out and nothing
+  was appended. I WAS WAITING.
