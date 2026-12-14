@@ -577,6 +577,9 @@ class ModelConfig:
                             "run inside each of them: leave loops out")
         if self.layer_losses:
             problems.append("layer_losses reads each layer of one pass, and feedback makes several")
+        if self.latent_steps:
+            problems.append("latent_steps reads the token's embedding, not the state feedback sends it, so its "
+                            "feedback passes would all give the same loss: leave one of them out")
         return problems
 
     def _memory_problems(self):

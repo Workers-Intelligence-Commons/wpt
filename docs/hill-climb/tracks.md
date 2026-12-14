@@ -6090,3 +6090,19 @@ attention, the matrices' scales) and none adds capacity: each within
 ±0.02 of 2.5047. Refuted if one gains more than 0.03 (the spread at this
 size is about 0.01): that one is a gain of ceiling and goes up the
 ladder. A loss past 0.03 would say the idea costs once trained.
+
+**Repairs (14/12).** Six of the screen's crashes were faults of their own
+options, repaired on hill-climb (8b914d1d43 to 4e8126b263): the training's
+CUDA graphs released before each evaluation (futuresummary, and the
+evaluation crash of `256-c5-lr064`); no CUDA graphs with parallax; State
+Space Attention read in blocks, memory linear in tokens; a leak in the
+recomputed passes that kept every tensor of a pass that ran out of
+memory, so each smaller try failed too (loglinear, and the whole width-256
+sweep, whose recomputation would have fitted); a log line every 5 minutes
+inside long updates (latentthoughts); the per-pass losses feedback never
+records shown as `-`, not `nan` (fullbandwidth's 3.0178 stands). The
+combined row turned out to pay for latent feedback that the latent steps
+ignore: the config now refuses the two together, and `-combined` drops
+feedback. The person chose to build next a combined row of the ideas
+that still gain at 100 tokens per parameter. The five repaired ideas
+(`-r2` runs) and the width-256 sweep (`-r2`) are appended to queue 10.
