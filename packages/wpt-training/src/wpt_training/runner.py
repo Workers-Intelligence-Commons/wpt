@@ -411,6 +411,11 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
             log(f"{step.name}: continues the step before it from update {state['step']}")
 
     def evaluate(update):
+        # the graphs recorded for the training passes keep a pass's memory, which the evaluation's passes, run as
+        # they are, need: they go first, and the next training pass records them again
+        graphs = getattr(model, "graphs", None)
+        if graphs is not None and graphs.key is not None:
+            graphs.drop()
         model.eval()
         value = environment.evaluate(update, method, model, wrapped, strategy, segment)
         model.train()

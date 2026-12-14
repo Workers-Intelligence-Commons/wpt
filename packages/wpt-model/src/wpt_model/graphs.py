@@ -25,7 +25,7 @@ counts they add are taken back, so balancing counts that window once.
 Recording again, for another shape or another set of parameters that
 train, drops the graphs of the shape before and their memory, and so does
 drop, which training calls before it measures the memory a new stage's
-passes may take.
+passes may take, and before an evaluation, whose passes run as they are.
 
 Open to review: the graphs' memory is held between windows, as large as
 one pass's peak; a pass whose shape changes every window (none in
