@@ -6262,3 +6262,12 @@ Two measures, written before they run:
    person's choice): predicted about 2.50, no better than multi-gate
    alone, if all four cure the same stall; below 2.45 would mean they
    add, and that the stall is not the whole story.
+
+**Added at the person's word (14/12 ~18:55): `128-c5-lr016-winners-loglinear`**,
+the three winners with loglinear attention. The loglinear row is built on
+the delta layers (`delta_layers` [2, 5] plus `loglinear_layers` [2, 5],
+bilateral), so it is delta made hierarchical, not a fourth independent
+change: its 2.587 against delta's 2.567, 2.536 and 2.573 says the
+hierarchy adds nothing over delta at 5 tokens per parameter. Predicted:
+within ±0.03 of `-winners`. Below it by more than 0.03 would mean the
+hierarchy helps once the other two are there.
