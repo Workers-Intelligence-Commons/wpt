@@ -6067,3 +6067,26 @@ base spread 0.015 written.
   predicted factor 1.7 to 2.6.
 - The GPU sat idle from 07:44 to 12:19: the queue ran out and nothing
   was appended. I WAS WAITING.
+
+### Speed or ceiling: the three that gained, at width 32 and 100 tokens per parameter (14/12)
+
+Asked by the person: the 128 screen ran 272 updates at 5 tokens per
+parameter, where the base ends at 5.2 nats, so a gain there can be one of
+speed. At 100 tokens per parameter a gain of speed fades and a gain of
+ceiling stays. Rows `32-t100-multigate` (4 streams), `-poissonstart`,
+`-multipliers` (vector): `32-t100` (standard parametrization, the
+record's reference, 2.5047 written, order `0309`) with the idea's one
+setting. One seed each, judged against `0309` and its seeds.
+
+The Gated DeltaNet is not run again: `32-t100-delta2` (order `0322`)
+already gave +0.004 at 100 tokens per parameter, and `96-delta2` led by
+0.34 nats at update 192 and ended level (3.1896 against 3.1862): a gain
+of speed that fades. Its -0.38 at 128 and 5 tokens per parameter is the
+same early lead, read before it fades.
+
+Prediction: the same holds for the three others, since all three act on
+how fast early training finds its path (the streams' gates, the start of
+attention, the matrices' scales) and none adds capacity: each within
+±0.02 of 2.5047. Refuted if one gains more than 0.03 (the spread at this
+size is about 0.01): that one is a gain of ceiling and goes up the
+ladder. A loss past 0.03 would say the idea costs once trained.
