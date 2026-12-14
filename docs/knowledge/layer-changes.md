@@ -41,6 +41,27 @@ window. Such a bias moves how fast the loss falls, not its floor.
 **hypothesis**; it predicts that the gains fade at many tokens per
 parameter, which Open says how to test.
 
+Each part's own reason, from its construction:
+
+- **Poisson start.** With rotary positions and normalized queries and
+  keys, attention that scores by position alone starts at a saddle, where
+  the gradient toward any positional pattern is zero, so heads find
+  "look k tokens back" only after the content has pushed them off it.
+  Biases set so that head h scores a key Δ tokens back as a Poisson
+  kernel τ_h / (τ_h² + Δ²), τ_h from 1 token to the window, start every
+  head on a distinct lookback. **proved** for the saddle, from the
+  construction (arXiv 2612.12933); the size of the speed-up it buys is
+  **measured here**, one seed.
+- **Multi-gate residuals.** The embedding stays a stream of its own, and
+  each later sublayer overwrites a stream only through a gate that starts
+  near 0.05; the output head starts by averaging the streams. So the
+  token's own identity reaches the output almost undiluted from the first
+  update, where paths that weight every earlier sublayer near 1/L give it
+  a share near 1/L. The statistics of the next token given the current
+  one, the first a model learns, are then one linear map away.
+  **hypothesis**; it predicts the largest gain at the first updates and
+  on the loss of frequent pairs of tokens.
+
 ### How to compare gains across sizes
 
 - A change worth a fixed factor k in parameters, the same at every size,

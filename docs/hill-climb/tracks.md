@@ -6162,3 +6162,17 @@ gathering grows with the cache. Not changed; a candidate for later.
   answers;
 - give the Poisson start and multi-gate residuals their mechanism: why
   either would speed early training by this much at this size.
+
+**Done beside queue 10 (14/12 13:10).** The screen's results are in
+`docs/knowledge` (`layer-changes.md`: the four gains, marked one seed,
+with the open question of speed or ceiling; `training-recipe.md`: the
+five methods that lost). Each winner's mechanism is written there: the
+Poisson start breaks the saddle where positional attention has no
+gradient at its start; multi-gate residuals keep the embedding a stream
+of its own that reaches the output head nearly undiluted. Both predict a
+gain at the first updates that the width-32 runs at 100 tokens per
+parameter will show fading or not. The combined row is ready: the
+config accepts every pair, triple and the four together of multigate,
+poissonstart, multipliers and delta at both widths (checked by building
+each config); it is written and queued once width 32 says which ideas
+keep a gain.
