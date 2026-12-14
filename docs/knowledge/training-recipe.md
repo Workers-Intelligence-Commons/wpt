@@ -8,6 +8,30 @@ model in [teachers-and-specialists.md](teachers-and-specialists.md).
 
 ## Answer
 
+### Methods that lose early in training, at 5 tokens per parameter
+
+In a model of 7M parameters outside its tables that reads 5 tokens per
+parameter, with the rate tuned for the reference, these lose on texts
+outside the corpus against a spread between seeds of 0.015 bits per
+byte. **measured here**, one seed each; a loss here does not say the
+method loses once the model is trained, nor at the sizes where its
+source measured it.
+
+- Training on bags of 16 tokens for the first 30% of the updates (Token
+  Superposition): +0.22. Its source gains compute at equal data; a model
+  that reads few tokens per parameter is short of data, not compute, and
+  the bags spend 30% of the token-level reading.
+- Rebalancing each pair of matrices' scales: +0.23. Its source claims
+  settings that carry across widths at the quality of a tuned reference;
+  this reference is tuned at its width, so there was nothing to win.
+- Removing the radial step of each matrix update (MuonGS): +0.04.
+- Latent feedback, 1 to 3 passes each reading the top state of the token
+  before: +0.06, for 1.26 times the compute.
+- Two branches of middle layers side by side, fused before the shared
+  layers: +0.07, for 18% more parameters.
+
+### Other findings
+
 - A learning rate that falls in a straight line to zero gives a lower loss
   than one that stops at a tenth of its peak, and its gain grows with the
   tokens per parameter: 1.6% at 111M parameters and 200 tokens per
@@ -340,6 +364,12 @@ exists under the id or address given.
   `-constant`, `-oneresidual`, orders `0317` to `0321`, commit
   aa0cd94a53, one seed each): hand-written texts 2.5075, 2.5090, 2.5084,
   2.5601 and 2.5362 against `0309`'s 2.5047.
+
+- Screen of 13/12 (cobaye rows `128-c5-lr016-*`, width 128, parametrization
+  complete, rate 0.016, 35.7M tokens, one seed each, commit 75e6f289ec,
+  branch hill-climb): hand-written texts 3.184 (superposition), 3.189
+  (rebalance), 3.000 (muongs), 3.018 (fullbandwidth), 3.032 (branches)
+  against the base's 2.959, 2.928 and 2.945 at seeds 0 to 2.
 
 ## Open
 
