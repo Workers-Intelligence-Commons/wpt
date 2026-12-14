@@ -9,6 +9,38 @@ without adding parameters, and which are shown only on large models.
 Few changes are measured under 200M parameters, and one is measured there
 by two sources.
 
+### Measured early in training, at 5 tokens per parameter
+
+In a model of 7M parameters outside its tables that reads 5 tokens per
+parameter, far from trained (validation loss 5.2 nats at its end), four
+changes lower the loss on texts outside the corpus by far more than the
+spread between seeds (0.015 bits per byte). **measured here**, one seed
+each, two more seeds queued; whether the gains last once the model is
+trained is open.
+
+- Multi-gate residuals over 4 streams, in place of paths from every
+  earlier layer: -0.41 bits per byte; a second seed ends at the same
+  validation loss (4.116 against 4.096).
+- Window attention started from Poisson kernels, so each head starts by
+  weighting near tokens most: -0.40.
+- Two of the window layers made Gated DeltaNets: -0.38. At 100 tokens per
+  parameter the same change gains nothing (+0.004), and at a width of 96
+  its lead of 0.34 nats at update 192 ended level: for this change the
+  gain is one of **speed**, which fades as training goes on.
+  **measured here**, one run at each length.
+- Learnable multipliers per row and column of each matrix: -0.27.
+
+A mechanism for the speed, common to the first three: early in training
+the loss falls first through the statistics of the few tokens before
+each place. A part that starts biased toward near tokens (Poisson
+kernels), that carries a running summary of the past (a state-keeping
+layer), or that lets each sublayer's output reach the output without
+being averaged with every other (gated streams) finds those statistics
+in fewer updates than attention that starts near uniform over its
+window. Such a bias moves how fast the loss falls, not its floor.
+**hypothesis**; it predicts that the gains fade at many tokens per
+parameter, which Open says how to test.
+
 ### How to compare gains across sizes
 
 - A change worth a fixed factor k in parameters, the same at every size,
@@ -390,6 +422,12 @@ at this rate ([run-to-run-spread.md](run-to-run-spread.md)).
   the batch, while the earlier outputs are different for every token and
   are used once.
 
+- Screen of 13/12 (cobaye rows `128-c5-lr016-*`, width 128, parametrization
+  complete, rate 0.016, 35.7M tokens, one seed each, commits 75e6f289ec
+  and e1f146fdb8, branch hill-climb): hand-written texts 2.531
+  (multigate), 2.541 (poissonstart), 2.567 (delta), 2.683 (multipliers)
+  against the base's 2.959, 2.928 and 2.945 at seeds 0 to 2.
+
 ## Open
 
 - **The first layer's values, with what a model already carries between
@@ -421,3 +459,10 @@ at this rate ([run-to-run-spread.md](run-to-run-spread.md)).
 - **Why the gain of removing the token's own value grows with the size**,
   unlike the gains that a fixed factor of parameters gives: nothing in
   this file explains it.
+- **Speed or ceiling, for the changes that gain early.** Each of the four
+  changes above, at 100 tokens per parameter against a reference with its
+  seeds: a gain that stays past the spread lowers the floor; one that
+  fades is a gain of speed, which still pays for the models that read few
+  tokens per parameter. Queued at width 32 (`32-t100-*`) on 14/12.
+- **Whether the early gains add.** One order with the changes that keep
+  a gain, together, against each alone.
