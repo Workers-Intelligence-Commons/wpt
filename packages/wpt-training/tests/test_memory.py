@@ -3,6 +3,7 @@ activation kept or the layers recomputed, the windows of a pass, whole
 windows or segments (wpt_training.memory), on faked memory numbers."""
 
 import gc
+import weakref
 
 import pytest
 import torch
@@ -310,3 +311,14 @@ def test_a_recomputing_probe_that_runs_out_of_memory_lets_go_of_every_tensor_it_
     monkeypatch.setattr(torch.nn.RMSNorm, "forward", failing_norm)
     assert memory._peak(model, 128, Nothing(), torch.Generator().manual_seed(0), True, 2) is None
     assert runs[0] == failing and tensors() == before
+
+
+def test_the_frames_are_found_past_a_weak_proxy_whose_object_is_gone():
+    class Gone:
+        pass
+
+    target = Gone()
+    proxy = weakref.proxy(target)
+    del target
+    memory._frames()  # raised ReferenceError on the dead proxy
+    del proxy

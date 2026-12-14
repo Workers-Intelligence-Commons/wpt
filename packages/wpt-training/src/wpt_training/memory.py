@@ -305,9 +305,11 @@ def _peak(model, tokens, memory, generator, recompute, windows, passes=1) -> int
 
 def _frames():
     """The frames of the layers recomputed in a backward pass
-    (torch.utils.checkpoint) that are alive now."""
+    (torch.utils.checkpoint) that are alive now. The test is on the exact
+    type: isinstance asks a weak proxy for the class of what it points to,
+    and a proxy whose object is gone raises instead of answering."""
     kind = getattr(torch.utils.checkpoint, "_CheckpointFrame", None)
-    return [] if kind is None else [found for found in gc.get_objects() if isinstance(found, kind)]
+    return [] if kind is None else [found for found in gc.get_objects() if type(found) is kind]
 
 
 def _let_go(earlier):
