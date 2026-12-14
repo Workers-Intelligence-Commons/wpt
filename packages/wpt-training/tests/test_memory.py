@@ -2,6 +2,8 @@
 activation kept or the layers recomputed, the windows of a pass, whole
 windows or segments (wpt_training.memory), on faked memory numbers."""
 
+import gc
+
 import pytest
 import torch
 
@@ -272,3 +274,39 @@ def test_the_memory_left_is_what_the_allocator_s_cap_leaves_it(monkeypatch):
     assert memory.DeviceMemory(device).left() == (5 * GIB, 3 * GIB, 16 * GIB)
     fraction[0] = 0.1
     assert memory.DeviceMemory(device).left()[0] == 0
+
+
+@pytest.mark.parametrize("failing", [10, 45], ids=["forward", "backward"])
+def test_a_recomputing_probe_that_runs_out_of_memory_lets_go_of_every_tensor_it_made(monkeypatch, failing):
+    # a probe that recomputes its layers runs out of memory at a norm's 10th run (in its forward pass) or 45th
+    # (in its backward pass's recomputation); every tensor it made is freed, so the passes tried after it see
+    # the memory it held
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**TINY))
+    model.train()
+    runs, norm = [0], torch.nn.RMSNorm.forward
+
+    def failing_norm(self, x):
+        runs[0] += 1
+        if runs[0] == failing:
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        return norm(self, x)
+
+    class Nothing:
+        def allocated(self):
+            return 0
+
+        def start(self):
+            pass
+
+        def peak(self):
+            return 0
+
+    def tensors():
+        gc.collect()
+        return sum(1 for found in gc.get_objects() if torch.is_tensor(found))
+
+    before = tensors()
+    monkeypatch.setattr(torch.nn.RMSNorm, "forward", failing_norm)
+    assert memory._peak(model, 128, Nothing(), torch.Generator().manual_seed(0), True, 2) is None
+    assert runs[0] == failing and tensors() == before

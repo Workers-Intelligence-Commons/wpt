@@ -24,7 +24,7 @@ added while it does not exist yet (two FP32 numbers per trained weight, as
 AdamW keeps), and the whole compared with the memory the device has left,
 free or held by PyTorch, less HEADROOM of the device's whole memory (the
 CUDA context, fragments of the allocator). A probe that runs out of
-memory leaves its way out. The pass chosen is then tried once, forward and
+memory leaves its way out, and lets go of what it held (_let_go). The pass chosen is then tried once, forward and
 backward: when it runs out of memory, or its peak with the optimizer's
 state to come passes what is usable (measured again once, since its first
 pass may tune a kernel), the rule chooses again among the passes foreseen
@@ -62,10 +62,12 @@ device, nothing measures memory, and a stage runs as the run asks, every
 activation kept when it asks nothing.
 """
 
+import gc
 import math
 from dataclasses import dataclass, replace
 
 import torch
+import torch.utils.checkpoint
 
 PROBE_TOKENS = 2048  # the tokens of the longer probe; the other holds half as many
 MARGIN = 0.05  # more memory per token than the probes measured
@@ -292,11 +294,36 @@ def _per_token(peaks) -> tuple[float, float]:
 
 def _peak(model, tokens, memory, generator, recompute, windows, passes=1) -> int | None:
     """probe's peak, None when the pass ran out of the device's memory."""
+    earlier = {id(frame) for frame in _frames()}
     try:
         fed = {"passes": passes} if passes > 1 else {}
         return probe(model, tokens, memory, generator, recompute, windows=windows, **fed)
     except torch.OutOfMemoryError:
+        _let_go(earlier)
         return None
+
+
+def _frames():
+    """The frames of the layers recomputed in a backward pass
+    (torch.utils.checkpoint) that are alive now."""
+    kind = getattr(torch.utils.checkpoint, "_CheckpointFrame", None)
+    return [] if kind is None else [found for found in gc.get_objects() if isinstance(found, kind)]
+
+
+def _let_go(earlier):
+    """Frees what a pass that ran out of memory still holds, the frames
+    alive before it (their ids in earlier) aside. A layer recomputed in
+    the backward pass keeps its inputs in a frame that the graph's saved
+    tensors point to, and that points back to the graph through them: a
+    cycle through PyTorch's C++ side, which the collector does not see. A
+    pass that stops halfway, forward or backward, never frees it, and
+    every pass tried after it would run out of memory too. Emptying the
+    frame breaks the cycle."""
+    for frame in _frames():
+        if id(frame) not in earlier:
+            frame.saved_args, frame.recompute_fn = [], None
+            frame.recomputed.clear()
+    gc.collect()
 
 
 def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None,
