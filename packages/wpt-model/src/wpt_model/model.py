@@ -108,7 +108,7 @@ graphs (torch.compiler.disable on kernels.py's entry points and on
 experts.Experts._routed). On a CUDA device, such a pass to the summed
 losses, forward and backward, then replays CUDA graphs recorded once per
 window shape (graphs.py; not with recompute, nor with routes recorded or
-replayed). A pass over part of a window, without gradients
+replayed, a window memory or Parallax's probe). A pass over part of a window, without gradients
 or in evaluation runs uncompiled: a part's place changes from pass to
 pass, and every new place would compile again.
 
@@ -828,7 +828,9 @@ class WPT(nn.Module):
                 remembers = getattr(layer.attention, "slot_keys", None) is not None
                 self.compiled[layer] = (layer.attend if remembers else torch.compile(layer.attend, dynamic=False),
                                         torch.compile(layer.feed, dynamic=False))
-            self.graphs = None if self.config.window_memory else WindowGraphs(self)
+            # a window memory decides as it reads, and Parallax's probe runs in a PyTorch form that waits for the
+            # GPU: neither can be recorded
+            self.graphs = None if self.config.window_memory or self.config.parallax else WindowGraphs(self)
 
     def _whole(self, sequence):
         """Whether this pass is a training pass over whole windows, which runs compiled."""

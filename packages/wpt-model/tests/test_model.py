@@ -854,6 +854,14 @@ def test_parallax_names_kinds_of_layer_and_leaves_loop_kv_out():
         ModelConfig(**TINY, parallax=["window"], loops=1, loop_kv=True)
 
 
+def test_a_model_with_parallax_trains_compiled_without_recording_cuda_graphs():
+    # the probe's PyTorch form waits for the GPU, which a recording forbids: its passes run as they come
+    probed, plain = WPT(ModelConfig(**TINY, parallax=["exact"])), WPT(ModelConfig(**TINY))
+    probed.compile_training()
+    plain.compile_training()
+    assert probed.compiled and probed.graphs is None and plain.graphs is not None
+
+
 def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():
     # model.Head with head_facets: the scores are log-probabilities (their exponentials sum to 1), and over many
     # contexts their matrix, centred per context, has a rank above d_model, which one softmax cannot reach
