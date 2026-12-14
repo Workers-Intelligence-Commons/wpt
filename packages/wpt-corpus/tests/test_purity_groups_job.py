@@ -335,6 +335,22 @@ def test_paragraphs_read_back_with_no_shingle_share_nothing_and_are_counted_and_
     assert all(one["similarity"] > 0 for one in pairs)
 
 
+def test_the_check_measures_a_paragraph_as_its_slice_signed_it_the_rules_cuts_blanked():
+    """Words a zero-width space alone separates (as Khmer writes them): the slice cuts the spaces, then signs the
+    words; the check blanks them too, so two near copies are measured near, not as one word each."""
+    first, other = _paragraph(11), _paragraph(13)
+    near = [(first, other), (_changed(first, 12, 1), _changed(other, 14, 1))]
+    whole = [{"id": f"z-{at}", "kind": "plain", "content": "\n\n".join(one.replace(" ", "\u200b") for one in two)}
+             for at, two in enumerate(near)]  # each text read whole: two of its paragraphs are wanted
+    alone = [{"id": f"y-{at}", "kind": "plain", "content": two[0].replace(" ", "\u200b")}
+             for at, two in enumerate(near)]  # each text read as its one paragraph's span
+    for texts, wanted in ((whole, 2), (alone, 1)):
+        done = _groups([Snapshot(texts)])
+        pairs = lines(done["files"][PAIRS])
+        assert [(one["exact"], one["similarity"] >= THRESHOLD) for one in pairs] == [(False, True)] * wanted
+        assert json.loads(done["files"][SUMMARY])["counts"]["shingleless"] == 0
+
+
 def test_the_clock_tells_the_log_how_far_a_step_is_and_decides_no_call(monkeypatch):
     """Lines of progress each time a step goes on, or none: the same calls of the job, and the same files."""
     texts = _texts()

@@ -22,6 +22,9 @@ goes:
    two paragraphs of a pair always share a partition. Every text a pair
    needs is then read once, input after input: a whole text as the span of
    its one paragraph wanted, or whole for several; a piece whole. The
+   passages its slice cut are blanked first, as the slice blanked them
+   before signing (from the inputs' passages): a pair is measured on the
+   text its paragraphs were signed on. The
    shingles of its paragraphs wanted are found on worker processes and put
    in the job's store by partition (groups.Sets); then each partition's
    shingles are read back at once and its pairs measured on worker
@@ -76,6 +79,7 @@ parameters (paragraphs.parameters). It writes:
     groups_job    what the job answers
 """
 
+import bisect
 import io
 import json
 import math
@@ -89,6 +93,7 @@ import numpy as np
 from . import exchange
 from .duplicates import groups as grouping
 from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, empty_counts, parameters, wanted_shingles
+from .noise.regions import merged as merged_spans
 from .purity import commits as kept_commits
 from .purity.slice import GENRES
 from .purity_job import COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, _merged_paragraphs as merged
@@ -364,26 +369,29 @@ def _candidates(freight, inputs: _Inputs, dropped: np.ndarray, counts: dict) -> 
 
 
 def _contents(freight, reads: list, spent: dict):
-    """(its indexes, content, spans) of each read of reads, in order, READ_AHEAD reads asked before the first is
-    read. A read is (entry, [(index, start, end)]): a whole text with one paragraph wanted is read as that span
-    alone, its span then its whole content; a piece, or a whole text with several, is read whole once."""
+    """(its indexes, content, spans, cuts) of each read of reads, in order, READ_AHEAD reads asked before the first
+    is read. A read is (entry, [(index, start, end)], cuts): a whole text with one paragraph wanted is read as that
+    span alone, its span then its whole content and its cuts moved to it; a piece, or a whole text with several, is
+    read whole once."""
     asked = deque()
 
-    def given(entry, wanted, later):
+    def given(entry, wanted, cuts, later):
         content = later()
         spent["bytes"] += len(content)
         if entry[2] is None and len(wanted) == 1:
             ((index, start, end),) = wanted
-            return (index,), content, [[0, end - start]]
-        return tuple(index for index, _, _ in wanted), content, [[start, end] for _, start, end in wanted]
+            inside = [(max(low, start) - start, min(high, end) - start) for low, high in cuts
+                      if low < end and high > start]
+            return (index,), content, [[0, end - start]], inside
+        return tuple(index for index, _, _ in wanted), content, [[start, end] for _, start, end in wanted], cuts
 
-    for entry, wanted in reads:
+    for entry, wanted, cuts in reads:
         spent["reads"] += 1
         if entry[2] is None and len(wanted) == 1:
             later = freight.content_later(entry[0], entry[1], span=[wanted[0][1], wanted[0][2]])
         else:
             later = freight.content_later(entry[0], entry[1], piece=entry[2])
-        asked.append((entry, wanted, later))
+        asked.append((entry, wanted, cuts, later))
         if len(asked) > READ_AHEAD:
             yield given(*asked.popleft())
     while asked:
@@ -432,17 +440,44 @@ def _texts_of(inputs: _Inputs, nodes: np.ndarray, told: "_Progress | None" = Non
             told.add()
 
 
-def _reads(inputs: _Inputs, nodes: np.ndarray, told: "_Progress"):
-    """Each read of the check, input after input, the entries of an input in order: (entry, [(index, start, end)]),
-    entry [id, revision, piece] as a tuple, of the paragraphs of nodes (indexes, sorted) it holds; told counts the
-    inputs."""
-    for _, places, starts, ends, owner, entries, offsets in _texts_of(inputs, nodes, told):
+def _reads(freight, inputs: _Inputs, nodes: np.ndarray, told: "_Progress"):
+    """Each read of the check, input after input, the entries of an input in order: (entry, [(index, start, end)],
+    cuts), entry [id, revision, piece] as a tuple, of the paragraphs of nodes (indexes, sorted) it holds, cuts the
+    passages of its slice's rules that cut (merged) that reach one of them: the check blanks them, as the slice did
+    before signing; told counts the inputs."""
+    for at, places, starts, ends, owner, entries, offsets in _texts_of(inputs, nodes, told):
         edges = np.concatenate([[0], np.flatnonzero(np.diff(owner)) + 1, [len(owner)]])  # owner is in order
         indexes, starts, ends = nodes[places].tolist(), starts.tolist(), ends.tolist()
+        wanted = {}
         for low, high in zip(edges[:-1].tolist(), edges[1:].tolist()):
             number = int(owner[low])
             entry = tuple(json.loads(entries[offsets[number]:offsets[number + 1]]))
-            yield entry, list(zip(indexes[low:high], starts[low:high], ends[low:high]))
+            wanted[entry] = list(zip(indexes[low:high], starts[low:high], ends[low:high]))
+        cuts = _cuts(freight, inputs.names[at], wanted)
+        for entry, paragraphs in wanted.items():
+            yield entry, paragraphs, cuts.get(entry, [])
+
+
+def _cuts(freight, name: str, wanted: dict) -> dict:
+    """{entry: the passages its slice's rules cut (merged) that reach one of its paragraphs wanted}, of the entries
+    of wanted ({entry: [(index, start, end)]}) of the input name, read line by line from its passages."""
+    found = {}
+    for line in io.BytesIO(freight.input(name, PASSAGES)):
+        one = json.loads(line)
+        paragraphs = wanted.get(_entry_key(one))
+        if paragraphs is None:
+            continue
+        spans = sorted((start, end) for _, start, end in paragraphs)
+        reach = [(start, end) for _, start, end in one["passages"] if _reaches(spans, start, end)]
+        if reach:
+            found[_entry_key(one)] = merged_spans(reach)
+    return found
+
+
+def _reaches(spans: list, start: int, end: int) -> bool:
+    """Whether [start, end) meets one of spans (sorted by start, not overlapping)."""
+    place = bisect.bisect_right(spans, (end,)) - 1  # the last span that begins before end
+    return place >= 0 and spans[place][1] > start
 
 
 def _measured(freight, sets: grouping.Sets, part: np.ndarray, component: np.ndarray, first: np.ndarray,
@@ -509,7 +544,7 @@ def _checked(freight, inputs: _Inputs, pairs: grouping.Spill, counts: dict) -> t
     began = time.monotonic()
     inputs_told = _Progress(freight, "check: inputs read", len(inputs.names), "inputs")
     shingleless, shown = 0, []  # paragraphs read back with no shingle, though signed with MIN_WORDS words or more
-    for done in worked(wanted_shingles, items(_contents(freight, _reads(inputs, nodes, inputs_told), spent)),
+    for done in worked(wanted_shingles, items(_contents(freight, _reads(freight, inputs, nodes, inputs_told), spent)),
                        freight.threads, "duplicates check workers"):
         for indexes, found in done:
             places = np.searchsorted(nodes, np.array(indexes, dtype=np.int64))

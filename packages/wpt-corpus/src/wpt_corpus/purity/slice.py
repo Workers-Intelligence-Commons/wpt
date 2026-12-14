@@ -18,7 +18,7 @@ groups job removes a patch whole, or keeps its commit whole.
 import json
 from bisect import bisect_right
 
-from ..duplicates.paragraphs import empty_counts, signed_one
+from ..duplicates.paragraphs import blanked, empty_counts, signed_one
 from ..noise.detect import counts, passages
 from ..noise.regions import Text, merged, size
 from ..noise.rules import BY_NAME, RULES
@@ -92,19 +92,6 @@ def genre(tags) -> str:
     if "encyclopedia" in held:
         return "encyclopedia"
     return "other"
-
-
-def blanked(text: str, spans: list[tuple[int, int]]) -> str:
-    """text with every character of spans (merged) turned into a line end: its places unchanged."""
-    if not spans:
-        return text
-    parts, at = [], 0
-    for start, end in spans:
-        parts.append(text[at:start])
-        parts.append("\n" * (end - start))
-        at = end
-    parts.append(text[at:])
-    return "".join(parts)
 
 
 def _filed(held: Text, starts) -> list[list[int]]:

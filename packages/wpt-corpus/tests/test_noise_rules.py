@@ -54,7 +54,9 @@ CASES = {
     "navbox-line": ("Towns\nAlba · Bera · Cora · Dena · Ella · Fara · Gina\n",
                     ["Alba · Bera · Cora · Dena · Ella · Fara · Gina\n"],
                     "- Alba\n- Bera\nA · B · C\n"),
-    "template-residue": ("[image] [image] v • d • r\nGminaSHORTDESC:Gmina\n", ["v • d • r", "SHORTDESC:Gmina"],
+    "template-residue": ("[image] [image] v • d • r\nGminaSHORTDESC:Gmina\n"
+                         "Unincorporated community in Ohioشابلون:SHORTDESC:Unincorporated community in Ohio\n",
+                         ["v • d • r", "SHORTDESC:Gmina", "شابلون:SHORTDESC:Unincorporated community in Ohio"],
                          "Dev • dr • rest\n"),
     "wikidata-pencil": ("| born | 1900 [[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>) |",
                         ["[[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>)"],
@@ -64,15 +66,18 @@ CASES = {
     "empty-table-row": ("| Taxon |  |\n|  |  |\n|---|---|\n| Genus | Apodemus |\n|  |  |\n\n"
                         "| [image] |  |\n|---|---|\n|  |  |\n",
                         ["|  |  |\n", "|  |  |\n", "| [image] |  |\n|---|---|\n|  |  |\n"],
-                        "| 3 | 14 | .. | 6 |\n|---|---|---|---|\n| 1 |  |  |  |\n"),
+                        "| 3 | 14 | .. | 6 |\n|---|---|---|---|\n| 1 |  |  |  |\n\n|  |  |\n|---|---|\n| a | b |\n"),
     "maintenance-banner": ("Intro.\nThis article **needs additional citations for verification**. Please help.\n"
                            "Body.\n",
                            ["This article **needs additional citations for verification**. Please help.\n"],
                            "The article needs a citation, said the editor.\n"),
     "mediawiki-markup": ("<span typeof=\"mw:Transclusion\">x</span> {{Infobox town|name=Alba}} "
-                         "[[Category:Towns]]",
-                         ["<span typeof=\"mw:Transclusion\">", "{{Infobox town|name=Alba}}", "[[Category:Towns]]"],
-                         "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}"),
+                         "[[Category:Towns]]\nBorn in 1990.{{Citation needed}}\n| {{Logo}} |\n",
+                         ["<span typeof=\"mw:Transclusion\">", "{{Infobox town|name=Alba}}", "[[Category:Towns]]",
+                          "{{Citation needed}}", "{{Logo}}"],
+                         "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}\n"
+                         "ou le modèle {{Référence nécessaire}} sur les passages, `{{Kilde |titel=x}}` et "
+                         "`[[Kategori:DBL]]`; insert [[Category:Towns]] instead.\n"),
     "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
                      [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^"],
                      "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote."),
@@ -92,7 +97,9 @@ CASES = {
                              "The interests of the parties compete.\n"),
     "empty-heading": ("# Article\n\n## Conflict of interest {#conf1}\n\n## Publisher's note {#s8}\n\nText.\n",
                       ["## Conflict of interest {#conf1}\n"],
-                      "# BOOK I\n\n## Chapter 1\n\nText.\n\n# THE\n\n# HISTORY\n\n# OF ROME\n\nText.\n"),
+                      "# BOOK I\n\n## Chapter 1\n\nText.\n\n# THE\n\n# HISTORY\n\n# OF ROME\n\nText.\n"
+                      "::: {#f7 .fig}\n###### I-131 scan of a patient\n\n###### Figure 8\n\nText.\n"
+                      "###### Figure S1. (A) The mRNA level of asprosin.\n\n###### Table 1 Primers\n\nText.\n"),
     "table-padding": ("  JVS-100      N/A (PAD)       SDF-1\n", ["    ", "     "],
                       "    indented line\n```\nx  =   1\n```\na  b\n"),
     "irc-nick-change": ("=== Zed18 is now known as Sup_Zero\n[22:01] <ann> bbl\n",

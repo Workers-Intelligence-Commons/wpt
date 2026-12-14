@@ -1,4 +1,4 @@
-"""Every rule run on one text, and what the noise job writes of it.
+"""Every rule run on one text, and what the purity job writes of it (wpt_corpus.purity.slice).
 
 A text is an entry of a snapshot's listing: a whole plain text, or a piece
 of a long one, read as the depot gives it. Its places are counted in
@@ -10,15 +10,10 @@ inside a repository's file comes with its opening (regions.Text).
                               that found any
     counts(entry, text, spans, tallies)   the counts line of the entry
     passages(entry, found)        the passages line of the entry: the passages of the rules that cut, None without
-    detected(batch)           the counts and passages lines of a batch of entries, and the summary of the batch:
-                              what a worker process gives back
 """
-
-import json
 
 from .regions import Text, size
 from .rules import RULES, BY_NAME
-from .summary import Summary
 
 
 def found(text: str, opening: list | None = None) -> tuple[dict, dict]:
@@ -67,22 +62,3 @@ def passages(entry: dict, spans: dict) -> dict | None:
         return None
     return {"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"],
             "passages": [[name, start, end] for start, end, name in held]}
-
-
-def _lines(rows: list[dict]) -> bytes:
-    return "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in rows).encode("utf-8")
-
-
-def detected(batch: list[tuple[dict, bytes, list | None]]) -> tuple[bytes, bytes, dict]:
-    """(the counts lines, the passages lines, the summary's state) of entries with their content and opening."""
-    counted, cut, summary = [], [], Summary()
-    for entry, content, opening in batch:
-        text = content.decode("utf-8")
-        spans, tallies = found(text, opening)
-        line = counts(entry, text, spans, tallies)
-        counted.append(line)
-        summary.add(line, pieced=entry["piece"] is not None)
-        one = passages(entry, spans)
-        if one is not None:
-            cut.append(one)
-    return _lines(counted), _lines(cut), summary.state()

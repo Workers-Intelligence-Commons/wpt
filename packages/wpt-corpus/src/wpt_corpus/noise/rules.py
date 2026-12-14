@@ -286,11 +286,26 @@ navbox_line = _lines(r"^(?=(?:.*? [·•] ){5}).*$", (" · ", " • "))
 navbox_line.__doc__ = """A navigation box: a line with five ` · ` or ` • ` separators or more. Keeps lists written as
 one item per line, and lines with fewer separators."""
 
-template_residue = _matches(r"v[ \t]*[•·][ \t]*[dt][ \t]*[•·][ \t]*[re]\b|SHORTDESC:\S*", ("•", "·", "SHORTDESC"),
-                            keep=lambda text, one: None if one.group()[0] == "v" and _word_before(text, one.start())
-                            else one.span())
+def _residue(text: str, one) -> tuple[int, int] | None:
+    """The span of a template's residue: `v • d • r` unless a word goes on before it; `SHORTDESC:` to its line's end,
+    and from the template's name space on (`شابلون:`) when the line is the short description, that name space, then
+    `SHORTDESC:` and the description again."""
+    if one.group()[0] == "v":
+        return None if _word_before(text, one.start()) else one.span()
+    line_start = text.rfind("\n", 0, one.start()) + 1
+    line_end = text.find("\n", one.end())
+    line_end = len(text) if line_end < 0 else line_end
+    told = text[one.start() + len("SHORTDESC:"):line_end]
+    if told and text.startswith(told, line_start) and line_start + len(told) <= one.start():
+        return line_start + len(told), line_end
+    return one.start(), line_end
+
+
+template_residue = _matches(r"v[ \t]*[•·][ \t]*[dt][ \t]*[•·][ \t]*[re]\b|SHORTDESC:", ("•", "·", "SHORTDESC"),
+                            keep=_residue)
 template_residue.__doc__ = """What a template leaves in an article: the `v • d • r` and `v · t · e` links of a
-navigation box, and `SHORTDESC:` names. Keeps the text around them."""
+navigation box, and a `SHORTDESC:` short description repeated after the template's name (_residue). Keeps the text
+around them, the short description once."""
 
 wikidata_pencil = _matches(r"\[\[image:[^\]\n]*\]\]\(<[^>\n]*wikidata\.org[^>\n]*>\)|\[image: Edit this (?:at|on) "
                            r"Wikidata\]", "ikidata")
@@ -315,7 +330,9 @@ def _cells(line: str) -> list[str]:
 
 def empty_table_row(text: Text):
     """A table's row whose cells are all empty (`|  |  |`), and a whole table, its rules included, whose cells
-    hold nothing but `[image]`. Keeps every row of a table with a cell of data, its `|---|` rule too."""
+    hold nothing but `[image]`. Keeps every row of a table with a cell of data, its `|---|` rule too, and an empty
+    row right over that rule with no row of data above it: the table's header, without which the rule would no
+    longer make a table."""
     if "|" not in text.text:
         return []
     spans, table = [], []
@@ -333,8 +350,10 @@ def _empty_in(text: str, rows: list) -> list:
     data = [one for one in rows if not _SEPARATOR.match(one.group())]
     if all(cell in ("", "[image]") for one in data for cell in _cells(one.group())):
         return [(rows[0].start(), _line_end(text, rows[-1].end()))]
-    return [(one.start(), _line_end(text, one.end())) for one in data
-            if all(cell == "" for cell in _cells(one.group()))]
+    empty = [not _SEPARATOR.match(one.group()) and all(cell == "" for cell in _cells(one.group())) for one in rows]
+    header = {at for at in range(len(rows) - 1) if _SEPARATOR.match(rows[at + 1].group()) and all(empty[:at + 1])}
+    return [(one.start(), _line_end(text, one.end())) for at, one in enumerate(rows)
+            if empty[at] and at not in header]
 
 
 _BANNERS = ("needs additional citations for verification", "Please help improve this article",
@@ -346,13 +365,36 @@ maintenance_banner = _phrase_lines("|".join(re.escape(one) for one in _BANNERS))
 maintenance_banner.__doc__ = """A line that holds a maintenance banner or a disambiguation notice of an encyclopedia, in
 the wordings known (a few languages). Keeps the article's own lines."""
 
-mediawiki_markup = _matches(r"<\w+[^>\n]*\b(?:typeof=\"mw:|data-mw=|about=\"#mwt)[^>\n]*>"
-                            r"|\{\{[A-Z][^{}\n]*\}\}"
+_PARSOID = re.compile(r"<\w+[^>\n]*\b(?:typeof=\"mw:|data-mw=|about=\"#mwt)[^>\n]*>")
+
+
+def _left_over(text: str, one) -> tuple[int, int] | None:
+    """The span of what the rendering left of MediaWiki: a Parsoid tag; a template or a category link alone in its
+    line or its table cell, glued to what goes before it (`1990.{{Citation needed}}`), or in a line that holds a
+    Parsoid tag. None for one inside inline code (an odd count of backticks before it in its line), and for one the
+    text names in a sentence (`insert [[Kategori:...]] instead`)."""
+    if one.group().startswith("<"):
+        return one.span()
+    line_start = text.rfind("\n", 0, one.start()) + 1
+    line_end = text.find("\n", one.end())
+    line_end = len(text) if line_end < 0 else line_end
+    before, after = text[line_start:one.start()], text[one.end():line_end]
+    if before.count("`") % 2:
+        return None
+    left, right = before.rstrip(" \t{"), after.lstrip(" \t}")
+    alone = (left == "" or left.endswith("|")) and (right == "" or right.startswith("|"))
+    glued = bool(before) and not before[-1].isspace() and before[-1] not in "`{"
+    raw = _PARSOID.search(text, line_start, line_end) is not None
+    return one.span() if alone or glued or raw else None
+
+
+mediawiki_markup = _matches(_PARSOID.pattern + r"|\{\{[A-Z][^{}\n]*\}\}"
                             r"|\[\[(?:Category|Kategorie|Catégorie|Categoría|Categoria|Kategori|Категория):[^\]\n]*\]\]",
-                            ("mw", "{{", "[["))
-mediawiki_markup.__doc__ = """Raw MediaWiki: an HTML tag Parsoid marks (`typeof="mw:..."`, `data-mw`), a template
-`{{Name|...}}` whose name begins with a capital letter, a category link `[[Category:...]]`. Keeps `{{ }}` in code
-(Jinja, Go and Vue templates)."""
+                            ("mw", "{{", "[["), keep=_left_over)
+mediawiki_markup.__doc__ = """Raw MediaWiki: an HTML tag Parsoid marks (`typeof="mw:..."`, `data-mw`), and a template
+`{{Name|...}}` whose name begins with a capital letter and a category link `[[Category:...]]` that the rendering
+left (_left_over). Keeps `{{ }}` in code (Jinja, Go and Vue templates), and a template the text names, in inline code or
+in a sentence (`le modèle {{Référence nécessaire}} sur les passages`)."""
 
 
 # Scientific articles converted by pandoc
@@ -424,6 +466,8 @@ keep it is a person's decision."""
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+\S.*$", re.M)
 _TITLE = 3  # this many headings in a row with nothing between them, none with a pandoc anchor, are a title: kept
+_SAYS = re.compile(r"[.!?。！？](?:\s|$)")  # a sentence's end: a heading that holds one says something itself
+_DIV = re.compile(r"^:::[^\n]*\n\Z")  # a pandoc div's opening line, `::: {#f1 .fig}`: the heading after it is a caption
 
 
 def _in(spans: list, at: int) -> bool:
@@ -434,8 +478,10 @@ def _in(spans: list, at: int) -> bool:
 
 def empty_heading(text: Text):
     """A heading with nothing under it: the next heading follows after blank lines alone, of the same level or
-    higher, or the text (or piece) ends. Keeps a heading over deeper headings, and a run of three headings or more
-    with nothing between them and no pandoc anchor `{#...}`, which is a title set as headings."""
+    higher, or the text (or piece) ends. Keeps a heading over deeper headings, a run of three headings or more with
+    nothing between them and no pandoc anchor `{#...}`, which is a title set as headings, and a heading that is text
+    itself: one that holds a sentence's end (`###### Figure S1. (A) The mRNA level...`), or that opens a pandoc
+    figure or table (`::: {#f1 .fig}` on the line before), a caption."""
     if "#" not in text.text:
         return []
     heads = [one for one in _HEADING.finditer(text.text) if not _in(text.code, one.start())]
@@ -450,10 +496,21 @@ def empty_heading(text: Text):
         title = len(chain) >= _TITLE and not any("{#" in one.group() for one in chain)
         for place in range(at, end + 1):
             nxt = heads[place + 1] if place + 1 < len(heads) else None
-            if not title and bare[place] and (nxt is None or len(nxt.group(1)) <= len(heads[place].group(1))):
+            if (not title and bare[place] and (nxt is None or len(nxt.group(1)) <= len(heads[place].group(1)))
+                    and not _is_text(text.text, heads[place])):
                 spans.append((heads[place].start(), _line_end(text.text, heads[place].end())))
         at = end + 1
     return spans
+
+
+def _is_text(text: str, head) -> bool:
+    """Whether a heading is text itself: it holds a sentence's end, its pandoc anchor left out, or a pandoc div opens
+    on the line before it (a figure's or a table's caption)."""
+    words = re.sub(r"\s*\{#[^}]*\}\s*$", "", head.group()[len(head.group(1)):])
+    if _SAYS.search(words):
+        return True
+    before = text.rfind("\n", 0, max(head.start() - 1, 0)) + 1
+    return _DIV.match(text[before:head.start()]) is not None
 
 
 def _padding(text: str, one) -> tuple[int, int] | None:

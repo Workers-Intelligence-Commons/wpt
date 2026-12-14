@@ -51,14 +51,14 @@ same order.
 Every value is computed with numpy on whole arrays, the same on every
 machine: the same text gives the same bytes.
 
-    signed(item, run_words)       (the locations lines, the signature rows, the sizes) of a worker's item of entries
+    signed_one(content, run_words, counts)   the kept paragraphs of one content and their signature rows
+    blanked(text, spans)          text with spans turned into line ends, its places unchanged
     span_shingles(text)           the shingles of one paragraph's text, sorted and unique
-    wanted_shingles(item, run_words)   the shingles of the paragraphs wanted of each entry of a worker's item
+    wanted_shingles(item)         the shingles of the paragraphs wanted of each entry of a worker's item
     similarity(a, b)              the Jaccard similarity of two paragraphs' shingles
     parameters(run_words)         what decides the signatures, which every delivery records
 """
 
-import json
 import re
 
 import numpy as np
@@ -315,24 +315,6 @@ def sizes_table() -> list[list[int]]:
     return [[0, 0] for _ in SIZES]
 
 
-def signed(item: list[tuple[dict, bytes]], run_words: int = RUN_WORDS) -> tuple[bytes, bytes, dict]:
-    """(the locations lines, the signature rows, the counts) of the entries of an item, each with its content. A
-    locations line is {id, revision, piece, spans [[start, end], ...]}, for an entry with a kept paragraph; the
-    signature rows are COLUMNS 64-bit values each (little-endian), one a kept paragraph, in the order of the lines'
-    spans. The counts: empty_counts()."""
-    lines, rows = [], []
-    counts = empty_counts()
-    for entry, content in item:
-        starts, ends, made = signed_one(content, run_words, counts)
-        if not len(starts):
-            continue
-        rows.append(made)
-        lines.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"],
-                      "spans": [[int(start), int(end)] for start, end in zip(starts, ends)]})
-    text = "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in lines)
-    return text.encode("utf-8"), b"".join(rows), counts
-
-
 def empty_counts() -> dict:
     """{entries, characters, paragraphs, kept, kept_characters, sizes}, all nought."""
     return {"entries": 0, "characters": 0, "paragraphs": 0, "kept": 0, "kept_characters": 0, "sizes": sizes_table()}
@@ -378,12 +360,27 @@ def span_shingles(data: bytes) -> np.ndarray:
     return np.unique(_mixed(every))
 
 
+def blanked(text: str, spans: list) -> str:
+    """text with every character of spans (sorted, not overlapping) turned into a line end: its places unchanged,
+    and no word goes on across a span. What a slice signs, and what the check measures."""
+    if not spans:
+        return text
+    parts, at = [], 0
+    for start, end in spans:
+        parts.append(text[at:start])
+        parts.append("\n" * (end - start))
+        at = end
+    parts.append(text[at:])
+    return "".join(parts)
+
+
 def wanted_shingles(item: list[tuple]) -> list[tuple]:
-    """[(key, [the shingles of each span])] of each (key, content, spans) of item, a span [start, end] in characters
-    of the content: what a worker process of the check gives back."""
+    """[(key, [the shingles of each span])] of each (key, content, spans, cuts) of item, a span [start, end] in
+    characters of the content, cuts the passages its slice blanked before signing it (sorted, not overlapping, in
+    characters of the content), blanked here too: what a worker process of the check gives back."""
     found = []
-    for key, content, spans in item:
-        text = content.decode("utf-8")
+    for key, content, spans, cuts in item:
+        text = blanked(content.decode("utf-8"), cuts)
         found.append((key, [span_shingles(text[start:end].encode("utf-8")) for start, end in spans]))
     return found
 
