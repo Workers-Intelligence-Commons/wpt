@@ -64,8 +64,10 @@ segments, no split across processes), and the generation cache cannot take
 back some of a reading's tokens (carry.State).
 
 This is a plain PyTorch form: the reader's attention is dense over the
-window and its memory, its cost growing with the square of the tokens of
-a pass.
+window and its memory, its time growing with the square of the tokens of
+a pass. Its memory grows with the tokens alone: the attention runs
+QUERIES queries at a time and the scorer's decisions EVENTS at a time,
+each block's work done again in the backward pass rather than kept.
 """
 
 from dataclasses import dataclass
@@ -73,6 +75,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from .attention import WINDOW
 from .carry import State, Tail
@@ -84,6 +87,8 @@ SCORER_HEADS = 4
 SOFT_TAU = 0.05  # the temperature the soft phase ends at (tau_min)
 HARD_DECAY, HARD_EVERY = 0.99, 128  # T_e is multiplied by HARD_DECAY every HARD_EVERY hard updates
 WINDOW_CHUNKS = WINDOW // CHUNK  # chunks of a window layer's window
+QUERIES = 256  # queries whose scores memory_attention holds at once
+EVENTS = 32  # decisions whose scores retain computes at once with their gradient
 
 
 def scorer_width(d_model):
@@ -271,8 +276,16 @@ def retain(scorer, ids, sequence, embed, phase, whole, grads):
             rows = torch.cat([rows for rows, _, _, _ in events])
             k = torch.cat([torch.full_like(rows, k) for rows, k, _, _ in events])
             chunks = torch.cat([chunks for _, _, chunks, _ in events])
-            scores = scorer(embed(torch.cat([inputs for _, _, _, inputs in events])))
-            p = torch.softmax(-scores / (phase.tau if phase.soft else phase.temperature), -1)
+            every = torch.cat([inputs for _, _, _, inputs in events])
+            temperature = phase.tau if phase.soft else phase.temperature
+
+            def probabilities(inputs):
+                return torch.softmax(-scorer(embed(inputs)) / temperature, -1)
+
+            # EVENTS decisions at a time, each kept as its ids alone and scored again in the backward pass: the
+            # scorer's activations over every decision of a long window would outgrow the window layers'
+            p = torch.cat([checkpoint(probabilities, every[a:a + EVENTS], use_reentrant=False)
+                           for a in range(0, len(every), EVENTS)])
             # soft: log(1 - lambda p); hard: the straight-through estimator's sg(p) - p, 0 forward
             term = torch.log1p(-phase.lam * p).clamp(min=-30.0) if phase.soft else p.detach() - p
             weights = weights.index_put((rows[:, None].expand_as(chunks), k[:, None].expand_as(chunks), chunks),
@@ -286,10 +299,13 @@ def memory_attention(q, table, slots, positions, start, retention, slot_keys, si
     values of the m tokens before the pass then its own, row i at position
     start - m + i; slots (B, M x CHUNK, 2c): those of the chunks the slots
     held at the pass's start; slot_keys (M, c): g. Scores and softmax in
-    FP32, with sink (H,) added to each head's denominator -> (B, T, H, c)."""
+    FP32, with sink (H,) added to each head's denominator -> (B, T, H, c).
+    QUERIES queries at a time, each block's scores made again in the
+    backward pass, so that its memory grows with the tokens, not with
+    their square."""
     B, T, H, c = q.shape
     M, C, W = slot_keys.shape[0], CHUNK, WINDOW
-    held, state = retention.held, retention.state
+    held = retention.held
     N = table.shape[1]
     device = q.device
     begun = held[:, 0]  # (B, M) the slots at the pass's start, read through slots
@@ -298,36 +314,52 @@ def memory_attention(q, table, slots, positions, start, retention, slot_keys, si
     # the table's keys: inside the window, or a retained chunk's outside it
     keys = start[:, None] - (N - T) + torch.arange(N, device=device)  # (B, N) their positions
     chunk = keys.div(C, rounding_mode="floor")
-    distance = positions[:, :, None] - keys[:, None, :]  # (B, T, N)
-    window = (distance >= 0) & (distance < W) & (keys >= 0)[:, None]
-    far = (distance >= W) & (keys >= 0)[:, None]
-    match = held[:, :, None, :] == chunk[:, None, :, None]  # (B, S, N, M): which slot holds each key's chunk
-    slot = torch.where(match.any(-1), match.float().argmax(-1), -1)  # (B, S, N)
-    slot = slot.gather(1, state[:, :, None].expand(-1, -1, N))  # (B, T, N) as each query reads it
     fresh = ~(begun[:, None, :] == chunk[:, :, None]).any(-1)  # (B, N): not read through slots
-    memory = far if retention.soft else far & (slot >= 0) & fresh[:, None]
+    # which slot holds each chunk of the table in each state (B, S, n), -1 for none: chunk chunk[:, 0] + i at i
+    low = chunk[:, :1]
+    n = int((chunk[:, -1:] - low).max()) + 1
+    local = held - low[:, :, None]
+    inside = (held >= 0) & (local >= 0) & (local < n)
+    holder = torch.full((B, held.shape[1], n + 1), -1, dtype=torch.long, device=device)
+    holder.scatter_(2, torch.where(inside, local, n), torch.arange(M, device=device).expand_as(held))
+    holder = holder[..., :n]
+    column = (chunk - low).clamp(0, n - 1)  # (B, N) each key's chunk in holder
 
     # the keys of the slots held at the start, while their chunk stays
     at = begun.repeat_interleave(C, 1)  # (B, M C) each key's chunk
     own = torch.arange(M, device=device).repeat_interleave(C)  # (M C,) each key's slot
-    reads = held.gather(1, state[:, :, None].expand(-1, -1, M))[:, :, own]  # (B, T, M C) that slot's chunk then
-    kept = (at[:, None] >= 0) & (reads == at[:, None]) & (positions[:, :, None] - (at * C + places.repeat(M))[:, None]
-                                                         >= W)
-
     k = torch.cat([slots, table], 1)
-    z = torch.einsum("bqhc,bkc->bhqk", q, k[..., :c].to(q.dtype)).float() * scale
-    which = torch.cat([own.expand(B, T, -1), slot], -1).clamp(min=0)  # (B, T, M C + N) the slot of each key
-    reached = torch.cat([kept, memory & (slot >= 0)], -1)
-    g = torch.einsum("bqhc,mc->bhqm", q.float(), slot_keys.float()) * scale  # q . g_slot
-    z = z + torch.where(reached[:, None], g.gather(-1, which[:, None].expand(-1, H, -1, -1)), 0.0)
-    if retention.weights is not None:  # log omega of each chunk read from memory (a whole window: no slots)
-        w = retention.weights.gather(1, state[:, :, None].expand(-1, -1, retention.weights.shape[2]))
-        bias = w.gather(2, chunk.clamp(0, w.shape[2] - 1)[:, None].expand(-1, T, -1))  # (B, T, N)
-        z[..., M * C:] = z[..., M * C:] + torch.where(memory, bias, 0.0)[:, None]
-    visible = torch.cat([kept, window | memory], -1)
-    z = z.masked_fill(~visible[:, None], float("-inf"))
-    lse = torch.logaddexp(torch.logsumexp(z, -1), sink.float()[:, None])
-    return torch.einsum("bhqk,bkc->bqhc", (z - lse[..., None]).exp().to(q.dtype), k[..., c:].to(q.dtype))
+
+    def block(q, positions, state):
+        Q = q.shape[1]
+        distance = positions[:, :, None] - keys[:, None, :]  # (B, Q, N)
+        window = (distance >= 0) & (distance < W) & (keys >= 0)[:, None]
+        far = (distance >= W) & (keys >= 0)[:, None]
+        slot = holder.gather(1, state[:, :, None].expand(-1, -1, n)).gather(2, column[:, None].expand(-1, Q, -1))
+        memory = far if retention.soft else far & (slot >= 0) & fresh[:, None]
+        reads = held.gather(1, state[:, :, None].expand(-1, -1, M))[:, :, own]  # (B, Q, M C) that slot's chunk then
+        kept = (at[:, None] >= 0) & (reads == at[:, None]) & (
+            positions[:, :, None] - (at * C + places.repeat(M))[:, None] >= W)
+        z = torch.einsum("bqhc,bkc->bhqk", q, k[..., :c].to(q.dtype)).float() * scale
+        which = torch.cat([own.expand(B, Q, -1), slot], -1).clamp(min=0)  # (B, Q, M C + N) the slot of each key
+        reached = torch.cat([kept, memory & (slot >= 0)], -1)
+        g = torch.einsum("bqhc,mc->bhqm", q.float(), slot_keys.float()) * scale  # q . g_slot
+        z = z + torch.where(reached[:, None], g.gather(-1, which[:, None].expand(-1, H, -1, -1)), 0.0)
+        if retention.weights is not None:  # log omega of each chunk read from memory (a whole window: no slots)
+            w = retention.weights.gather(1, state[:, :, None].expand(-1, -1, retention.weights.shape[2]))
+            bias = w.gather(2, chunk.clamp(0, w.shape[2] - 1)[:, None].expand(-1, Q, -1))  # (B, Q, N)
+            z = torch.cat([z[..., :M * C], z[..., M * C:] + torch.where(memory, bias, 0.0)[:, None]], -1)
+        visible = torch.cat([kept, window | memory], -1)
+        z = z.masked_fill(~visible[:, None], float("-inf"))
+        lse = torch.logaddexp(torch.logsumexp(z, -1), sink.float()[:, None])
+        return torch.einsum("bhqk,bkc->bqhc", (z - lse[..., None]).exp().to(q.dtype), k[..., c:].to(q.dtype))
+
+    grads = torch.is_grad_enabled()
+    found = []
+    for a in range(0, T, QUERIES):
+        args = (q[:, a:a + QUERIES], positions[:, a:a + QUERIES], retention.state[:, a:a + QUERIES])
+        found.append(checkpoint(block, *args, use_reentrant=False) if grads else block(*args))
+    return torch.cat(found, 1)
 
 
 def left(table, slots, start, retention):

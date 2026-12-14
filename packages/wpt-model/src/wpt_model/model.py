@@ -1336,14 +1336,16 @@ class WPT(nn.Module):
         layer and every pass of the loop."""
         if self.memory_scorer is None:
             return None
-        if isinstance(sequence, (Carried, Split)):
+        # a segment that starts the window with nothing carried is the whole window (a measure of memory's probe)
+        whole = sequence is WHOLE or (type(sequence) is Carried and sequence.start == 0 and not sequence.carried)
+        if isinstance(sequence, (Carried, Split)) and not whole:
             raise ValueError("window_memory trains on whole windows: no segments (--segment) and no split across "
                              "processes")
         grads = self.training and torch.is_grad_enabled()
         # the scorer reads each token's own row: its chunks of ids (E, chunks, CHUNK) are no bags (_embed)
         return retain(self.memory_scorer, idx, sequence,
                       lambda ids: self._embed(ids.flatten(1)).unflatten(1, ids.shape[1:]).detach(),
-                      self.memory_phase if self.training else None, sequence is WHOLE, grads)
+                      self.memory_phase if self.training else None, whole, grads)
 
     def _recalled(self, idx, record, replay, sequence, features, exits):
         """_hidden, for a loop KV model: every

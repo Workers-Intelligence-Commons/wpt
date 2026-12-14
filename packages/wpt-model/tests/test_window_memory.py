@@ -68,6 +68,15 @@ def test_a_text_read_through_the_cache_gives_the_forward_pass_scores():
     assert torch.allclose(whole, torch.cat(read, 1), atol=1e-4)
 
 
+def test_a_segment_that_starts_the_window_with_nothing_carried_is_the_whole_window():
+    # the place a measure of memory's probe gives its pass (wpt_training's memory.py)
+    found, ids = model(3).train(), text(300)
+    torch.manual_seed(2)
+    whole = found(ids)
+    torch.manual_seed(2)
+    assert torch.equal(found(ids, sequence=Carried(0, {})), whole)
+
+
 @pytest.mark.parametrize("soft", [True, False])
 def test_the_scorer_learns_from_the_next_token_loss(soft):
     found = model(3).train()
@@ -88,7 +97,7 @@ def test_the_soft_phase_ends_and_the_hard_one_cools():
 def test_segments_and_loop_kv_are_refused():
     found = model(3).train()
     with pytest.raises(ValueError, match="whole windows"):
-        found(text(128), sequence=Carried(0, {}))
+        found(text(128), sequence=Carried(128, {}))
     with pytest.raises(ValueError, match="loop_kv"):
         ModelConfig(**CONFIG, window_memory=3, loops=1, loop_kv=True)
     with pytest.raises(ValueError, match="multiple of 8"):
