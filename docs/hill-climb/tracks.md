@@ -6106,3 +6106,59 @@ ignore: the config now refuses the two together, and `-combined` drops
 feedback. The person chose to build next a combined row of the ideas
 that still gain at 100 tokens per parameter. The five repaired ideas
 (`-r2` runs) and the width-256 sweep (`-r2`) are appended to queue 10.
+
+## Where things stand (14/12 13:15)
+
+**The first large gains of this record.** At width 128, 5 tokens per
+parameter, three ideas end about 0.40 bits per byte below the base on
+hand-written texts (multi-gate residuals 2.531, Poisson start of window
+attention 2.541, Gated DeltaNet in window layers 2 and 5 2.567, against
+2.959 / 2.928 / 2.945 for the base's three seeds), and learnable
+multipliers 0.27 below (2.683). The first repeat came back: multi-gate
+residuals at seed 1 end at validation loss 4.116, against 4.096 at seed
+0 and 5.20 for the base. Its battery is queued.
+
+**What is open: speed or ceiling.** The base ends that screen at 5.2
+nats, far from trained, so the gains may be of speed. The Gated
+DeltaNet's own record says speed: +0.004 at width 32 and 100 tokens per
+parameter (`0322`), and at width 96 a lead of 0.34 nats at update 192
+that ended level. The person asked for the test that settles it: the
+three others at width 32 and 100 tokens per parameter (section "Speed or
+ceiling" above). A gain past 0.03 there goes up the ladder; a gain that
+fades is written as a gain of speed, which still counts for the models
+that read few tokens per parameter.
+
+**Next, decided:** a combined row of the ideas that still gain at 100
+tokens per parameter (the person's choice of 14/12).
+
+**Queue 10 on the PC, in order** (started 12:19, commit by line):
+1. `128-c5-lr016-multigate` seed 1: done (above).
+2. `32-t100-multigate`, `-poissonstart`, `-multipliers` against `0309`
+   and its seeds 1 to 3: running, about 15 minutes each.
+3. Seeds 1 and 2 at width 128 of multigate (2), poissonstart, delta and
+   multipliers: three seeds per idea at the screen's size.
+4. The five repaired ideas, `-r2`: futuresummary, parallax, ssa,
+   loglinear, latentthoughts (on 4e8126b263).
+5. The width-256 rate sweep again, `-r2`, with the leak repaired: 0.016,
+   0.064, 0.008, 0.128 (0.032 already read, 2.0296).
+It should end around 2 or 3 in the night.
+
+**Settled today.** The best rate at width 128 halves from 5 to 20 tokens
+per parameter (0.016 to 0.008, bracketed by 0.004), as predicted.
+Rebalancing and token superposition lose 0.22 to 0.23 at this size;
+MuonGS, latent feedback and branches lose 0.04 to 0.07, on one seed.
+
+**Found on the instrument.** The 19 minutes between the end of training
+and the save of `128-c5-lr016-multigate` seed 1 were the compile cache
+gathered into one archive (168,652 files, as `wpt.train.compile_cache`
+does once the dock holds more than its bound of archives), not the
+idea: a run pays it about once in thirty, whatever it trains, and each
+gathering grows with the cache. Not changed; a candidate for later.
+
+**Work beside the compute, to do while queue 10 runs:**
+- write the screen's results into `docs/knowledge` (one seed, sorted
+  not kept), with the speed-or-ceiling question open;
+- prepare the combined row of the winners, to queue as soon as width 32
+  answers;
+- give the Poisson start and multi-gate residuals their mechanism: why
+  either would speed early training by this much at this size.
