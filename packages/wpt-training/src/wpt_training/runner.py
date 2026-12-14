@@ -672,12 +672,17 @@ def _by_pass(name: str, losses: dict | None) -> dict:
 
 def _passes_line(train: dict | None, validation: dict | None) -> str:
     """Each weighed pass's training and validation losses for the log line,
-    empty when one pass alone is weighed."""
+    empty when one pass alone is weighed; a dash where a side records none
+    (latent feedback's updates run different passes, and record none in
+    training)."""
     if not train and not validation:
         return ""
     numbers = sorted({*(train or {}), *(validation or {})})
-    return "".join(f"pass {n} {(train or {}).get(n, float('nan')):.4f}/{(validation or {}).get(n, float('nan')):.4f}"
-                   " | " for n in numbers)
+
+    def value(losses, n):
+        return f"{losses[n]:.4f}" if n in (losses or {}) else "-"
+
+    return "".join(f"pass {n} {value(train, n)}/{value(validation, n)} | " for n in numbers)
 
 
 class _Unbroken:

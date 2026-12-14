@@ -78,6 +78,11 @@ def test_updates_of_several_passes_train_the_fusion_and_evaluations_record_each_
     assert len(steps) == 3 and not any("_pass_" in key for values in steps for key in values)
 
 
+def test_the_log_line_gives_a_dash_for_the_training_losses_of_passes_feedback_does_not_record():
+    from wpt_training.runner import _passes_line
+    assert _passes_line(None, {1: 5.5, 2: 6.25}) == "pass 1 -/5.5000 | pass 2 -/6.2500 | "
+
+
 def test_one_pass_for_every_update_trains_as_a_model_without_feedback(dataset, on_the_cpu):
     _, plain, _ = run(dataset, {})
     start, fed, _ = run(dataset, {"feedback_passes": [1]}, feedback=True)
