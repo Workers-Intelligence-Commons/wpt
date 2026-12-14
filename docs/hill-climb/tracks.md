@@ -6176,3 +6176,23 @@ config accepts every pair, triple and the four together of multigate,
 poissonstart, multipliers and delta at both widths (checked by building
 each config); it is written and queued once width 32 says which ideas
 keep a gain.
+
+### The losers at width 32 and 100 tokens per parameter (14/12)
+
+The person asked that every idea tried keep a hypothesis of why it
+failed, and of the size where it could help. Written in
+`docs/knowledge/training-recipe.md` for the five that lost in the
+screen. Four of those hypotheses say the loss comes from the regime (few
+tokens per parameter, 272 updates), so they are tested cheaply where the
+regime changes: `32-t100-superposition`, `-muongs`, `-fullbandwidth`,
+`-branches`, the screen's settings on `32-t100`, against `0309` and its
+seeds 1 to 3, appended to queue 10.
+
+Prediction: superposition, MuonGS and latent feedback lose less than at
+5 tokens per parameter, within ±0.02 of 2.5047; branches still lose a
+little, about +0.01, since 32 is far from where depth binds. Refuted for
+an idea if it gains more than 0.03 (the regime was the cause, the idea
+goes up the ladder) or loses as much as at 5 tokens per parameter (the
+cause is in the idea; its hypothesis is replaced). Rebalancing is left
+out: its hypothesis needs a width far from the tuned one, which waits for
+the width-256 sweep.

@@ -30,6 +30,39 @@ source measured it.
 - Two branches of middle layers side by side, fused before the shared
   layers: +0.07, for 18% more parameters.
 
+Why each may lose here, and the regime where it could help. Each is a
+**hypothesis**, with the measure that would test it in Open; none of
+these losses says the method is useless at other sizes.
+
+- **Token Superposition** trades token-level reading for compute: its
+  bags cost less per token read. That pays where compute binds, a large
+  model reading many tokens per parameter, and costs where data binds, a
+  model reading few. Predicts a gain that appears as the tokens per
+  parameter grow, and grows with the size.
+- **Rebalancing** keeps the settings tuned at one width right at
+  another. At the width where the rate was tuned it has nothing to fix,
+  and moving scale between two matrices changes the step each one takes
+  under an optimizer that sets the norm of each update (NorMuon), so it
+  detunes a tuned rate. Predicts a gain only at a width far from the
+  tuned one, run with the tuned width's settings, and a larger loss the
+  better tuned the reference is.
+- **MuonGS** stops the weights' norm from growing along the updates. The
+  norm grows little in 272 updates, so there is little to stop, while
+  its decay is turned off. Its source gains in long runs, past many
+  tokens per parameter. Predicts a gain that appears with the length of
+  training, not with the width.
+- **Latent feedback** gives more serial depth through passes that read
+  the state of the token before, an expressivity that only pays once the
+  model has learned what to send back; with 272 updates and 75% of them
+  in one pass, the feedback path is barely trained. Predicts a gain with
+  the length of training and with the size, where the source measured
+  it.
+- **Branches** add 18% parameters to a model already short of data (4.2
+  tokens per parameter of its own body). Parameters that are not trained
+  cost loss. Predicts a gain where compute is plenty for each parameter,
+  that is at many tokens per parameter, and a gain that grows with the
+  depth the branches replace.
+
 ### Other findings
 
 - A learning rate that falls in a straight line to zero gives a lower loss
@@ -420,3 +453,9 @@ exists under the id or address given.
   A gap larger than the spread between two runs at every size, of one
   sign, closes the question for these sizes. One point is measured: six
   stages in place of nine at 2.9M, one seed, +0.025, not shown (Answer).
+- **The losers of the screen at many tokens per parameter.** Token
+  Superposition, MuonGS, latent feedback and branches each at 100 tokens
+  per parameter against a reference with its seeds: a gain there says the
+  loss at 5 was the regime, not the method. Rebalancing needs another
+  test: a width twice the tuned one, run at the tuned width's rate, with
+  and without it.
