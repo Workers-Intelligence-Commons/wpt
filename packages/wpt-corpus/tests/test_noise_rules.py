@@ -77,7 +77,8 @@ CASES = {
                           "{{Citation needed}}", "{{Logo}}"],
                          "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}\n"
                          "ou le modèle {{Référence nécessaire}} sur les passages, `{{Kilde |titel=x}}` et "
-                         "`[[Kategori:DBL]]`; insert [[Category:Towns]] instead.\n"),
+                         "`[[Kategori:DBL]]`; insert [[Category:Towns]] instead.\n"
+                         "$${\\text{yield (}{{Y}}}_{{i}}$$\n"),
     "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
                      [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^"],
                      "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote."),

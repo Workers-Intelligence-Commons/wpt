@@ -390,11 +390,11 @@ def _left_over(text: str, one) -> tuple[int, int] | None:
 
 mediawiki_markup = _matches(_PARSOID.pattern + r"|\{\{[A-Z][^{}\n]*\}\}"
                             r"|\[\[(?:Category|Kategorie|Catégorie|Categoría|Categoria|Kategori|Категория):[^\]\n]*\]\]",
-                            ("mw", "{{", "[["), keep=_left_over)
+                            ("mw", "{{", "[["), skip=("code", "math"), keep=_left_over)
 mediawiki_markup.__doc__ = """Raw MediaWiki: an HTML tag Parsoid marks (`typeof="mw:..."`, `data-mw`), and a template
 `{{Name|...}}` whose name begins with a capital letter and a category link `[[Category:...]]` that the rendering
-left (_left_over). Keeps `{{ }}` in code (Jinja, Go and Vue templates), and a template the text names, in inline code or
-in a sentence (`le modèle {{Référence nécessaire}} sur les passages`)."""
+left (_left_over). Keeps `{{ }}` in code (Jinja, Go and Vue templates) and in TeX (`{{Y}}_{{i}}`), and a template the
+text names, in inline code or in a sentence (`le modèle {{Référence nécessaire}} sur les passages`)."""
 
 
 # Scientific articles converted by pandoc
