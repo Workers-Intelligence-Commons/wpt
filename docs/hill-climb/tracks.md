@@ -6574,3 +6574,39 @@ path at once, the check on a small model the person asked for), then the
 point of the design; a line for it slipped into the queue and was taken
 out before it ran.) The single Parallax rows queued earlier are dropped: the design
 measures A at both widths with twice their precision.
+
+### Read 15/12 14:25 (PC clock): width 256, the width-64 reference, and a fault in the factorial
+
+**Multigate at width 256, 5 tokens per parameter, rate 0.008.** Written
+texts 1.9615 against the reference's two seeds 1.9968 and 2.0059 (mean
+2.0014): a gain of 0.040, four times the gap between the two seeds.
+Held-out 1.2402 against 1.2722 and 1.2837: a gain of 0.038. The battery's
+verdict is "better" on two reference seeds, the trial on one. Against the
+prediction: a gain of updates gave 0.05 to 0.15, a gain of small width
+under 0.03. The result falls between them, so it does not choose a
+reading. What it settles: the gain of width 128 (0.43) was mostly the
+repair of a base that broke at stage 5 with rate 0.016; at width 256
+with the stable rate the gain is a tenth of it, and real.
+
+**The width-64 reference at 20 tokens per parameter, three seeds.**
+Written 3.0205, 3.0512, 3.0102 (σ about 0.021); held-out 2.3002,
+2.3075, 2.2466 (σ about 0.033). A main effect of the factorial then
+carries an error of about 0.011 on the written texts.
+
+**Fault: every factorial run with mixed activations failed.** f11110 and
+f00011 stopped after five minutes: the activation gates come out in
+float32, so the mixed activation made the hidden units float32, and the
+grouped kernel of the down projection refused them beside bfloat16
+weights. The merge's tests run on the CPU, where the grouped kernel is
+not used, so they could not see it. Fixed in 9e6b6d490b with a test
+that fails before the fix. The queue now checks it out after f00101 and
+reruns both as `-r2`.
+
+**The forget gate's PyTorch path is slow.** f00101 (forget gate and
+table bands) reached update 128 in 1,597 s, where the reference takes
+about 600 s for the whole run: about five times slower. Twelve of the
+fifteen design points carry Softpick or the forget gate, so the width-64
+half takes about twelve hours and the width-128 half does not fit in
+the night. Next work that needs no GPU: a fused path for the forget
+gate's bias (and Softpick's) so that the factorial costs what the
+reference costs.
