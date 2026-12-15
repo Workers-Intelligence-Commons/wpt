@@ -6649,3 +6649,19 @@ flow and add almost no storage. Written as a frame with its rival
 readings and what tells them apart in `docs/knowledge/storage-and-flow.md`.
 The multigate ladder above and the factorial at two widths are its
 first tests.
+
+### The forget gate inside the Triton kernels (15/12 15:30)
+
+Merged as 2c0b8d89a0. The bias cᵢ − cⱼ is added inside the eleven Triton
+kernels that compute scores (exact, row choice, sparse, both their
+backward passes); FlexAttention was ruled out because exact attention
+returns each query's chosen rows from inside its kernels and sparse
+attention reads only the chosen rows. On the CPU, through Triton's
+interpreter in float32, the kernels match the PyTorch form within
+1.8e-6 and choose the same rows. Not yet compiled or timed on a GPU:
+the queue runs the GPU tests of the kernels and the cache after the
+multigate ladder, then the factorial goes on with them. Softpick still
+has no kernel, so the eight design points with B stay slow.
+Confound to keep in mind: f00101 ran on the PyTorch form, every later
+design point with C on the kernels; the two agree to float tolerance on
+the CPU, and bfloat16 rounding differs between them.
