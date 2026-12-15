@@ -6665,3 +6665,39 @@ has no kernel, so the eight design points with B stay slow.
 Confound to keep in mind: f00101 ran on the PyTorch form, every later
 design point with C on the kernels; the two agree to float tolerance on
 the CPU, and bfloat16 rounding differs between them.
+
+### Storage or flow: two tests chosen by the person (15/12 15:45)
+
+The person chose two of the three tests of the storage and flow frame
+(`docs/knowledge/storage-and-flow.md`): the split of the loss by kind of
+token, and two synthetic tasks. A larger or removed Engram table is
+left for later: the person counts it as a change of settings, not of
+architecture.
+
+**Test 1, the loss split.** The width-256 models at 5 tokens per
+parameter: `cobaye-256-c5-lr008-multigate` against the reference's two
+seeds (`-r2`, `-s1`), every token's loss on the hand-written texts, on
+the laptop's processor. Classes: storage tokens (numbers, capitalized
+names, rare ids above 4,096, tokens inside a word) and flow tokens
+(frequent word starts, tokens whose three-token context already appeared
+in the text).
+- The frame predicts the gain per flow token at least 1.5 times the gain
+  per storage token, and the flow tokens' share of the gain above their
+  share of the loss.
+- Refutes it: a gain per storage token equal to or above the gain per
+  flow token, beyond the spread between the two reference seeds.
+- Reads as neither: each class gains in proportion to its loss (a speed
+  gain spread evenly, which 5 tokens per parameter makes likely).
+
+**Test 2, two synthetic tasks.** Tiny models, with and without
+multi-gate residuals (4 streams), at two widths.
+- A storage task: synthetic biographies, each a few facts, too many to
+  hold. The frame predicts the bits stored per parameter equal with and
+  without gates, within 10%. Refutes it: gates raise them beyond 10%.
+- A flow task: chains of pointers to follow over k hops, few facts. The
+  frame predicts gates reach a higher accuracy at equal parameters for
+  k of 2 and more, and a gap that grows with k. Refutes it: no gain,
+  or a gain that does not grow with k.
+If the gates help the flow task and not the storage task, the frame
+stands for this part and says it acts on flow; if they help both, the
+split into two resources does not describe them.
