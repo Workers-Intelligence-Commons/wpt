@@ -38,22 +38,22 @@ CASES = {
     "machine-line": ("static const int table[] = {\n" + ", ".join(str(n % 256) for n in range(400)) + ",\n};\n",
                      [", ".join(str(n % 256) for n in range(400)) + ",\n"],
                      "| 1 | 2 | 3 |\n" + "the quick brown fox, " * 100 + "\n"),
-    "issue-template-comment": (REPOSITORY, ["<!-- Thanks for helping! -->"],
-                               "=== docs/guide.md\n<!-- a note for the editors -->\nText.\n"),
     "license-file": (REPOSITORY, ["=== LICENSE\nPermission is hereby granted.\n"],
                      "=== docs/licensing.md\nWhich license to choose.\n"),
     "link-target": ("Read [the facts](<https://www.example.org/facts>) today.",
                     ["[", "](<https://www.example.org/facts>)"],
                     "```\n[x](https://example.org)\n```\nSee [note 1] and https://example.org."),
     "internal-link": ("As [Table 1](#T1) shows.", ["[", "](#T1)"], "As Table 1 [above] shows (#1)."),
-    "reference-line": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n",
-                       ["7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n"],
-                       "7. The seventh point.\n- An arrow ↑ inside a line.\n"),
+    "reference-arrow": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n",
+                        ["↑ ", "↑ "], "7. The seventh point.\n- An arrow ↑ inside a line.\n"),
     "url": ("See https://www.example.org/a and www.example.org.", ["https://www.example.org/a", "www.example.org."],
             "No address here, only words."),
     "navbox-line": ("Towns\nAlba · Bera · Cora · Dena · Ella · Fara · Gina\n",
                     ["Alba · Bera · Cora · Dena · Ella · Fara · Gina\n"],
                     "- Alba\n- Bera\nA · B · C\n"),
+    "navbox-links": ("| - v - t - e Ariana Grande songs |  |\n|---|---|\n| - п - о - р Города |  |\n",
+                     ["- v - t - e ", "- п - о - р "],
+                     "| - 1 - 2 - 3 |\n| - Jan - Feb - Mar |\n| - ۱ - ۲ - ۳ |\nA - b - c - d\n"),
     "template-residue": ("[image] [image] v • d • r\nGminaSHORTDESC:Gmina\n"
                          "Unincorporated community in Ohioشابلون:SHORTDESC:Unincorporated community in Ohio\n",
                          ["v • d • r", "SHORTDESC:Gmina", "شابلون:SHORTDESC:Unincorporated community in Ohio"],
@@ -116,8 +116,9 @@ CASES = {
                                  "[Rules and Regulations]\n[Pages 49596-49600]\n[FR Doc No: 2020-15668]\n",
                                  "0\n", "[FR Doc. 2020-15668 Filed 8-13-20; 8:45 am]\nBILLING CODE 6560-50-P\n"],
                                 "Scores\n0\n1\n[Docket No. 1]\n"),
-    "dot-leader": ("6-May-10......  IL   Galesburg......\n", ["......", "......"],
-                   "And then.... nothing. Wait...\nChapter 1........23\n"),
+    "dot-leader": ("4. Independent Entity Variations............. 139\nPreface.......vii\n",
+                   [".............", "......."],
+                   "And then.... nothing. Wait...\nI use: ............\n> ..........\nq900.....  it may be\n"),
     "rule-line": ("[FR Doc No: 1]\n\n----------------------------------------\n\n  ---- ----- ---\n",
                   ["----------------------------------------\n", "  ---- ----- ---\n"],
                   "A Title\n==========\n\n* * * * *\n```\n----------\n```\n"),
@@ -178,6 +179,21 @@ def test_a_commit_message_that_holds_a_dash_line_keeps_it_and_the_patch_begins_a
     for tail in (patch, no_stat):
         text = message + tail
         assert [text[start:end] for start, end in BY_NAME["git-patch"].find(Text(text))] == [tail]
+
+
+def test_a_table_whose_rows_fill_every_column_is_closed_up_and_one_with_an_empty_cell_is_left_whole():
+    """In the shape of the research papers' tables: a full table reads the same once its spaces are closed up and its
+    dash line gone; in one whose row leaves a column empty, only the alignment says where each value belongs."""
+    full = ("Mean values.\n  Language     Original      SEI\n  ------------ ------------- -----\n"
+            "  C            35.9 (36.7)   10.5\n  Rust         43.0 (43.3)   15.8\nThe index.\n")
+    gapped = ("Effects.\n                     Patients   Controls   Statistics\n"
+              "  ------------------ ---------- ---------- ------------\n"
+              "  Old/new hits       CR         34.21      0.057\n  PDW                34.90      10.13\n\n"
+              "  False alarms       CR         6.21       0.202\nThe effect.\n")
+    for rule in ("table-padding", "rule-line"):
+        assert BY_NAME[rule].find(Text(full)) != []
+        assert BY_NAME[rule].find(Text(gapped)) == []
+    assert BY_NAME["rule-line"].find(Text(full + gapped)) == [(full.index("  ---"), full.index("  C "))]
 
 
 def test_the_rules_that_are_counted_only_are_those_the_decisions_name():

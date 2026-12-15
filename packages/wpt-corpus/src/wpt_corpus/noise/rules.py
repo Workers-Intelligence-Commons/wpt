@@ -228,21 +228,6 @@ one run of base64 of 1,000 characters or more: byte arrays and blobs, inside cod
 that hold words, and every line of numbers shorter than that, a table's rows among them."""
 
 
-def issue_template_comment(text: Text):
-    """An HTML comment `<!-- ... -->` in a repository's `.github/` files: the instructions of issue and pull request
-    templates. Keeps the comments of every other file."""
-    spans = []
-    for start, end, path in text.sections:
-        if path.startswith(".github/"):
-            # a <!-- after the file's last --> reads to the file's end: it is not tried
-            last = text.text.rfind("-->", start, end)
-            spans += [one.span() for one in _COMMENT.finditer(text.text, start, last + 3)] if last >= 0 else []
-    return spans
-
-
-_COMMENT = re.compile(r"<!--.*?-->", re.S)
-
-
 def license_file(text: Text):
     """A repository's license file (LICENSE, LICENCE, COPYING), its `=== ` line with it. Counted only: the same
     license text in many repositories is a matter for the whole depot, not for one text."""
@@ -274,9 +259,10 @@ internal_link = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(#[^)\s]*\)", "
 internal_link.__doc__ = """A link to a place of the same document, `[Table 1](#T1)`: its `[` and its `](#T1)`, the
 link's text kept. Keeps links in code."""
 
-reference_line = _lines(r"^[ \t]*+(?:\d+\.|[-*])?[ \t]*+↑.*$", "↑")
-reference_line.__doc__ = """A reference of an encyclopedia article: a line that begins with `↑`, numbered or listed
-(`7. ↑ ...`, `- ↑ ...`). Keeps every other numbered or listed line."""
+reference_arrow = _matches(r"^[ \t]*+(?:\d+\.|[-*])?[ \t]*+(↑[ \t]*+)", "↑", flags=re.M, group=1)
+reference_arrow.__doc__ = """The `↑` that opens a reference of an encyclopedia article (`7. ↑ ...`, `- ↑ ...`), the
+spaces after it with it: the link back to where the article cites it. Keeps the reference, and an arrow inside a
+line."""
 
 url = _matches(r"\b(?:https?://|www\.)[^\s<>()\]]+", ("http", "www."), skip=())
 url.__doc__ = """A web address, bare or inside a link. Counted only: an address can be what a text is about, in
@@ -285,6 +271,12 @@ code above all."""
 navbox_line = _lines(r"^(?=(?:.*? [·•] ){5}).*$", (" · ", " • "))
 navbox_line.__doc__ = """A navigation box: a line with five ` · ` or ` • ` separators or more. Keeps lists written as
 one item per line, and lines with fewer separators."""
+
+navbox_links = _matches(r"^\|[ \t]*+(-[ \t]++[^\W\d_][ \t]++-[ \t]++[^\W\d_][ \t]++-[ \t]++[^\W\d_][ \t]++)",
+                        "| - ", flags=re.M, group=1)
+navbox_links.__doc__ = """The links that open a navigation box's title, three single letters listed at a table row's
+start (`| - v - t - e Songs |`, `| - п - о - р ...`): view, talk, edit, in the article's language. Keeps the title,
+and rows that list numbers or words (`| - 1 - 2 - 3`, `| - Jan - Feb - Mar`)."""
 
 def _residue(text: str, one) -> tuple[int, int] | None:
     """The span of a template's residue: `v • d • r` unless a word goes on before it; `SHORTDESC:` to its line's end,
@@ -520,9 +512,10 @@ def _padding(text: str, one) -> tuple[int, int] | None:
     return None
 
 
-table_padding = _matches(r" {3,}", "   ", skip=("code", "math"), keep=_padding)
+table_padding = _matches(r" {3,}", "   ", skip=("code", "math", "gapped_tables"), keep=_padding)
 table_padding.__doc__ = """Padding inside a line: of a run of three spaces or more between two words, all but two
-spaces, so that cells stay apart. Keeps the indent at a line's start, and code."""
+spaces, so that cells stay apart. Keeps the indent at a line's start, a table with an empty cell
+(Text.gapped_tables), and code."""
 
 
 # Logs
@@ -559,9 +552,10 @@ def federal_register_header(text: Text):
     return outside(merged(spans), text.code)
 
 
-dot_leader = _matches(r"(?<!\.)\.{5,}+(?=[ \t]|$)", ".....", flags=re.M)
-dot_leader.__doc__ = """Leader dots, five or more before a space or a line's end (`Galesburg......  IL`). Keeps an
-ellipsis, dots glued to the next word, and code."""
+dot_leader = _matches(r"(?<!\.)\.{5,}+(?=[ \t]*+(?:\d++|[ivxlcdm]++|[IVXLCDM]++)[ \t]*+$)", ".....", flags=re.M)
+dot_leader.__doc__ = """The leader dots of a table of contents, five or more between an entry and its page number at
+the line's end (`Variations............. 139`, `Preface...... vii`). Keeps the number, an ellipsis, dots at a line's
+end or before a word (a blank to fill in, a cut in a poem, a pause in a chat), and code."""
 
 
 _RULE = re.compile(r"^[ \t]*+(?=(?:[ \t]*+[-=_]){10})[-=_](?:[ \t]*+[-=_])*+[ \t]*+$", re.M)
@@ -569,7 +563,8 @@ _RULE = re.compile(r"^[ \t]*+(?=(?:[ \t]*+[-=_]){10})[-=_](?:[ \t]*+[-=_])*+[ \t
 
 def rule_line(text: Text):
     """A line drawn with `-`, `=` or `_`, ten characters or more, spaces allowed (`----- ---- --`). Keeps the
-    underline of a heading (a line of one character right under a line of text), `* * *` breaks, and code."""
+    underline of a heading (a line of one character right under a line of text), `* * *` breaks, the dash line of a table with an empty cell
+    (Text.gapped_tables), and code."""
     if not _has(text.text, ("-----", "=====", "_____")):
         return []
     spans = []
@@ -580,7 +575,7 @@ def rule_line(text: Text):
         if " " not in line and "\t" not in line and len(set(line)) == 1 and previous.strip():
             continue
         spans.append((one.start(), _line_end(text.text, one.end())))
-    return outside(merged(spans), text.code)
+    return outside(outside(merged(spans), text.code), text.gapped_tables)
 
 
 
@@ -784,13 +779,13 @@ RULES = (
     Rule("git-header", True, git_header),
     Rule("generated-file", True, generated_file),
     Rule("machine-line", True, machine_line),
-    Rule("issue-template-comment", True, issue_template_comment),
     Rule("license-file", False, license_file),
     Rule("link-target", True, link_target),
     Rule("internal-link", True, internal_link),
-    Rule("reference-line", True, reference_line),
+    Rule("reference-arrow", True, reference_arrow),
     Rule("url", False, url),
     Rule("navbox-line", True, navbox_line),
+    Rule("navbox-links", True, navbox_links),
     Rule("template-residue", True, template_residue),
     Rule("wikidata-pencil", True, wikidata_pencil),
     Rule("image-placeholder", True, image_placeholder),

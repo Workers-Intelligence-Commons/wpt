@@ -9,6 +9,7 @@ pairs with end excluded, and the regions some rules leave alone.
     Text.code                   fenced code blocks, and the files of a repository that are not prose
     Text.math                   TeX between dollars, and \\[ ... \\] holding a TeX command
     Text.sections               a repository's files: (start, end, path), its `=== path` line first
+    Text.gapped_tables          the tables drawn with spaces whose columns a row leaves empty (_gapped_tables)
     Text.part                   the part (GIT_PARTS) of the history file a piece begins in, None for any other
 
 A piece of a long repository text that begins inside a file has no `===
@@ -105,6 +106,44 @@ def last_file(text: str | bytes, start: int = 0, end: int | None = None) -> tupl
     return None
 
 
+# a table's dash line (pandoc's simple and multiline tables): a run of dashes for each column, spaces between them
+_DASHES = re.compile(r"^[ \t]*+-++(?:[ \t]++-++)++[ \t]*+$", re.M)
+_RUN = re.compile(r"-+")
+
+
+def _gapped_tables(text: str) -> list[tuple[int, int]]:
+    """The spans of the tables drawn with spaces in which a line leaves a column empty: a dash line, with the lines
+    that begin with a space or a tab right above and right below it (a blank line between rows too, and a closing
+    line of dashes), each column the place of one run of dashes. Only the alignment says where such a table's
+    values belong: the rules that close up its spaces leave it whole."""
+    spans, reached = [], 0  # reached: the end of the last table read, whose later dash lines are its own
+    for dashes in _DASHES.finditer(text):
+        if dashes.start() < reached:
+            continue
+        columns = [one.span() for one in _RUN.finditer(dashes.group())]
+        start = dashes.start()
+        while start > reached:  # the header: the lines right above that begin with a space or a tab
+            above = text.rfind("\n", 0, start - 1) + 1
+            if above < reached or text[above:above + 1] not in (" ", "\t") or not text[above:start - 1].strip():
+                break
+            start = above
+        end = dashes.end()
+        while end < len(text):  # the rows, through one blank line between them
+            after = end + 1
+            if text[after:after + 1] == "\n":
+                after += 1
+            line_end = text.find("\n", after)
+            line_end = len(text) if line_end < 0 else line_end
+            if text[after:after + 1] not in (" ", "\t") or not text[after:line_end].strip():
+                break
+            end = line_end
+        reached = end
+        lines = [line for line in text[start:end].split("\n") if line.strip() and not set(line.strip()) <= {"-", " "}]
+        if any(not line[begin:stop].strip() for line in lines for begin, stop in columns):
+            spans.append((start, end))
+    return merged(spans)
+
+
 def size(spans) -> int:
     return sum(end - start for start, end in merged(spans))
 
@@ -117,7 +156,7 @@ class Text:
         self.text = text
         self.opening = opening
         self.part = opening[1] if opening and opening[0] is not None else None
-        self._code = self._math = self._sections = None
+        self._code = self._math = self._sections = self._gapped = None
 
     @property
     def sections(self) -> list[tuple[int, int, str]]:
@@ -147,6 +186,12 @@ class Text:
                 spans += [(start, end) for start, end, path in sections if not path.lower().endswith(PROSE)]
             self._code = merged(spans)
         return self._code
+
+    @property
+    def gapped_tables(self) -> list[tuple[int, int]]:
+        if self._gapped is None:
+            self._gapped = _gapped_tables(self.text) if "--" in self.text else []
+        return self._gapped
 
     @property
     def math(self) -> list[tuple[int, int]]:
