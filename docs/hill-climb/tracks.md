@@ -6638,3 +6638,14 @@ seed each, against the references' three seeds at the same regime.
 The error of one gain is about 0.024 at width 64 (one trial seed against
 three reference seeds), so a difference between the two gains under
 0.03 is not shown; a second seed of each follows if they land close.
+
+### A direction for the architecture: storage and flow (15/12 15:00)
+
+From the person's reading of multigate: a model has two resources,
+storage (about 2 bits per parameter, a floor no architecture lifts at
+equal parameters) and flow (how each token is routed through what is
+stored, from general to specialized). Input-dependent parts act on the
+flow and add almost no storage. Written as a frame with its rival
+readings and what tells them apart in `docs/knowledge/storage-and-flow.md`.
+The multigate ladder above and the factorial at two widths are its
+first tests.
