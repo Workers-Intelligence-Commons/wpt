@@ -3529,7 +3529,7 @@ A mistake of mine, caught before it cost a run: the three ablation rows at
 0.032 already stood in `cobaye.json` since 8/12, identical, and I wrote them a
 second time, which the order refuses ("named more than once"). Caught by the
 family's count test in a separate checkout on the training machine
-(`C:\Users\ziede\wpt-llm-check`, made so that tests never run in the
+(a second clone of the repository on the GPU machine, made so that tests never run in the
 worktree the queue switches between commits); the copies are removed. Two
 failures of that test run are older than today and outside this work: a row
 of another family whose latent does not split into its groups, and a test
