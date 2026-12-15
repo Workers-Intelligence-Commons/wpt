@@ -31,6 +31,11 @@ def test_glu_mixes_each_row_s_activations_by_its_own_weights_under_situ_glu_s_ca
                           4 * torch.tanh(gate / 4) * torch.sigmoid(gate) * 25 * torch.tanh(mixed / 25))
 
 
+def test_glu_gives_up_s_type_when_the_mix_comes_in_another():
+    gate, up = torch.randn(3, 5).bfloat16(), torch.randn(3, 5).bfloat16()
+    assert glu(gate, up, torch.rand(3, 3)).dtype == torch.bfloat16  # the down projection's kernel takes one type
+
+
 def test_without_mixing_the_model_and_its_config_are_as_before_it_existed():
     model, named = built(), built(mixed_activations=1)
     assert "mixed_activations" not in named.config.numbers()

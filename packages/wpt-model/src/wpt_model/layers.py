@@ -64,11 +64,13 @@ def glu(gate, up, mix=None):
     2605.26647, its Eq. 8): the up branch's identity becomes
     sum_k mix_k sigma_k(up), capped as SiTU-GLU caps it, so one unit's
     output still never exceeds 100. No kernel computes the mixed form: it
-    runs in PyTorch, which torch.compile fuses where it compiles."""
+    runs in PyTorch, which torch.compile fuses where it compiles. The
+    result has up's type whatever mix's, since the down projection's
+    kernel takes its two operands in one type."""
     if mix is None:
         return situ_glu(gate, up)
     mixed = sum(mix[..., k, None] * activation(up) for k, activation in enumerate(MIXED_ACTIVATIONS[:mix.shape[-1]]))
-    return 4 * torch.tanh(gate / 4) * torch.sigmoid(gate) * (25 * torch.tanh(mixed / 25))
+    return (4 * torch.tanh(gate / 4) * torch.sigmoid(gate) * (25 * torch.tanh(mixed / 25))).to(up.dtype)
 
 
 _situ = None  # situ_kernels.situ_glu once imported, False where it does not import
