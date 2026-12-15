@@ -6451,3 +6451,42 @@ perplexity at the sizes the models ship at. So a candidate now needs
 published evidence at 100M parameters or more, and our measure must say
 how its gain moves with width (two widths at least, at 20 tokens per
 parameter), not its value at width 32.
+
+### Five ideas for the Pocket sizes, in one factorial design (15/12 ~11:45)
+
+Chosen by the person: Parallax (2), token-adaptive activations, MoA (3),
+the Forgetting Transformer's forget gate (4), smaller rows for rare
+tokens (5), Softpick (6; queries and keys are already RMS-normalized, so
+QK-norm is in the reference). The DeltaNet hybrid is out. First see on a
+small model that each one trains; then spend the PC, and RunPod if the
+person pays, so that each run teaches as much as it can.
+
+**The person's hypothesis, to test:** Parallax wins at small size because
+when parameters are few, parameters that change the flow with the input
+beat the same fixed matrices for every token. MoA and the forget gate are
+input-dependent too. Predicts: their gains shrink as the width grows,
+while a static change (rare rows, Softpick) keeps its gain or grows.
+
+**Design.** One run per idea against a reference spends a run on one
+effect. A two-level fractional factorial 2^(5-1) of resolution V (16
+runs, the fifth factor set by the product of the other four) estimates
+the five main effects from 8 runs against 8, with every two-way
+interaction unconfounded. Its error on a main effect is σ·√(1/8 + 1/8) =
+σ/2: with the seed spread at width 128 (about 0.015), about 0.008, where
+one run against a reference with 3 seeds gives about 0.017. So 16 runs
+give five effects at twice the precision of 20 one-at-a-time runs, plus
+the ten interactions. It needs the five to combine in any subset: each
+build must accept the others.
+
+**Ladder.** The same 16 runs at widths 64 and 128, 20 tokens per
+parameter, parametrization complete, rate 0.008 (best at 128-c20, and the
+rate held from 128 to 256). The slope of each main effect from 64 to 128
+is what speaks for the Pocket sizes; the values themselves do not. Cost
+measured this week: a 128-c20 run takes 25 minutes, so about 7 hours at
+128 and about 3 at 64 (my estimate, a quarter of the tokens). Only the
+ideas whose gain holds or grows from 64 to 128 go to RunPod, at 256 and
+512, where the same design shrinks to those factors.
+
+**Before:** each build is checked to train on a short run at width 32;
+the memory regression that stops the base at width 128 (stage 8, the
+experts' sort) is repaired, since the ladder runs through 128.
