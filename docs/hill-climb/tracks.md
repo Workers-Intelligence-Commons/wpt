@@ -6442,3 +6442,12 @@ person set memory aside for now):
 The vocabulary of 4,096 (already written, `v4k`, waits for the depot
 server) stays the largest lever on the table's share; nothing runs on that
 server while the person's own job runs there.
+
+**The person's answer (15/12 ~11:30).** Distillation and soft targets are
+already tried: out. Ideas 3 to 5 are real ideas. And the screen at width
+32 optimizes a model of 1M parameters, which says nothing about the
+Pocket sizes: what is wanted is architecture that gives a better
+perplexity at the sizes the models ship at. So a candidate now needs
+published evidence at 100M parameters or more, and our measure must say
+how its gain moves with width (two widths at least, at 20 tokens per
+parameter), not its value at width 32.
