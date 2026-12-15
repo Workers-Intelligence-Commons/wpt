@@ -5,7 +5,8 @@ holds once it is shipped, recorded in its folder's precision.json.
 
 Two groups. "tables" holds the vocabulary tables, every parameter with a
 dimension of vocab_size: the embedding and the output head, or their one
-tied table. "body" holds every other parameter. A folder without the file
+tied table, its rows held in bands with table_bands (wpt_model.bands:
+every band's rows, their projections in the body). "body" holds every other parameter. A folder without the file
 is used at 16 bits everywhere.
 
     read(folder)            the folder's precision, checked
@@ -53,9 +54,12 @@ def bytes_of(bits: int) -> float:
 
 
 def tables(model) -> set[str]:
-    """The names of the parameters of model (a WPT) with a dimension of its vocabulary's size."""
-    size = model.config.vocab_size
-    return {name for name, weight in model.named_parameters() if size in weight.shape}
+    """The names of the parameters of model (a WPT) with a dimension of its vocabulary's size, and with
+    table_bands, those of every band's rows."""
+    size, rows = model.config.vocab_size, {id(one) for one in model.band_rows()}
+    if rows:
+        rows.add(id(model.head.parametrizations.weight.original))  # band 0's
+    return {name for name, weight in model.named_parameters() if size in weight.shape or id(weight) in rows}
 
 
 @torch.no_grad()

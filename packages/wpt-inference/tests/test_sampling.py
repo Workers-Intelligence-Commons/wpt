@@ -76,6 +76,21 @@ def test_rows_written_through_the_cache_get_the_tokens_the_whole_text_gives(rout
         assert differ is None or first is not None, "a token differs although every route is the whole text's"
 
 
+def test_a_model_with_table_bands_writes_from_the_whole_vocabulary():
+    # wpt_model.bands: the rarer half of the ids has rows of its own band; at temperature 1 a random model draws
+    # from both halves, the same tokens again from the same seed
+    torch.manual_seed(0)
+    model = WPT(dataclasses.replace(CONFIG, tied_tables=True, table_bands=(0.5,), table_factor=4)).eval()
+
+    def draw(seed):
+        return list(sample_tokens(model, [1, 2, 3], max_new_tokens=40, temperature=1.0, top_k=None,
+                                  generator=torch.Generator().manual_seed(seed)))
+
+    tokens = draw(7)
+    assert tokens == draw(7) and len(tokens) == 40
+    assert min(tokens) < 25 <= max(tokens) < 50
+
+
 class Recorded(Writer):
     """A writer that keeps the scores each row's tokens are drawn from, by
     the place in the row's text of the token drawn."""

@@ -24,7 +24,8 @@ m_L = n_layer / base_depth:
   and 17 layers found "none" the nearer to flat (docs/hill-climb/tracks.md);
 - the output head reads its input times 1/m_N (muP's output multiplier);
 - the vocabulary's tables (the embedding and the output head, one table
-  when tied; the sentinels' rows of the embedding, ModelConfig.sentinels,
+  when tied, the rows of its bands among it (bands.py), whose
+  projections are hidden matrices; the sentinels' rows of the embedding, ModelConfig.sentinels,
   as an untied embedding's, tied or not) and the tables Engram, spelling and key memory read a few
   rows of take m_N^table_rate_exponent times the order's rate: 0, a
   constant rate, as muP and CompleteP with the output multiplier below;
@@ -183,6 +184,7 @@ def kinds(model):
     head = model.head
     head = head.parametrizations.weight.original if hasattr(head, "parametrizations") else head.weight
     found = {id(head): "tied" if model.config.tied_tables else "vocabulary"}
+    found.update((id(rows), "tied") for rows in model.band_rows())  # rows of the one table, narrower (bands.py)
     if isinstance(model.embedding, torch.nn.Embedding):
         found[id(model.embedding.weight)] = "vocabulary"
     if getattr(model, "sentinels", None) is not None:  # rows of the embedding beyond the vocabulary: an untied

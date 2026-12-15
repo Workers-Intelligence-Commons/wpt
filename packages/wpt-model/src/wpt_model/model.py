@@ -182,6 +182,7 @@ from .engram import Engram, MemoryHead
 from .feedback import Feedback
 from .store import Store
 from . import rebalance, table_parts, transfer
+from .bands import Banded
 from .bag import bag_loss
 from .delta import GatedDeltaNet
 from .loglinear import LogLinearDeltaNet
@@ -716,6 +717,9 @@ class WPT(nn.Module):
         with drawn_as("head"):
             self.head = Head(config.d_model, config.vocab_size, config.logit_cap, config.sigsoftmax,
                              config.head_facets)
+        if config.table_bands:  # the rarer tokens' rows narrower: head.weight the table made of the bands (bands.py)
+            with drawn_as("table-bands"):
+                torch.nn.utils.parametrize.register_parametrization(self.head, "weight", Banded(config))
         with drawn_as("memory-head"):
             self.memory_head = MemoryHead(config) if config.memory_head else None
         self.store = Store(config) if config.store_orders else None  # buffers only, filled when it loads
@@ -899,10 +903,23 @@ class WPT(nn.Module):
         513 + i: what start_table_from_parts and tie_table read."""
         self.merges = [tuple(int(part) for part in merge) for merge in merges]
 
+    def _head_table(self) -> torch.nn.Parameter:
+        """The output head's own parameter: its weight, or what a
+        parametrization (the spelling, the bands) makes its weight from."""
+        parametrized = torch.nn.utils.parametrize.is_parametrized(self.head, "weight")
+        return self.head.parametrizations.weight.original if parametrized else self.head.weight
+
+    def band_rows(self) -> list[torch.nn.Parameter]:
+        """The rows of the table's bands after the first (bands.py), none without table_bands."""
+        return list(self.head.parametrizations.weight[0].rows) if self.config.table_bands else []
+
     def tables(self) -> list[torch.nn.Parameter]:
         """The vocabulary's tables, each (vocab_size, d_model): the output
         head's and the embedding's, once when they are tied."""
-        head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
+        if self.config.table_bands:
+            raise ValueError("table_bands: the rarer rows are narrower than the table, and the rows made from their "
+                             "parts (table_parts) need every row of the table's width")
+        head = self._head_table()
         return [head] if self.config.tied_tables else [head, self.embedding.weight]
 
     def _merges(self):
@@ -1838,11 +1855,12 @@ class WPT(nn.Module):
     def optimizer_roles(self):
         """(name, parameter, role, view) for every parameter, by the rule of
         optimizer.roles, with the embedding and the output head among the
-        "vector" ones (AdamW)."""
-        head = (self.head.parametrizations.weight.original if self.config.spelling == "both" else self.head.weight)
+        "vector" ones (AdamW), the rows of the table's bands with them."""
+        head = self._head_table()
         embedding = head if self.config.tied_tables else self.embedding.weight
         sentinels = () if self.sentinels is None else (self.sentinels.weight,)  # rows of the embedding, as its own
-        return roles(self, (embedding, head, *sentinels))
+        # the bands' rows are rows of the table; their projections are matrices
+        return roles(self, (embedding, head, *sentinels, *self.band_rows()))
 
     def optimizer_scales(self, rebalance_rate=0.0, lr=None):
         """{id(parameter): (rate, weight decay, epsilon)}: what the

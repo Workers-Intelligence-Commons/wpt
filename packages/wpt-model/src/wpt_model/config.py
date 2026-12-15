@@ -9,6 +9,7 @@ import json
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
+from . import bands
 from .attention import ROPE_DIMS
 from .multigate import forget_bias
 
@@ -33,6 +34,8 @@ FUSIONS = ("concat", "sum")  # how the branches' outputs become one (model.Fusio
 FEEDBACK = {"feedback": False}
 # the log-linear Gated DeltaNet's settings (loglinear.py), each with its value when it is off
 LOGLINEAR = {"loglinear_layers": (), "loglinear_mode": "forward"}
+# the narrower rows of the rarer tokens of the one vocabulary table (bands.py), each with its value when it is off
+TABLE_BANDS = {"table_bands": (), "table_factor": 4}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -187,6 +190,10 @@ class ModelConfig:
                                    # summed over sqrt(branches), with no projection (its projection-free control)
     feedback: bool = False  # latent feedback (Full-bandwidth transformer, arXiv 2608.08888; feedback.py): a pass may
                             # read, at each token, the top state of the token before, gated by the token's embedding
+    # the rarer tokens' rows of the one vocabulary table made narrower (bands.py); each off at its value in TABLE_BANDS
+    table_bands: tuple = ()  # the edges of the bands of ids, each a share of the vocabulary, rising: band k, from
+                             # edge k on, has rows of d_model / table_factor^k projected to d_model; (): one band
+    table_factor: int = 4  # how many times narrower each band's rows are than the band's before
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -194,6 +201,7 @@ class ModelConfig:
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         object.__setattr__(self, "parallax", tuple(self.parallax))
         object.__setattr__(self, "loglinear_layers", tuple(self.loglinear_layers))
+        object.__setattr__(self, "table_bands", tuple(self.table_bands))
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
         if self.multiplied is not None:
@@ -206,7 +214,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR, *TABLE_BANDS)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -302,6 +310,7 @@ class ModelConfig:
         problems += self._memory_problems()
         problems += self._grow_problems()
         problems += self._feedback_problems()
+        problems += self._band_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
 
@@ -319,6 +328,17 @@ class ModelConfig:
             problems.append("future_summary_weight must be above 0 (future_summary 0 turns the head off)")
         if type(self.future_summary_idf) is not bool:
             problems.append("future_summary_idf must be true or false")
+        return problems
+
+    def _band_problems(self):
+        """Why table_bands cannot go with the rest of the config."""
+        if not self.table_bands:
+            return [f"{key} is read only with table_bands" for key, off in TABLE_BANDS.items()
+                    if key != "table_bands" and getattr(self, key) != off]
+        problems = bands.problems(self.vocab_size, self.d_model, self.table_bands, self.table_factor)
+        if not self.tied_tables:
+            problems.append("table_bands narrows the rows of the one table the input and the output share: "
+                            "tied_tables")
         return problems
 
     def _sentinel_problems(self):
@@ -692,12 +712,14 @@ class ModelConfig:
         loop (LOOP_RULES), of the parametrization (TRANSFER), of the
         multipliers (MULTIPLIERS), of Future Summary Prediction
         (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
-        (BRANCHES), of latent feedback (FEEDBACK) and of the log-linear
-        layers (LOGLINEAR), rebalance, residual_streams, attention_start,
-        sentinels, parallax and window_memory left out where they are off,
+        (BRANCHES), of latent feedback (FEEDBACK), of the log-linear
+        layers (LOGLINEAR) and of the table's bands (TABLE_BANDS),
+        rebalance, residual_streams, attention_start, sentinels, parallax
+        and window_memory left out where they are off,
         so a model that uses none of them is described as before they
         existed."""
-        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR}
+        off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR,
+               **TABLE_BANDS}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)
