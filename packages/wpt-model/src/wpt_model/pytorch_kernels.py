@@ -64,8 +64,8 @@ Row j's scaled score for a query at position i then gets c_i - c_j,
 c_i read at the query's position (the last row for a padding query past
 the table). The gradient of a score's bias goes to c_i with its sign and
 to c_j against it, so dL/dc_i = sum_j dL/dz_ij and dL/dc_j = -sum_i
-dL/dz_ij. The exact layer's choice reads the gated weights. Only this
-form computes it: kernels.py sends its calls here.
+dL/dz_ij. The exact layer's choice reads the gated weights. This form and
+the Triton form compute it; kernels.py sends the other forms' calls here.
 
 This form computes in FP32 from inputs in any dtype, one block of queries
 at a time, in the forward and the backward pass, so memory holds one
@@ -78,6 +78,7 @@ import torch
 from torch.utils.weak import WeakIdKeyDictionary
 
 NAME = "PyTorch"
+FORGET = True  # computes the forget gate's bias (kernels.py)
 BLOCK_VALUES = 1 << 24  # scores or gathered values per block of queries: 64 MiB in FP32
 
 
