@@ -6271,3 +6271,83 @@ change: its 2.587 against delta's 2.567, 2.536 and 2.573 says the
 hierarchy adds nothing over delta at 5 tokens per parameter. Predicted:
 within ±0.03 of `-winners`. Below it by more than 0.03 would mean the
 hierarchy helps once the other two are there.
+
+### Read 15/12 10:45: the night's queue
+
+**I WAS WAITING, in effect: queue 10 ended at 07:50 and the GPU stood
+idle until 10:50.** The night's queue held no work past the width-256
+sweep; it should have held the next measures before I stopped.
+
+Width 128, 5 tokens per parameter, against the base (2.959 written /
+2.156 held-out, seeds 2.928 and 2.945):
+
+- `-short` (windows of 128 to 1,024 only): **2.803 / 2.079**, better by
+  0.156. Predicted about 2.6: **refuted in size.** The long stages cost
+  the base about 0.16, a third of the winners' 0.45; the rest of their
+  gain is not the stall. Confound: its texts are read with 1,024 tokens
+  of context at most.
+- `-winners` (multi-gate, Poisson, delta): **2.514 / 1.703.** Predicted
+  about 2.50, no better than multi-gate alone (2.504 and 2.495 on its
+  seeds): **confirmed.** The three gains do not add. Its curve leaves the
+  base's from update 96, earlier than any of the three alone.
+- `-winners-loglinear`: **2.536 / 1.726**, within 0.03 of `-winners` as
+  predicted: the hierarchy adds nothing.
+- `-parallax-r3`: **2.566 / 1.781**, "better": a fifth change of the
+  attention or residual path that gains about 0.4.
+- `-ssa-r3`: 2.992 / 2.221, "worse" by 0.03 to 0.07.
+- `-latentthoughts-r2`: 3.093 / 2.285, "worse" by 0.13.
+- `-multipliers` seeds 1 and 2: out of memory again, in the sort of the
+  expert dispatch (512 MiB asked, 105 MiB free), at the fixed commit; the
+  screen's first run fit. Not run again: multipliers lean worse at width
+  32 already.
+
+Width 32, 100 tokens per parameter, against `0309` (2.5047 / 1.8102),
+the four losers, with their predictions:
+
+- superposition **2.794** (+0.29): predicted within ±0.02, **refuted**:
+  it loses as much as at 5 tokens per parameter, so the cause is in the
+  idea, not the regime. Its hypothesis is replaced in training-recipe.md.
+- MuonGS **2.545** (+0.040): predicted within ±0.02, refuted mildly: it
+  loses less than at 5 tokens per parameter (+0.04 against +0.05), so
+  the regime is not the cause either.
+- latent feedback (full bandwidth) **2.517** (+0.012): within ±0.02,
+  confirmed: its loss shrinks from +0.06 to +0.01 with ten times the
+  tokens per parameter.
+- branches **2.568** (+0.063): predicted +0.01, refuted: they lose more
+  at width 32, where depth binds even less.
+
+Width 256, 5 tokens per parameter, rate sweep (one seed each): 0.008
+**1.997** / 1.272, 0.016 **2.002** / 1.278, 0.032 2.030, 0.064 2.589,
+0.128 2.905. The best rate is flat from 0.008 to 0.016 at width 256, as
+0.016 is at width 128: under parametrization complete the rate transfers
+from 128 to 256 within a factor of 2. The base at width 256 shows no
+stall: its validation loss falls at every stage, over 1,072 updates
+against 272 at width 128.
+
+**What the five winners share.** Multi-gate, Poisson, delta, loglinear
+(which is delta with levels) and parallax all change how a position reads
+others or its own embedding; the eight that lost change the optimizer,
+the objective or the schedule. Their gains do not add. At width 256 the
+base needs no cure: same tokens per parameter, four times the updates.
+Two readings remain: (a) the gain is a gain of updates, the winners
+learning in 272 updates what the base needs more for, and it shrinks as
+the updates grow, at any width; (b) it is a gain of small width, where
+one head pair of 128 dimensions reads positions badly.
+
+Queue 11, written before it runs:
+
+1. `128-c5-lr016` again at the current commit (`-r2`): the negative
+   control after two days of merges. Predicted 2.96 ± 0.03. If it lands
+   near 2.5, the winners' gains are a fault of the instrument and
+   everything above is void.
+2. `256-c5-lr008-multigate` against `256-c5-lr008`: predicted under (a)
+   a gain of 0.05 to 0.15 (a quarter of the updates' shortfall); under
+   (b) under 0.03. Above 0.3 would refute both: the gain then holds at 5
+   tokens per parameter whatever the width.
+3. `256-c5-lr008` seed 1: the spread at width 256, which item 2 needs
+   for a verdict.
+
+Work beside the GPU: rewrite superposition's and branches' hypotheses in
+training-recipe.md; write the rate transfer in settings-that-transfer.md;
+write the winners' shared cause and the short-window result in
+layer-changes.md.
