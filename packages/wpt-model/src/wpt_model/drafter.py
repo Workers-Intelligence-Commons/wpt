@@ -148,7 +148,8 @@ class DrafterLayer(nn.Module):
         injected = a.entries(context.to(h.dtype), context_positions)
         table = torch.cat([block, injected.to(block.dtype)], 1)
         c = a.head_dim
-        o = dense_attention(a.queries(h, positions), table[..., :c], table[..., c:], a.sink, visible, c ** -0.5)
+        o = dense_attention(a.queries(h, positions), table[..., :c], table[..., c:], a.sink, visible, c ** -0.5,
+                            **a.picking)
         return a.output(o, h)
 
     def feed(self, h, ids, collect):

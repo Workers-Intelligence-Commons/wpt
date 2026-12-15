@@ -127,6 +127,7 @@ def model(**changes):
                                      {"hash_layers": 0}, {"rebalance": True}, {"multipliers": "vector"},
                                      {"residual_streams": 4, "residual_groups": 12},
                                      {"attention_start": "poisson"}, {"parallax": ["window", "exact", "sparse"]},
+                                     {"softpick": True, "parallax": ["window", "exact", "sparse"]},
                                      {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
 def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the

@@ -204,6 +204,101 @@ def test_sparse_attention_and_its_gradients_follow_the_formula(monkeypatch, own)
     assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(got, want))
 
 
+# -- Softpick's form (softpick.py), against the paper's formula --
+
+def softpick_by_formula(x):
+    """Softpick's weights of the scores x (..., n), the paper's Eq. 2 (arXiv
+    2504.20966) with m the largest score and its epsilon 1e-6."""
+    m = x.amax(-1, keepdim=True)
+    shifted = (x - m).exp() - (-m).exp()
+    return torch.relu(shifted) / (shifted.abs().sum(-1, keepdim=True) + 1e-6)
+
+
+def picked_by_formula(z, keys, values, probe=None, sink=None):
+    """One query's output (H, c) over keys and values (n, c): Softpick's
+    weights of its scores z (H, n), with sink (H,) as one more column of
+    zero value, corrected by the probe (H, c) as attention.py says."""
+    weights = softpick_by_formula(z if sink is None else torch.cat([z, sink[:, None]], -1))[:, :z.shape[-1]]
+    if probe is not None:
+        r = probe @ keys.T
+        weights = weights * (1 + (weights * r).sum(-1, keepdim=True) - r)
+    return weights @ values
+
+
+@pytest.mark.parametrize("extra", ["", "own", "probe"])
+def test_softpick_exact_attention_and_its_gradients_follow_the_paper_s_formula(monkeypatch, extra):
+    # in blocks of a few queries; the rows chosen are those of the largest Softpick weight over the heads, compared
+    # by their scores since rows of weight 0 tie
+    from wpt_model import softpick
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 3 * 50)
+    q, k, v, _, positions = inputs(T=30, N=50)
+    own = own_inputs(2, 30, 16) if extra == "own" else None
+    probe = probes(2, 30, 3, 16) if extra == "probe" else None
+    out, chosen = softpick.exact_attention(q, k, v, positions, 0.3, 5, 8, own, probe)
+    expected = torch.zeros_like(out)
+    for b in range(2):
+        for t in range(30):
+            p = int(positions[b, t])
+            keys, values = own_rows(k, v, own, b, t, p)
+            z = (q[b, t] @ keys.T) * 0.3
+            expected[b, t] = picked_by_formula(z, keys, values, None if probe is None else probe[b, t])
+            far = p + 1 - 8
+            score = softpick_by_formula(z)[:, :far].amax(0)
+            got = chosen[b, t][chosen[b, t] >= 0]
+            assert torch.equal(score[got].sort().values, score.topk(min(5, far)).values.sort().values)
+    assert torch.allclose(out, expected, atol=1e-5)
+    weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1))
+    leaves = (q, k, v, *(own or ()), *(() if probe is None else (probe,)))
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
+
+
+@pytest.mark.parametrize("extra", ["", "own", "probe"])
+def test_softpick_sparse_attention_and_its_gradients_follow_the_paper_s_formula(monkeypatch, extra):
+    # the sink is one more column of zero value, whose score learns
+    from wpt_model import softpick
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 12 * 16)
+    q, k, v, sink, positions = inputs(T=30, N=50)
+    own = own_inputs(2, 30, 16) if extra == "own" else None
+    probe = probes(2, 30, 3, 16) if extra == "probe" else None
+    generator = torch.Generator().manual_seed(2)
+    idx = torch.stack([torch.stack([torch.randperm(int(p) - 4, generator=generator)[:6]
+                                    if int(p) >= 10 else torch.full((6,), -1) for p in row]) for row in positions])
+    idx[:, ::3, -2:] = -1
+    out = softpick.sparse_attention(q, k, v, sink, idx, positions, 0.3, 5, own, probe)
+    expected = torch.zeros_like(out)
+    for b in range(2):
+        for t in range(30):
+            p = int(positions[b, t])
+            rows = sorted({int(i) for i in idx[b, t] if i >= 0} | set(range(max(0, p - 5 + 1), p + (own is None))))
+            keys, values = k[b, rows], v[b, rows]
+            if own is not None:
+                keys, values = torch.cat([keys, own[0][b, t, None]]), torch.cat([values, own[1][b, t, None]])
+            expected[b, t] = picked_by_formula((q[b, t] @ keys.T) * 0.3, keys, values,
+                                               None if probe is None else probe[b, t], sink)
+    assert torch.allclose(out, expected, atol=1e-5)
+    weights = torch.randn(out.shape, generator=generator)
+    leaves = (q, k, v, sink, *(own or ()), *(() if probe is None else (probe,)))
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
+
+
+def test_softpick_weights_are_never_below_zero_and_sum_to_at_most_one():
+    # over scores far above and below zero, columns not read among them: finite, a column not read weighs nothing,
+    # a row of scores all below zero weighs nothing anywhere, and the paper's formula where it is finite
+    from wpt_model import softpick
+    x = torch.randn(64, 40, generator=torch.Generator().manual_seed(3)) * 60
+    x[::4, 5:20] = float("-inf")
+    x[1] = -x[1].abs() - 1
+    s = softpick.weights(x)
+    assert torch.isfinite(s).all() and (s >= 0).all() and (s.sum(-1) <= 1).all()
+    assert (s[::4, 5:20] == 0).all() and (s[1] == 0).all()
+    small = torch.randn(8, 12, generator=torch.Generator().manual_seed(4))
+    assert torch.allclose(softpick.weights(small), softpick_by_formula(small), atol=1e-6)
+
+
 # -- every kernel module that runs here, against the PyTorch form --
 
 def runnable_kernels():

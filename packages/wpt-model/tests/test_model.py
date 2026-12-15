@@ -32,6 +32,7 @@ def few_chosen(monkeypatch):
 @pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
                                      {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"},
                                      {"parallax": ["window", "exact", "sparse"]},
+                                     {"softpick": True, "parallax": ["window", "exact", "sparse"]},
                                      {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
@@ -860,6 +861,55 @@ def test_a_model_with_parallax_trains_compiled_without_recording_cuda_graphs():
     probed.compile_training()
     plain.compile_training()
     assert probed.compiled and probed.graphs is None and plain.graphs is not None
+
+
+def test_softpick_keeps_the_parameters_changes_the_scores_and_leaves_a_model_without_it_as_it_was(few_chosen):
+    # the same weights with and without Softpick: no parameter more, other scores; off, the config is described
+    # as before the option existed and the model gives the same scores as one that never names it
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, picked = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, softpick=True)).eval()
+    picked.load_state_dict(plain.state_dict())
+    off = WPT(ModelConfig(**config, softpick=False)).eval()
+    off.load_state_dict(plain.state_dict())
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert torch.equal(plain(ids), off(ids)) and not torch.allclose(plain(ids), picked(ids), atol=1e-3)
+    assert "softpick" not in ModelConfig(**config).numbers() and ModelConfig(**config, softpick=True).numbers()[
+        "softpick"] is True
+
+
+def test_a_softpick_model_with_parallax_trains_a_step_and_records_cuda_graphs(few_chosen):
+    # Softpick with Parallax in every kind of layer: a step's gradients reach every kind's queries, sinks and
+    # probes, finite, and an update changes the scores; Softpick alone waits for nothing on the host, so a
+    # compiled training keeps its CUDA graphs
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 300}, softpick=True, parallax=["window", "exact", "sparse"]))
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if ".probe.norm." in name:
+                p.fill_(0.3)
+    ids = torch.randint(50, (2, 301))
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    loss = F.cross_entropy(model(ids[:, :-1]).float().flatten(0, 1), ids[:, 1:].flatten())
+    loss.backward()
+    grads = {name: p.grad for name, p in model.named_parameters() if p.grad is not None}
+    assert all(torch.isfinite(grad).all() for grad in grads.values())
+    for part in ("attention.q.weight", "attention.sink", "attention.probe.weight_r.weight"):
+        assert all(grads[f"layers.{n}.{part}"].abs().sum() > 0 for n in range(5) if f"layers.{n}.{part}" in grads)
+    assert {n for n in range(5) if grads.get(f"layers.{n}.attention.sink") is not None} == {0, 2, 4}
+    optimizer.step()
+    with torch.no_grad():
+        after = F.cross_entropy(model(ids[:, :-1]).float().flatten(0, 1), ids[:, 1:].flatten())
+    assert torch.isfinite(after) and after != loss
+    picked = WPT(ModelConfig(**TINY, softpick=True))
+    picked.compile_training()
+    assert picked.graphs is not None
+
+
+def test_softpick_leaves_window_memory_out():
+    with pytest.raises(ValueError, match="leave softpick out"):
+        ModelConfig(**TINY, softpick=True, window_memory=2)
 
 
 def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():
