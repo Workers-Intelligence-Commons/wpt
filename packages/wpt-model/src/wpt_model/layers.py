@@ -52,6 +52,25 @@ def situ_glu(gate, up):
     return 4 * torch.tanh(gate / 4) * torch.sigmoid(gate) * (25 * torch.tanh(up / 25))
 
 
+# the activations a token mixes on the up branch (Mixture of Activations, arXiv 2605.26647: its Type-II dictionary
+# K_G in the paper's order; LeakyReLU's slope is PyTorch's 0.01, which the paper leaves open)
+MIXED_ACTIVATIONS = (lambda u: u, lambda u: F.gelu(u), F.silu, F.relu, F.leaky_relu, lambda u: F.relu(u) ** 2,
+                     torch.tanh)
+
+
+def glu(gate, up, mix=None):
+    """situ_glu, or with mix (..., K), each token's weights of the first K
+    MIXED_ACTIVATIONS, Mixture of Activations' one-sided form (arXiv
+    2605.26647, its Eq. 8): the up branch's identity becomes
+    sum_k mix_k sigma_k(up), capped as SiTU-GLU caps it, so one unit's
+    output still never exceeds 100. No kernel computes the mixed form: it
+    runs in PyTorch, which torch.compile fuses where it compiles."""
+    if mix is None:
+        return situ_glu(gate, up)
+    mixed = sum(mix[..., k, None] * activation(up) for k, activation in enumerate(MIXED_ACTIVATIONS[:mix.shape[-1]]))
+    return 4 * torch.tanh(gate / 4) * torch.sigmoid(gate) * (25 * torch.tanh(mixed / 25))
+
+
 _situ = None  # situ_kernels.situ_glu once imported, False where it does not import
 
 
@@ -166,33 +185,36 @@ class FeedForward(nn.Module):
         for name in ("gate_scale", "up_scale"):
             self.register_buffer(name, torch.ones(hidden) if rebalance else None)
 
-    def hidden(self, x):
-        """The hidden units' outputs, before the down projection."""
+    def hidden(self, x, mix=None):
+        """The hidden units' outputs, before the down projection. mix: each
+        token's weights of the activations it mixes (glu), or None."""
         if self.gate_scale is None:
-            return situ_glu(self.gate(x), self.up(x))
-        return situ_glu(F.linear(x, rescaled(scaled(self.gate), self.gate_scale, 0)),
-                        F.linear(x, rescaled(scaled(self.up), self.up_scale, 0)))
+            return glu(self.gate(x), self.up(x), mix)
+        return glu(F.linear(x, rescaled(scaled(self.gate), self.gate_scale, 0)),
+                   F.linear(x, rescaled(scaled(self.up), self.up_scale, 0)), mix)
 
-    def forward(self, x):
-        return self.down(self.hidden(x))
-
-
-def expert_forward(x, w_gate, w_up, w_down):
-    """One routed expert, whose weights are slices of the stacked tensors."""
-    return F.linear(situ_glu(F.linear(x, w_gate), F.linear(x, w_up)), w_down)
+    def forward(self, x, mix=None):
+        return self.down(self.hidden(x, mix))
 
 
-def grouped_experts(x, ends, w_gate, w_up, w_down):
+def expert_forward(x, w_gate, w_up, w_down, mix=None):
+    """One routed expert, whose weights are slices of the stacked tensors;
+    mix: each row's weights of the activations it mixes (glu), or None."""
+    return F.linear(glu(F.linear(x, w_gate), F.linear(x, w_up), mix), w_down)
+
+
+def grouped_experts(x, ends, w_gate, w_up, w_down, mix=None):
     """All routed experts at once: x holds the tokens grouped by expert in
     expert order, and expert j's tokens end at row ends[j] (int32; an expert
     with no tokens ends where the one before it does). The weights are the
     stacked tensors, cast to x's dtype, which must be BF16 on a CUDA device.
     Each width must be a multiple of 8, so that every row is a multiple of
     16 bytes. The products are PyTorch's grouped ones, or grouped.py's on a
-    GPU PyTorch's have no kernel for, which neither waits on the host."""
+    GPU PyTorch's have no kernel for, which neither waits on the host. mix:
+    each row's weights of the activations it mixes (glu), or None."""
     w_gate, w_up, w_down = (w.to(x.dtype).transpose(1, 2) for w in (w_gate, w_up, w_down))
     product = _grouped_product(x.device)
-    hidden = situ_glu(product(x, w_gate, ends), product(x, w_up, ends))
+    hidden = glu(product(x, w_gate, ends), product(x, w_up, ends), mix)
     return product(hidden, w_down, ends)
 
 

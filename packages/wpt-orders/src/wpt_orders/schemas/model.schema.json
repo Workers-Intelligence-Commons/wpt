@@ -208,6 +208,8 @@
                            "description": "each attention's queries and keys also read the token's own row of the vocabulary table, RMS-normalized, through products of their own that start at zero; the Gated DeltaNet's and the multi-token prediction block's do not; absent or false: they read the stream alone"},
         "hash_layers": {"type": "integer", "minimum": 0,
                         "description": "the first layers whose experts are chosen by a fixed hash of the token id, with no router; 0: every layer routed; the number of layers or more: none routed; absent: 3"},
+        "mixed_activations": {"type": "integer", "minimum": 1, "maximum": 7,
+                              "description": "above 1, each token mixes the first this many of the activations identity, GELU, SiLU, ReLU, LeakyReLU, ReLU squared and tanh on the up branch of every shared and routed expert, sum_k sigmoid(u_k . x) sigma_k(up), capped as SiTU-GLU caps it, x the experts sublayer's input (Mixture of Activations, one-sided, arXiv 2605.26647); the routed experts of a group share their weights, so each layer holds (2 + expert_groups) x mixed_activations x d_model more parameters; no GPU kernel computes it, so the experts' activations then run in PyTorch; absent or 1: SiTU-GLU alone"},
         "null_experts": {"type": "integer", "minimum": 0,
                          "description": "router choices beside each group's n_experts that compute nothing: a token that picks some uses fewer experts, top_k x n_experts / (n_experts + null_experts) on average once balanced (MoE++); hash-routed layers have none; absent or 0: none"},
         "sigsoftmax": {"type": "boolean",

@@ -187,6 +187,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count += multipliers(model, "latent", (L, D), (D, L))
         count += routed * G * multipliers(model, "routed", (E, L // G), (E, L // G), (L // G, E))  # per expert
         token_norm = D if model.get("context_routing") else 0  # context routing's norm of the token's embedding
+        K = model.get("mixed_activations", 1)  # the weights of the activations each shared expert and group mixes
+        count += (SHARED_EXPERTS + G) * K * D if K > 1 else 0
         return count if hashed else count + D * (chosen + nulls) * model.get("expert_groups", 1) + token_norm  # a router per group
 
     def engram():

@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from .attention import ROPE_DIMS
+from .layers import MIXED_ACTIVATIONS
 from .multigate import forget_bias
 
 WINDOW, EXACT, SPARSE = "window", "exact", "sparse"  # the kinds of layer
@@ -73,6 +74,9 @@ class ModelConfig:
                             # and its own top_k choice (experts.py, Grouped MoE)
     null_experts: int = 0   # router choices that compute nothing, beside each group's n_experts: a token that picks
                             # some uses fewer experts, top_k * n / (n + null) on average under balancing (experts.py)
+    mixed_activations: int = 1  # above 1, each token mixes the first this many of the 7 activations of
+                                # layers.MIXED_ACTIVATIONS on the up branch of every shared and routed expert, with
+                                # weights of its own (Mixture of Activations, experts.py); 1: SiTU-GLU's own alone
     context_routing: bool = False  # the routers read their input less the token's embedding (experts.Experts)
     layer_losses: float = 0.0  # in training, the next-token loss is also read at every layer before the last,
                                # through the final norm and the output head, each at this weight; 0: the last alone
@@ -231,6 +235,8 @@ class ModelConfig:
             problems.append("block_size must be at least 2: multi-token prediction reads the token after next")
         if not self.top_k < self.n_experts + self.null_experts:
             problems.append("top_k must be smaller than n_experts: Quantile Balancing reads the (k+1)-th score")
+        if type(self.mixed_activations) is not int or not 1 <= self.mixed_activations <= len(MIXED_ACTIVATIONS):
+            problems.append(f"mixed_activations must be a whole number from 1 to {len(MIXED_ACTIVATIONS)}")
         if not (self.attention_head_dim >= ROPE_DIMS and self.attention_head_dim % 2 == 0):
             problems.append(f"attention_head_dim must be even and at least the {ROPE_DIMS} rotary dimensions")
         if self.engram_order < 2:
@@ -708,6 +714,8 @@ class ModelConfig:
             found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:
             found["grow_from"] = dict(found["grow_from"])
+        if found.get("mixed_activations") == 1:  # off: left out, as the options above
+            del found["mixed_activations"]
         return found
 
     @property
