@@ -6569,7 +6569,8 @@ Keeping E's footprint widens the shared expert from 64 to 149 at width 64
 (2,903,402 parameters against the base's 2,903,914) and from 128 to 213
 at width 128 (9,238,868 against 9,237,844). Queue order: at width 64,
 first `f11110` (Parallax, Softpick, gate and MoA together: every new GPU
-path at once, the check on a small model the person asked for) and
-`f00001` (the bands alone), then the 13 others; then the 15 at width
-128. The single Parallax rows queued earlier are dropped: the design
+path at once, the check on a small model the person asked for), then the
+14 others; then the 15 at width 128. (The bands alone, `f00001`, is not a
+point of the design; a line for it slipped into the queue and was taken
+out before it ran.) The single Parallax rows queued earlier are dropped: the design
 measures A at both widths with twice their precision.
