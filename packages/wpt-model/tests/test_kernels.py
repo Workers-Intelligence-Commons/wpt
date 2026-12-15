@@ -594,3 +594,31 @@ def test_a_loop_kv_model_with_the_tilelang_kernels_stops_with_the_reason(monkeyp
     assert kernels(gpu) is tilelang
     with pytest.raises(KernelUnavailable, match=refused):
         kernels(gpu, loop_kv=True)
+
+
+def test_a_forget_gate_s_call_goes_to_kernels_that_add_its_bias_and_else_to_the_pytorch_form(monkeypatch):
+    # the decided kernels compute a gated call when they say so (FORGET, as Triton's), its c given to them in
+    # FP32; kernels that do not (TileLang's) leave it to the PyTorch form, which gives the formula's result.
+    # Stand-ins play the decided kernels, on the CPU
+    q, k, v, sink, positions = inputs(T=30, N=50)
+    forget = forget_sums(2, 50, 3).double()
+    calls = []
+
+    def recorded(name):
+        def kernel(*args, **kwargs):
+            calls.append((name, kwargs["forget"].dtype))
+            return name
+        return kernel
+
+    taking = types.SimpleNamespace(NAME="Triton", FORGET=True, exact_attention=recorded("exact"),
+                                   sparse_attention=recorded("sparse"))
+    monkeypatch.setattr(dispatch, "kernels", lambda device, form=None, loop_kv=False: taking)
+    assert dispatch.exact_attention(q, k, v, positions, 0.3, 5, 8, forget=forget) == "exact"
+    assert dispatch.sparse_attention(q, k, v, sink, positions[..., None], positions, 0.3, 5, forget=forget) == "sparse"
+    assert calls == [("exact", torch.float32), ("sparse", torch.float32)]
+
+    monkeypatch.setattr(dispatch, "kernels", lambda device, form=None, loop_kv=False: fake_kernels(RuntimeError("no")))
+    out, chosen = dispatch.exact_attention(q, k, v, positions, 0.3, 5, 8, forget=forget)
+    expected, expected_chosen = exact_by_formula(q, k, v, positions, 0.3, 5, 8, forget=forget.float())
+    assert torch.allclose(out, expected, atol=1e-5)
+    assert [[set(row[row >= 0].tolist()) for row in query] for query in chosen] == expected_chosen

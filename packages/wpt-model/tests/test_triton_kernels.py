@@ -34,14 +34,18 @@ def relative_error(got, expected):
     return float((got.float() - expected.float()).abs().max() / expected.float().abs().max())
 
 
-def assert_chosen_alike(q, k, positions, chosen, expected, own_k=None):
+def assert_chosen_alike(q, k, positions, chosen, expected, own_k=None, forget=None):
     """chosen has expected's shape and its -1s in the same places, and
     every row it chose is one the reference weighs within 1e-2 (in log) of
     its own last choice, since BF16 scores may order near ties another
     way. own_k: a loop KV pass's own keys, whose scores join each
-    denominator in place of the query's own row, or None."""
+    denominator in place of the query's own row, or None. forget: the
+    forget gate's c (B, N, H), whose bias the weights read, or None."""
     N = k.shape[1]
     z = torch.einsum("bthc,bnc->bthn", q.float(), k.float()) * q.shape[-1] ** -0.5
+    if forget is not None:  # c at each query's position, the last row's past the table
+        at = positions.clamp(max=N - 1)[..., None].expand(-1, -1, forget.shape[-1])
+        z = z + (torch.gather(forget, 1, at)[..., None] - forget.transpose(1, 2)[:, None])
     last = positions if own_k is None else positions - 1
     z = z.masked_fill(torch.arange(N, device=q.device) > last[..., None, None], float("-inf"))
     if own_k is not None:
@@ -53,14 +57,20 @@ def assert_chosen_alike(q, k, positions, chosen, expected, own_k=None):
     assert (picked >= kth[..., None] - 1e-2).all()
 
 
+def forget_sums(B, N, H, generator, device):
+    """A forget gate's c (B, N, H) in FP32: the running sums of log sigmoid of random gates."""
+    gates = torch.randn(B, N, H, generator=generator) * 2 + 2
+    return torch.nn.functional.logsigmoid(gates).cumsum(1).to(device).requires_grad_()
+
+
 @needs_triton
-@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
-def test_a_generation_pass_gives_the_pytorch_result(own):
+@pytest.mark.parametrize("extra", ["", "own", "forget"])
+def test_a_generation_pass_gives_the_pytorch_result(extra):
     # three rows of a cache at different places, the last one's later
     # queries past the table (padding), reading the halves of an entries
     # table as keys and values, and with own a loop KV pass's own keys and
-    # values, the halves of its own entries: outputs, chosen rows and
-    # gradients match
+    # values, the halves of its own entries, or with forget a forget gate's
+    # c: outputs, chosen rows and gradients match
     device = select_device()
     generator = torch.Generator().manual_seed(0)
     B, T, H, c, N, top_k, window = 3, 4, 4, 128, 400, 64, 16
@@ -72,19 +82,21 @@ def test_a_generation_pass_gives_the_pytorch_result(own):
     k, v = entries[..., :c], entries[..., c:]
     sink = torch.randn(H, generator=generator).to(device).requires_grad_()
     positions = torch.tensor([[396, 397, 398, 399], [100, 101, 102, 103], [398, 399, 400, 401]], device=device)
-    mine = rand(B, T, 2 * c) if own else None
+    mine = rand(B, T, 2 * c) if extra == "own" else None
     pair = None if mine is None else (mine[..., :c], mine[..., c:])
-    leaves = (q, entries, sink, *(() if mine is None else (mine,)))
+    forget = forget_sums(B, N, H, generator, device) if extra == "forget" else None
+    gated = {} if forget is None else {"forget": forget}
+    leaves = (q, entries, sink, *(() if mine is None else (mine,)), *(() if forget is None else (forget,)))
     results = []
     for form in (KERNELS, pytorch_kernels):
-        out, chosen = form.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, pair)
-        sparse = form.sparse_attention(q, k, v, sink, chosen, positions, c ** -0.5, window, pair)
+        out, chosen = form.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, pair, **gated)
+        sparse = form.sparse_attention(q, k, v, sink, chosen, positions, c ** -0.5, window, pair, **gated)
         weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1)).to(device)
         grads = torch.autograd.grad(((out.float() + sparse.float()) * weights).sum(), leaves)
         results.append((out, chosen, sparse, grads))
     (out, chosen, sparse, grads), (out_, chosen_, sparse_, grads_) = results
     assert relative_error(out, out_) < 1e-2 and relative_error(sparse, sparse_) < 1e-2
-    assert_chosen_alike(q, k, positions, chosen, chosen_, None if pair is None else pair[0])
+    assert_chosen_alike(q, k, positions, chosen, chosen_, None if pair is None else pair[0], forget)
     assert all(relative_error(a, b) < 1e-2 for a, b in zip(grads, grads_))
 
 
@@ -150,33 +162,37 @@ def only(monkeypatch, path):
     monkeypatch.setattr(KERNELS, "_CHOSEN", {})
 
 
-def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own=None):
+def assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own=None, forget=None):
     """The Triton sparse attention's output and gradients within 1e-2 of the PyTorch form's, over the rows
     the PyTorch exact layer chooses; the sink's within 3e-2, a sum over every query of a product read from
-    the BF16 output, which both paths compute alike. own: a loop KV pass's own keys and values, or None."""
+    the BF16 output, which both paths compute alike, and so the forget gate's c's, whose queries' share is
+    the sink's. own: a loop KV pass's own keys and values, or None. forget: the forget gate's c, or None."""
     c = q.shape[-1]
+    gated = {} if forget is None else {"forget": forget}
     with torch.no_grad():
-        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, own)
+        _, idx = pytorch_kernels.exact_attention(q, k, v, positions, c ** -0.5, top_k, window, own, **gated)
     weights = torch.randn(q.shape, generator=generator).to(q.device)
-    leaves = (q, k, v, sink, *(own or ()))
+    leaves = (q, k, v, sink, *(own or ()), *(() if forget is None else (forget,)))
     results = []
     for form in (KERNELS, pytorch_kernels):
-        out = form.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window, own)
+        out = form.sparse_attention(q, k, v, sink, idx, positions, c ** -0.5, window, own, **gated)
         results.append((out, *torch.autograd.grad((out.float() * weights).sum(), leaves)))
     errors = [relative_error(a, b) for a, b in zip(*results)]
-    assert max(errors[:4] + errors[5:]) < 1e-2 and errors[4] < 3e-2, errors
+    wide = [4] + ([len(errors) - 1] if forget is not None else [])  # the sink's, and the forget gate's c's
+    assert max(e for i, e in enumerate(errors) if i not in wide) < 1e-2, errors
+    assert max(errors[i] for i in wide) < 3e-2, errors
 
 
 @needs_triton
-@pytest.mark.parametrize("own", [False, True], ids=["", "own"])
+@pytest.mark.parametrize("extra", ["", "own", "forget"])
 @pytest.mark.parametrize("path", ["rows", pytest.param("tiles", marks=needs_tiles)])
 @pytest.mark.parametrize("B, T, N, H, top_k, window", [(2, 300, 300, 4, 16, 32), (2, 700, 700, 2, 64, 128),
                                                        (1, 900, 900, 3, 1024, 128), (2, 200, 450, 4, 64, 16)])
-def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window, own):
+def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H, top_k, window, extra):
     # both paths the forward and backward passes choose between, each made the only one: by rows, where each
     # query reads its chosen rows, and by tiles, every pair it may see masked by the rows it chose; a pass of
     # the table's last queries too (N > T), as a segment of a window reads; with own, a loop KV pass's own keys
-    # and values
+    # and values; with forget, a forget gate's c
     device = select_device()
     only(monkeypatch, path)
     generator = torch.Generator().manual_seed(4)
@@ -188,8 +204,9 @@ def test_each_sparse_path_gives_the_pytorch_result(monkeypatch, path, B, T, N, H
     q, k, v = rand(B, T, H, c), rand(B, N, c), rand(B, N, c)
     sink = torch.randn(H, generator=generator).to(device).requires_grad_()
     positions = (N - T + torch.arange(T, device=device)).expand(B, T)
-    own = (rand(B, T, c), rand(B, T, c)) if own else None
-    assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own)
+    own = (rand(B, T, c), rand(B, T, c)) if extra == "own" else None
+    forget = forget_sums(B, N, H, generator, device) if extra == "forget" else None
+    assert_sparse_alike(q, k, v, sink, positions, top_k, window, generator, own, forget)
 
 
 @pytest.fixture

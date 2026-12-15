@@ -832,8 +832,9 @@ class WPT(nn.Module):
                 remembers = getattr(layer.attention, "slot_keys", None) is not None
                 self.compiled[layer] = (layer.attend if remembers else torch.compile(layer.attend, dynamic=False),
                                         torch.compile(layer.feed, dynamic=False))
-            # a window memory decides as it reads, and Parallax's probe and the forget gate run in a PyTorch form
-            # that waits for the GPU: none of them can be recorded
+            # a window memory decides as it reads, and Parallax's probe runs in a PyTorch form that waits for the
+            # GPU: neither can be recorded; the forget gate runs that form too with the TileLang kernels, and its
+            # recording through the Triton kernels was never checked
             self.graphs = (None if self.config.window_memory or self.config.parallax or self.config.forget_gate
                            else WindowGraphs(self))
 

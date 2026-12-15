@@ -43,8 +43,9 @@ once.
 
 A forget gate's layer (attention.py) gives both operations forget, the
 sums of its log gates at every row, which adds a bias to every pair of
-query and row. No GPU kernel computes it either: such a call runs the
-PyTorch form too, and the first on a GPU says so once (forget_only).
+query and row. The Triton form computes it (its module's FORGET); the
+TileLang form does not, nor does any form with probe, so such a call runs
+the PyTorch form, and the first on a GPU says so once (forget_only).
 """
 
 import argparse
@@ -126,12 +127,14 @@ def reference_only(device):
 
 def forget_only(device):
     """Says once per process, on a GPU, that a forget gate's layer runs its
-    attention in the PyTorch form there: no GPU kernel takes its bias."""
+    attention in the PyTorch form there: the kernels that run take no
+    bias, or not with Parallax or Softpick."""
     global _said_forget
     if device.type == "cuda" and not _said_forget:
         _said_forget = True
-        say("Forget gate: no GPU kernel adds its bias to the scores, so the attention of the layers forget_gate names "
-            "runs in the PyTorch form on this GPU, slower and with more memory than the kernels", WARNING)
+        say("Forget gate: only the Triton kernels add its bias to the scores, and not with Parallax or Softpick, so "
+            "the attention of the layers forget_gate names runs in the PyTorch form on this GPU, slower and with more "
+            "memory than the kernels", WARNING)
 
 
 def _refuse_loop_kv(form, loop_kv):
@@ -235,6 +238,23 @@ def _reference(device, probe, forget):
         forget_only(device)
 
 
+def _module(device, own, forget):
+    """The module that computes a call: the kernels decided (kernels), the
+    PyTorch form where they are None or where forget is given to kernels
+    that do not compute it (no FORGET)."""
+    form = kernels(device, loop_kv=own is not None) or pytorch_kernels
+    if forget is not None and not getattr(form, "FORGET", False):
+        forget_only(device)
+        return pytorch_kernels
+    return form
+
+
+def _gated(forget):
+    """forget=c in FP32 as keyword arguments when given, else none: kernels
+    without the forget gate are called as before it existed."""
+    return {} if forget is None else {"forget": forget.to(torch.float32)}
+
+
 @torch.compiler.disable
 def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None, forget=None, softpick=False):
     """q (B, T, H, c); k, v (B, N, c), token p at row p; positions (T,) or
@@ -246,10 +266,10 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
     place of its own row (a loop KV model's pass after the first), or None.
     probe: (B, T, H, c), a Parallax layer's probes (attention.py), never
     with own; the PyTorch form computes them alone. forget: (B, N, H), a
-    forget gate's sums of log f at every row (attention.py), which the
-    PyTorch form computes alone too. softpick: Softpick's weights in place
-    of the softmax's, in softpick.py's form alone, forget's bias added to
-    the scores it weighs."""
+    forget gate's sums of log f at every row (attention.py), never with
+    own, which the PyTorch and Triton forms compute. softpick: Softpick's
+    weights in place of the softmax's, in softpick.py's form alone,
+    forget's bias added to the scores it weighs."""
     dtype = compute_dtype(q)
     if softpick:
         if forget is not None:
@@ -258,17 +278,17 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
             return picked.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]),
                                           scale, top_k, window, _own(own, q.shape[-1], dtype), _cast(probe, dtype),
                                           _cast(forget, torch.float32))
-    if probe is not None or forget is not None:
+    if probe is not None:
         _reference(q.device, probe, forget)
         with torch.autocast(q.device.type, enabled=False):
             return pytorch_kernels.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype),
                                                    _positions(positions, q.shape[0]), scale, top_k, window,
                                                    _own(own, q.shape[-1], dtype), _cast(probe, dtype),
                                                    _cast(forget, torch.float32))
-    form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
+    form = _module(q.device, own, forget)
     with torch.autocast(q.device.type, enabled=False):
         return form.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]), scale,
-                                    top_k, window, _own(own, q.shape[-1], dtype))
+                                    top_k, window, _own(own, q.shape[-1], dtype), **_gated(forget))
 
 
 @torch.compiler.disable
@@ -286,14 +306,15 @@ def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, pro
                                            _positions(positions, q.shape[0]), scale, window,
                                            _own(own, q.shape[-1], dtype), _cast(probe, dtype),
                                            _cast(forget, torch.float32))
-    if probe is not None or forget is not None:
+    if probe is not None:
         _reference(q.device, probe, forget)
         with torch.autocast(q.device.type, enabled=False):
             return pytorch_kernels.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,
                                                     _positions(positions, q.shape[0]), scale, window,
                                                     _own(own, q.shape[-1], dtype), _cast(probe, dtype),
                                                     _cast(forget, torch.float32))
-    form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
+    form = _module(q.device, own, forget)
     with torch.autocast(q.device.type, enabled=False):
         return form.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,
-                                     _positions(positions, q.shape[0]), scale, window, _own(own, q.shape[-1], dtype))
+                                     _positions(positions, q.shape[0]), scale, window, _own(own, q.shape[-1], dtype),
+                                     **_gated(forget))

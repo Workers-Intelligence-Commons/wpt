@@ -71,10 +71,12 @@ with the other changes of the logits: attention_start's biases move the
 queries and keys before the dot product, D is then added to the scaled
 logit, the softmax or Softpick (with its sink) normalizes, and Parallax
 corrects the weights it gives; an exact layer chooses its rows by those
-gated weights, before Parallax's correction. No GPU kernel takes a
-per-pair bias: a gated window layer always runs window_attention, and
-kernels.py sends gated exact and sparse calls to the PyTorch form
-(softpick.py's with Softpick).
+gated weights, before Parallax's correction. The Triton kernels add the
+bias themselves from c at the queries and at the rows, so a gated layer
+runs as an ungated one does (a window layer through them where it would
+be); with the TileLang kernels, Parallax or Softpick, kernels.py sends
+gated exact and sparse calls to the PyTorch form (softpick.py's with
+Softpick).
 
 The window and sparse layers multiply their output by a sigmoid gate of
 their input, per dimension of each head (Qiu et al., 2025), and add a
@@ -595,10 +597,9 @@ class WindowAttention(nn.Module):
             return self.output(self._remembered(q, entries, positions, sequence, retained), x)
         start = sequence.start
         probe = None if self.probe is None else rotate(self.probe(x), positions)  # turned as the queries are
-        # no kernel takes a Parallax probe or the forget gate's bias: such a layer runs window_attention
+        # no kernel takes a Parallax probe: such a layer runs window_attention
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda and probe is None
-                and self.forget is None and not torch.compiler.is_compiling()
-                and kernels(x.device, loop_kv=own is not None) is not None):
+                and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
             # the kernels read token p's key at row p of their table: the pass's own entries from the text's
             # start, else the WINDOW - 1 entries before them too, the positions counted from that table's first row
             if start == 0:
@@ -608,8 +609,12 @@ class WindowAttention(nn.Module):
                 table = sequence.joined(self, name, made)
             rows = positions - start + (table.shape[1] - x.shape[1])
             chosen = positions.new_empty((x.shape[0], x.shape[1], 0))
+            forget = None
+            if self.forget is not None:  # c at the table's rows, which hold no tail from the text's start
+                forget = _sums(sequence, self, "joined", self.forget(x))
+                forget = forget[:, forget.shape[1] - table.shape[1]:]
             o = sparse_attention(q, table[..., :c], table[..., c:], self.sink, chosen, rows, c ** -0.5, WINDOW, own,
-                                 **self.picking)
+                                 forget=forget, **self.picking)
         else:
             table = sequence.joined(self, name, made)
             if probe is not None and not torch.compiler.is_compiling():

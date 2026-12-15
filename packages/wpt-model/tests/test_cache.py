@@ -73,25 +73,37 @@ def on(device):
     return select_device(), 3e-2, torch.autocast("cuda", dtype=torch.bfloat16)
 
 
+# with the forget gate in every kind of layer, which a GPU's Triton kernels add to the scores themselves
+GATED = [False, True]
+
+
+def gated(on):
+    """CONFIG, with the forget gate in every kind of layer when on."""
+    return dataclasses.replace(CONFIG, forget_gate=("window", "exact", "sparse")) if on else CONFIG
+
+
+@pytest.mark.parametrize("forget", GATED, ids=["", "forget"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_a_window_layer_reads_through_its_last_keys_and_values_as_through_the_whole_text(device):
+def test_a_window_layer_reads_through_its_last_keys_and_values_as_through_the_whole_text(device, forget):
     device, share, autocast = on(device)
     torch.manual_seed(0)
-    layer = randomized(WindowAttention(CONFIG)).eval().to(device)
+    layer = randomized(WindowAttention(gated(forget))).eval().to(device)
     x = torch.randn(2, 300, CONFIG.d_model, device=device)
     with torch.no_grad(), autocast:
         got = in_pieces(lambda piece, _, reading: layer(piece, reading), x)
         assert close(got.float(), layer(x).float(), share)
 
 
+@pytest.mark.parametrize("forget", GATED, ids=["", "forget"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_as_through_the_whole_text(device):
+def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_as_through_the_whole_text(device,
+                                                                                                            forget):
     # the exact layer keeps every token's key and value; the sparse layer
     # reads them, at the tokens the exact layer chose and its last 128,
     # and keeps nothing of its own
     device, share, autocast = on(device)
     torch.manual_seed(0)
-    exact, sparse = (randomized(kind(CONFIG)).eval().to(device) for kind in (ExactAttention, SparseAttention))
+    exact, sparse = (randomized(kind(gated(forget))).eval().to(device) for kind in (ExactAttention, SparseAttention))
     x = torch.randn(2, 300, CONFIG.d_model, device=device)
 
     def both(piece, place):
