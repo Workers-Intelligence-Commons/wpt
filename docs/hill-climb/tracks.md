@@ -6351,3 +6351,19 @@ Work beside the GPU: rewrite superposition's and branches' hypotheses in
 training-recipe.md; write the rate transfer in settings-that-transfer.md;
 write the winners' shared cause and the short-window result in
 layer-changes.md.
+
+### The screen at 5 tokens per parameter selects speed, not ceiling (15/12 ~11:00)
+
+The person's need, in their words: improve the perplexity and what the
+model can represent, at the same settings. Nothing measured so far does:
+at 100 tokens per parameter no change beats `0309` beyond its noise.
+
+My mistake of method: the screen at 5 tokens per parameter reads models
+far from trained (validation loss 5.2 nats), where anything that speeds
+the first updates wins large. It selected five gains of speed and may
+have rejected ideas that pay late (latent feedback went from +0.06 to
++0.012 with ten times the tokens). From now on a screen for the ceiling
+runs at `32-t100` (about 17 minutes a run, judged against `0309` and its
+seeds 1 to 3), and an idea enters it only with a mechanism for what the
+model can represent, not for how fast it learns. The person asked for
+ideas first, with no change to the code until they choose.
