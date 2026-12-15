@@ -6504,3 +6504,17 @@ at 64 than at 128, of the order of 0.02 to 0.05. Refuted if the gain
 grows from 64 to 128 (then it is not a small-model effect, and it is the
 best candidate for Pocket), or if there is none at either (the −0.39 at
 5 tokens per parameter was speed only).
+
+**The width-128 memory fault, found (15/12 ~12:30).** No code regression:
+a reading of every diff from 7d00b886d4 to 56c5f7d5b6 finds the base's
+path unchanged, and a small model of its shape peaks the same on CPU at
+the three commits. The out-of-memory error names process 13704 as
+holding memory, and `nvidia-smi` shows it: a `llama-server.exe` (llama.cpp)
+resident on the GPU, beside the training. The pass chosen at stage 8 is
+foreseen at about 12.8 GiB against about 13.1 GiB usable, so a few
+hundred MiB held by another process is enough to fail it. The pass is
+chosen by a trial pass that runs uncompiled, while training records it as
+CUDA graphs, which take about 1.3 GiB more: a margin worth widening in
+the code, later. Also corrected: the sort that ran out is in the sparse
+attention's backward pass (`_choosers`), not in the experts' dispatch.
+The server is the person's; asked them, not stopped.
