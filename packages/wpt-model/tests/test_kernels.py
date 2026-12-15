@@ -42,13 +42,14 @@ def parallax_by_formula(weights, q, keys, probe):
     return corrected / (corrected.sum(-1, keepdim=True) + sink * (1 - t_sink + tbar))
 
 
-def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None, probe=None):
+def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None, probe=None, forget=None):
     """(output, the set of chosen rows of each query) of exact attention:
     softmax over rows 0 .. p, and the top_k rows among 0 .. p - window by
     their largest weight over the heads. With own (own_k, own_v), its own
     key and value in place of row p. With probe (B, T, H, c), the weights
     Parallax corrects (parallax_by_formula), the choice made on the
-    softmax's."""
+    softmax's. With forget (B, N, H), the forget gate's c: row j's score
+    gets c_p - c_j, and the choice reads those weights."""
     B, T, H, c = q.shape
     out = torch.zeros(B, T, H, c)
     chosen = [[set() for _ in range(T)] for _ in range(B)]
@@ -56,7 +57,10 @@ def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None, probe=N
         for t in range(T):
             p = int(positions[b, t])
             keys, values = own_rows(k, v, own, b, t, p)
-            weights = torch.softmax((q[b, t] @ keys.T) * scale, -1)  # (H, p + 1)
+            z = (q[b, t] @ keys.T) * scale
+            if forget is not None:
+                z = z + forget[b, p][:, None] - forget[b, :p + 1].T
+            weights = torch.softmax(z, -1)  # (H, p + 1)
             read = weights if probe is None else parallax_by_formula(weights, q[b, t], keys, probe[b, t])
             out[b, t] = read @ values
             far = p + 1 - window
@@ -66,7 +70,7 @@ def exact_by_formula(q, k, v, positions, scale, top_k, window, own=None, probe=N
     return out, chosen
 
 
-def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
+def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None, probe=None, forget=None):
     """Each query over its rows idx and its last window rows, with each
     head's sink in the denominator. With own (own_k, own_v), its own key
     and value in place of row p; with probe, the weights Parallax
@@ -82,6 +86,8 @@ def sparse_by_formula(q, k, v, sink, idx, positions, scale, window, own=None, pr
             if own is not None:
                 keys, values = torch.cat([keys, own[0][b, t, None]]), torch.cat([values, own[1][b, t, None]])
             z = (q[b, t] @ keys.T) * scale  # (H, rows)
+            if forget is not None:  # each row at its own position; the sink gets none
+                z = z + forget[b, p][:, None] - forget[b, rows].T
             denominator = z.exp().sum(-1) + sink.exp()
             weights = z.exp() / denominator[:, None]
             if probe is not None:
@@ -169,6 +175,52 @@ def test_parallax_sparse_attention_and_its_gradients_follow_the_paper_s_formula(
     assert torch.allclose(out, expected, atol=1e-5)
     weights = torch.randn(out.shape, generator=generator)
     leaves = (q, k, v, sink, probe)
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
+
+
+def forget_sums(B, N, H, seed=9):
+    """A forget gate's c (B, N, H): the running sums of log sigmoid of random gates, some near 0, some far below."""
+    generator = torch.Generator().manual_seed(seed)
+    gates = torch.nn.functional.logsigmoid(torch.randn(B, N, H, generator=generator) * 2 + 1)
+    return gates.cumsum(1).detach().requires_grad_()
+
+
+@pytest.mark.parametrize("probed", [False, True], ids=["softmax", "parallax"])
+def test_forget_gate_exact_attention_and_its_gradients_follow_the_formula(monkeypatch, probed):
+    # FoX's bias c_i - c_j on every pair, alone or under Parallax's correction, its gradients reaching c; the rows
+    # chosen by the gated weights
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 3 * 50)
+    q, k, v, _, positions = inputs(T=30, N=50)
+    forget, probe = forget_sums(2, 50, 3), probes(2, 30, 3, 16) if probed else None
+    out, chosen = pytorch_kernels.exact_attention(q, k, v, positions, 0.3, 5, 8, probe=probe, forget=forget)
+    expected, expected_chosen = exact_by_formula(q, k, v, positions, 0.3, 5, 8, probe=probe, forget=forget)
+    plain, _ = exact_by_formula(q, k, v, positions, 0.3, 5, 8, probe=probe)
+    assert (out - plain).abs().max() > 0.1  # the gate changes the output
+    assert torch.allclose(out, expected, atol=1e-5)
+    assert [[set(row[row >= 0].tolist()) for row in query] for query in chosen] == expected_chosen
+    weights = torch.randn(out.shape, generator=torch.Generator().manual_seed(1))
+    leaves = (q, k, v, forget) + ((probe,) if probed else ())
+    got = torch.autograd.grad((out * weights).sum(), leaves)
+    want = torch.autograd.grad((expected * weights).sum(), leaves)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))
+
+
+@pytest.mark.parametrize("probed", [False, True], ids=["softmax", "parallax"])
+def test_forget_gate_sparse_attention_reads_each_chosen_row_at_its_own_position(monkeypatch, probed):
+    monkeypatch.setattr(pytorch_kernels, "BLOCK_VALUES", 4 * 12 * 16)
+    q, k, v, sink, positions = inputs(T=30, N=50)
+    forget, probe = forget_sums(2, 50, 3), probes(2, 30, 3, 16) if probed else None
+    generator = torch.Generator().manual_seed(2)
+    idx = torch.stack([torch.stack([torch.randperm(int(p) - 4, generator=generator)[:6]
+                                    if int(p) >= 10 else torch.full((6,), -1) for p in row]) for row in positions])
+    idx[:, ::3, -2:] = -1
+    out = pytorch_kernels.sparse_attention(q, k, v, sink, idx, positions, 0.3, 5, probe=probe, forget=forget)
+    expected = sparse_by_formula(q, k, v, sink, idx, positions, 0.3, 5, probe=probe, forget=forget)
+    assert torch.allclose(out, expected, atol=1e-5)
+    weights = torch.randn(out.shape, generator=generator)
+    leaves = (q, k, v, sink, forget) + ((probe,) if probed else ())
     got = torch.autograd.grad((out * weights).sum(), leaves)
     want = torch.autograd.grad((expected * weights).sum(), leaves)
     assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(got, want))

@@ -169,6 +169,8 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
                  "exact": queries + keys + D * c + read * c * D + paired + sum(matching) + probe["exact"],
                  "sparse": queries + gated + read * c * D + paired + matching[0] + probe["sparse"], "delta": delta}
     attention = {kind: count + scales[kind] for kind, count in attention.items()}
+    forgets = set(model.get("forget_gate", ()))  # the kinds whose layers hold a forget gate: a weight and bias per head
+    attention = {kind: count + ((D + 1) * H if kind in forgets else 0) for kind, count in attention.items()}
 
     def feed_forward(width, hidden):
         return 3 * width * hidden + multipliers(model, "shared", (hidden, width), (hidden, width), (width, hidden))

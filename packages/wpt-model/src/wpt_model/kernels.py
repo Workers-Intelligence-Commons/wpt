@@ -35,6 +35,11 @@ A Parallax layer's attention (attention.py) gives both operations probe,
 each query head's probe. No GPU kernel computes it: such a call runs the
 PyTorch form on every device, and the first on a GPU says so once
 (reference_only), so a run on a GPU pays for it in time and memory.
+
+A forget gate's layer (attention.py) gives both operations forget, the
+sums of its log gates at every row, which adds a bias to every pair of
+query and row. No GPU kernel computes it either: such a call runs the
+PyTorch form too, and the first on a GPU says so once (forget_only).
 """
 
 import argparse
@@ -58,6 +63,7 @@ _UNDECIDED = object()
 _kernels = _UNDECIDED
 _form = None  # the form decided, one of FORMS, once _kernels is
 _said = False  # whether reference_only has said that the PyTorch form runs a Parallax layer on a GPU
+_said_forget = False  # whether forget_only has said that it runs a forget gate's layer on a GPU
 
 
 def named_form(text):
@@ -110,6 +116,16 @@ def reference_only(device):
     if device.type == "cuda" and not _said:
         _said = True
         say("Parallax: no GPU kernel computes the probe's correction, so the attention of the layers parallax names "
+            "runs in the PyTorch form on this GPU, slower and with more memory than the kernels", WARNING)
+
+
+def forget_only(device):
+    """Says once per process, on a GPU, that a forget gate's layer runs its
+    attention in the PyTorch form there: no GPU kernel takes its bias."""
+    global _said_forget
+    if device.type == "cuda" and not _said_forget:
+        _said_forget = True
+        say("Forget gate: no GPU kernel adds its bias to the scores, so the attention of the layers forget_gate names "
             "runs in the PyTorch form on this GPU, slower and with more memory than the kernels", WARNING)
 
 
@@ -202,8 +218,20 @@ def _own(own, c, dtype):
     return None if own is None else (own[..., :c].to(dtype), own[..., c:].to(dtype))
 
 
+def _cast(x, dtype):
+    return None if x is None else x.to(dtype)
+
+
+def _reference(device, probe, forget):
+    """Says, once each, why a call runs the PyTorch form on a GPU."""
+    if probe is not None:
+        reference_only(device)
+    if forget is not None:
+        forget_only(device)
+
+
 @torch.compiler.disable
-def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None, forget=None):
     """q (B, T, H, c); k, v (B, N, c), token p at row p; positions (T,) or
     (B, T). Returns (output (B, T, H, c) in the compute dtype (compute_dtype),
     each query's chosen rows (B, T, K), K = chosen_columns(top_k, window, N),
@@ -212,14 +240,17 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
     key and value at each query's token, side by side, which it reads in
     place of its own row (a loop KV model's pass after the first), or None.
     probe: (B, T, H, c), a Parallax layer's probes (attention.py), never
-    with own; the PyTorch form computes them alone."""
+    with own; the PyTorch form computes them alone. forget: (B, N, H), a
+    forget gate's sums of log f at every row (attention.py), which the
+    PyTorch form computes alone too."""
     dtype = compute_dtype(q)
-    if probe is not None:
-        reference_only(q.device)
+    if probe is not None or forget is not None:
+        _reference(q.device, probe, forget)
         with torch.autocast(q.device.type, enabled=False):
             return pytorch_kernels.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype),
                                                    _positions(positions, q.shape[0]), scale, top_k, window,
-                                                   probe=probe.to(dtype))
+                                                   _own(own, q.shape[-1], dtype), _cast(probe, dtype),
+                                                   _cast(forget, torch.float32))
     form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
     with torch.autocast(q.device.type, enabled=False):
         return form.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]), scale,
@@ -227,18 +258,19 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
 
 
 @torch.compiler.disable
-def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None, forget=None):
     """The output (B, T, H, c), in the compute dtype (compute_dtype), of attention
     over each query's rows idx (B, T, K) and its last window tokens, with
-    sink (H,) added to each head's denominator; k, v (B, N, c), own and
-    probe as exact_attention's."""
+    sink (H,) added to each head's denominator; k, v (B, N, c), own,
+    probe and forget as exact_attention's."""
     dtype = compute_dtype(q)
-    if probe is not None:
-        reference_only(q.device)
+    if probe is not None or forget is not None:
+        _reference(q.device, probe, forget)
         with torch.autocast(q.device.type, enabled=False):
             return pytorch_kernels.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,
                                                     _positions(positions, q.shape[0]), scale, window,
-                                                    probe=probe.to(dtype))
+                                                    _own(own, q.shape[-1], dtype), _cast(probe, dtype),
+                                                    _cast(forget, torch.float32))
     form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
     with torch.autocast(q.device.type, enabled=False):
         return form.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,

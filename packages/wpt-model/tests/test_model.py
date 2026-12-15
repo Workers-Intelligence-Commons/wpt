@@ -32,6 +32,7 @@ def few_chosen(monkeypatch):
 @pytest.mark.parametrize("changes", [{}, {"value_residual": True}, {"canon_layers": True}, {"differential": True},
                                      {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"},
                                      {"parallax": ["window", "exact", "sparse"]},
+                                     {"forget_gate": ["window", "exact", "sparse"]},
                                      {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
@@ -860,6 +861,73 @@ def test_a_model_with_parallax_trains_compiled_without_recording_cuda_graphs():
     probed.compile_training()
     plain.compile_training()
     assert probed.compiled and probed.graphs is None and plain.graphs is not None
+
+
+FORGETTING = ["window", "exact", "sparse"]
+
+
+def test_the_forget_gate_open_gives_the_model_without_it_and_as_drawn_changes_its_scores(few_chosen):
+    # with every gate held at f = 1 (its bias far up, its weight at zero), log f is exactly 0, and the scores are
+    # those of the same weights without the option, bit for bit; as drawn (b = 0, so f near 1/2) they differ.
+    # Off, the config describes the model as before the option existed, and builds no gate; on, its parameters
+    # are those wpt_orders.counts counts, the multi-token prediction block's gate among them
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, gated = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, forget_gate=FORGETTING)).eval()
+    assert "forget_gate" not in ModelConfig(**config).numbers()
+    assert not any(".forget." in name for name, _ in plain.named_parameters())
+    assert counts.parameters({**config, "forget_gate": FORGETTING}, 50)[1] == sum(p.numel() for p in gated.parameters())
+    gates = [name for name, _ in gated.named_parameters() if ".forget." in name]
+    assert {name.split(".attention.")[0] for name in gates} == {f"layers.{n}" for n in range(5)} | {"mtp"}
+    assert gated.load_state_dict(plain.state_dict(), strict=False).missing_keys == gates
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert not torch.allclose(plain(ids), gated(ids), atol=1e-3)
+        for name, p in gated.named_parameters():
+            if ".forget." in name:
+                p.fill_(1000.0 if name.endswith("bias") else 0.0)
+        assert torch.equal(plain(ids), gated(ids))
+
+
+def test_the_forget_gate_names_kinds_of_layer_and_leaves_out_what_reads_without_it():
+    with pytest.raises(ValueError, match="not a kind of layer"):
+        ModelConfig(**TINY, forget_gate=["dense"])
+    with pytest.raises(ValueError, match="loop_kv"):
+        ModelConfig(**TINY, forget_gate=["exact"], loops=1, loop_kv=True)
+    with pytest.raises(ValueError, match="latent steps"):
+        ModelConfig(**TINY, forget_gate=["window"], latent_steps=2)
+    with pytest.raises(ValueError, match="window_memory"):
+        ModelConfig(**TINY, forget_gate=["window"], window_memory=2)
+    config = ModelConfig(**TINY, forget_gate=FORGETTING, parallax=FORGETTING, attention_start="poisson")
+    assert ModelConfig(**config.numbers()) == config
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="torch.compile needs a C++ compiler on the CPU")
+def test_a_training_step_with_the_forget_gate_and_parallax_runs_compiled_as_uncompiled(few_chosen):
+    # the gate in every kind of layer, under Parallax's probes and the Poisson start: a compiled training pass gives
+    # the uncompiled one's scores and gradients, which reach every gate, and one update of NorMuonAdamW moves them;
+    # no CUDA graph is recorded
+    from wpt_model.optimizer import NorMuonAdamW
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 256}, forget_gate=FORGETTING, parallax=FORGETTING,
+                            attention_start="poisson")).train()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if ".probe.norm." in name:
+                p.fill_(0.3)
+    ids, after = torch.randint(50, (2, 160)), torch.randint(50, (2, 160))
+    scores, grads, _ = training_pass(model, ids, after)
+    model.compile_training()
+    assert model.graphs is None
+    scores_again, grads_again, _ = training_pass(model, ids, after)
+    assert torch.allclose(scores, scores_again, atol=2e-3)
+    assert all(torch.allclose(grads[name], grads_again[name], atol=2e-3) for name in grads)
+    gates = {name: p for name, p in model.named_parameters() if ".forget." in name}
+    assert all(grads[name].abs().sum() > 0 for name in gates)
+    before = {name: p.detach().clone() for name, p in gates.items()}
+    NorMuonAdamW(model.optimizer_roles(), lr=1e-2, weight_decay=0.0).step()
+    assert all(not torch.equal(before[name], p) for name, p in gates.items())
 
 
 def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():

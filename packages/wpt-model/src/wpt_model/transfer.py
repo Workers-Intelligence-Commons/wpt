@@ -42,7 +42,9 @@ m_L = n_layer / base_depth:
   embeddings of places and roles and the window layers' keys per slot
   vectors); a log-linear layer's projections to its few numbers per head
   (each level's weight, the origin branch's write and the branches' mix,
-  loglinear.py) are routers of that kind, starting at zero;
+  loglinear.py) are routers of that kind, starting at zero; so is a
+  forget gate's projection to its one number per head (attention.Forget),
+  drawn as nn.Linear's, its bias a vector;
 - the queries and gate vectors of Multi-Gate Residuals (multigate.py)
   read a sum over the width too, but divided by sqrt(d_model) already
   (the paper's 1/sqrt(d)): rate times m_N^-1/2, so that an update moves
@@ -89,7 +91,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .attention import WindowAttention
+from .attention import Forget, WindowAttention
 from .experts import Experts
 from .layers import Multipliers
 from .multigate import Gate, Pool
@@ -176,7 +178,7 @@ def rule(config, role, kind, shape):
 def kinds(model):
     """{id(parameter): kind} of the parameters rule() treats apart: the
     routers' weights (a log-linear layer's projections to its few numbers
-    per head among them) and the window memory scorer's head, the queries
+    per head among them, and the forget gates') and the window memory scorer's head, the queries
     of Attention Residuals, the queries and gate vectors of Multi-Gate
     Residuals, the vocabulary's tables, the multipliers of matrices and the
     window layers' rotary query-key biases."""
@@ -204,6 +206,8 @@ def kinds(model):
                     found[id(router.weight)] = "router"
         elif isinstance(module, Router):  # the latent steps' halting router
             found[id(module.linear.weight)] = "router"
+        elif isinstance(module, Forget):  # a forget gate's few numbers per head, read of a sum over the width
+            found[id(module.gate.weight)] = "router"
         elif isinstance(module, LogLinearDeltaNet):
             for name in ("level", "origin_level", "write", "route"):
                 if hasattr(module, name):
