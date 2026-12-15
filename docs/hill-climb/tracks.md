@@ -6367,3 +6367,78 @@ runs at `32-t100` (about 17 minutes a run, judged against `0309` and its
 seeds 1 to 3), and an idea enters it only with a mechanism for what the
 model can represent, not for how fast it learns. The person asked for
 ideas first, with no change to the code until they choose.
+
+### Queue 11, first read (15/12 11:10): the control ran out of memory
+
+`128-c5-lr016-r2`, the base again at 56c5f7d5b6, ran out of memory at
+stage 8 (windows of 16,384), in the sort of the expert dispatch, as the
+multipliers' seeds did at e1f146fdb8 and 44f179daa9. The same row passed
+stage 8 on 13/12. So it is a fault of the instrument, a memory regression
+between the two, not of multipliers. Up to update 224 the control's
+curve repeats the base's (5.5802 at update 128 against 5.5802; the rise
+at stage 5 again, 5.77 at update 160): the base's stall is real, and the
+winners' gains are not an artifact of the code. Not repaired: the person
+asked for ideas, not code, this turn; reported to them.
+
+### Ideas for the ceiling, at the same settings (15/12 ~11:20)
+
+What the evidence says before any idea. **measured here** unless
+marked. The model at width 32 is bound by storage, not by computing:
+about 2 bits per parameter, loops add none, 88.6% of tokens and 92.4% of
+the loss sit on 3-token contexts never seen earlier in the text; the
+output rank does not bind (mixture of softmaxes and sigsoftmax end
+level); the tied table is 48% of the parameters and its rarest half of
+rows is seen 1,000 times or fewer; each doubling of tokens still gains
+0.055, with no crossing found. And a published audit of 20 post-2021
+changes at 1.2B and 3B under equal compute (arXiv 2605.20798, 2026,
+**published, one source, unchecked**) finds only Softpick and QK-norm
+lower the loss, by under 0.5%, about 0.01 nats: under the noise of a
+3-seed verdict at width 32. So a change of how attention or a layer
+computes will rarely lower the ceiling by an amount we can see. What can:
+more knowledge per token read (the data term), and more of the footprint
+spent where knowledge is stored (the table against the body).
+
+Candidates, after removing 9 that the record or the knowledge base already
+holds as a trial (copy head: copying is 0.7% of the loss; loops and
+recurrent depth: storage-bound; Hourglass feed-forward: the experts are
+already 16 wide; Softpick, ReLU², sandwich norm and HybridNorm each
+under the noise alone; per-layer embeddings and engram-like tables: the
+person set memory aside for now):
+
+1. **Distillation from our own width-256 model** (in the knowledge base as
+   "not run here"). The teacher `256-c5-lr008` is trained on the same
+   corpus (1.997 written against 2.50 for width 32). Its full
+   distribution on each token gives the student many bits per token where
+   the corpus gives one sample: it attacks the data term, which still
+   gains 0.055 per doubling. Mechanism: the soft target's entropy carries
+   which tokens are near-equivalent, which a student of 0.57M body
+   parameters otherwise learns from counts it never sees. Predicted:
+   -0.05 to -0.15 written at 32-t100. Refuted if under 0.02. Cost: one
+   teacher forward per token, about 13 minutes of the PC per run; no cost
+   at use.
+2. **Soft targets from the counted n-gram store** (designed as "solution
+   4", not run). The same mechanism with a teacher that costs nothing:
+   the store already gains 0.165 at use. Predicted: half of that as a
+   ceiling gain of the weights alone, -0.04 to -0.08; refuted under 0.02.
+3. **Smaller rows for rare tokens (adaptive input and output)** (listed as
+   "needs a ruling"). The rarest half of the vocabulary carries 8.7% of
+   tokens and about a quarter of the parameters at width 32; giving those
+   rows 8 dimensions projected to 32 frees about 190,000 parameters, a
+   third more body, at the same footprint. Mechanism: storage moves from
+   rows seen under 1,000 times to experts every token trains. Predicted
+   -0.02 to -0.05 at equal footprint; refuted if the rare tokens' loss
+   rises more than the body's gain.
+4. **Token-adaptive mixing of activations** (MoA, arXiv 2605.26647, 2026,
+   **published, one source, unchecked**): each token mixes several
+   activation functions in its feed-forward, a strict gain of
+   expressivity at nearly no parameter. New here. Predicted -0.01 to
+   -0.03; its source shows a lower terminal loss from 0.12B up, so at our
+   size it may sit under the noise.
+5. **The audit's survivors together** (Softpick in place of softmax, ReLU²
+   in the experts, sandwich norm): one bold change from three small ones.
+   Predicted -0.01 to -0.03; under 0.02 it says the published effects do
+   not reach our size.
+
+The vocabulary of 4,096 (already written, `v4k`, waits for the depot
+server) stays the largest lever on the table's share; nothing runs on that
+server while the person's own job runs there.
