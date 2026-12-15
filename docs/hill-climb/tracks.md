@@ -6610,3 +6610,31 @@ half takes about twelve hours and the width-128 half does not fit in
 the night. Next work that needs no GPU: a fused path for the forget
 gate's bias (and Softpick's) so that the factorial costs what the
 reference costs.
+
+### Does multigate fit the person's hypothesis? Prediction, written 15/12 14:40
+
+The person reads multigate as a case of their hypothesis: parameters
+that depend on the input (here gates computed from each token, which
+mix four residual streams) beat fixed matrices when parameters are few,
+so the gain should shrink as the width grows. Multigate is such a part.
+But the size trend so far points the other way, with a confound: no gain
+at width 32 with 100 tokens per parameter (2.5043 against 2.5047), and
+0.040 at width 256 with 5 tokens per parameter. The two differ in
+tokens per parameter as much as in width, so they cannot settle it.
+
+Rival reading: at small width the binding constraint is storage
+(about 2 bits per parameter, the table half the model at width 32); the
+gates add almost no parameters, so they cannot help where storage binds,
+and their gain grows with width.
+
+Measure: `64-c20-lr008-multigate` and `128-c20-lr008-multigate`, one
+seed each, against the references' three seeds at the same regime.
+- The person's hypothesis predicts gain(64) above gain(128) by 0.02 or
+  more, both positive.
+- The storage reading predicts gain(64) under 0.015 and gain(128) above
+  it, the gain growing with width.
+- Refutes both: equal gains within 0.02 (a gain that does not move with
+  width, a constant compute multiplier).
+The error of one gain is about 0.024 at width 64 (one trial seed against
+three reference seeds), so a difference between the two gains under
+0.03 is not shown; a second seed of each follows if they land close.
