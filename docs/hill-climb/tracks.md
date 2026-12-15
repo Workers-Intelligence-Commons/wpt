@@ -6490,3 +6490,17 @@ ideas whose gain holds or grows from 64 to 128 go to RunPod, at 256 and
 **Before:** each build is checked to train on a short run at width 32;
 the memory regression that stops the base at width 128 (stage 8, the
 experts' sort) is repaired, since the ladder runs through 128.
+
+**While the four builds run (15/12 ~12:00): the reference at 20 tokens per
+parameter, and Parallax on two widths.** Queued after queue 11:
+`64-c20-lr008` (new; 1,855,338 parameters outside the tables, 37,106,760
+tokens) at seeds 0, 1 and 2; `128-c20-lr008` at seeds 1 and 2 (seed 0
+exists, 2.0964); `64-c20-lr008-parallax` and `128-c20-lr008-parallax`.
+The seeds give σ at both rungs, which the factorial's error needs.
+
+Prediction for Parallax, from the person's hypothesis (input-dependent
+weights pay most where parameters are few): a gain at both widths, larger
+at 64 than at 128, of the order of 0.02 to 0.05. Refuted if the gain
+grows from 64 to 128 (then it is not a small-model effect, and it is the
+best candidate for Pocket), or if there is none at either (the −0.39 at
+5 tokens per parameter was speed only).
