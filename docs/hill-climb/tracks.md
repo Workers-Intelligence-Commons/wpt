@@ -6307,9 +6307,9 @@ the four losers, with their predictions:
 - superposition **2.794** (+0.29): predicted within ±0.02, **refuted**:
   it loses as much as at 5 tokens per parameter, so the cause is in the
   idea, not the regime. Its hypothesis is replaced in training-recipe.md.
-- MuonGS **2.545** (+0.040): predicted within ±0.02, refuted mildly: it
-  loses less than at 5 tokens per parameter (+0.04 against +0.05), so
-  the regime is not the cause either.
+- MuonGS **2.545** (+0.040): predicted within ±0.02, refuted: it loses
+  as much as at 5 tokens per parameter (+0.04 at both), so the regime is
+  not the cause.
 - latent feedback (full bandwidth) **2.517** (+0.012): within ±0.02,
   confirmed: its loss shrinks from +0.06 to +0.01 with ten times the
   tokens per parameter.

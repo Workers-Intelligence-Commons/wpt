@@ -44,6 +44,27 @@ window. Such a bias moves how fast the loss falls, not its floor.
 **hypothesis**; it predicts that the gains fade at many tokens per
 parameter, which Open says how to test.
 
+What the gains share, from the trials that followed. **measured here**:
+
+- They hold on fresh seeds: multi-gate, Poisson and delta each gain 0.39
+  to 0.46 on two more seeds, at the same width and tokens per parameter.
+- They do not add: the three together gain 0.445, no more than
+  multi-gate alone (0.455 and 0.464 on its seeds), and loglinear
+  attention on top changes nothing (0.42). One run each. Changes that
+  all speed early learning through the same path share one gain.
+- A fifth change of how a position reads others, Parallax's probe on
+  each pair's attention weight, gains the same (0.39), while eight
+  changes of the optimizer, the objective or the schedule all lose.
+- Part of it is the windows' growth. The reference's validation loss
+  rises when its windows pass 1,024 tokens (stage 5 of 9) while its
+  training loss still falls, and the same reference kept to windows of
+  1,024 at most gains 0.16, a third of the winners' gain. Confound: that
+  run is scored with 1,024 tokens of context at most.
+- At a width of 256, same tokens per parameter, four times the updates,
+  the reference has no such rise. Whether the gain is one of updates
+  (it fades as their number grows, at any width) or of small width is
+  open; a run at width 256 is queued.
+
 Each part's own reason, from its construction:
 
 - **Poisson start.** With rotary positions and normalized queries and

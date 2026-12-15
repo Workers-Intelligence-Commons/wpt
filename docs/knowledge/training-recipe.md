@@ -35,10 +35,15 @@ Why each may lose here, and the regime where it could help. Each is a
 these losses says the method is useless at other sizes.
 
 - **Token Superposition** trades token-level reading for compute: its
-  bags cost less per token read. That pays where compute binds, a large
-  model reading many tokens per parameter, and costs where data binds, a
-  model reading few. Predicts a gain that appears as the tokens per
-  parameter grow, and grows with the size.
+  bags cost less per token read. The first hypothesis, that it costs only
+  where data binds, is **refuted**: at 100 tokens per parameter it loses
+  +0.29 at a width of 32, as much as at 5. **measured here**, one run.
+  Replaced by: the phase on bags trains the embedding and the first
+  layers toward an average of 16 tokens, a target the token-level phase
+  must then undo, and a narrow model has too little room to hold both;
+  its source gains at 270M parameters and more. Predicts a loss that
+  shrinks with the width, at any tokens per parameter, and a smaller loss
+  with a shorter bag phase.
 - **Rebalancing** keeps the settings tuned at one width right at
   another. At the width where the rate was tuned it has nothing to fix,
   and moving scale between two matrices changes the step each one takes
@@ -50,18 +55,46 @@ these losses says the method is useless at other sizes.
   norm grows little in 272 updates, so there is little to stop, while
   its decay is turned off. Its source gains in long runs, past many
   tokens per parameter. Predicts a gain that appears with the length of
-  training, not with the width.
+  training, not with the width. **Refuted at 100 tokens per parameter**:
+  +0.04 at a width of 32, the same loss as at 5. **measured here**, one
+  run. Ten times the tokens are still short of where the norm's growth
+  binds, or the radial step helps NorMuon in this regime; a run at a few
+  hundred tokens per parameter tells them apart.
 - **Latent feedback** gives more serial depth through passes that read
   the state of the token before, an expressivity that only pays once the
   model has learned what to send back; with 272 updates and 75% of them
   in one pass, the feedback path is barely trained. Predicts a gain with
   the length of training and with the size, where the source measured
-  it.
+  it. **Supported**: its loss shrinks from +0.06 to +0.012 at 100 tokens
+  per parameter, at a width of 32. **measured here**, one run each.
 - **Branches** add 18% parameters to a model already short of data (4.2
   tokens per parameter of its own body). Parameters that are not trained
   cost loss. Predicts a gain where compute is plenty for each parameter,
   that is at many tokens per parameter, and a gain that grows with the
-  depth the branches replace.
+  depth the branches replace. **Refuted at 100 tokens per parameter**:
+  +0.063 at a width of 32, a loss as large as at 5. **measured here**,
+  one run. Replaced by: side-by-side branches split a layer's width,
+  each branch reads a narrower stream, and width binds before depth in a
+  narrow model. Predicts a loss that shrinks as the width grows, and a
+  gain only once a model is deep for its width.
+- **Future Summary Prediction** (a head predicting the bag of the coming
+  tokens beside the next one): +0.42, the largest loss. **measured here**,
+  one run. Its bag loss is about ten times the token loss in size, so at
+  its weight it takes most of the gradient of a model that has not yet
+  learned the next token. Predicts a smaller loss with the bag's weight
+  scaled to the token loss, and a gain only once the next token is
+  learned, late in a long run.
+- **Latent steps before each token's scores** (a halting router choosing
+  how many extra passes): +0.13. **measured here**, one run. The router
+  and the extra passes start untrained and take updates from the main
+  path; in 272 updates they cost more than their depth gives. Predicts
+  the loss to shrink with the length of training, as latent feedback's
+  did.
+- **State Space Attention** (window layers reading chunks a scorer keeps
+  from beyond the window): +0.03. **measured here**, one run. Early in
+  training the loss falls through the few tokens before each place, and
+  a memory of far chunks has nothing to give yet. Predicts no loss and
+  possibly a gain at long windows once the model is trained.
 
 ### Other findings
 

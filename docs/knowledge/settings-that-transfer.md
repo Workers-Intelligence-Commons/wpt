@@ -68,6 +68,13 @@ that way, and which must be set by a rule of their own.
   layers was too noisy for u-µP. **published, agreed**. Below 256 (this
   work's widths 32 to 128) a coordinate check can show a fault, but a
   sweep of rates cannot be trusted to transfer.
+- **From width 128 to 256, the best rate held under CompleteP with
+  NorMuon.** At 5 tokens per parameter, the best rate is flat from 0.008
+  to 0.016 at width 256 (1.997 and 2.002 bits per byte; 0.032 gives
+  2.030, 0.064 gives 2.589, 0.128 2.905) and 0.016 is best at width 128.
+  **measured here**, one seed per rate. One doubling of width, under the
+  floor the sources give, and a sweep in steps of 2: it bounds the drift
+  to a factor of 2 over one doubling, no finer.
 - **A learned mix of earlier outputs scales like a readout.** A residual
   mix whose weights come from a softmax over a query's scores sums over
   the width, as a readout does, so its query's rate should fall as 1/m;
