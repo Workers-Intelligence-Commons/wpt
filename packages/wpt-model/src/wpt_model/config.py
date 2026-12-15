@@ -106,6 +106,8 @@ class ModelConfig:
     parallax: tuple = ()  # the kinds of layer ("window", "exact", "sparse") whose attention weighs each pair by a
                           # learned probe's correction (Parallax, attention.Probe); (): none
     sigsoftmax: bool = False  # each next-token score z, after the cap, is read as z + log σ(z) (model.Head)
+    softpick: bool = False  # every attention weighs its rows by Softpick's rectified weights, which may sum to less
+                            # than 1, in place of the softmax's (softpick.py, arXiv 2504.20966)
     canon_layers: bool = False  # each layer adds a causal convolution of its last 4 tokens, channel by channel, to
                                 # the normed input of its attention and of its experts (Canon A and C, Allen-Zhu 2025)
     grow_from: tuple | None = None  # a model grown in depth in training (shallow_layers): the layout it trains
@@ -206,7 +208,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "softpick", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -603,6 +605,9 @@ class ModelConfig:
         if WINDOW in self.parallax:
             problems.append("window_memory's window layers read their chunks without parallax's probe: leave "
                             "window out of parallax")
+        if self.softpick:
+            problems.append("window_memory's window layers weigh their chunks by a softmax of their own: leave "
+                            "softpick out")
         return problems
 
     def _grow_problems(self):
@@ -694,7 +699,7 @@ class ModelConfig:
         (FUTURE_SUMMARY), of the latent steps (LATENT), of the branches
         (BRANCHES), of latent feedback (FEEDBACK) and of the log-linear
         layers (LOGLINEAR), rebalance, residual_streams, attention_start,
-        sentinels, parallax and window_memory left out where they are off,
+        sentinels, parallax, window_memory and softpick left out where they are off,
         so a model that uses none of them is described as before they
         existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR}
@@ -704,6 +709,8 @@ class ModelConfig:
                  and not (key == "attention_start" and value == "plain")
                  and not (key == "sentinels" and value == 0) and not (key == "parallax" and not value)
                  and not (key == "window_memory" and value == 0)}
+        if not found.get("softpick"):
+            found.pop("softpick", None)
         if "multiplied" in found:
             found["multiplied"] = list(found["multiplied"])
         if "grow_from" in found:

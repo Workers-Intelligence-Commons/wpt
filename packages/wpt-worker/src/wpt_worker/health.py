@@ -17,7 +17,9 @@ of attention reads, for each query, every earlier token it may see (a
 window layer its last WINDOW, an exact or sparse layer all of them, since
 WINDOW + TOP_K is more than READ), so the full scores are the ones the
 layer uses. A call whose shapes are not those of a whole window read from
-its start (a loop KV pass, keys not one per query) is counted as skipped.
+its start (a loop KV pass, keys not one per query) is counted as skipped,
+and so is a call that weighs its rows by Softpick, whose weights are no
+softmax's.
 Nothing of the model changes: each patch is undone when the call ends.
 """
 
@@ -118,8 +120,10 @@ def _watched(model, tally):
     originals = {name: getattr(attention, name) for name in ("dense_attention", "exact_attention",
                                                                "sparse_attention")}
 
-    def dense(q, k, v, sink, visible, scale, own=None):
-        if own is None and q.ndim == 4:
+    def dense(q, k, v, sink, visible, scale, own=None, *more, **options):
+        if options.get("softpick"):
+            tally.skip()
+        elif own is None and q.ndim == 4:
             tally.attend(q, k, visible, sink)
         elif own is None and q.ndim == 5:  # window_attention's blocks: (B, n, R, H, c) over (B, n, 2W, c)
             B, n, R, H, c = q.shape
@@ -129,27 +133,27 @@ def _watched(model, tally):
             tally.attend(q.reshape(B * n, R, H, c), k.reshape(B * n, K, c), blocks, sink)
         else:
             tally.skip()
-        return originals["dense_attention"](q, k, v, sink, visible, scale, own)
+        return originals["dense_attention"](q, k, v, sink, visible, scale, own, *more, **options)
 
     def causal(T, N, window, device):
         distance = torch.arange(T, device=device)[:, None] - torch.arange(N, device=device)[None, :]
         visible = distance >= 0
         return visible & (distance < window) if window else visible
 
-    def exact(q, k, v, positions, scale, top_k, window, own=None):
-        if own is None and q.shape[1] == k.shape[1] and q.shape[1] <= READ:
+    def exact(q, k, v, positions, scale, top_k, window, own=None, *more, **options):
+        if own is None and not options.get("softpick") and q.shape[1] == k.shape[1] and q.shape[1] <= READ:
             tally.attend(q, k, causal(q.shape[1], k.shape[1], 0, q.device), None)
         else:
             tally.skip()
-        return originals["exact_attention"](q, k, v, positions, scale, top_k, window, own)
+        return originals["exact_attention"](q, k, v, positions, scale, top_k, window, own, *more, **options)
 
-    def sparse(q, k, v, sink, idx, positions, scale, window, own=None):
-        if own is None and q.shape[1] == k.shape[1] and q.shape[1] <= READ:
+    def sparse(q, k, v, sink, idx, positions, scale, window, own=None, *more, **options):
+        if own is None and not options.get("softpick") and q.shape[1] == k.shape[1] and q.shape[1] <= READ:
             reach = window if idx.shape[-1] == 0 else 0  # a window layer, else every earlier token
             tally.attend(q, k, causal(q.shape[1], k.shape[1], reach, q.device), sink)
         else:
             tally.skip()
-        return originals["sparse_attention"](q, k, v, sink, idx, positions, scale, window, own)
+        return originals["sparse_attention"](q, k, v, sink, idx, positions, scale, window, own, *more, **options)
 
     for name, patched in (("dense_attention", dense), ("exact_attention", exact), ("sparse_attention", sparse)):
         setattr(attention, name, patched)

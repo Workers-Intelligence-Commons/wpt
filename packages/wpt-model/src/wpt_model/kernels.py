@@ -35,6 +35,10 @@ A Parallax layer's attention (attention.py) gives both operations probe,
 each query head's probe. No GPU kernel computes it: such a call runs the
 PyTorch form on every device, and the first on a GPU says so once
 (reference_only), so a run on a GPU pays for it in time and memory.
+
+A Softpick model's attention (ModelConfig.softpick) gives both operations
+softpick. No GPU kernel computes it either: such a call runs softpick.py's
+PyTorch form on every device, probe and own included, and says so once.
 """
 
 import argparse
@@ -48,7 +52,7 @@ import torch
 
 from wic_utils.lines import WARNING, say
 
-from . import pytorch_kernels
+from . import pytorch_kernels, softpick as picked
 from .layers import compute_dtype
 
 FORMS = ("tilelang", "triton", "pytorch")  # the forms a run may name
@@ -203,7 +207,7 @@ def _own(own, c, dtype):
 
 
 @torch.compiler.disable
-def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None, softpick=False):
     """q (B, T, H, c); k, v (B, N, c), token p at row p; positions (T,) or
     (B, T). Returns (output (B, T, H, c) in the compute dtype (compute_dtype),
     each query's chosen rows (B, T, K), K = chosen_columns(top_k, window, N),
@@ -212,8 +216,14 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
     key and value at each query's token, side by side, which it reads in
     place of its own row (a loop KV model's pass after the first), or None.
     probe: (B, T, H, c), a Parallax layer's probes (attention.py), never
-    with own; the PyTorch form computes them alone."""
+    with own; the PyTorch form computes them alone. softpick: Softpick's
+    weights in place of the softmax's, in softpick.py's form alone."""
     dtype = compute_dtype(q)
+    if softpick:
+        with torch.autocast(q.device.type, enabled=False):
+            return picked.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]),
+                                          scale, top_k, window, _own(own, q.shape[-1], dtype),
+                                          None if probe is None else probe.to(dtype))
     if probe is not None:
         reference_only(q.device)
         with torch.autocast(q.device.type, enabled=False):
@@ -227,12 +237,17 @@ def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=No
 
 
 @torch.compiler.disable
-def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None, softpick=False):
     """The output (B, T, H, c), in the compute dtype (compute_dtype), of attention
     over each query's rows idx (B, T, K) and its last window tokens, with
     sink (H,) added to each head's denominator; k, v (B, N, c), own and
-    probe as exact_attention's."""
+    probe and softpick as exact_attention's."""
     dtype = compute_dtype(q)
+    if softpick:
+        with torch.autocast(q.device.type, enabled=False):
+            return picked.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,
+                                           _positions(positions, q.shape[0]), scale, window,
+                                           _own(own, q.shape[-1], dtype), None if probe is None else probe.to(dtype))
     if probe is not None:
         reference_only(q.device)
         with torch.autocast(q.device.type, enabled=False):

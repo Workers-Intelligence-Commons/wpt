@@ -212,6 +212,8 @@
                          "description": "router choices beside each group's n_experts that compute nothing: a token that picks some uses fewer experts, top_k x n_experts / (n_experts + null_experts) on average once balanced (MoE++); hash-routed layers have none; absent or 0: none"},
         "sigsoftmax": {"type": "boolean",
                        "description": "each next-token score z, after the cap, is read as z + log sigmoid(z), so the softmax gives each token exp(z) x sigmoid(z) before normalizing (sigsoftmax); absent or false: the scores as they are"},
+        "softpick": {"type": "boolean",
+                     "description": "every window, exact and sparse layer weighs its rows by Softpick, the rectified softmax ReLU(e^x - 1) / sum |e^x - 1| (arXiv 2504.20966), whose weights may sum to less than 1; the sink logit stays as one more column of zero value; not with window_memory; no GPU kernel computes it, so that attention runs in a PyTorch form; absent or false: the softmax"},
         "canon_layers": {"type": "boolean",
                          "description": "each layer adds a causal depthwise convolution of its last 4 tokens, starting at zero, to the normed input of its attention and of its experts (Canon layers A and C); absent or false: none"},
         "value_residual": {"type": "boolean",
