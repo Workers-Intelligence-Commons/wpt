@@ -496,3 +496,59 @@ def test_the_commits_kept_are_the_same_with_the_repositories_in_many_partitions(
     cut = _groups([Snapshot(texts[:3]), Snapshot(texts[3:])])["files"]
     assert lines(cut[REMOVE]) == lines(whole[REMOVE]) and len(lines(whole[REMOVE])) == 6
     assert json.loads(cut[SUMMARY])["counts"]["kept_patches"] == json.loads(whole[SUMMARY])["counts"]["kept_patches"]
+
+
+def _removed_by_entry(files: dict) -> dict:
+    """{(id, piece): [(start, end, reason), ...]}, the spans of one reason that touch made one."""
+    found = {}
+    for one in lines(files[REMOVE]):
+        spans = []
+        for start, end, reason in one["remove"]:
+            if spans and spans[-1][1] == start and spans[-1][2] == reason:
+                spans[-1] = (spans[-1][0], end, reason)
+            else:
+                spans.append((start, end, reason))
+        found[(one["id"], one["piece"])] = spans
+    return found
+
+
+def test_a_file_of_code_goes_whole_when_each_of_its_paragraphs_is_a_copy_and_stays_whole_otherwise():
+    """A file of code cut in places no longer works: the one whose every paragraph is kept elsewhere goes with its
+    short lines and its `=== path` line; the one that holds a paragraph of its own keeps its copy too. A file of
+    prose still loses its copied paragraph alone."""
+    library = "=== lib.py\nimport x\n\n" + BASE + "\n\n" + OTHER + "\n"
+    application = "=== app.py\n" + BASE + "\n\n" + _paragraph(5) + "\n"
+    readme = "=== README.md\n" + OTHER + "\n"
+    newer = library + application + readme
+    held = Snapshot([{"id": "w-1", "kind": "plain", "tags": ["code"], "content": "=== lib.py\n" + BASE + "\n\n"
+                      + OTHER + "\n"},
+                     {"id": "w-2", "kind": "plain", "tags": ["code"], "content": newer}])
+    files = _groups([held])["files"]
+    removed = _removed_by_entry(files)
+    assert ("w-1", None) not in removed  # the oldest text keeps each paragraph
+    at = len(library) + len(application) + len("=== README.md\n")
+    assert removed[("w-2", None)] == [(0, len(library), "duplicate"), (at, at + len(OTHER), "duplicate")]
+    counts = json.loads(files[SUMMARY])["counts"]
+    assert (counts["code_files_removed"], counts["code_files_kept"], counts["code_copies_kept"]) == (1, 1, len(BASE))
+    assert "| files of code removed whole, each paragraph a copy | 1 |" in files[TABLE].decode()
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_file_of_code_over_two_pieces_is_decided_on_both(own):
+    """A long repository comes in pieces: a file that goes on in the next piece goes whole, in both, when each of its
+    paragraphs is a copy; it stays whole in both when the second piece holds a paragraph of its own."""
+    first = "=== lib.py\n" + BASE + "\n\n"
+    second = (_paragraph(5) if own else OTHER) + "\n"
+    texts = [{"id": "w-1", "kind": "plain", "tags": ["code"], "content": "=== lib.py\n" + BASE + "\n\n" + OTHER
+              + "\n"},
+             {"id": "w-2", "kind": "plain", "tags": ["code"], "content": first + second,
+              "pieces": [len(first), len(second)]}]
+    files = _groups([Snapshot(texts)])["files"]
+    removed = _removed_by_entry(files)
+    if own:
+        assert ("w-2", 0) not in removed and ("w-2", 1) not in removed
+        assert json.loads(files[SUMMARY])["counts"]["code_files_kept"] == 1
+    else:
+        assert removed[("w-2", 0)] == [(0, len(first), "duplicate")]
+        assert removed[("w-2", 1)] == [(0, len(second), "duplicate")]
+        assert json.loads(files[SUMMARY])["counts"]["code_files_removed"] == 1

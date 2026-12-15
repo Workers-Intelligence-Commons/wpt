@@ -16,11 +16,11 @@ groups job removes a patch whole, or keeps its commit whole.
 """
 
 import json
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 from ..duplicates.paragraphs import blanked, empty_counts, signed_one
 from ..noise.detect import counts, passages
-from ..noise.regions import Text, merged, size
+from ..noise.regions import PROSE, Text, merged, size
 from ..noise.rules import BY_NAME, RULES
 from ..noise.summary import Summary
 from .history import facts
@@ -112,6 +112,30 @@ def _filed(held: Text, starts) -> list[list[int]]:
     return runs
 
 
+def _coded(held: Text, starts, pieced: bool) -> list[list]:
+    """[[start, end, first, last, path, continued, continues], ...]: the code files of a repository (outside .git/,
+    not prose), each with its `=== path` line; first and last the places of its paragraphs among the entry's kept
+    ones, -1 and -1 for none; continued when it began in the piece before (the piece's opening names it), continues
+    when it reaches the piece's end, so it may go on in the next. The part of a piece that begins inside a file not
+    found has the path None. A file with no paragraph that goes on in no other piece is left out: nothing tells it
+    is a copy."""
+    places = [int(one) for one in starts]
+    sections = [(start, end, path) for start, end, path in held.sections
+                if not path.startswith(".git/") and not path.lower().endswith(PROSE)]
+    if held.opening and held.opening[0] is None:  # a piece that begins inside a file not found
+        first_head = held.sections[0][0] if held.sections else len(held.text)
+        sections.insert(0, (0, first_head, None))
+    parts = []
+    for start, end, path in sections:
+        low, high = bisect_left(places, start), bisect_left(places, end)
+        first, last = (low, high - 1) if high > low else (-1, -1)
+        continued = start == 0 and held.opening is not None and held.opening[0] == path
+        continues = pieced and end == len(held.text)
+        if first >= 0 or continued or continues:
+            parts.append([start, end, first, last, path, continued, continues])
+    return parts
+
+
 def _lines(rows: list[dict]) -> bytes:
     return "".join(json.dumps(one, ensure_ascii=False, separators=(",", ":")) + "\n" for one in rows).encode("utf-8")
 
@@ -143,13 +167,14 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
         if known is not None:
             histories.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"], **known})
         starts, ends, signed = signed_one(blanked(text, removed).encode("utf-8"), run_words, made)
-        if not len(starts):
+        code = _coded(held, starts, entry["piece"] is not None)
+        if not len(starts) and not code:
             continue
         rows.append(signed)
         located.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"],
                         "genre": genre(entry["tags"]),
                         "spans": [[int(start), int(end)] for start, end in zip(starts, ends)],
-                        "files": _filed(held, starts)})
+                        "files": _filed(held, starts), "code": code})
     return (_lines(counted), _lines(cut), _lines(histories), _lines(located), b"".join(rows),
             {"noise": summary.state(), "paragraphs": made, "genres": genres})
 

@@ -42,9 +42,11 @@ writes:
     passages.jsonl      one line per text or piece that a rule that cuts found something in: its passages
     history.jsonl       one line per text or piece of a repository: {id, revision, piece, files, commits}
                         (wpt_corpus.purity.history.facts)
-    locations.jsonl     one line per text or piece with a kept paragraph: {id, revision, piece, genre, spans
-                        [[start, end], ...], files [[first, last], ...]}: files, the runs of its paragraphs that
-                        begin in a file of a repository's last state
+    locations.jsonl     one line per text or piece with a kept paragraph or a file of code that goes on in
+                        another piece: {id, revision, piece, genre, spans [[start, end], ...], files [[first,
+                        last], ...], code [[start, end, first, last, path, continued, continues], ...]}: files,
+                        the runs of its paragraphs that begin in a file of a repository's last state; code, its
+                        files of code and the places of their paragraphs (purity.slice._coded)
     signatures.bin      one row per kept paragraph, in the order of the spans: paragraphs.COLUMNS 64-bit values
     summary.json        {rules, parameters, noise, paragraphs, genres}: each rule's name and action, what decides
                         the signatures, the noise summary's state (wpt_corpus.noise.summary), the paragraphs'
