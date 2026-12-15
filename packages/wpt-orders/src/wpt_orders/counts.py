@@ -7,7 +7,10 @@ Pure functions of the numbers, counted as wpt_model builds the model
     layer_kinds   the kind of each layer, in order
     parameters    without and with the vocabulary tables (the embedding
                   and the output head, or the one table of `tied_tables`,
-                  and the embedding's rows of `sentinels`)
+                  its rows in bands with `table_bands`, and the
+                  embedding's rows of `sentinels`)
+    table_rows    the numbers the output head's rows hold, the one
+                  table's with `tied_tables`, in bands with `table_bands`
     active_parameters
                   the parameters one token uses: without the vocabulary
                   tables, with only the top_k routed experts of each layer,
@@ -110,14 +113,39 @@ def parameters(model: dict, vocab_size: int) -> tuple[int, int]:
     """(parameters without the vocabulary tables, every parameter) of the
     model wpt_model builds from these numbers (a model order's `model`):
     two tables, the embedding and the output head, or one with
-    `tied_tables`, the memory head's W₂ of memory_head rows, and Future
-    Summary Prediction's bias, one per token (future_summary); then the
-    embedding's `sentinels` rows beyond the vocabulary, among the tables. Latent feedback's matrices and norms
-    (feedback_parameters) count among the first."""
+    `tied_tables`, its rows in bands with `table_bands` (table_rows), the
+    memory head's W₂ of memory_head rows, and Future Summary Prediction's
+    bias, one per token (future_summary); then the embedding's `sentinels`
+    rows beyond the vocabulary, among the tables. Latent feedback's
+    matrices and norms (feedback_parameters) and the bands' projections
+    (band_projections) count among the first."""
     count = _count(model, active=False)
-    tables = ((1 if model.get("tied_tables") else 2) * model["d_model"] + model.get("memory_head", 0)
+    tables = ((0 if model.get("tied_tables") else model["d_model"]) + model.get("memory_head", 0)
               + (1 if model.get("future_summary") else 0))
-    return count, count + tables * vocab_size + model.get("sentinels", 0) * model["d_model"]
+    return count, (count + table_rows(model, vocab_size) + tables * vocab_size
+                   + model.get("sentinels", 0) * model["d_model"])
+
+
+def _bands(model: dict, vocab_size: int) -> list[tuple[int, int]]:
+    """(ids, width) of each band of the one table's rows (wpt_model.bands): band k from the k-th edge of
+    `table_bands`, share x vocab_size rounded, its rows d_model / table_factor^k wide; one band without them."""
+    shares = list(model.get("table_bands") or ())
+    edges = [0, *(round(share * vocab_size) for share in shares), vocab_size]
+    factor = model.get("table_factor", 4)
+    return [(b - a, model["d_model"] // factor ** k) for k, (a, b) in enumerate(zip(edges, edges[1:]))]
+
+
+def table_rows(model: dict, vocab_size: int) -> int:
+    """The numbers the output head's rows hold, the one table's with `tied_tables`: vocab_size x d_model, or
+    with `table_bands` each band's ids times its rows' width. Every token's score reads them all."""
+    return sum(ids * width for ids, width in _bands(model, vocab_size))
+
+
+def band_projections(model: dict) -> int:
+    """The parameters of the projections of the table's bands after the first (wpt_model.bands): d_model x
+    each band's width; 0 without `table_bands`."""
+    D, factor = model["d_model"], model.get("table_factor", 4)
+    return sum(D * (D // factor ** k) for k in range(1, len(model.get("table_bands") or ()) + 1))
 
 
 def active_parameters(model: dict) -> int:
@@ -248,7 +276,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # the window memory's scorer, which a token does not run: it runs once per chunk (compute_per_token)
     scorer = 0 if active else scorer_parameters(model)
     return layers, (norm + multi_token + summary + facets + memory_head + spelling + gates + router + fusion(model)
-            + feedback_parameters(model) + scorer)
+            + feedback_parameters(model) + scorer + band_projections(model))
 
 
 def multipliers(model: dict, matrices: str, *shapes: tuple) -> int:

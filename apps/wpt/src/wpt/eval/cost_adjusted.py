@@ -23,8 +23,10 @@ The usage footprint is the geometric mean of the bytes held in memory at
 use (every parameter, the vocabulary and Engram tables included:
 wpt_orders.counts.parameters) and the bytes one token reads (those of
 counts.active_parameters, the routed experts it reaches only, plus the
-output head, which every generated token reads), so doubling both doubles
-it. Each parameter counts the bytes of its group's bits at use
+output head's rows, counts.table_rows, which every generated token reads),
+so doubling both doubles it. With table_bands the rows held and read are
+the bands' (wpt_model.bands), as a banded head computes its scores; the
+model of this code makes the whole table from them at each read. Each parameter counts the bytes of its group's bits at use
 (wpt_model.precision: the vocabulary tables, and the body); a folder that
 records no precision is used at 16 bits, two bytes a parameter. The
 drafter, which only speeds writing, is not counted.
@@ -87,7 +89,7 @@ def usage_footprint(model: dict, stored: int = 0, precision: dict | None = None)
     body, table = (use.bytes_of(precision[group]) for group in ("body", "tables"))
     without, every = counts.parameters(model, model["vocab_size"])
     held = without * body + (every - without) * table + stored * STORAGE_RATE
-    active = counts.active_parameters(model) * body + model["vocab_size"] * model["d_model"] * table  # the head
+    active = counts.active_parameters(model) * body + counts.table_rows(model, model["vocab_size"]) * table  # the head
     return {"held": held, "active": active, "stored": stored, "footprint": math.sqrt(held * active)}
 
 

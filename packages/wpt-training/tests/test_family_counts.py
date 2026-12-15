@@ -42,7 +42,14 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
     # the count without the vocabulary tables decides a size's tokens per parameter: it must be the model's own,
     # so it is checked against the model wpt_model builds at every size
     for size, model in models().items():
-        model = {key: value for key, value in model.items() if key != "tied_tables"}
+        if model.get("table_bands"):  # the bands' rows and projections, on the one table they need
+            with torch.device("meta"):
+                banded = WPT(ModelConfig(vocab_size=32768, block_size=32768, **model))
+            rows = sum(p.numel() for p in banded.band_rows()) + banded.head.parametrizations.weight.original.numel()
+            every = sum(p.numel() for p in banded.parameters())
+            assert counts.parameters(model, 32768) == (every - rows, every), size
+        # the rest on the plain table, untied and tied
+        model = {key: value for key, value in model.items() if key not in ("tied_tables", "table_bands", "table_factor")}
         config = ModelConfig(vocab_size=32768, block_size=32768, **model)
         with torch.device("meta"):
             built = WPT(config)

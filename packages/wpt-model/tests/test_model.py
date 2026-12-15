@@ -33,7 +33,8 @@ def few_chosen(monkeypatch):
                                      {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"},
                                      {"parallax": ["window", "exact", "sparse"]},
                                      {"softpick": True, "parallax": ["window", "exact", "sparse"]},
-                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"}])
+                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"},
+                                     {"tied_tables": True, "table_bands": [0.5], "table_factor": 4}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the
@@ -1003,6 +1004,78 @@ def test_spelling_starts_as_nothing_and_then_shares_what_tokens_of_common_bytes_
         assert shared > apart
         if mode == "both":
             assert not torch.equal(model.head.weight, model.head.parametrizations.weight.original)
+
+
+BANDS = {"tied_tables": True, "table_bands": [0.5], "table_factor": 4}
+
+
+def test_table_bands_off_build_the_model_without_them():
+    # the settings at their values when off change neither the parameters, nor the scores, nor config.json
+    torch.manual_seed(0)
+    plain = WPT(ModelConfig(**TINY, tied_tables=True)).eval()
+    torch.manual_seed(0)
+    off = WPT(ModelConfig(**TINY, tied_tables=True, table_bands=[], table_factor=4)).eval()
+    assert not torch.nn.utils.parametrize.is_parametrized(off.head)
+    assert off.config.numbers() == plain.config.numbers()
+    assert plain.state_dict().keys() == off.state_dict().keys()
+    assert all(torch.equal(a, b) for a, b in zip(plain.state_dict().values(), off.state_dict().values()))
+    ids = torch.randint(50, (2, 16))
+    with torch.no_grad():
+        assert torch.equal(plain(ids), off(ids))
+
+
+def test_table_bands_tie_one_narrow_table_to_the_input_and_the_output_and_count_what_they_save():
+    # bands.Banded: ids 25 to 49 hold rows of 16 / 4 numbers, the band's projection P makes their rows of the
+    # table, which the embedding reads (times its scale) and the head scores; the scores cover the whole vocabulary
+    # in one softmax, the parameters are those wpt_orders.counts counts, fewer than the plain table's by the rows'
+    # numbers taken off less P's, and one update reaches band 0, the rows and P
+    from wpt_model.optimizer import NorMuonAdamW
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, **BANDS}
+    model, plain = WPT(ModelConfig(**config)), WPT(ModelConfig(**TINY, tied_tables=True))
+    D, V, half = TINY["d_model"], TINY["vocab_size"], 25
+    narrow = D // 4
+    every = sum(p.numel() for p in model.parameters())
+    assert counts.parameters(config, V)[1] == every
+    assert sum(p.numel() for p in plain.parameters()) - every == half * (D - narrow) - D * narrow
+    assert counts.table_rows(config, V) == half * D + half * narrow
+    banded = model.head.parametrizations.weight
+    common, (rows,), (projection,) = banded.original, banded[0].rows, banded[0].projections
+    assert common.shape == (half, D) and rows.shape == (half, narrow) and projection.shape == (D, narrow)
+    table = model.head.weight
+    assert table.shape == (V, D) and torch.equal(table[:half], common)
+    assert torch.allclose(table[half:], rows @ projection.T)
+    assert 0.7 < table[half:].std() / table[:half].std() < 1.4  # a rare row starts with a common one's numbers
+    ids = torch.tensor([[3, 40, 7, 49]])
+    assert torch.allclose(model.embedding(ids)[0, 1], model.embedding.scale * projection @ rows[40 - half])
+    with torch.no_grad():
+        scores = model.eval()(ids)
+    assert scores.shape == (1, 4, V)
+    assert torch.allclose(scores.float().softmax(-1).sum(-1), torch.ones(1, 4))
+    roles = {name: role for name, _, role, _ in model.optimizer_roles()}
+    assert roles["head.parametrizations.weight.0.rows.0"] == "vector"
+    assert roles["head.parametrizations.weight.0.projections.0"] == "matrix"
+    before = {name: p.detach().clone() for name, p in model.named_parameters() if name.startswith("head.")}
+    model.train()
+    optimizer = NorMuonAdamW(model.optimizer_roles(), lr=0.01, weight_decay=0.0)
+    model(torch.randint(V, (2, 16)), targets=(torch.randint(half, V, (2, 16)),)).backward()
+    optimizer.step()
+    assert all(not torch.equal(p, before[name]) for name, p in model.named_parameters() if name in before)
+
+
+@pytest.mark.parametrize("changes", [{"tied_tables": False}, {"table_bands": [0.6, 0.5]}, {"table_factor": 1},
+                                     {"table_factor": 32}, {"table_bands": [], "table_factor": 2},
+                                     {"table_bands": [0.01]}])
+def test_table_bands_refuse_what_they_cannot_cut(changes):
+    with pytest.raises(ValueError, match="table_"):
+        ModelConfig(**{**TINY, **BANDS, **changes})
+
+
+def test_table_bands_leave_the_rows_made_from_their_parts_out():
+    # table_parts reads rows of the table's width, and a band's rows are narrower
+    with pytest.raises(ValueError, match="table_bands"):
+        WPT(ModelConfig(**TINY, **BANDS)).tables()
 
 
 def test_gated_deltanet_by_chunks_follows_its_formula_token_by_token():
