@@ -6518,3 +6518,48 @@ CUDA graphs, which take about 1.3 GiB more: a margin worth widening in
 the code, later. Also corrected: the sort that ran out is in the sparse
 attention's backward pass (`_choosers`), not in the experts' dispatch.
 The server is the person's; asked them, not stopped.
+
+**The four builds are done (15/12 ~12:00)**, each tested on CPU, merging
+now: Softpick (`model.softpick`; exact and sparse attention in a PyTorch
+form), the forget gate (`model.forget_gate`, per kind of layer; PyTorch
+forms with hand-written gradients), MoA (`model.mixed_activations` 7:
+identity, GELU, SiLU, ReLU, LeakyReLU, ReLU², tanh mixed per token by
+sigmoid gates; 0.8% of the body at width 64, 0.4% at 128; the experts'
+activation leaves the fused kernel), smaller rows for rare tokens
+(`model.table_bands` [0.5], `table_factor` 4: the rarer half of the ids,
+rarer by merge order, at d/4; saves 392,192 parameters at width 64 and
+782,336 at 128). A test of the wpt eval battery
+(`test_the_pretraining_battery_runs_each_of_its_tests_once...[named]`)
+already fails on hill-climb without these changes; to look at.
+
+**The design, fixed before any run.** Factors A Parallax, B Softpick, C
+forget gate, D MoA, E rare rows; E = ABCD (in ±1 coding), resolution V:
+the 5 main effects and 10 two-way interactions are orthogonal (checked:
+the 16 × 16 matrix of their columns is 16·I). The run with every factor
+off is the reference itself, so 15 new runs per width. No degree of
+freedom is left for error inside the design: the error of an effect is
+σ/2 from the seeds of the reference at each width (queued).
+
+Level "on" of E keeps the footprint: the parameters the bands free go
+back to the body (the shared expert's width), so E measures moving
+storage from rare rows to the body, not a smaller model.
+
+Predictions, written before: A (Parallax) and C (forget gate) and D (MoA),
+input-dependent, gain 0.01 to 0.04 at width 64 and less at 128 if the
+person's hypothesis holds; B (Softpick) under 0.01 at both (its published
+effect is under 0.5% at 1.2B); E gains 0.02 to 0.05 at width 64, where
+rare rows are a larger share, and less at 128. Interactions: B×C
+(Softpick with the gate's bias) and A×C (both reshape the weights) are
+the ones most likely to be non-zero. A refutation that matters: any
+effect that grows from 64 to 128, which would make it the first
+candidate for RunPod.
+
+Merged into hill-climb at 33bdc526ad: the five options combine in every
+one of the 32 subsets, a step with all five compiled matches the
+uncompiled one, and generation with the cache matches the full pass (CPU
+only; the GPU paths are untested). Softpick with the forget gate adds
+the gate's bias to the scores before Softpick weighs them. Known gap: the
+drafter's attention ignores the forget gate (the drafter is off in these
+runs). The eval test that failed before passes on the merged branch.
+Times in this record from 15/12 10:45 to here were my guesses and ran
+about an hour late; the PC's clock read 11:50 after the merge.
