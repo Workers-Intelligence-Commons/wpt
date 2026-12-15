@@ -25,6 +25,11 @@ Choices of this reading, open to review:
 - An exact layer chooses its rows by Softpick's weights, the largest over
   the heads, as it chooses them by the softmax's without it; rows of
   weight 0 tie, and topk breaks the ties.
+- With the forget gate (attention.py), its bias c_i - c_j is added to the
+  scaled score x_j before Softpick weighs it, in every kind of layer, as
+  before the softmax; the sink and the own column get none. Its gradient
+  is dL/dx_j itself, summed into c_i and taken from c_j as
+  pytorch_kernels.py's softmax form does.
 
 The window layers compute it in dense_attention's PyTorch form (dense),
 under torch.compile when training compiles. No GPU kernel computes it:
@@ -47,7 +52,8 @@ import torch
 
 from wic_utils.lines import WARNING, say
 
-from .pytorch_kernels import _cast, _gather, _rows, _scatter_add, _scores, _window, chosen_columns, reads
+from .pytorch_kernels import (_cast, _chosen_backward, _chosen_bias, _forget_backward, _forget_bias, _forget_grads,
+                              _forget_rows, _gather, _rows, _scatter_add, _scores, _window, chosen_columns, reads)
 
 EPS = 1e-6  # the paper's epsilon (its Table 6)
 _said = False  # whether the first GPU call has said that no kernel computes Softpick
@@ -191,7 +197,7 @@ def _own_scores(q, own_k, part, scale):
 
 class _Exact(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v, probe):
+    def forward(ctx, q, k, v, positions, scale, top_k, window, own_k, own_v, probe, cq, ck):
         B, T, H, c = q.shape
         N = k.shape[1]
         given, dtype = (q, k, v, own_k, own_v, probe), q.dtype
@@ -204,7 +210,7 @@ class _Exact(torch.autograd.Function):
         rows = _rows(B, H, N)
         for start in range(0, T, rows):
             part = slice(start, start + rows)
-            z = _scores(q[:, part], k, last[:, part], scale, N)
+            z = _forget_bias(_scores(q[:, part], k, last[:, part], scale, N), cq, ck, part, N)
             r = None if probe is None else torch.einsum("brhc,bnc->brhn", probe[:, part], k)
             out[:, part], p, ratio, s = _forward(z, _own_scores(q, own_k, part, scale), None, v, r,
                                                  None if own_v is None else own_v[:, part])
@@ -215,17 +221,18 @@ class _Exact(torch.autograd.Function):
                 near = torch.arange(N, device=q.device) > positions[:, part, None] - window
                 best, index = score.masked_fill(near, float("-inf")).topk(K, -1)
                 chosen[:, part] = index.masked_fill(best == float("-inf"), -1)
-        ctx.save_for_backward(*given, positions, out, plain, R)
+        ctx.save_for_backward(*given, positions, out, plain, R, cq, ck)
         ctx.scale = scale
         ctx.mark_non_differentiable(chosen)
         return out.to(dtype), chosen
 
     @staticmethod
     def backward(ctx, d_out, _d_chosen):
-        *given, positions, out, plain, R = ctx.saved_tensors
+        *given, positions, out, plain, R, cq, ck = ctx.saved_tensors
         q, k, v, own_k, own_v, probe = (None if x is None else x.float() for x in given)
         B, T, H, c = q.shape
         N, scale = k.shape[1], ctx.scale
+        d_cq, d_ck = _forget_grads(cq, ck)
         last = reads(positions, own_k)
         d_out = d_out.float()
         dq, dk, dv = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v)
@@ -234,12 +241,13 @@ class _Exact(torch.autograd.Function):
         rows = _rows(B, H, N)
         for start in range(0, T, rows):
             part = slice(start, start + rows)
-            z = _scores(q[:, part], k, last[:, part], scale, N)
+            z = _forget_bias(_scores(q[:, part], k, last[:, part], scale, N), cq, ck, part, N)
             r = None if probe is None else torch.einsum("brhc,bnc->brhn", probe[:, part], k)
             dz, d_mine, _, w, dr, s_own = _backward(
                 z, _own_scores(q, own_k, part, scale), None, v, r, None if own_v is None else own_v[:, part],
                 d_out[:, part], out[:, part], None if plain is None else plain[:, part],
                 None if R is None else R[:, part])
+            _forget_backward(d_cq, d_ck, dz, part, N)  # dz is dL/dx, x the score the bias is added to
             dz = dz * scale
             dq[:, part] = torch.einsum("brhn,bnc->brhc", dz, k)
             dk += torch.einsum("brhn,brhc->bnc", dz, q[:, part])
@@ -253,12 +261,12 @@ class _Exact(torch.autograd.Function):
                 d_own_k[:, part] = torch.einsum("brh,brhc->brc", d_mine, q[:, part])
                 d_own_v[:, part] = torch.einsum("brh,brhc->brc", s_own, d_out[:, part])
         dq, dk, dv, d_own_k, d_own_v, d_probe = _cast((dq, dk, dv, d_own_k, d_own_v, d_probe), given)
-        return dq, dk, dv, None, None, None, None, d_own_k, d_own_v, d_probe
+        return dq, dk, dv, None, None, None, None, d_own_k, d_own_v, d_probe, d_cq, d_ck
 
 
 class _Sparse(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, sink, idx, scale, own_k, own_v, probe):
+    def forward(ctx, q, k, v, sink, idx, scale, own_k, own_v, probe, cq, ck):
         B, T, H, c = q.shape
         given, dtype = (q, k, v, sink, own_k, own_v, probe), q.dtype
         q, k, v, sink, own_k, own_v, probe = (None if x is None else x.float() for x in given)
@@ -269,22 +277,23 @@ class _Sparse(torch.autograd.Function):
             part = slice(start, start + rows)
             keys, values = _gather(k, idx[:, part]), _gather(v, idx[:, part])
             z = torch.einsum("brhc,brkc->brhk", q[:, part], keys) * scale
-            z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
+            z = _chosen_bias(z, cq, ck, idx, part).masked_fill(idx[:, part, None, :] < 0, float("-inf"))
             r = None if probe is None else torch.einsum("brhc,brkc->brhk", probe[:, part], keys)
             out[:, part], p, ratio, _ = _forward(z, _own_scores(q, own_k, part, scale), sink, values, r,
                                                  None if own_v is None else own_v[:, part])
             if probe is not None:
                 plain[:, part], R[:, part] = p, ratio
-        ctx.save_for_backward(*given, idx, out, plain, R)
+        ctx.save_for_backward(*given, idx, out, plain, R, cq, ck)
         ctx.scale = scale
         return out.to(dtype)
 
     @staticmethod
     def backward(ctx, d_out):
-        *given, idx, out, plain, R = ctx.saved_tensors
+        *given, idx, out, plain, R, cq, ck = ctx.saved_tensors
         q, k, v, sink, own_k, own_v, probe = (None if x is None else x.float() for x in given)
         B, T, H, c = q.shape
         scale = ctx.scale
+        d_cq, d_ck = _forget_grads(cq, ck)
         d_out = d_out.float()
         dq, dk, dv, d_sink = torch.empty_like(q), torch.zeros_like(k), torch.zeros_like(v), torch.zeros_like(sink)
         d_own_k, d_own_v = (None, None) if own_k is None else (torch.empty_like(own_k), torch.empty_like(own_v))
@@ -294,13 +303,14 @@ class _Sparse(torch.autograd.Function):
             part = slice(start, start + rows)
             keys, values = _gather(k, idx[:, part]), _gather(v, idx[:, part])
             z = torch.einsum("brhc,brkc->brhk", q[:, part], keys) * scale
-            z = z.masked_fill(idx[:, part, None, :] < 0, float("-inf"))
+            z = _chosen_bias(z, cq, ck, idx, part).masked_fill(idx[:, part, None, :] < 0, float("-inf"))
             r = None if probe is None else torch.einsum("brhc,brkc->brhk", probe[:, part], keys)
             dz, d_mine, d_part_sink, w, dr, s_own = _backward(
                 z, _own_scores(q, own_k, part, scale), sink, values, r, None if own_v is None else own_v[:, part],
                 d_out[:, part], out[:, part], None if plain is None else plain[:, part],
                 None if R is None else R[:, part])
             d_sink += d_part_sink
+            _chosen_backward(d_cq, d_ck, dz, idx, part)  # dz is dL/dx, x the score the bias is added to
             dz = dz * scale
             dq[:, part] = torch.einsum("brhk,brkc->brhc", dz, keys)
             d_keys = torch.einsum("brhk,brhc->brkc", dz, q[:, part])
@@ -315,22 +325,25 @@ class _Sparse(torch.autograd.Function):
                 d_own_k[:, part] = torch.einsum("brh,brhc->brc", d_mine, q[:, part])
                 d_own_v[:, part] = torch.einsum("brh,brhc->brc", s_own, d_out[:, part])
         grads = _cast((dq, dk, dv, d_sink, d_own_k, d_own_v, d_probe), given)
-        return *grads[:4], None, None, *grads[4:]
+        return *grads[:4], None, None, *grads[4:], d_cq, d_ck
 
 
-def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None, forget=None):
     """pytorch_kernels.exact_attention's contract with Softpick's weights:
     (output (B, T, H, c), the chosen rows (B, T, K)). own: (own_k, own_v)
-    or None; probe: (B, T, H, c) or None."""
+    or None; probe: (B, T, H, c) or None; forget: c (B, N, H) or None."""
     _said_once(q.device)
-    return _Exact.apply(q, k, v, positions, scale, top_k, window, *(own or (None, None)), probe)
+    return _Exact.apply(q, k, v, positions, scale, top_k, window, *(own or (None, None)), probe,
+                        *_forget_rows(forget, positions))
 
 
-def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None, forget=None):
     """pytorch_kernels.sparse_attention's contract with Softpick's weights:
     the output (B, T, H, c) over each query's rows idx (B, T, K) and its
-    last window tokens, with the sink as one more column of zero value."""
+    last window tokens, with the sink as one more column of zero value;
+    own, probe and forget as exact_attention's."""
     _said_once(q.device)
     last, window = (positions, window) if own is None else (positions - 1, window - 1)
     rows = torch.cat([idx, _window(last, window, k.shape[1])], -1)
-    return _Sparse.apply(q, k, v, sink, rows, scale, *(own or (None, None)), probe)
+    return _Sparse.apply(q, k, v, sink, rows, scale, *(own or (None, None)), probe,
+                         *_forget_rows(forget, positions))

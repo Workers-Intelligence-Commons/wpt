@@ -33,8 +33,13 @@ def few_chosen(monkeypatch):
                                      {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64}, {"delta_layers": [1]}, {"expert_pool": 2, "window_layers": 3}, {"residual_streams": 4, "residual_groups": 10}, {"attention_start": "poisson"},
                                      {"parallax": ["window", "exact", "sparse"]},
                                      {"softpick": True, "parallax": ["window", "exact", "sparse"]},
+                                     {"forget_gate": ["window", "exact", "sparse"]},
                                      {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"},
-                                     {"tied_tables": True, "table_bands": [0.5], "table_factor": 4}])
+                                     {"tied_tables": True, "table_bands": [0.5], "table_factor": 4},
+                                     {"softpick": True, "forget_gate": ["window", "exact", "sparse"]},
+                                     {"parallax": ["window", "exact", "sparse"], "softpick": True,
+                                      "forget_gate": ["window", "exact", "sparse"], "mixed_activations": 7,
+                                      "tied_tables": True, "table_bands": [0.5], "table_factor": 4}])
 def test_a_token_never_changes_the_scores_before_it(few_chosen, changes):
     # a language model must not see ahead: changing token 150 leaves every
     # score at positions 0 .. 149 as it was, through the window layers, the
@@ -913,6 +918,73 @@ def test_softpick_leaves_window_memory_out():
         ModelConfig(**TINY, softpick=True, window_memory=2)
 
 
+FORGETTING = ["window", "exact", "sparse"]
+
+
+def test_the_forget_gate_open_gives_the_model_without_it_and_as_drawn_changes_its_scores(few_chosen):
+    # with every gate held at f = 1 (its bias far up, its weight at zero), log f is exactly 0, and the scores are
+    # those of the same weights without the option, bit for bit; as drawn (b = 0, so f near 1/2) they differ.
+    # Off, the config describes the model as before the option existed, and builds no gate; on, its parameters
+    # are those wpt_orders.counts counts, the multi-token prediction block's gate among them
+    from wpt_orders import counts
+    torch.manual_seed(0)
+    config = {**TINY, "block_size": 300}
+    plain, gated = WPT(ModelConfig(**config)).eval(), WPT(ModelConfig(**config, forget_gate=FORGETTING)).eval()
+    assert "forget_gate" not in ModelConfig(**config).numbers()
+    assert not any(".forget." in name for name, _ in plain.named_parameters())
+    assert counts.parameters({**config, "forget_gate": FORGETTING}, 50)[1] == sum(p.numel() for p in gated.parameters())
+    gates = [name for name, _ in gated.named_parameters() if ".forget." in name]
+    assert {name.split(".attention.")[0] for name in gates} == {f"layers.{n}" for n in range(5)} | {"mtp"}
+    assert gated.load_state_dict(plain.state_dict(), strict=False).missing_keys == gates
+    ids = torch.randint(50, (2, 300))
+    with torch.no_grad():
+        assert not torch.allclose(plain(ids), gated(ids), atol=1e-3)
+        for name, p in gated.named_parameters():
+            if ".forget." in name:
+                p.fill_(1000.0 if name.endswith("bias") else 0.0)
+        assert torch.equal(plain(ids), gated(ids))
+
+
+def test_the_forget_gate_names_kinds_of_layer_and_leaves_out_what_reads_without_it():
+    with pytest.raises(ValueError, match="not a kind of layer"):
+        ModelConfig(**TINY, forget_gate=["dense"])
+    with pytest.raises(ValueError, match="loop_kv"):
+        ModelConfig(**TINY, forget_gate=["exact"], loops=1, loop_kv=True)
+    with pytest.raises(ValueError, match="latent steps"):
+        ModelConfig(**TINY, forget_gate=["window"], latent_steps=2)
+    with pytest.raises(ValueError, match="window_memory"):
+        ModelConfig(**TINY, forget_gate=["window"], window_memory=2)
+    config = ModelConfig(**TINY, forget_gate=FORGETTING, parallax=FORGETTING, attention_start="poisson")
+    assert ModelConfig(**config.numbers()) == config
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="torch.compile needs a C++ compiler on the CPU")
+def test_a_training_step_with_the_forget_gate_and_parallax_runs_compiled_as_uncompiled(few_chosen):
+    # the gate in every kind of layer, under Parallax's probes and the Poisson start: a compiled training pass gives
+    # the uncompiled one's scores and gradients, which reach every gate, and one update of NorMuonAdamW moves them;
+    # no CUDA graph is recorded
+    from wpt_model.optimizer import NorMuonAdamW
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 256}, forget_gate=FORGETTING, parallax=FORGETTING,
+                            attention_start="poisson")).train()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if ".probe.norm." in name:
+                p.fill_(0.3)
+    ids, after = torch.randint(50, (2, 160)), torch.randint(50, (2, 160))
+    scores, grads, _ = training_pass(model, ids, after)
+    model.compile_training()
+    assert model.graphs is None
+    scores_again, grads_again, _ = training_pass(model, ids, after)
+    assert torch.allclose(scores, scores_again, atol=2e-3)
+    assert all(torch.allclose(grads[name], grads_again[name], atol=2e-3) for name in grads)
+    gates = {name: p for name, p in model.named_parameters() if ".forget." in name}
+    assert all(grads[name].abs().sum() > 0 for name in gates)
+    before = {name: p.detach().clone() for name, p in gates.items()}
+    NorMuonAdamW(model.optimizer_roles(), lr=1e-2, weight_decay=0.0).step()
+    assert all(not torch.equal(before[name], p) for name, p in gates.items())
+
+
 def test_a_mixture_of_softmaxes_gives_log_probabilities_of_a_rank_above_the_width():
     # model.Head with head_facets: the scores are log-probabilities (their exponentials sum to 1), and over many
     # contexts their matrix, centred per context, has a rank above d_model, which one softmax cannot reach
@@ -1240,3 +1312,38 @@ def test_a_training_loss_read_at_every_layer_adds_each_layers_cross_entropy_and_
     plain = counts.compute_per_token(ModelConfig(**TINY).numbers(), 50, 16)
     added = counts.compute_per_token(ModelConfig(**TINY, layer_losses=0.5).numbers(), 50, 16) - plain
     assert added == (layers - 1) * 6 * 50 * TINY["d_model"]
+
+
+ALL_FIVE = {"parallax": FORGETTING, "softpick": True, "forget_gate": FORGETTING, "mixed_activations": 7,
+            "tied_tables": True, "table_bands": [0.5], "table_factor": 4}
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="torch.compile needs a C++ compiler on the CPU")
+@pytest.mark.parametrize("options", [{"softpick": True, "forget_gate": FORGETTING}, ALL_FIVE],
+                         ids=["softpick+forget", "all five"])
+def test_a_training_step_with_softpick_and_the_forget_gate_runs_compiled_as_uncompiled(few_chosen, options):
+    # the forget gate's bias under Softpick's weights, in every kind of layer, alone or with Parallax, the mixed
+    # activations and the table's bands: a compiled training pass gives the uncompiled one's scores and gradients,
+    # finite, which reach every gate, every sink and every probe, and one update of NorMuonAdamW moves the gates
+    from wpt_model.optimizer import NorMuonAdamW
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**{**TINY, "block_size": 256}, **options)).train()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if ".probe.norm." in name:
+                p.fill_(0.3)
+    ids, after = torch.randint(50, (2, 160)), torch.randint(50, (2, 160))
+    scores, grads, _ = training_pass(model, ids, after)
+    model.compile_training()
+    assert model.graphs is None
+    scores_again, grads_again, _ = training_pass(model, ids, after)
+    assert torch.allclose(scores, scores_again, atol=2e-3)
+    assert all(torch.isfinite(grad).all() for grad in grads.values())
+    assert all(torch.allclose(grads[name], grads_again[name], atol=2e-3) for name in grads)
+    reached = [name for name in grads if ".forget." in name or name.endswith("attention.sink") or ".probe." in name]
+    assert any(".forget." in name for name in reached)
+    assert all(grads[name].abs().sum() > 0 for name in reached)
+    gates = {name: p for name, p in model.named_parameters() if ".forget." in name}
+    before = {name: p.detach().clone() for name, p in gates.items()}
+    NorMuonAdamW(model.optimizer_roles(), lr=1e-2, weight_decay=0.0).step()
+    assert all(not torch.equal(before[name], p) for name, p in gates.items())

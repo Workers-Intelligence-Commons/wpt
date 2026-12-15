@@ -112,6 +112,9 @@ class ModelConfig:
                                 # heads' (Differential Transformer, attention.py); attention_heads must be even
     parallax: tuple = ()  # the kinds of layer ("window", "exact", "sparse") whose attention weighs each pair by a
                           # learned probe's correction (Parallax, attention.Probe); (): none
+    forget_gate: tuple = ()  # the kinds of layer ("window", "exact", "sparse") whose attention adds a forget gate's
+                             # sum of log sigmoid(w . x + b) over the tokens between query and key to each logit
+                             # (Forgetting Transformer, arXiv 2503.02130; attention.Forget); (): none
     sigsoftmax: bool = False  # each next-token score z, after the cap, is read as z + log σ(z) (model.Head)
     softpick: bool = False  # every attention weighs its rows by Softpick's rectified weights, which may sum to less
                             # than 1, in place of the softmax's (softpick.py, arXiv 2504.20966)
@@ -206,6 +209,7 @@ class ModelConfig:
         object.__setattr__(self, "key_memory_layers", tuple(self.key_memory_layers))
         object.__setattr__(self, "delta_layers", tuple(self.delta_layers))
         object.__setattr__(self, "parallax", tuple(self.parallax))
+        object.__setattr__(self, "forget_gate", tuple(self.forget_gate))
         object.__setattr__(self, "loglinear_layers", tuple(self.loglinear_layers))
         object.__setattr__(self, "table_bands", tuple(self.table_bands))
         if self.loop_losses is not None:
@@ -220,7 +224,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "softpick", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR, *TABLE_BANDS)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "softpick", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "forget_gate", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR, *TABLE_BANDS)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -300,6 +304,7 @@ class ModelConfig:
             problems.append("delta_layers takes neither value_residual nor loop_kv: a Gated DeltaNet has no "
                             "window layer's values or keys")
         problems += self._parallax_problems()
+        problems += self._forget_problems()
         problems += [f"loglinear layer {n} is not one of delta_layers: a log-linear layer is a Gated DeltaNet's "
                      "form" for n in self.loglinear_layers if n not in self.delta_layers]
         if self.loglinear_mode not in ("forward", "bilateral"):
@@ -376,6 +381,25 @@ class ModelConfig:
         if self.latent_steps:
             problems.append("parallax corrects the attention of one pass, and the latent steps' attention reads "
                             "every step so far without its probe: leave one of them out")
+        return problems
+
+    def _forget_problems(self):
+        """Why forget_gate cannot go with the rest of the config, one sentence each."""
+        if not self.forget_gate:
+            return []
+        problems = [f"forget_gate {kind!r} is not a kind of layer: window, exact or sparse"
+                    for kind in self.forget_gate if kind not in (WINDOW, EXACT, SPARSE)]
+        if len(set(self.forget_gate)) != len(self.forget_gate):
+            problems.append("forget_gate names each kind of layer once")
+        if self.loop_kv:
+            problems.append("forget_gate sums its gates over the tokens a layer reads, and loop_kv's later passes "
+                            "read keys of the pass before: leave one of them out")
+        if self.latent_steps:
+            problems.append("forget_gate sums its gates over tokens, and the latent steps' attention reads several "
+                            "steps of each token: leave one of them out")
+        if WINDOW in self.forget_gate and self.window_memory:
+            problems.append("window_memory's window layers read their chunks without the forget gate: leave "
+                            "window out of forget_gate")
         return problems
 
     def _transfer_problems(self):
@@ -726,7 +750,7 @@ class ModelConfig:
         (BRANCHES), of latent feedback (FEEDBACK), of the log-linear
         layers (LOGLINEAR) and of the table's bands (TABLE_BANDS),
         rebalance, residual_streams, attention_start, sentinels, parallax,
-        window_memory and softpick left out where they are off,
+        forget_gate, window_memory and softpick left out where they are off,
         so a model that uses none of them is described as before they
         existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR,
@@ -736,6 +760,7 @@ class ModelConfig:
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)
                  and not (key == "attention_start" and value == "plain")
                  and not (key == "sentinels" and value == 0) and not (key == "parallax" and not value)
+                 and not (key == "forget_gate" and not value)
                  and not (key == "window_memory" and value == 0)}
         if not found.get("softpick"):
             found.pop("softpick", None)

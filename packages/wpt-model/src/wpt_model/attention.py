@@ -53,6 +53,29 @@ the correction is that shift's derivative, so it reaches outside the
 values' convex hull where a moved query cannot. An exact layer still
 chooses its rows by the softmax's weights alone.
 
+With the forget gate (ModelConfig.forget_gate, Forgetting Transformer,
+arXiv 2503.02130) in a kind of layer, each query head h makes at every
+token t a scalar f_t = sigmoid(w_h . x_t + b_h) of the layer's input
+(Forget), and the logit of query i on row j gets D_ij = c_i - c_j, c_t
+the sum of log f over the tokens up to t: the sum of log f over the
+tokens after j up to i. As the paper's basic FoX: b starts at zero, w is
+drawn as nn.Linear's, D is added after the 1 / sqrt(head width) scale.
+A layer passes on its log f per token (a window layer the last WINDOW - 1,
+an exact or sparse layer every one) and sums them over the table it
+reads, in FP32, so a pass in parts or through the cache gives the
+differences the whole text gives. A sparse layer makes its own gates of
+its own input and reads c at each chosen row's own position. The sink,
+which sits at no token, gets no D. The exact layer's queries and gates
+read x, never the source its keys read in the second half. The order
+with the other changes of the logits: attention_start's biases move the
+queries and keys before the dot product, D is then added to the scaled
+logit, the softmax or Softpick (with its sink) normalizes, and Parallax
+corrects the weights it gives; an exact layer chooses its rows by those
+gated weights, before Parallax's correction. No GPU kernel takes a
+per-pair bias: a gated window layer always runs window_attention, and
+kernels.py sends gated exact and sparse calls to the PyTorch form
+(softpick.py's with Softpick).
+
 The window and sparse layers multiply their output by a sigmoid gate of
 their input, per dimension of each head (Qiu et al., 2025), and add a
 learned sink logit per head to the softmax's denominator, as HySparse2
@@ -72,7 +95,8 @@ softmax's: they may sum to less than 1. The sink logit stays, as one more
 column of zero value, and Parallax corrects Softpick's weights as it
 corrects the softmax's. No GPU kernel computes it, so its exact and sparse
 operations, and a window layer's pass through them, run softpick.py's
-PyTorch form on every device.
+PyTorch form on every device. With the forget gate too, its bias is added
+to the scaled logits before Softpick weighs them, in every kind of layer.
 
 The window layers' attention is a sparse layer's with no chosen rows: on
 a GPU where kernels.py runs the attention through kernels, outside
@@ -93,7 +117,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .carry import Entries, State, Tail
-from .kernels import exact_attention, kernels, reference_only, sparse_attention
+from .kernels import exact_attention, forget_only, kernels, reference_only, sparse_attention
 from .layers import EPS, linear, rescaled, scaled
 from .sequence import WHOLE
 from . import softpick as picked
@@ -128,16 +152,20 @@ def _picking(on):
     return {"softpick": True} if on else {}
 
 
-def dense_attention(q, k, v, sink, visible, scale, own=None, probe=None, softpick=False):
+def dense_attention(q, k, v, sink, visible, scale, own=None, probe=None, bias=None, softpick=False):
     """Attention of q (..., Q, H, c) over k and v (..., K, c), each query
     reading the keys visible (..., Q, K) shows it, with sink (H,) added to
     each head's softmax denominator: (..., Q, H, c). Scores and softmax in
     FP32. own: (keys, values) (..., Q, c), one more key and value for each
     query alone (Loop KV), or None. probe: each query head's Parallax probe
     rho (..., Q, H, c), which corrects the weights (the module's
-    docstring), or None; never with own. softpick: Softpick's weights in
-    place of the softmax's (softpick.py)."""
+    docstring), or None; never with own. bias: the forget gate's D (...,
+    H, Q, K) in FP32, added to the scaled scores, or None. softpick:
+    Softpick's weights in place of the softmax's (softpick.py), of the
+    scores with the bias added."""
     z = torch.einsum("...qhc,...kc->...hqk", q, k).float() * scale
+    if bias is not None:
+        z = z + bias
     z = z.masked_fill(~visible[..., None, :, :], float("-inf"))
     if softpick:
         mine = None if own is None else (torch.einsum("...qhc,...qc->...hq", q, own[0]).float() * scale, own[1])
@@ -157,7 +185,7 @@ def dense_attention(q, k, v, sink, visible, scale, own=None, probe=None, softpic
             + torch.einsum("...hq,...qc->...qhc", (mine - lse).exp().to(v.dtype), own_v))
 
 
-def window_attention(q, k, v, sink, positions, scale, own=None, probe=None, softpick=False):
+def window_attention(q, k, v, sink, positions, scale, own=None, probe=None, forget=None, softpick=False):
     """q (B, T, H, c) at positions (T,) or (B, T); k and v (B, m + T, c):
     the m <= WINDOW - 1 tokens before the pass's first, then its own (fewer
     than WINDOW - 1 when the others are before every row's text, as a
@@ -165,8 +193,9 @@ def window_attention(q, k, v, sink, positions, scale, own=None, probe=None, soft
     block of keys before it and its own, and each query the last WINDOW of
     them, itself included, none before the text: (B, T, H, c). own: (keys,
     values) (B, T, c), each query's own key and value, read in place of its
-    own row of k and v (Loop KV), or None. probe and softpick: as
-    dense_attention's.
+    own row of k and v (Loop KV), or None. forget: c (B, m + T, H), the
+    forget gate's sums of log f at the table's rows in FP32 (the module's
+    docstring), or None. probe and softpick: as dense_attention's.
 
     A pass of at most WINDOW tokens (generation's new tokens, a short
     window) is one block of its T queries alone over the table as it is,
@@ -178,7 +207,8 @@ def window_attention(q, k, v, sink, positions, scale, own=None, probe=None, soft
         distance = m + torch.arange(T, device=q.device)[:, None] - torch.arange(m + T, device=q.device)
         visible = ((distance >= (0 if own is None else 1)) & (distance < W)
                    & (positions[..., None] >= distance))  # (T, m + T) or (B, T, m + T)
-        return dense_attention(q, k, v, sink, visible, scale, own, probe, **_picking(softpick))
+        bias = None if forget is None else _differences(forget[:, m:], forget)
+        return dense_attention(q, k, v, sink, visible, scale, own, probe, bias, **_picking(softpick))
     R = W  # queries per block
     n = -(-T // W)
     pad, padded = n * R - T, n * W - T  # the queries' padding, and the table's past its last block
@@ -198,8 +228,17 @@ def window_attention(q, k, v, sink, positions, scale, own=None, probe=None, soft
     visible = (distance >= (0 if own is None else 1)) & (distance < W) & (places[..., None] >= distance)
     if own is not None:
         own = tuple(F.pad(x, (0, 0, 0, pad)).view(B, n, R, c) for x in own)
-    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own, probe,
+    bias = None
+    if forget is not None:  # each block's queries' c against the c of the two blocks of rows it reads
+        bias = _differences(F.pad(forget[:, m:], (0, 0, 0, pad)).view(B, n, R, -1), blocks(forget))
+    return dense_attention(q, blocks(k), blocks(v), sink, visible, scale, own, probe, bias,
                            **_picking(softpick)).reshape(B, n * R, H, c)[:, :T]
+
+
+def _differences(queries, rows):
+    """The forget gate's D (..., H, Q, K) = c_i - c_j from the queries' c
+    (..., Q, H) and the rows' c (..., K, H)."""
+    return queries.transpose(-1, -2)[..., :, None] - rows.transpose(-1, -2)[..., None, :]
 
 
 # latent steps (latent.py): a table of every step so far, the steps of each token one after the other
@@ -394,6 +433,33 @@ def _probe(config, kind, D, H, c):
     return Probe(D, H, c) if kind in config.parallax else None
 
 
+class Forget(nn.Module):
+    """A layer's forget gate (the module's docstring): log f (B, T, H) in
+    FP32 of its input x (B, T, D), one scalar per query head and token,
+    the bias starting at zero as the paper's."""
+
+    def __init__(self, D, H):
+        super().__init__()
+        self.gate = nn.Linear(D, H)
+        nn.init.zeros_(self.gate.bias)
+
+    def forward(self, x):
+        with torch.autocast(x.device.type, enabled=False):
+            return F.logsigmoid(F.linear(x.float(), self.gate.weight.float(), self.gate.bias.float()))
+
+
+def _forget(config, kind, D, H):
+    """A layer's Forget when the model's forget_gate names its kind, else None."""
+    return Forget(D, H) if kind in getattr(config, "forget_gate", ()) else None
+
+
+def _sums(sequence, module, carried, gates):
+    """c (B, N, H): the cumulative sums of log f over the table a gated
+    layer reads, sequence's place carrying gates (B, T, H) as module's
+    `carried` ("joined" for a tail, "everything" for entries)."""
+    return getattr(sequence, carried)(module, "forget", gates).cumsum(1)
+
+
 class Matching(nn.Module):
     """What a layer's queries and keys read of each token's own row of the
     vocabulary table (ModelConfig.token_matching), added to what they read
@@ -468,6 +534,7 @@ class WindowAttention(nn.Module):
                 self.out.weight.mul_(gamma.repeat_interleave(c))  # head h's columns h c .. (h + 1) c - 1
         self.probe = _probe(config, "window", D, H, c)
         self.picking = _picking(getattr(config, "softpick", False))  # Softpick's weights in place of the softmax's
+        self.forget = _forget(config, "window", D, H)
         # g: a learned key per slot of the window memory, starting at zero; None without the memory
         M = getattr(config, "window_memory", 0) if retains else 0
         self.slot_keys = nn.Parameter(torch.zeros(M, c)) if M else None
@@ -479,7 +546,8 @@ class WindowAttention(nn.Module):
         candidate is taken from, and those of its slots (carry.State)."""
         if self.slot_keys is not None:
             return {"window": Tail(WINDOW), "slots": State()}
-        return {"window": Tail(WINDOW - 1), **({} if self.memory is None else {"memory": Tail(WINDOW - 1)})}
+        return {"window": Tail(WINDOW - 1), **({} if self.memory is None else {"memory": Tail(WINDOW - 1)}),
+                **({} if self.forget is None else {"forget": Tail(WINDOW - 1)})}
 
     def queries(self, x, positions, rows=None):
         """rows: the tokens' rows of the vocabulary table (B, T, D), which a
@@ -527,8 +595,10 @@ class WindowAttention(nn.Module):
             return self.output(self._remembered(q, entries, positions, sequence, retained), x)
         start = sequence.start
         probe = None if self.probe is None else rotate(self.probe(x), positions)  # turned as the queries are
+        # no kernel takes a Parallax probe or the forget gate's bias: such a layer runs window_attention
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda and probe is None
-                and not torch.compiler.is_compiling() and kernels(x.device, loop_kv=own is not None) is not None):
+                and self.forget is None and not torch.compiler.is_compiling()
+                and kernels(x.device, loop_kv=own is not None) is not None):
             # the kernels read token p's key at row p of their table: the pass's own entries from the text's
             # start, else the WINDOW - 1 entries before them too, the positions counted from that table's first row
             if start == 0:
@@ -544,8 +614,11 @@ class WindowAttention(nn.Module):
             table = sequence.joined(self, name, made)
             if probe is not None and not torch.compiler.is_compiling():
                 reference_only(x.device)
+            if self.forget is not None and not torch.compiler.is_compiling():
+                forget_only(x.device)
+            forget = None if self.forget is None else _sums(sequence, self, "joined", self.forget(x))
             o = window_attention(q, table[..., :c], table[..., c:], self.sink, positions, c ** -0.5,
-                                 None if own is None else (own[..., :c], own[..., c:]), probe, **self.picking)
+                                 None if own is None else (own[..., :c], own[..., c:]), probe, forget, **self.picking)
         return self.output(o, x)
 
     def _stepped(self, q, entries, sequence, positions):
@@ -615,11 +688,13 @@ class ExactAttention(nn.Module):
         self.matching = _matching(config, D, H, c)
         self.probe = _probe(config, "exact", D, H, c)
         self.picking = _picking(getattr(config, "softpick", False))
+        self.forget = _forget(config, "exact", D, H)
 
     def passes_on(self):
         """The key and value of every token, side by side; in a loop KV
-        model, also those its Memory made."""
-        return {"entries": Entries(), **({} if self.memory is None else {"memory": Entries()})}
+        model, also those its Memory made; with the forget gate, its log f."""
+        return {"entries": Entries(), **({} if self.memory is None else {"memory": Entries()}),
+                **({} if self.forget is None else {"forget": Entries()})}
 
     def forward(self, x, source, sequence=WHOLE, memory=None, first=None, rows=None):
         """x (B, T, D), the queries' input, and source (B, T, D), the keys'
@@ -642,22 +717,23 @@ class ExactAttention(nn.Module):
         k = _plus(self.k(source), self.matching, rows, "keys")
         new = torch.cat([self.k_norm(k), _mixed(self.mix, self.v(source), first)], -1)
         probe = None if self.probe is None else self.probe(x)
+        gates = None if self.forget is None else self.forget(x)
         if memory is not None:
             o, handoff = sequence.outside(self._attend, q, self.memory(memory), positions, new)
-        elif probe is None:
+        elif probe is None and gates is None:
             o, handoff = sequence.outside(self._attend, q, new, positions)
         else:
-            o, handoff = sequence.outside(self._attend, q, new, positions, None, probe)
+            o, handoff = sequence.outside(self._attend, q, new, positions, None, probe, gates)
         if self.differential is not None:
             o = self.differential(o)
         return _project(self, o.flatten(2)), handoff
 
-    def _attend(self, sequence, q, new, positions, own=None, probe=None):
+    def _attend(self, sequence, q, new, positions, own=None, probe=None, gates=None):
         """(the attention's output, what the sparse layers read): the work
         whose shapes follow the number of tokens read so far. own: in a pass
         after the first of a loop KV model, these tokens' own keys and
         values, new then being the Memory's. probe: the queries' Parallax
-        probes, or None."""
+        probes, or None. gates: these tokens' log f (B, T, H), or None."""
         c = self.head_dim
         steps = getattr(sequence, "steps", 0)
         if steps:  # a latent step (latent.py): every step so far, each query at its step's row
@@ -669,12 +745,13 @@ class ExactAttention(nn.Module):
         table = sequence.everything(self, "entries" if own is None else "memory", new)
         keys, values = table[..., :c], table[..., c:]
         top_k = TOP_K if self.chooses else 0
-        if probe is None:
+        if probe is None and gates is None:
             o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, top_k, WINDOW, own,
                                         **self.picking)
         else:
+            forget = None if gates is None else _sums(sequence, self, "everything", gates)
             o, chosen = exact_attention(q, keys, values, positions, c ** -0.5, top_k, WINDOW, probe=probe,
-                                        **self.picking)
+                                        forget=forget, **self.picking)
         return o, (keys, values, chosen) + (() if own is None else (own,))
 
 
@@ -696,9 +773,11 @@ class SparseAttention(nn.Module):
         self.matching = _matching(config, D, H, c, keys=False)  # its keys are the exact layer's
         self.probe = _probe(config, "sparse", D, H, c)
         self.picking = _picking(getattr(config, "softpick", False))
+        self.forget = _forget(config, "sparse", D, H)
 
     def passes_on(self):
-        return {}
+        """Nothing, or with the forget gate its log f at every token."""
+        return {} if self.forget is None else {"forget": Entries()}
 
     def forward(self, x, handoff, sequence=WHOLE, rows=None):
         """x (B, T, D), handoff: what the exact layer before it gave
@@ -710,27 +789,30 @@ class SparseAttention(nn.Module):
         positions = sequence.positions(T, x.device)
         q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
         probe = None if self.probe is None else self.probe(x)
-        if probe is None:
+        gates = None if self.forget is None else self.forget(x)
+        if probe is None and gates is None:
             o, _ = sequence.outside(self._attend, q, handoff, positions)
         else:
-            o, _ = sequence.outside(self._attend, q, handoff, positions, probe)
+            o, _ = sequence.outside(self._attend, q, handoff, positions, probe, gates)
         if self.differential is not None:
             o = self.differential(o)
         return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
 
-    def _attend(self, sequence, q, handoff, positions, probe=None):
+    def _attend(self, sequence, q, handoff, positions, probe=None, gates=None):
         """(the attention's output, nothing): the work whose shapes follow
         the number of tokens read so far. The handoff of a pass after the
         first of a loop KV model also holds the exact layer's own key and
         value at each query's token, read in place of its row. probe: the
-        queries' Parallax probes, or None."""
+        queries' Parallax probes, or None. gates: these tokens' log f (B, T,
+        H), or None: c is read at each chosen row's own position."""
         keys, values, chosen, *own = handoff
         steps = getattr(sequence, "steps", 0)
         if steps:  # a latent step (latent.py): the exact layer's rows of every step so far
             return sparse_attention(q, keys, values, self.sink, chosen, query_rows(positions, steps),
                                     self.head_dim ** -0.5, steps * WINDOW, **self.picking), None
-        if probe is not None:
+        if probe is not None or gates is not None:
+            forget = None if gates is None else _sums(sequence, self, "everything", gates)
             return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
-                                    probe=probe, **self.picking), None
+                                    probe=probe, forget=forget, **self.picking), None
         return sparse_attention(q, keys, values, self.sink, chosen, positions, self.head_dim ** -0.5, WINDOW,
                                 *own, **self.picking), None
