@@ -198,8 +198,9 @@ def kinds(model):
             found.update({id(module.q_bias): "rotary bias", id(module.k_bias): "rotary bias"})
         elif isinstance(module, Scorer):  # its head reads a sum over its width, as a router does
             found[id(module.head.weight)] = "router"
-        elif isinstance(module, Experts):  # its router, and the depth router of a layer that passes only some tokens
-            for router in (getattr(module, "router", None), getattr(module, "depth", None)):
+        elif isinstance(module, Experts):  # its router, the depth router of a layer that passes only some tokens,
+            #                                  and the weights of the activations its tokens mix, a few scores each
+            for router in (getattr(module, "router", None), getattr(module, "depth", None), module.activation_gates):
                 if router is not None:
                     found[id(router.weight)] = "router"
         elif isinstance(module, Router):  # the latent steps' halting router

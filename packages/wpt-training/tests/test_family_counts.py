@@ -156,6 +156,12 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **nulls)).parameters())
         routed = config.n_layer > config.hash_layers  # a model whose every layer routes by hash has no router
         assert (held > everything or not routed) and counts.parameters(nulls, 32768) == (held - tables, held), size
+        # mixed activations: each layer's weights of the activations its shared experts and groups mix
+        mixing = {**model, "mixed_activations": 7}
+        with torch.device("meta"):
+            held = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **mixing)).parameters())
+        assert held > everything and counts.parameters(mixing, 32768) == (held - tables, held), size
+        assert counts.active_parameters(mixing) - counts.active_parameters(model) == held - everything, size  # all used
         # multipliers: a scale per row and column of every multiplied matrix, or one per matrix
         for scaled in ({"multipliers": "vector", "multiplied": None},
                        {"multipliers": "scalar", "multiplied": ["attention", "routed"]}):

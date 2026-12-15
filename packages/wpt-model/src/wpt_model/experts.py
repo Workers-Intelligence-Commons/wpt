@@ -36,6 +36,17 @@ s_j - alpha, which processes can add up: 4096 bins within 0.5 of the
 expert's previous quantile (-b_j), with values outside counted in the edge
 bins. A bin is about 0.00024 wide, and one step moves a bias by at most 0.5.
 
+With mixed_activations K above 1 (Mixture of Activations, arXiv
+2605.26647, its one-sided form, Eq. 8), every expert's up branch mixes K
+activations with weights of the token's own (layers.glu): each shared
+expert has K weights per token, and each group's routed experts K more,
+all sigmoid(u . x) of the sublayer's input x through one projection
+(activation_gates), whose rows start from N(0, 0.02^2) as the paper's do,
+and which "complete" (transfer.py) treats as a router.
+The routed experts of a group share their weights, so the projection holds
+(2 + G) K d_model parameters a layer. The mixed form has no kernel:
+it runs in PyTorch, on a GPU too.
+
 Every step's dispatch is in a fixed order: each token's k copies are sorted
 by expert with a stable sort and put back by the inverse permutation, so
 gradients are sums in a fixed order, and every expert runs, even on no
@@ -204,6 +215,12 @@ class Experts(nn.Module):
         # with context_routing, the router reads its input less the token's normalized embedding, scaled per
         # dimension: what the context added, so that the choice is not the token's alone
         self.token_norm = nn.RMSNorm(D, eps=EPS) if config.context_routing and not hashed else None
+        self.mixed = config.mixed_activations if config.mixed_activations > 1 else 0
+        self.activation_gates = None  # with mixed_activations, (shared experts + groups) x K weights per token
+        if self.mixed:
+            with drawn_as("activation gates"):
+                self.activation_gates = nn.Linear(D, (SHARED_EXPERTS + G) * self.mixed, bias=False)
+                nn.init.normal_(self.activation_gates.weight, 0, 0.02)
         self.capacity = 1.0 if hashed else config.shared_capacity
         self.passing = None  # this step's histogram of the depth router's scores
         if self.capacity < 1:
@@ -322,20 +339,25 @@ class Experts(nn.Module):
         if B != 1 and (isinstance(record, Routes) or replay is not None):  # a cache's recorder takes rows
             raise ValueError("routes are recorded and replayed for one sequence at a time")
         flat = x.reshape(-1, D)
+        mix = routed_mix = None  # each token's weights of the activations it mixes (layers.glu), with mixed_activations
+        mixes = [None] * SHARED_EXPERTS
+        if self.activation_gates is not None:
+            mix = torch.sigmoid(self.activation_gates(flat)).view(len(flat), SHARED_EXPERTS + self.groups, self.mixed)
+            mixes, routed_mix = mix.unbind(1)[:SHARED_EXPERTS], mix[:, SHARED_EXPERTS:].reshape(-1, self.mixed)
         if self.ttt is None:
             first, *others = self.shared
-            y = first(flat)
-            for expert in others:
-                y = y + expert(flat)
+            y = first(flat, mixes[0])
+            for expert, own in zip(others, mixes[1:]):
+                y = y + expert(flat, own)
         else:  # the two down projections as one matrix, which In-Place TTT changes
-            z = torch.cat([expert.hidden(flat) for expert in self.shared], -1)
+            z = torch.cat([expert.hidden(flat, own) for expert, own in zip(self.shared, mixes)], -1)
             y = F.linear(z, torch.cat([scaled(expert.down) for expert in self.shared], 1))
             change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
             y = y + change.reshape(-1, D).to(y.dtype)
         if self.capacity < 1:
             y = y * self._passes(flat, collect)[:, None].to(y.dtype)
         routed_on = flat if self.token_norm is None else flat - self.token_norm(embedding.reshape(-1, D)).to(flat.dtype)
-        u = self._routed(routed_on, self.down(flat), ids.reshape(-1), collect, record, replay, loop)
+        u = self._routed(routed_on, self.down(flat), ids.reshape(-1), collect, record, replay, loop, routed_mix)
         return (y + self.up(self.latent_norm(u))).view(B, T, D)
 
     def _changed(self, sequence, z, embedding, ids):
@@ -344,10 +366,11 @@ class Experts(nn.Module):
         return self.ttt(z, embedding, ids, sequence), None
 
     @torch.compiler.disable
-    def _routed(self, x, z, ids, collect, record, replay, loop):
+    def _routed(self, x, z, ids, collect, record, replay, loop, mix=None):
         """u for the m tokens x and their latents z: the choice, the dispatch
         and the experts, whose sizes depend on the tokens, stay out of a
-        compiled pass."""
+        compiled pass. mix: each row of z's weights of the activations its
+        experts mix (layers.glu), or None."""
         chosen, weights = self.route(x, ids, collect, record, replay, loop)
         chosen = self._experts(chosen)
         rows, k = chosen.shape
@@ -356,15 +379,17 @@ class Experts(nn.Module):
         inverse = torch.empty_like(order)
         inverse[order] = torch.arange(len(order), device=order.device)
         copies = _Rows.apply(z, order // k, inverse, k)  # copy i of token i // k, in the experts' order
+        mixes = None if mix is None else _Rows.apply(mix, order // k, inverse, k)  # each copy's, alongside
         # where each expert's copies end: no count whose size the host must read (as torch.bincount's)
         ends = torch.searchsorted(chosen.reshape(-1)[order], torch.arange(self.n, device=order.device), right=True)
         if copies.is_cuda and copies.dtype == torch.bfloat16:  # grouped matrix multiplications: no wait for the sizes
-            out = grouped_experts(copies, ends.to(torch.int32), *self.weights())
+            out = grouped_experts(copies, ends.to(torch.int32), *self.weights(), mixes)
         else:
             sizes = ends.diff(prepend=ends[:1] * 0).tolist()
             parts = copies.split(sizes + [len(copies) - sum(sizes)])  # the nulls' copies last
+            owns = [None] * len(parts) if mixes is None else mixes.split(sizes + [len(copies) - sum(sizes)])
             w_gate, w_up, w_down = self.weights()
-            out = torch.cat([expert_forward(part, w_gate[j], w_up[j], w_down[j])
+            out = torch.cat([expert_forward(part, w_gate[j], w_up[j], w_down[j], owns[j])
                              for j, part in enumerate(parts[:-1])] + [parts[-1] * 0])
         if self.slots > self.per:  # a null's copies, sorted after every expert's, give nothing
             out = torch.where((chosen.reshape(-1)[order] < self.n)[:, None], out, 0)
