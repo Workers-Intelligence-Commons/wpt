@@ -94,6 +94,47 @@ The test catches the other ways to fail as well, since it does not depend on why
 
 To test what a measure is worth before it starts, name two results it could give and what each would change. If both change the same thing, or nothing, do not run it.
 
+## Locate the limit before changing anything
+
+A change is chosen from where the model is limited, and that place is
+found by looking inside a trained model, not guessed: a guess about
+where a part should go is only as good as the reading behind it.
+Before a measure that changes the model or its training, observe the
+reference and name the layer, pass or part where the limit shows. The
+change then acts on that place, and its prediction says what the
+observation should show after it.
+
+The observation says whether a change is a good idea before any
+compute is spent on it. For example:
+- A loop belongs where the layers change the state little and the
+  answer is not readable yet, as the answer lens and each layer's
+  change show; a loop over the first layers, whose state still looks
+  like the input's embedding, or over the last, which already prepare
+  the decoding, has little to repeat.
+- A layer can be shared, looped or removed when running it twice or
+  skipping it in a trained model costs little loss; one whose skipping
+  costs much is doing work no other layer does.
+- A gate or a path meant to carry information is worth trying when a
+  probe finds that information upstream and not downstream; when no
+  probe finds it upstream either, the path has nothing to carry, and
+  the limit lies where it should have been computed.
+- A change meant to stabilize training is worth trying when the
+  observation shows the instability, such as norms growing pass after
+  pass or one stream taking all the weight; without it, the change
+  fixes nothing seen.
+
+Every measure runs observed, and its result is read twice: the verdict
+says whether it is better, the observation says why. A result whose
+why the observation cannot show reveals a missing tool. Build it
+before the next measure on that question, since every later measure on
+it would be read blind, and build it as the skill `wpt-observe` says,
+so that every later run has it and each tool added makes the next
+limit cheaper to find.
+
+To test a measure before it starts, find in the record the observation
+that named where it acts and what it should show after the change. If
+there is none, observe first.
+
 ## Every measure is a question written before it runs
 
 Before a measure starts, write in the record of the work what it changes, the hypothesis behind it as a mechanism, the result it predicts, which way and roughly how much, and the result that would refute it. The prediction is said in the terms of the goal, for example the regime where the effect should show and the term of the scaling law it should move, so that it speaks of more than the one model measured.
