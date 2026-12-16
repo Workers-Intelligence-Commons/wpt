@@ -45,7 +45,7 @@ CASES = {
                     "```\n[x](https://example.org)\n```\nSee [note 1] and https://example.org."),
     "internal-link": ("As [Table 1](#T1) shows.", ["[", "](#T1)"], "As Table 1 [above] shows (#1)."),
     "reference-arrow": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n",
-                        ["↑ ", "↑ "], "7. The seventh point.\n- An arrow ↑ inside a line.\n"),
+                        ["↑ ", "↑ "], "7. The seventh point.\n- An arrow ↑ inside a line.\n            ↑ AMPAR current\n"),
     "url": ("See https://www.example.org/a and www.example.org.", ["https://www.example.org/a", "www.example.org."],
             "No address here, only words."),
     "navbox-line": ("Towns\nAlba · Bera · Cora · Dena · Ella · Fara · Gina\n",

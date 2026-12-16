@@ -259,10 +259,10 @@ internal_link = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(#[^)\s]*\)", "
 internal_link.__doc__ = """A link to a place of the same document, `[Table 1](#T1)`: its `[` and its `](#T1)`, the
 link's text kept. Keeps links in code."""
 
-reference_arrow = _matches(r"^[ \t]*+(?:\d+\.|[-*])?[ \t]*+(↑[ \t]*+)", "↑", flags=re.M, group=1)
+reference_arrow = _matches(r"^ {0,3}+(?:(?:\d+\.|[-*])[ \t]*+)?(↑[ \t]*+)", "↑", flags=re.M, group=1)
 reference_arrow.__doc__ = """The `↑` that opens a reference of an encyclopedia article (`7. ↑ ...`, `- ↑ ...`), the
-spaces after it with it: the link back to where the article cites it. Keeps the reference, and an arrow inside a
-line."""
+spaces after it with it: the link back to where the article cites it. Keeps the reference, an arrow inside a
+line, and one indented by four spaces or more, such as `↑ current` meaning a rise in a table."""
 
 url = _matches(r"\b(?:https?://|www\.)[^\s<>()\]]+", ("http", "www."), skip=())
 url.__doc__ = """A web address, bare or inside a link. Counted only: an address can be what a text is about, in
