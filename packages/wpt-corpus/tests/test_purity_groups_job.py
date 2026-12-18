@@ -512,33 +512,44 @@ def _removed_by_entry(files: dict) -> dict:
     return found
 
 
-def test_a_file_of_code_goes_whole_when_each_of_its_paragraphs_is_a_copy_and_stays_whole_otherwise():
-    """A file of code cut in places no longer works: the one whose every paragraph is kept elsewhere goes with its
-    short lines and its `=== path` line; the one that holds a paragraph of its own keeps its copy too. A file of
+def test_a_file_of_code_goes_whole_when_most_of_it_is_copies_kept_elsewhere_and_stays_whole_otherwise():
+    """A file of code cut in places no longer works: the one whose copies kept elsewhere hold more than half of its
+    paragraphs goes with its short lines, its own paragraph and its `=== path` line; the one mostly of its own keeps
+    its copy too, and so does the one that holds the copy its group keeps, so that copy is never lost. A file of
     prose still loses its copied paragraph alone."""
+    shared = _paragraph(7, 40)
     library = "=== lib.py\nimport x\n\n" + BASE + "\n\n" + OTHER + "\n"
-    application = "=== app.py\n" + BASE + "\n\n" + _paragraph(5) + "\n"
+    application = "=== app.py\n" + BASE + "\n\n" + _paragraph(5, 120) + "\n"
+    mixed = "=== mix.py\n" + OTHER + "\n\n" + BASE + "\n\n" + _paragraph(6, 40) + "\n"
+    core = "=== core.py\n" + BASE + "\n\n" + OTHER + "\n\n" + shared + "\n"
     readme = "=== README.md\n" + OTHER + "\n"
-    newer = library + application + readme
     held = Snapshot([{"id": "w-1", "kind": "plain", "tags": ["code"], "content": "=== lib.py\n" + BASE + "\n\n"
                       + OTHER + "\n"},
-                     {"id": "w-2", "kind": "plain", "tags": ["code"], "content": newer}])
+                     {"id": "w-2", "kind": "plain", "tags": ["code"],
+                      "content": library + application + mixed + core + readme},
+                     {"id": "w-3", "kind": "plain", "tags": ["code"], "content": "=== notes.md\n" + shared + "\n"}])
     files = _groups([held])["files"]
     removed = _removed_by_entry(files)
     assert ("w-1", None) not in removed  # the oldest text keeps each paragraph
-    at = len(library) + len(application) + len("=== README.md\n")
-    assert removed[("w-2", None)] == [(0, len(library), "duplicate"), (at, at + len(OTHER), "duplicate")]
+    at = len(library) + len(application)
+    readme_at = at + len(mixed) + len(core) + len("=== README.md\n")
+    assert removed[("w-2", None)] == [(0, len(library), "duplicate"), (at, at + len(mixed), "duplicate"),
+                                      (readme_at, readme_at + len(OTHER), "duplicate")]
+    notes_at = len("=== notes.md\n")
+    assert removed[("w-3", None)] == [(notes_at, notes_at + len(shared), "duplicate")]
     counts = json.loads(files[SUMMARY])["counts"]
-    assert (counts["code_files_removed"], counts["code_files_kept"], counts["code_copies_kept"]) == (1, 1, len(BASE))
-    assert "| files of code removed whole, each paragraph a copy | 1 |" in files[TABLE].decode()
+    assert (counts["code_files_removed"], counts["code_files_kept"], counts["code_copies_kept"]) == (
+        2, 2, 2 * len(BASE) + len(OTHER))
+    assert "| files of code removed whole, most of them copies | 2 |" in files[TABLE].decode()
 
 
 @pytest.mark.parametrize("own", [False, True])
 def test_a_file_of_code_over_two_pieces_is_decided_on_both(own):
     """A long repository comes in pieces: a file that goes on in the next piece goes whole, in both, when each of its
-    paragraphs is a copy; it stays whole in both when the second piece holds a paragraph of its own."""
+    paragraphs is a copy; it stays whole in both when the second piece holds a paragraph of its own longer than
+    the copy."""
     first = "=== lib.py\n" + BASE + "\n\n"
-    second = (_paragraph(5) if own else OTHER) + "\n"
+    second = (_paragraph(5, 120) if own else OTHER) + "\n"
     texts = [{"id": "w-1", "kind": "plain", "tags": ["code"], "content": "=== lib.py\n" + BASE + "\n\n" + OTHER
               + "\n"},
              {"id": "w-2", "kind": "plain", "tags": ["code"], "content": first + second,

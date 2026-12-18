@@ -48,9 +48,10 @@ goes:
    by side, entry by entry: what the rules cut goes under the rule's name,
    except inside a kept commit's patch, and each character goes once. A
    file of code is never cut in places, which would leave code that no
-   longer works (_CodeFiles): it goes whole, as `duplicate`, when every
-   one of its paragraphs goes, over every piece it spans, and stays whole
-   with its copies otherwise.
+   longer works (_CodeFiles): it goes whole, as `duplicate`, when the
+   paragraphs that go hold more than half of its paragraphs' characters,
+   over every piece it spans, and none of them is the one its group keeps;
+   it stays whole with its copies otherwise.
 
 A paragraph's index is its place among the kept paragraphs of every
 input, the inputs taken in the order of their names. Steps 1 and 2 sort
@@ -643,7 +644,8 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
     freight.end(MEMBERS)
     told.end()
     del to_centre
-    removed, duplicates = _removed(freight, inputs.total, nodes, named, names, best, flags, lengths, chunks)
+    removed, keeping, duplicates = _removed(freight, inputs.total, nodes, named, names, best, flags, lengths,
+                                            chunks)
     del flags, best
     grouped_texts = len(texts)
     alone_owner = np.zeros(len(alone), dtype=np.int32)
@@ -716,7 +718,7 @@ def _written(freight, inputs: _Inputs, exact: tuple, near: tuple, counts: dict):
         "group_sizes": [int(((sizes >= low) & (sizes < high)).sum())
                         for low, high in zip(GROUP_SIZES, [*GROUP_SIZES[1:], 1 << 62])],
         "texts_with_a_grouped_paragraph": grouped_texts, "duplicates_removed": duplicates})
-    return removed
+    return removed, keeping
 
 
 def _node_flags(inputs: _Inputs, nodes: np.ndarray) -> np.ndarray:
@@ -750,9 +752,11 @@ def _bested(freight, best, names, named, priorities: list, chunks: int) -> int:
     return chunks + 1
 
 
-def _removed(freight, total: int, nodes, named, names, best, flags, lengths, chunks: int) -> tuple[np.ndarray, dict]:
-    """(a bit for each paragraph of the inputs, set for one its group does not keep; the characters removed by
-    genre): each group keeps its member of least priority, the least index among those of the same."""
+def _removed(freight, total: int, nodes, named, names, best, flags, lengths,
+             chunks: int) -> tuple[np.ndarray, np.ndarray, dict]:
+    """(a bit for each paragraph of the inputs, set for one its group does not keep; a bit for each, set for the one
+    its group keeps; the characters removed by genre): each group keeps its member of least priority, the least
+    index among those of the same."""
     keeper = np.full(len(names), np.iinfo(np.int64).max, dtype=np.int64)
     for number in range(chunks):
         held = np.frombuffer(freight.get(f"priority.{number}"), dtype="<u8")
@@ -761,6 +765,7 @@ def _removed(freight, total: int, nodes, named, names, best, flags, lengths, chu
         least = held == best[slot]
         np.minimum.at(keeper, slot[least], nodes[start:start + len(held)][least].astype(np.int64))
     removed = np.zeros((total + 7) // 8, dtype=np.uint8)
+    keeping = np.zeros((total + 7) // 8, dtype=np.uint8)
     duplicates = {name: 0 for name in GENRES}
     told = _Progress(freight, "groups: copies to remove marked", len(nodes), "members")
     for start in range(0, len(nodes), WRITE_PAIRS):
@@ -768,13 +773,15 @@ def _removed(freight, total: int, nodes, named, names, best, flags, lengths, chu
         going = part != keeper[np.searchsorted(names, named[start:start + WRITE_PAIRS])]
         gone = part[going]
         np.bitwise_or.at(removed, gone >> 3, (1 << (gone & 7)).astype(np.uint8))
+        held = part[~going]
+        np.bitwise_or.at(keeping, held >> 3, (1 << (held & 7)).astype(np.uint8))
         genre = flags[start:start + WRITE_PAIRS][going] >> 1
         sizes = np.bincount(genre, weights=lengths[start:start + WRITE_PAIRS][going], minlength=len(GENRES))
         for at, name in enumerate(GENRES):
             duplicates[name] += int(sizes[at])
         told.add(len(part))
     told.end()
-    return removed, duplicates
+    return removed, keeping, duplicates
 
 
 def _kept_commits(freight, inputs: _Inputs) -> tuple[np.ndarray, int, int]:
@@ -816,13 +823,14 @@ def _inside(start: int, end: int, spans: list[tuple[int, int]]) -> list[tuple[in
 
 
 class _CodeFiles:
-    """The files of code of the entries, in their order, each removed whole or kept whole: removed when every one
-    of its paragraphs goes as a copy kept elsewhere, kept with each of them otherwise. A file that goes on over
+    """The files of code of the entries, in their order, each removed whole or kept whole: removed when the
+    paragraphs that go as copies kept elsewhere hold more than half of its paragraphs' characters and none of its
+    paragraphs is the one its group keeps, so every group keeps a member; kept with each of them otherwise. A file that goes on over
     several pieces is decided once its last part is read: the entries that hold its parts wait until then, so the
     lines come out in the entries' order. A file whose path is not known is kept.
 
-    add(record)   take an entry: {key: (id, revision, piece), parts: its code files, gone: a bit per paragraph,
-                  spans: what it loses so far}; gives the records whose files are all decided, in order
+    add(record)   take an entry: {key: (id, revision, piece), parts: its code files, paragraphs: their spans,
+                  gone and keeps: a bit per paragraph, spans: what it loses so far}; gives the records whose files are all decided, in order
     end()         the records left, their files decided with what was read"""
 
     def __init__(self, counts: dict):
@@ -841,14 +849,16 @@ class _CodeFiles:
             if continued and self.open is not None:
                 held = self.open
             else:  # a file whose part before was not read is kept, as one whose path is not known
-                held = {"path": None if continued else path, "parts": [], "all": True, "any": False}
+                held = {"path": None if continued else path, "parts": [], "measured": 0, "copied": 0,
+                        "keeps": False}
             held["parts"].append((record, start, end))
             held["key"] = record["key"]
             if low >= 0:
-                gone = record["gone"][low:high + 1]
-                held["all"] = held["all"] and all(gone)
-                held["any"] = True
-                held["gone"] = held.get("gone", 0) + sum(gone)
+                for place in range(low, high + 1):
+                    size = record["paragraphs"][place][1] - record["paragraphs"][place][0]
+                    held["measured"] += size
+                    held["copied"] += size if record["gone"][place] else 0
+                    held["keeps"] = held["keeps"] or record["keeps"][place]
             if continues:
                 self.open = held
             else:
@@ -871,10 +881,10 @@ class _CodeFiles:
         return self._decided() if self.open is not None else self.waiting
 
     def _decide(self, held: dict):
-        whole = held["path"] is not None and held["any"] and held["all"]
+        whole = held["path"] is not None and not held["keeps"] and 2 * held["copied"] > held["measured"]
         if whole:
             self.counts["code_files_removed"] += 1
-        elif held.get("gone"):
+        elif held["copied"]:
             self.counts["code_files_kept"] += 1
         for record, start, end in held["parts"]:
             if whole:
@@ -886,10 +896,11 @@ class _CodeFiles:
                     if gone and start <= low < end)
 
 
-def _write_removal(freight, inputs: _Inputs, removed: np.ndarray, kept: np.ndarray, counts: dict) -> dict:
+def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, counts: dict) -> dict:
     """Write, for each entry of every input with something to remove, the passages it loses with their reasons: a
     rule's name, `history` for a patch whose commit is not kept, `duplicate` for a paragraph its group does not
-    keep, outside the files of code, and for a file of code whose every paragraph goes (_CodeFiles), whole. Nothing
+    keep, outside the files of code, and for a file of code most of whose paragraphs go (_CodeFiles), whole; marks
+    (removed, keeping) are a bit per paragraph, for one its group does not keep and for the one it keeps. Nothing
     of a kept commit's patch is removed. Gives {reason: characters} by genre; counts the files of code removed and
     kept whole, and the characters of the copies the kept ones hold."""
     from .purity.slice import genre as genre_of
@@ -899,6 +910,7 @@ def _write_removal(freight, inputs: _Inputs, removed: np.ndarray, kept: np.ndarr
         place = int(np.searchsorted(kept, commit))
         return place < len(kept) and kept[place] == commit
 
+    removed, keeping = marks
     tally = {name: {} for name in GENRES}
     counts.update(code_files_removed=0, code_files_kept=0, code_copies_kept=0)
     code = _CodeFiles(counts)
@@ -952,16 +964,18 @@ def _write_removal(freight, inputs: _Inputs, removed: np.ndarray, kept: np.ndarr
                 reach = max(reach, end)
             located = mine.get(LOCATIONS, {"spans": [], "code": []})
             paragraphs = [(start, end) for start, end in located["spans"]]
-            gone = []
+            gone, keeps = [], []
             for _ in paragraphs:
                 gone.append(bool(removed[index >> 3] & (1 << (index & 7))))
+                keeps.append(bool(keeping[index >> 3] & (1 << (index & 7))))
                 index += 1
             in_code = {place for part in located.get("code", []) if part[2] >= 0
                        for place in range(part[2], part[3] + 1)}
             spans += [[start, end, "duplicate"] for place, ((start, end), out) in enumerate(zip(paragraphs, gone))
                       if out and place not in in_code]
             written(code.add({"key": _entry_key(entry), "tags": entry["tags"], "parts": located.get("code", []),
-                              "paragraphs": paragraphs, "gone": gone, "spans": spans}))
+                              "paragraphs": paragraphs, "gone": gone, "keeps": keeps,
+                              "spans": spans}))
         told.add()
     written(code.end())
     freight.append(REMOVE, _lines(held))
@@ -1034,13 +1048,13 @@ def groups_job(freight) -> dict:
     steps.said("buckets", f"{counts['buckets']:,} buckets")
     near_first, near_second, near_similarity = _checked(freight, inputs, pairs, counts)
     steps.said("check", f"{counts['checked']:,} pairs checked, {len(near_first):,} kept")
-    removed = _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
+    removed, keeping = _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
     del first, second, near_first, near_second, near_similarity
     steps.said("groups", f"{counts['groups']:,} groups of {counts['grouped_paragraphs']:,} paragraphs")
     kept, counts["kept_patches"], counts["patches"] = _kept_commits(freight, inputs)
     steps.said("commits", f"{len(kept):,} commits kept whole, {counts['kept_patches']:,} characters of their patches "
                           f"of {counts['patches']:,}")
-    counts["removed"] = _write_removal(freight, inputs, removed, kept, counts)
+    counts["removed"] = _write_removal(freight, inputs, (removed, keeping), kept, counts)
     steps.said("removal", "the passages to remove written")
     genres = _genres(inputs, counts)
     freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts,
@@ -1083,7 +1097,7 @@ def table(counts: dict, made_with: dict) -> str:
                                                                          counts["characters"])),
             ("kept pairs across two groups", counts["pairs_across_groups"], ""),
             ("texts with a grouped paragraph", counts["texts_with_a_grouped_paragraph"], ""),
-            ("files of code removed whole, each paragraph a copy", counts.get("code_files_removed", 0), ""),
+            ("files of code removed whole, most of them copies", counts.get("code_files_removed", 0), ""),
             ("files of code kept whole, holding a copy", counts.get("code_files_kept", 0), ""),
             ("characters of the copies those hold", counts.get("code_copies_kept", 0),
              share(counts.get("code_copies_kept", 0), counts["characters"]))]
