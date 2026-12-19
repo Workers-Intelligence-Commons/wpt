@@ -13,9 +13,10 @@ import re
 import pytest
 from freight_stand_in import Failed, Snapshot, run
 
-from wpt_corpus import purity_groups_job, jobs
+from wpt_corpus import purity_groups_job, purity_job, jobs
 from wpt_corpus.duplicates import groups as grouping
 from wpt_corpus.purity import commits as kept_commits
+from wpt_corpus.purity.openings import Openings
 from wpt_corpus.duplicates.paragraphs import MIN_WORDS, RUN_WORDS, SHINGLE, THRESHOLD
 from wpt_corpus.purity_groups_job import MEMBERS, PAIRS, REMOVE, TABLE
 from wpt_corpus.purity_job import LOCATIONS, SIGNATURES, SUMMARY
@@ -563,3 +564,131 @@ def test_a_file_of_code_over_two_pieces_is_decided_on_both(own):
         assert removed[("w-2", 0)] == [(0, len(first), "duplicate")]
         assert removed[("w-2", 1)] == [(0, len(second), "duplicate")]
         assert json.loads(files[SUMMARY])["counts"]["code_files_removed"] == 1
+
+
+def _in_pieces(text: str, size: int) -> list[int]:
+    """The lengths of the pieces of text, each of about size characters, cut at line ends."""
+    lengths, held = [], 0
+    for line in text.splitlines(keepends=True):
+        held += len(line)
+        if held >= size:
+            lengths.append(held)
+            held = 0
+    return [*lengths, held] if held else lengths
+
+
+def _mixed(texts: list[dict]) -> Snapshot:
+    """The snapshot of texts, its entries in no order, as the depot lists the pieces of a long text."""
+    held = Snapshot(texts)
+    random.Random(3).shuffle(held.entries)
+    return held
+
+
+def _long_repository() -> tuple[str, dict]:
+    """A repository whose files and commits each go on over many small pieces: library.py, all copies of w-1's;
+    own.py, mostly its own; guide.md, one paragraph of it a copy; and three commits, `first` the last to change
+    own.py (in its last lines alone), `second` one that a later one follows on library.py, `third` that later one."""
+    lone = [_paragraph(seed) for seed in range(100, 130)]
+    files = {"library.py": "\n\n".join([BASE, OTHER, *lone[:8]]) + "\n",
+             "own.py": "\n\n".join([BASE, *lone[8:18]]) + "\n",
+             "guide.md": "\n\n".join([*lone[18:26], OTHER]) + "\n"}
+    added = "".join(f"+{_paragraph(seed)}\n" for seed in range(200, 212))
+    again = "".join(f"+{one}\n+\n" for one in (BASE, OTHER)) * 4
+    commits = {"first": _commit("first", 8, "Write own", {"gone.py": added, "guide.md": added, "own.py": "+y = 1\n"}),
+               "second": _commit("second", 6, "Write the library", {"library.py": again + added}),
+               "third": _commit("third", 7, "Write it again", {"gone.py": added, "library.py": "+x = 1\n"})}
+    return "".join(f"=== {path}\n{body}" for path, body in files.items()) + "".join(commits.values()), files
+
+
+def _long_texts() -> tuple[list[dict], str, dict]:
+    text, files = _long_repository()
+    return [{"id": "w-1", "kind": "plain", "tags": ["code"], "content": "=== lib.py\n" + files["library.py"]},
+            {"id": "w-2", "kind": "plain", "tags": ["code"], "content": text,
+             "pieces": _in_pieces(text, 500)}], text, files
+
+
+def _lost(files: dict, pieces: list[int]) -> list[tuple]:
+    """The spans w-2 loses, as places of the whole text, those of one reason that touch made one."""
+    found = []
+    for one in sorted((one for one in lines(files[REMOVE]) if one["id"] == "w-2"), key=lambda one: one["piece"]):
+        for start, end, reason in one["remove"]:
+            start, end = (sum(pieces[:one["piece"]]) + at for at in (start, end))
+            if found and found[-1][1:] == (start, reason):
+                found[-1] = (found[-1][0], end, reason)
+            else:
+                found.append((start, end, reason))
+    return found
+
+
+def test_a_piece_whose_file_begins_far_back_loses_what_it_would_had_its_slice_found_the_file(monkeypatch):
+    """The pieces come in no order, each of a file begun up to a dozen pieces before. Whether a slice reads one
+    piece back or every one, the text loses the same: the patch of `second`, whole; library.py, whole; the copied
+    paragraph of guide.md. The kept commits stay, `first` for a file named only in its last piece."""
+    texts, text, _ = _long_texts()
+    found = {}
+    for back in (1, 100):
+        monkeypatch.setattr(purity_job, "BACK", back)
+        files = _groups([_mixed(texts)])["files"]
+        found[back] = _lost(files, texts[1]["pieces"]), json.loads(files[SUMMARY])
+    near, far = found[1], found[100]
+    assert near[1]["counts"]["pieces_opened"] > 20 and far[1]["counts"]["pieces_opened"] == 0
+    assert near[1]["counts"]["pieces_unknown"] == 0 and near[1]["counts"]["set_apart"] > 0
+    assert near[0] == far[0] and near[1]["genres"] == far[1]["genres"]
+    for name in ("kept_patches", "patches", "code_files_removed", "code_files_kept", "code_copies_kept", "groups"):
+        assert near[1]["counts"][name] == far[1]["counts"][name], name
+    library = text[:text.index("=== own.py")]
+    copied = text.index(OTHER, text.index("=== guide.md"))
+    second = text.index("---\n", text.index("=== .git/history/second"))
+    assert [(start, end, reason) for start, end, reason in near[0] if reason in ("history", "duplicate")] == [
+        (0, len(library), "duplicate"), (copied, copied + len(OTHER), "duplicate"),
+        (second, text.index("=== .git/history/third"), "history")]
+
+
+def test_a_piece_with_no_piece_before_it_to_say_its_file_is_counted_and_kept(monkeypatch):
+    monkeypatch.setattr(purity_job, "BACK", 1)
+    texts, _, _ = _long_texts()
+    held = _mixed(texts)
+    held.entries = [one for one in held.entries if one["id"] == "w-1" or one["piece"] >= 4]
+    files = _groups([held])["files"]
+    counts = json.loads(files[SUMMARY])["counts"]
+    assert counts["pieces_unknown"] > 0
+    assert not any(one["id"] == "w-2" and one["piece"] == 4 for one in lines(files[REMOVE]))
+
+
+def _said(piece: int, ends: list | None, lost: list | None = None) -> dict:
+    """A history line of a piece of w-2 (purity.history.joins)."""
+    return {"id": "w-2", "revision": 1, "piece": piece, "files": [], "commits": [], "ends": ends, "lost": lost}
+
+
+def _opened(said: list[dict]) -> Openings:
+    found = Openings()
+    for line in said:
+        found.add(line)
+    found.settle()
+    return found
+
+
+def test_a_piece_lost_in_a_commit_s_message_keeps_it_and_one_past_a_missing_piece_takes_no_file():
+    """Piece 1 begins in the message of c1, whose patch begins at its character 40: piece 2 is patch whole. Piece 4
+    follows a piece that is not there, so nothing says its file."""
+    said = [_said(4, None, [90, 10, []]), _said(2, None, [100, 30, ["b.py"]]),
+            _said(1, None, [100, 40, ["a.py"]]), _said(0, [".git/history/c1", False])]
+    found = _opened(said)
+    assert found.patch(said[3]) is None and found.history(said[3]) == said[3]
+    assert found.history(said[2])["commits"] == [["c1", None, ["a.py"], 40, 100]]
+    assert found.history(said[1])["commits"] == [["c1", None, ["b.py"], 0, 100]]
+    assert found.patch(said[0]) is None and (len(found), found.unknown) == (2, 1)
+    passages = {**said[2], "passages": [["rule", 5, 9], ["rule", 35, 50], ["rule", 95, 120]]}
+    assert found.passages(passages)["passages"] == [["rule", 5, 9], ["rule", 35, 40], ["git-patch", 40, 100],
+                                                    ["rule", 100, 120]]
+
+
+@pytest.mark.parametrize("path", ["a.py", "a.md"])
+def test_the_paragraphs_of_a_lost_piece_are_those_of_a_repository_s_last_state(path):
+    said = [_said(0, [path, False]), _said(1, ["b.py", False], [100, None, []])]
+    found = _opened(said)
+    line = {"id": "w-2", "revision": 1, "piece": 1, "genre": "repository", "spans": [[0, 50], [60, 90], [120, 200]],
+            "files": [[2, 2]], "code": [[0, 100, 0, 1, None, False, False], [100, 210, 2, 2, "b.py", False, True]]}
+    located = found.locations(line)
+    assert located["files"] == [[0, 1], [2, 2]]
+    assert [part[4] for part in located["code"]] == (["a.py", "b.py"] if path == "a.py" else ["b.py"])

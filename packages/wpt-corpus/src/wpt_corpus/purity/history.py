@@ -11,6 +11,7 @@ piece says only what it holds, and the groups job puts the pieces of a
 repository together:
 
     facts(text, patches)    {files, commits} of one entry, None for an entry with no file of a repository
+    joins(text, patches)    {ends, lost} of a piece, None for a piece of no repository
 
 files lists the paths of the repository's files outside `.git/` that begin
 or go on in the entry. commits lists, for each history file the entry
@@ -19,12 +20,21 @@ seconds since 1970 when its `Date:` line is in the entry (None otherwise);
 touched the paths its patch changes (the new path of a rename), as its
 `diff --git a/X b/Y` lines in the entry say; start and end the patch's
 place in the entry, None when the entry holds none of it.
+
+ends is the file the piece ends in, [path, whether in a commit's patch],
+None when no file begins in it and the one it begins in was not found. lost
+is for a piece that begins in a file not found (regions.Text), None for any
+other: [end, patch, touched], end where that file ends in the piece; were it
+a commit whose patch has not begun, patch is where it begins (None without),
+and touched the paths its `diff --git` lines say. The groups job finds the
+file (purity.openings).
 """
 
 import re
 from email.utils import parsedate_to_datetime
 
 from ..noise.regions import Text
+from ..noise.rules import git_patch
 
 HISTORY = ".git/history/"
 _DATE = re.compile(r"^Date: (.+)$", re.M)
@@ -62,3 +72,19 @@ def facts(text: Text, patches: list[tuple[int, int]]) -> dict | None:
         commits.append([path[len(HISTORY):], _date(dated.group(1)) if dated else None, touched,
                         patch[0] if patch else None, patch[1] if patch else None])
     return {"files": files, "commits": commits}
+
+
+def joins(text: Text, patches: list[tuple[int, int]]) -> dict | None:
+    """{ends, lost} of a piece (regions.Text), as the module says; patches: the spans git_patch found in it, in
+    order."""
+    sections = text.sections
+    lost = None
+    if text.opening and text.opening[0] is None:
+        end = sections[0][0] if sections else len(text.text)
+        patch = git_patch(Text(text.text[:end], [HISTORY, "message"]))
+        lost = [end, patch[0][0] if patch else None, _DIFF.findall(text.text, 0, end)]
+    if not sections:
+        return None if lost is None else {"ends": None, "lost": lost}
+    start, end, path = sections[-1]
+    inside = path.startswith(HISTORY) and bool(patches) and patches[-1][0] >= start and patches[-1][1] == end
+    return {"ends": [path, inside], "lost": lost}

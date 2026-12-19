@@ -23,7 +23,7 @@ from ..noise.detect import counts, passages
 from ..noise.regions import PROSE, Text, merged, size
 from ..noise.rules import BY_NAME, RULES
 from ..noise.summary import Summary
-from .history import facts
+from .history import facts, joins
 
 GENRES = ("repository", "research-paper", "encyclopedia", "other")
 PATCH = "git-patch"
@@ -117,8 +117,8 @@ def _coded(held: Text, starts, pieced: bool) -> list[list]:
     not prose), each with its `=== path` line; first and last the places of its paragraphs among the entry's kept
     ones, -1 and -1 for none; continued when it began in the piece before (the piece's opening names it), continues
     when it reaches the piece's end, so it may go on in the next. The part of a piece that begins inside a file not
-    found has the path None. A file with no paragraph that goes on in no other piece is left out: nothing tells it
-    is a copy."""
+    found has the path None, which the groups job finds (purity.openings). A file with no paragraph that goes on in
+    no other piece is left out: nothing tells it is a copy."""
     places = [int(one) for one in starts]
     sections = [(start, end, path) for start, end, path in held.sections
                 if not path.startswith(".git/") and not path.lower().endswith(PROSE)]
@@ -164,8 +164,10 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
         tally[2] += size(patches)
         tally[1] += size(removed) - tally_patch_overlap(removed, patches)
         known = facts(held, patches)
-        if known is not None:
-            histories.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"], **known})
+        joined = None if entry["piece"] is None else joins(held, patches)
+        if known is not None or joined is not None:
+            histories.append({"id": entry["id"], "revision": entry["revision"], "piece": entry["piece"],
+                              **(known or {"files": [], "commits": []}), **(joined or {})})
         starts, ends, signed = signed_one(blanked(text, removed).encode("utf-8"), run_words, made)
         code = _coded(held, starts, entry["piece"] is not None)
         if not len(starts) and not code:

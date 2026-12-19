@@ -5,6 +5,11 @@ the code a request sends for it, and the delivery key, covers that code
 alone (wpt_corpus.code). Nothing it finds is written to the depot: the
 removal is made later, as changes of the texts' content.
 
+First, each piece of a repository whose slice did not find the file it
+begins in gets it from the pieces before it (purity.openings): every later
+step reads the inputs' lines as if their slice had found it. The paragraphs
+of a patch found so take part in no step, as those of any patch.
+
 Steps 1 to 4 group the near-duplicate paragraphs; 5 and 6 decide what
 goes:
 
@@ -100,6 +105,7 @@ from .duplicates import groups as grouping
 from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, empty_counts, parameters, wanted_shingles
 from .noise.regions import merged as merged_spans
 from .purity import commits as kept_commits
+from .purity.openings import Openings
 from .purity.slice import GENRES
 from .purity_job import COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, _merged_paragraphs as merged
 from .slices import checked, items, worked
@@ -155,6 +161,28 @@ class _Inputs:
         told.end()
         self.offsets = np.concatenate([[0], np.cumsum([one["kept"] for one in self.summaries])]).astype(np.int64)
         self.total = int(self.offsets[-1])
+        self.openings = Openings()
+        self.crossing = []  # the parts of the files of code that go on over pieces, gathered by _where
+        told = _Progress(freight, "openings: histories read", len(self.names), "inputs")
+        for name in self.names:
+            for line in io.BytesIO(freight.input(name, HISTORY)):  # line by line: no list of every line
+                self.openings.add(json.loads(line))
+            told.add()
+        told.end()
+        self.openings.settle()
+
+    def apart(self) -> np.ndarray:
+        """Whether each paragraph lies in a patch its slice did not know for one (purity.openings), once the
+        locations of every input are read."""
+        found = np.zeros(self.total, dtype=bool)
+        told = _Progress(self.freight, "openings: locations read", len(self.names), "inputs")
+        for at in range(len(self.names)):
+            self._where(at)
+            found[self.offsets[at]:self.offsets[at + 1]] = np.frombuffer(
+                self.freight.get(f"where.{at}.apart"), dtype=bool)
+            told.add()
+        told.end()
+        return found
 
     def signatures(self):
         """(the index of its first paragraph, its signature rows) of each input, in order."""
@@ -171,9 +199,17 @@ class _Inputs:
         store, so each later chunk of the check reads numbers, not JSON."""
         name = f"where.{at}"
         if at not in self._indexed:
-            owner, spans, lines, flags = [], [], [], []
+            owner, spans, lines, flags, apart = [], [], [], [], []
             for number, line in enumerate(self.freight.input(self.names[at], LOCATIONS).decode("utf-8").splitlines()):
-                held = json.loads(line)
+                held = self.openings.locations(json.loads(line))
+                for part in held["code"]:
+                    if part[5] or part[6]:
+                        low, high = part[2:4] if part[2] >= 0 else (0, -1)
+                        first = int(self.offsets[at]) + len(spans) + low
+                        self.crossing.append((_entry_key(held), part, first, np.array(
+                            [end - start for start, end in held["spans"][low:high + 1]], dtype=np.int64)))
+                begin, stop = self.openings.patch(held) or (0, 0)
+                apart += [begin <= start < stop for start, _ in held["spans"]]
                 owner += [number] * len(held["spans"])
                 spans += held["spans"]
                 lines.append(json.dumps([held["id"], held["revision"], held["piece"]], ensure_ascii=False))
@@ -189,6 +225,7 @@ class _Inputs:
             self.freight.put(name, data=numbers.tobytes())
             self.freight.put(name + ".entries", data=b"".join(entries))
             self.freight.put(name + ".flags", data=np.array(flags, dtype=np.uint8).tobytes())
+            self.freight.put(name + ".apart", data=np.array(apart, dtype=bool).tobytes())
             self._indexed.add(at)
         numbers = np.frombuffer(self.freight.get(name), dtype="<i8")
         count, entries = int(numbers[0]), int(numbers[1])
@@ -293,18 +330,20 @@ class _Progress:
 def _exact(freight, inputs: _Inputs, counts: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(head, copy) of each exact copy, in order of copy, the head its set's first paragraph (the least index), both
     of the narrowest type that holds every index (_index_type), and whether each paragraph is one that does not go
-    on (a copy)."""
+    on (a copy, or one of a patch found late)."""
+    dropped = inputs.apart()
+    counts["set_apart"] = int(dropped.sum())
     bits = _bits(inputs.total, 3)
     spill = grouping.Spill(freight.put, freight.get, "exact", 1 << bits, 3)
     told = _Progress(freight, "exact: signatures read", len(inputs.names), "inputs")
     for offset, rows in inputs.signatures():
-        index = np.arange(offset, offset + len(rows), dtype=np.uint64)
+        going = ~dropped[offset:offset + len(rows)]
+        index, rows = np.arange(offset, offset + len(rows), dtype=np.uint64)[going], rows[going]
         spill.add(_partition(rows[:, 0], bits), np.column_stack([rows[:, 0], rows[:, 1], index]))
         told.add()
     spill.flush()
     told.end()
     copies, heads = [], []
-    dropped = np.zeros(inputs.total, dtype=bool)
     sets = 0
     told = _Progress(freight, "exact: partitions sorted", spill.partitions, "partitions")
     for at in range(spill.partitions):
@@ -791,7 +830,7 @@ def _kept_commits(freight, inputs: _Inputs) -> tuple[np.ndarray, int, int]:
     told = _Progress(freight, "commits: histories read", len(inputs.names), "inputs")
     for name in inputs.names:
         for line in io.BytesIO(freight.input(name, HISTORY)):  # line by line: no list of every line
-            rows.add(json.loads(line))
+            rows.add(inputs.openings.history(json.loads(line)))
         told.add()
     rows.flush()
     told.end()
@@ -822,78 +861,69 @@ def _inside(start: int, end: int, spans: list[tuple[int, int]]) -> list[tuple[in
     return found
 
 
+def _copied(sizes, gone, keeps) -> bool:
+    """Whether a file of code goes whole: the paragraphs that go as copies kept elsewhere hold more than half of its
+    paragraphs' characters (sizes), and none of its paragraphs is the one its group keeps, so every group keeps a
+    member."""
+    return not any(keeps) and 2 * sum(size for size, out in zip(sizes, gone) if out) > sum(sizes)
+
+
 class _CodeFiles:
-    """The files of code of the entries, in their order, each removed whole or kept whole: removed when the
-    paragraphs that go as copies kept elsewhere hold more than half of its paragraphs' characters and none of its
-    paragraphs is the one its group keeps, so every group keeps a member; kept with each of them otherwise. A file that goes on over
-    several pieces is decided once its last part is read: the entries that hold its parts wait until then, so the
-    lines come out in the entries' order. A file whose path is not known is kept.
+    """The files of code of the entries, each removed whole or kept whole (_copied). A file that goes on over several
+    pieces is decided once for all of them, at the start, since its pieces come in no order: crossing holds each of
+    its parts, (entry's key, part, the index of its first paragraph, its paragraphs' characters). A file whose path
+    is not known, or whose part before is missing, is kept."""
 
-    add(record)   take an entry: {key: (id, revision, piece), parts: its code files, paragraphs: their spans,
-                  gone and keeps: a bit per paragraph, spans: what it loses so far}; gives the records whose files are all decided, in order
-    end()         the records left, their files decided with what was read"""
+    def __init__(self, crossing: list, removed: np.ndarray, keeping: np.ndarray, counts: dict):
+        self.counts, self.whole = counts, {}  # whole: {(entry's key, where the part starts): whether it goes}
 
-    def __init__(self, counts: dict):
-        self.counts, self.waiting, self.open = counts, [], None  # open: the file that goes on in the next piece
+        def bits(marks: np.ndarray, first: int, count: int) -> list[bool]:
+            index = np.arange(first, first + count)
+            return ((marks[index >> 3] >> (index & 7).astype(np.uint8)) & 1).astype(bool).tolist()
 
-    def add(self, record: dict) -> list[dict]:
-        ready = []
-        first = record["parts"][0] if record["parts"] else None
-        if self.open is not None and not (
-                first is not None and first[5] and first[4] == self.open["path"]
-                and record["key"][0] == self.open["key"][0] and record["key"][1] == self.open["key"][1]
-                and record["key"][2] == self.open["key"][2] + 1):
-            ready += self._decided()
-        for part in record["parts"]:
-            start, end, low, high, path, continued, continues = part
-            if continued and self.open is not None:
-                held = self.open
-            else:  # a file whose part before was not read is kept, as one whose path is not known
-                held = {"path": None if continued else path, "parts": [], "measured": 0, "copied": 0,
-                        "keeps": False}
-            held["parts"].append((record, start, end))
-            held["key"] = record["key"]
-            if low >= 0:
-                for place in range(low, high + 1):
-                    size = record["paragraphs"][place][1] - record["paragraphs"][place][0]
-                    held["measured"] += size
-                    held["copied"] += size if record["gone"][place] else 0
-                    held["keeps"] = held["keeps"] or record["keeps"][place]
-            if continues:
-                self.open = held
+        files, before = [], None  # each file's parts, in order
+        for one in sorted(crossing, key=lambda one: (*one[0], one[1][0])):
+            (text, revision, piece), (_, _, _, _, path, continued, continues) = one[:2]
+            if continued and path is not None and before == (text, revision, piece - 1, path):
+                files[-1][1].append(one)
             else:
-                if held is self.open:
-                    self.open = None
-                self._decide(held)
-        if self.open is None:
-            ready += self.waiting + [record]
-            self.waiting = []
-        else:
-            self.waiting.append(record)
-        return ready
+                files.append((path is not None and not continued, [one]))
+            before = (text, revision, piece, path) if continues else None
+        for known, parts in files:
+            sizes, gone, keeps = [], [], []
+            for _, _, first, held in parts:
+                sizes += held.tolist()
+                gone += bits(removed, first, len(held))
+                keeps += bits(keeping, first, len(held))
+            whole = known and _copied(sizes, gone, keeps)
+            self._counted(whole, gone)
+            for key, part, _, _ in parts:
+                self.whole[(key, part[0])] = whole
 
-    def _decided(self) -> list[dict]:
-        self._decide(self.open)
-        self.open, ready, self.waiting = None, self.waiting, []
-        return ready
-
-    def end(self) -> list[dict]:
-        return self._decided() if self.open is not None else self.waiting
-
-    def _decide(self, held: dict):
-        whole = held["path"] is not None and not held["keeps"] and 2 * held["copied"] > held["measured"]
+    def _counted(self, whole: bool, gone: list):
         if whole:
             self.counts["code_files_removed"] += 1
-        elif held["copied"]:
+        elif any(gone):
             self.counts["code_files_kept"] += 1
-        for record, start, end in held["parts"]:
-            if whole:
-                taken = sorted((low, high) for low, high, _ in record["spans"])
-                record["spans"] += [[low, high, "duplicate"] for low, high in _inside(start, end, taken)]
+
+    def removed(self, key: tuple, parts: list, paragraphs: list, gone: list, keeps: list, spans: list) -> list:
+        """The passages, as `duplicate`, of the files of code (parts) of an entry that go whole, outside the spans it
+        loses already."""
+        taken, found = sorted((low, high) for low, high, _ in spans), []
+        for start, end, first, last, path, continued, continues in parts:
+            places = range(first, last + 1) if first >= 0 else range(0)
+            sizes = [paragraphs[place][1] - paragraphs[place][0] for place in places]
+            out = [gone[place] for place in places]
+            if continued or continues:
+                whole = self.whole[(key, start)]
             else:
-                self.counts["code_copies_kept"] += sum(
-                    high - low for (low, high), gone in zip(record["paragraphs"], record["gone"])
-                    if gone and start <= low < end)
+                whole = path is not None and _copied(sizes, out, [keeps[place] for place in places])
+                self._counted(whole, out)
+            if whole:
+                found += [[low, high, "duplicate"] for low, high in _inside(start, end, taken)]
+            else:
+                self.counts["code_copies_kept"] += sum(size for size, copy in zip(sizes, out) if copy)
+        return found
 
 
 def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, counts: dict) -> dict:
@@ -913,19 +943,17 @@ def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, cou
     removed, keeping = marks
     tally = {name: {} for name in GENRES}
     counts.update(code_files_removed=0, code_files_kept=0, code_copies_kept=0)
-    code = _CodeFiles(counts)
+    code = _CodeFiles(inputs.crossing, removed, keeping, counts)
     held = []
 
-    def written(records: list[dict]):
-        for record in records:
-            if not record["spans"]:
-                continue
-            record["spans"].sort()
-            genre = tally[genre_of(record["tags"])]
-            for start, end, reason in record["spans"]:
+    def written(key: tuple, tags: list, spans: list):
+        if spans:
+            spans.sort()
+            genre = tally[genre_of(tags)]
+            for start, end, reason in spans:
                 genre[reason] = genre.get(reason, 0) + end - start
-            text, revision, piece = record["key"]
-            held.append({"id": text, "revision": revision, "piece": piece, "remove": record["spans"]})
+            text, revision, piece = key
+            held.append({"id": text, "revision": revision, "piece": piece, "remove": spans})
         if len(held) >= 4096:
             freight.append(REMOVE, _lines(held))
             held.clear()
@@ -947,11 +975,12 @@ def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, cou
                     line = next(streams[one], None)
                     ahead[one] = json.loads(line) if line is not None else None
             protected = []
-            for sha, _, _, start, end in (mine[HISTORY]["commits"] if HISTORY in mine else []):
+            commits = inputs.openings.history(mine[HISTORY])["commits"] if HISTORY in mine else []
+            for sha, _, _, start, end in commits:
                 if start is not None and is_kept(entry["id"], sha):
                     protected.append((start, end))
             protected.sort()
-            passages = mine[PASSAGES]["passages"] if PASSAGES in mine else []
+            passages = inputs.openings.passages(mine.get(PASSAGES, {**entry, "passages": []}))["passages"]
             spans = [[start, end, "history"] for rule, start, end in passages
                      if rule == "git-patch" and (start, end) not in protected]
             taken = sorted([*protected, *((start, end) for start, end, _ in spans)])
@@ -962,22 +991,21 @@ def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, cou
                 for low, high in _inside(max(start, reach), end, taken):
                     spans.append([low, high, rule])
                 reach = max(reach, end)
-            located = mine.get(LOCATIONS, {"spans": [], "code": []})
+            located = (inputs.openings.locations(mine[LOCATIONS]) if LOCATIONS in mine
+                       else {"spans": [], "code": []})
             paragraphs = [(start, end) for start, end in located["spans"]]
             gone, keeps = [], []
             for _ in paragraphs:
                 gone.append(bool(removed[index >> 3] & (1 << (index & 7))))
                 keeps.append(bool(keeping[index >> 3] & (1 << (index & 7))))
                 index += 1
-            in_code = {place for part in located.get("code", []) if part[2] >= 0
+            in_code = {place for part in located["code"] if part[2] >= 0
                        for place in range(part[2], part[3] + 1)}
             spans += [[start, end, "duplicate"] for place, ((start, end), out) in enumerate(zip(paragraphs, gone))
                       if out and place not in in_code]
-            written(code.add({"key": _entry_key(entry), "tags": entry["tags"], "parts": located.get("code", []),
-                              "paragraphs": paragraphs, "gone": gone, "keeps": keeps,
-                              "spans": spans}))
+            spans += code.removed(_entry_key(entry), located["code"], paragraphs, gone, keeps, spans)
+            written(_entry_key(entry), entry["tags"], spans)
         told.add()
-    written(code.end())
     freight.append(REMOVE, _lines(held))
     freight.end(REMOVE)
     told.end()
@@ -1040,7 +1068,9 @@ def groups_job(freight) -> dict:
     counts = empty_counts()
     for one in inputs.summaries:
         merged(counts, one)
-    steps.said("inputs", f"{len(inputs.names)} inputs, {inputs.total:,} kept paragraphs")
+    counts["pieces_opened"], counts["pieces_unknown"] = len(inputs.openings), inputs.openings.unknown
+    steps.said("inputs", f"{len(inputs.names)} inputs, {inputs.total:,} kept paragraphs, the file of "
+                         f"{len(inputs.openings):,} pieces found in those before, {inputs.openings.unknown:,} not")
     first, second, dropped = _exact(freight, inputs, counts)
     steps.said("exact", f"{counts['exact_copies']:,} copies of {counts['exact_sets']:,} paragraphs")
     pairs = _candidates(freight, inputs, dropped, counts)
@@ -1097,6 +1127,9 @@ def table(counts: dict, made_with: dict) -> str:
                                                                          counts["characters"])),
             ("kept pairs across two groups", counts["pairs_across_groups"], ""),
             ("texts with a grouped paragraph", counts["texts_with_a_grouped_paragraph"], ""),
+            ("pieces whose file was found in the pieces before", counts.get("pieces_opened", 0), ""),
+            ("pieces whose file is not known", counts.get("pieces_unknown", 0), ""),
+            ("paragraphs of the patches found so, set apart", counts.get("set_apart", 0), ""),
             ("files of code removed whole, most of them copies", counts.get("code_files_removed", 0), ""),
             ("files of code kept whole, holding a copy", counts.get("code_files_kept", 0), ""),
             ("characters of the copies those hold", counts.get("code_copies_kept", 0),

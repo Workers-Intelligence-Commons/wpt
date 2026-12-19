@@ -41,7 +41,7 @@ writes:
     counts.jsonl        one line per plain text or piece read (wpt_corpus.noise.detect.counts)
     passages.jsonl      one line per text or piece that a rule that cuts found something in: its passages
     history.jsonl       one line per text or piece of a repository: {id, revision, piece, files, commits}
-                        (wpt_corpus.purity.history.facts)
+                        (wpt_corpus.purity.history.facts), and for a piece {ends, lost} (joins)
     locations.jsonl     one line per text or piece with a kept paragraph or a file of code that goes on in
                         another piece: {id, revision, piece, genre, spans [[start, end], ...], files [[first,
                         last], ...], code [[start, end, first, last, path, continued, continues], ...]}: files,
