@@ -44,13 +44,18 @@ CASES = {
                     ["[", "](<https://www.example.org/facts>)"],
                     "```\n[x](https://example.org)\n```\nSee [note 1] and https://example.org."),
     "internal-link": ("As [Table 1](#T1) shows.", ["[", "](#T1)"], "As Table 1 [above] shows (#1)."),
-    "reference-arrow": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n",
-                        ["↑ ", "↑ "], "7. The seventh point.\n- An arrow ↑ inside a line.\n            ↑ AMPAR current\n"),
+    "reference-arrow": ("Text.\n\n7. ↑ *\"Twenty Facts\"*. *www.example.org*. Retrieved 2021-09-06.\n- ↑ Ibid.\n\n↑\n",
+                        ["↑ ", "↑ ", "↑"],
+                        "7. The seventh point.\n- An arrow ↑ inside a line.\n            ↑ AMPAR current\n"
+                        "  ↑ NO content\n↑ Significantly higher\n- ↑ / ↓: previous / next PR\n3. ↑ ↓, or move\n"
+                        "*↑ and ↓ indicate increases or decreases*\n"),
     "url": ("See https://www.example.org/a and www.example.org.", ["https://www.example.org/a", "www.example.org."],
             "No address here, only words."),
-    "navbox-line": ("Towns\nAlba · Bera · Cora · Dena · Ella · Fara · Gina\n",
-                    ["Alba · Bera · Cora · Dena · Ella · Fara · Gina\n"],
-                    "- Alba\n- Bera\nA · B · C\n"),
+    "navbox-line": ("Towns\n| Alba · Bera · Cora · Dena · Ella · Fara · Gina |\n",
+                    ["| Alba · Bera · Cora · Dena · Ella · Fara · Gina |\n"],
+                    "- Alba\n- Bera\n| A · B · C |\n**COLOMBIA •** 1♀; Caquetá • Florencia • river • 385 m • gravel • "
+                    "G. Rúa legs\n[English](./README.md) · **Português** · [简体中文](./README_CN.md) · [日本語](a) · "
+                    "[Site](b) · [Feedback](c)\n"),
     "navbox-links": ("| - v - t - e Ariana Grande songs |  |\n|---|---|\n| - п - о - р Города |  |\n",
                      ["- v - t - e ", "- п - о - р "],
                      "| - 1 - 2 - 3 |\n| - Jan - Feb - Mar |\n| - ۱ - ۲ - ۳ |\nA - b - c - d\n"),
@@ -61,38 +66,49 @@ CASES = {
     "wikidata-pencil": ("| born | 1900 [[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>) |",
                         ["[[image: Edit this at Wikidata]](<https://www.wikidata.org/wiki/Q1#P569>)"],
                         "[[image: A map]](<https://maps.example.org/1>)"),
-    "image-placeholder": ("[image]\n\nKronik\n", ["[image]"], "[image: {\\displaystyle x+1}] and [image: A cat]"),
-    "invisible-char": ("54.333°N\ufeff / 18.200°E\u200b", ["\ufeff", "\u200b"], "می\u200cخواهم\u200d"),
+    "image-placeholder": ("[image]\n\nKronik\n", ["[image]"],
+                          "[image: {\\displaystyle x+1}] and [image: A cat]\n!" + "[image](https://example.org/a.png)\n"),
+    "invisible-char": ("54.333°N\ufeff / 18.200°E\u200b ខ\u200b", ["\ufeff", "\u200b", "\u200b"],
+                       "می\u200cخواهم\u200d ភាសា\u200bខ្មែរ ภาษา\u200bไทย"),
     "empty-table-row": ("| Taxon |  |\n|  |  |\n|---|---|\n| Genus | Apodemus |\n|  |  |\n\n"
                         "| [image] |  |\n|---|---|\n|  |  |\n",
                         ["|  |  |\n", "|  |  |\n", "| [image] |  |\n|---|---|\n|  |  |\n"],
-                        "| 3 | 14 | .. | 6 |\n|---|---|---|---|\n| 1 |  |  |  |\n\n|  |  |\n|---|---|\n| a | b |\n"),
+                        "| 3 | 14 | .. | 6 |\n|---|---|---|---|\n| 1 |  |  |  |\n\n|  |  |\n|---|---|\n| a | b |\n\n"
+                        "Name|Type\n|---|---|\nmodel|string\n\n         +======+\n         |      |\n"),
     "maintenance-banner": ("Intro.\nThis article **needs additional citations for verification**. Please help.\n"
                            "Body.\n",
                            ["This article **needs additional citations for verification**. Please help.\n"],
-                           "The article needs a citation, said the editor.\n"),
+                           "The article needs a citation, said the editor.\n\n**CTD** may refer to:\n\n- A thing\n"),
     "mediawiki-markup": ("<span typeof=\"mw:Transclusion\">x</span> {{Infobox town|name=Alba}} "
-                         "[[Category:Towns]]\nBorn in 1990.{{Citation needed}}\n| {{Logo}} |\n",
+                         "[[Category:Towns]]\nBorn in 1990.{{Citation needed}}\n| {{Logo}} |\n| {{{Adreza}}} |\n",
                          ["<span typeof=\"mw:Transclusion\">", "{{Infobox town|name=Alba}}", "[[Category:Towns]]",
-                          "{{Citation needed}}", "{{Logo}}"],
+                          "{{Citation needed}}", "{{Logo}}", "{{{Adreza}}}"],
                          "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}\n"
                          "ou le modèle {{Référence nécessaire}} sur les passages, `{{Kilde |titel=x}}` et "
                          "`[[Kategori:DBL]]`; insert [[Category:Towns]] instead.\n"
-                         "$${\\text{yield (}{{Y}}}_{{i}}$$\n"),
+                         "$${\\text{yield (}{{Y}}}_{{i}}$$\n"
+                         "$\\documentclass[12pt]{minimal}\n  \\begin{document}$${\\mu }_{{SOLAR}}$$\\end{document}$\n"
+                         "# Milestone v{{VERSION}}\n{{PHASE_DETAILS}}\n<rye_> use --format={{Name}} and ${{ x }}\n"),
     "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
                      [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^"],
-                     "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote."),
+                     "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote.\n"
+                     "Thanks [@ajsmth](https://github.com/ajsmth) and count(//node[@id='core'])\n"
+                     "Comey [@rachel_comey] (10 March 2017), Iro [@iro1151] (4 May 2021), ([#6194] by [@duailibe])\n"
+                     "[@duailibe]: https://github.com/duailibe\nfirefox crash [@NP_Shutdown] [@_dl_fini]\n"),
     "pandoc-anchor": ("1. Introduction {#sec1-jcm-09-01995}\nSee [Fig. 2](#f2){ref-type=\"fig\"} and "
                       "[Small]{.smallcaps}.\n",
                       [" {#sec1-jcm-09-01995}", "{ref-type=\"fig\"}", "[", "]{.smallcaps}"],
-                      "\\newcommand{\\x}[1]{#1} and $a^{#b}$ and {1, 2}.\n"),
-    "pandoc-div": ("::: {#F1 .fig}\nA figure.\n:::\n", ["::: {#F1 .fig}\n", ":::\n"], "::: note\nA note.\n"),
+                      "\\newcommand{\\x}[1]{#1} and $a^{#b}$ and {1, 2}.\n<a> a=${b:${#TEST}+2} and {{.ID}} and "
+                      "Xorg.0.log{.old} and total{cluster=\"use\"} 0.0\n"),
+    "pandoc-div": ("::: {#F1 .fig}\nA figure.\n:::\n", ["::: {#F1 .fig}\n", ":::\n"],
+                   "::: note\nA note.\n:::\n:::tip\nA tip.\n:::\n:::{option} -X\nAn option.\n:::\n"
+                   ":::{note}\nA MyST note.\n:::\n"),
     "pandoc-subscript": ("CO~2~ supply and CD4^+^ cells", ["~2~", "^+^"], "~ alone ~ and a^b in $x^2^$"),
     "editorial-footnote": ("Text.\n[^1]: Edited by: An Editor, A University\n[^2]: Reviewed by: A Reviewer\n"
                            "Click here for additional data file.\n",
                            ["[^1]: Edited by: An Editor, A University\n[^2]: Reviewed by: A Reviewer\n"
                             "Click here for additional data file.\n"],
-                           "[^1]: The author edited by hand the third chapter.\n"),
+                           "[^1]: The author edited by hand the third chapter.\n[^61]: Edited by C. S. Burne.\n"),
     "end-matter-statement": ("Results.\n\nThe authors declare that they have no competing interests.\n",
                              ["The authors declare that they have no competing interests.\n"],
                              "The interests of the parties compete.\n"),
@@ -100,14 +116,18 @@ CASES = {
                       ["## Conflict of interest {#conf1}\n"],
                       "# BOOK I\n\n## Chapter 1\n\nText.\n\n# THE\n\n# HISTORY\n\n# OF ROME\n\nText.\n"
                       "::: {#f7 .fig}\n###### I-131 scan of a patient\n\n###### Figure 8\n\nText.\n"
-                      "###### Figure S1. (A) The mRNA level of asprosin.\n\n###### Table 1 Primers\n\nText.\n"),
+                      "###### Figure S1. (A) The mRNA level of asprosin.\n\n###### Table 1 Primers\n\nText.\n"
+                      "### CHAPTER XVII\n\n### GERMINATING OF SEED\n\nText.\n##### XXI\n\n#### Prima Justina.\n\nText.\n"
+                      "## 12\n\n## The next\n\nText.\n## LIVRE III\\[p.135\\]\n\n## Chapitre\n\nTexte.\n"),
     "table-padding": ("  JVS-100      N/A (PAD)       SDF-1\n", ["    ", "     "],
-                      "    indented line\n```\nx  =   1\n```\na  b\n"),
+                      "    indented line\n```\nx  =   1\n```\na  b\n>           - Human coronavirus HKU1\n"),
     "irc-nick-change": ("=== Zed18 is now known as Sup_Zero\n[22:01] <ann> bbl\n",
                         ["=== Zed18 is now known as Sup_Zero\n"],
                         "[22:01] <ann> she is now known as the best\n"),
     "irc-status": ("[22:01]  * crack05 is away (Gone)\n[22:02] * bob waves\n",
-                   ["[22:01]  * crack05 is away (Gone)\n"], "[22:02] * bob waves\n[22:03] <bob> I am back\n"),
+                   ["[22:01]  * crack05 is away (Gone)\n"],
+                   "[22:02] * bob waves\n[22:03] <bob> I am back\n=== .git/history/ab12\nSubject: [PATCH] Fix\n\n"
+                   "* parser is back to strict mode\n"),
     "federal-register-header": ("[Federal Register Volume 85, Number 158 (Friday, August 14, 2020)]\n"
                                 "[Rules and Regulations]\n[Pages 49596-49600]\n[FR Doc No: 2020-15668]\n\n"
                                 "[Docket No. FAA-2020-0001]\nPART 39--[AMENDED]\n0\n1. The authority.\n"
@@ -116,9 +136,10 @@ CASES = {
                                  "[Rules and Regulations]\n[Pages 49596-49600]\n[FR Doc No: 2020-15668]\n",
                                  "0\n", "[FR Doc. 2020-15668 Filed 8-13-20; 8:45 am]\nBILLING CODE 6560-50-P\n"],
                                 "Scores\n0\n1\n[Docket No. 1]\n"),
-    "dot-leader": ("4. Independent Entity Variations............. 139\nPreface.......vii\n",
+    "dot-leader": ("4. Independent Entity Variations............. 139\nPreface....... vii\n",
                    [".............", "......."],
-                   "And then.... nothing. Wait...\nI use: ............\n> ..........\nq900.....  it may be\n"),
+                   "And then.... nothing. Wait...\nI use: ............\n> ..........\nq900.....  it may be\n"
+                   "Seibal.......889\n"),
     "rule-line": ("[FR Doc No: 1]\n\n----------------------------------------\n\n  ---- ----- ---\n",
                   ["----------------------------------------\n", "  ---- ----- ---\n"],
                   "A Title\n==========\n\n* * * * *\n```\n----------\n```\n"),
@@ -127,19 +148,26 @@ CASES = {
                         "http://www.pgdp.net\n```\n\nText.\n\nProduced by A Volunteer\nfrom page images.\n\nMore.\n",
                         ["```\n\nProduced by A Volunteer and the Online Distributed\nProofreading Team at "
                          "http://www.pgdp.net\n```\n", "Produced by A Volunteer\nfrom page images.\n"],
-                        "The play was produced by a small company.\n"),
-    "empty-fence": ("Text.\n```\n\n\n\n```\nMore.\n", ["```\n\n\n\n```\n"], "```\nx = 1\n```\n"),
-    "transcriber-note": ("## Transcriber's Note\n\nTypos were fixed.\n\n## Chapter I\n\nIt began.\n",
-                         ["## Transcriber's Note\n\nTypos were fixed.\n\n"],
+                        "The play was produced by a small company.\n## Production\n\nProduced by Rick Rubin, each "
+                        "release holds two songs.\n\nProduced by Melcot Music:[31]\n```\n[WARNING] Build cache entries "
+                        "produced by this build may be incorrect\n```\n```\n    En2: Percentage of En1 produced by "
+                        "the organisation\n```\n"),
+    "empty-fence": ("Text.\n```\n\n\n\n```\nMore.\n", ["```\n\n\n\n```\n"],
+                    "```\nx = 1\n```\n```{image} ../images/x.png\n```\n```release-note NONE\n```\n"),
+    "transcriber-note": ("## Transcriber's Note\n\nTypos were fixed.\n\n## Chapter I\n\nIt began.[^1]\n\n"
+                         "Transcriber's note: a typo.\n\n[^1]: The author's own note.\n",
+                         ["## Transcriber's Note\n\nTypos were fixed.\n\n", "Transcriber's note: a typo.\n\n"],
                          "## Preface\n\nThe author's note on the transcription of names.\n"),
-    "page-marker": ("the impracticability \\[Pg 64\\] of it. {945}reindeer and p. 192labourers",
-                    [" \\[Pg 64\\]", "{945}", "p. 192"],
-                    "see p. 192 and $x^{945}y$ and \\frac{1}{2}x"),
+    "page-marker": ("the impracticability \\[Pg 64\\] of it.", [" \\[Pg 64\\]"],
+                    "see p. 192 and $x^{945}y$ and \\frac{1}{2}x, Carpenter, p.147n, Kasparov, p. 14D-15D, c.2039 G "
+                    "(p.680Ser), {111}A planes, Funding {4}The trial\n"
+                    "C~ant~ inventory \\[PgC\\] and uptake \\[Pg C\\]\n"),
     "orphan-footnote-anchor": ("Text.\n\\[335\\]\n\\[336\\]\n", ["\\[335\\]\n\\[336\\]\n"],
-                               "\\[722\\] But three ways remain.\n[^1]: A note.\n"),
-    "line-end-backslash": ("The rose\\\nis red\\\n", ["\\", "\\"], "```\na \\\nb\n```\n$x \\\\$\n"),
+                               "\\[722\\] But three ways remain.\n[^1]: A note.\n- Preserve the order\n    [2]\n"),
+    "line-end-backslash": ("The rose\\\nis red\\\n", ["\\", "\\"],
+                           "```\na \\\nb\n```\n$x \\\\$\n  --name gel \\\n  --image gel\n{X_{0} = A,} \\\\\n"),
     "markdown-escape": ("In 1886\\. the \\* sign and Publisher\\'s note", ["\\", "\\", "\\"],
-                        "```\nprint('\\.')\n```\n$\\{x\\}$ and C:\\\\path"),
+                        "```\nprint('\\.')\n```\n$\\{x\\}$ and C:\\\\path | `\\\\` | the sign `\\` |"),
     "carriage-return": ("one\r\ntwo\r\n", ["\r", "\r"], "one\ntwo\n"),
     "blank-line-run": ("One.\n\n\n\n\nTwo.\n", ["\n\n\n"], "One.\n\nTwo.\n"),
     "tokenised-punctuation": ("PERSON 1: hey . how are you today ?\nwell , fine .\n", [" ", " ", " "],
@@ -273,3 +301,32 @@ def test_the_last_file_of_a_text_is_its_last_line_that_begins_one_in_text_or_byt
     assert last_file(held, 0, held.index(b"end")) == (held.index("=== é".encode()), "é.md")
     assert last_file(text, 0, text.index("=== é")) == (0, "a.md")  # not `x === `, `==== ` nor a path with a space
     assert last_file(text, 1, text.index("=== é")) is None
+
+
+def test_a_file_line_may_hold_a_path_with_spaces_and_never_a_heading_a_test_log_or_a_nick_change():
+    """In the shapes the audit of the snapshot met: paths with spaces (`public/Program Files/...`) begin files;
+    an AsciiDoc or plain heading, a Go test's log and an IRC nick's change do not."""
+    files = ["=== public/Program Files/EmulatorJs/extractzip.js", "=== notes/my file.md", "=== README.md",
+             "=== Program Files.txt"]
+    others = ["=== Usage ===", "=== Tools and setup", "=== RUN   TestParse/empty", "=== a is now known as b.away",
+              "=== rubdos_ is now known as rubdos", "===  leading.md", "=== two  spaces/a.md"]
+    text = "\n".join(files + others) + "\n"
+    assert [path for _, _, path in Text(text).sections] == [one[4:] for one in files]
+
+
+def test_a_repository_reads_its_markdown_files_as_prose_and_every_other_file_as_code():
+    text = "=== README.md\nWords   here\n=== CMakeLists.txt\n# zlib\n\n=== docs/guide.rst\nTitle\n=====\n"
+    held = Text(text)
+    assert [text[start:end] for start, end in held.code] == [text[text.index("=== CMakeLists"):]]
+
+
+def test_the_tex_of_a_formula_written_as_a_whole_document_is_math():
+    formula = "$\\documentclass[12pt]{minimal}\n  \\begin{document}$${\\mu }_{{SOLAR}}$$\\end{document}$"
+    text = "We use " + formula + " to constrain [image: {\\displaystyle {T}_{1}}] it."
+    held = Text(text)
+    assert [text[start:end] for start, end in held.math] == [formula, "{\\displaystyle {T}_{1}}"]
+
+
+def test_the_fences_of_a_repository_pair_inside_each_file_so_one_left_open_turns_no_other_inside_out():
+    text = Text("=== a.md\nAn example:\n```\nleft open\n=== b.md\nWords , here.\n```bash\ngit add .\n```\n")
+    assert BY_NAME["tokenised-punctuation"].find(text) == [(text.text.index(" , "), text.text.index(" , ") + 1)]

@@ -455,20 +455,26 @@ def _repository() -> tuple[str, dict]:
     return text, commits
 
 
-def test_a_repository_keeps_whole_the_commit_that_last_changed_each_of_its_files_and_loses_the_other_patches():
+def test_a_repository_keeps_of_each_file_the_change_of_the_commit_that_changed_it_last_and_loses_the_rest():
     text, commits = _repository()
     held = Snapshot([{"id": "w-9", "kind": "plain", "tags": ["code"], "content": text}])
     files = _groups([held])["files"]
     (entry,) = lines(files[REMOVE])
     gone = [(text[start:end], reason) for start, end, reason in entry["remove"]]
     history = [part for part, reason in gone if reason == "history"]
-    assert len(history) == 1 and history[0].startswith("---\ndiff --git a/c.txt")  # c3's patch alone
-    assert not any("a.txt b/a.txt" in part for part, _ in gone)  # c1 and c2 stay whole: last of b.txt and a.txt
-    assert all("Write c" not in part for part, _ in gone)  # every message stays
+    c1 = commits["c1"]
+    # c1's change of a.txt, which c2 changed again, and c3's patch, whose c.txt is gone
+    assert history == [c1[c1.index("diff --git a/a.txt"):c1.index("diff --git a/b.txt")],
+                       commits["c3"][commits["c3"].index("---\n"):]]
+    kept = text
+    for start, end, _ in sorted(entry["remove"], reverse=True):
+        kept = kept[:start] + kept[end:]
+    assert "+two\n" in kept and "+one more\n" in kept  # c1's b.txt and c2's a.txt stay
+    assert all(message in kept for message in ("Write both", "Grow a", "Write c"))  # every message stays
     counts = json.loads(files[SUMMARY])["counts"]
     patches = [commits[sha][commits[sha].index("---\n"):] for sha in commits]
     assert counts["patches"] == sum(len(one) for one in patches)
-    assert counts["kept_patches"] == len(patches[0]) + len(patches[1])
+    assert counts["kept_patches"] == len(patches[0]) + len(patches[1]) - len(history[0])
 
 
 def test_a_group_keeps_the_copy_in_a_repository_s_last_state_then_the_oldest_text_then_the_longest():
@@ -623,7 +629,8 @@ def _lost(files: dict, pieces: list[int]) -> list[tuple]:
 def test_a_piece_whose_file_begins_far_back_loses_what_it_would_had_its_slice_found_the_file(monkeypatch):
     """The pieces come in no order, each of a file begun up to a dozen pieces before. Whether a slice reads one
     piece back or every one, the text loses the same: the patch of `second`, whole; library.py, whole; the copied
-    paragraph of guide.md. The kept commits stay, `first` for a file named only in its last piece."""
+    paragraph of guide.md; the changes of gone.py of `first` and `third`, which stay for own.py, guide.md and
+    library.py, whose changes they keep, `first` for a file named only in its last piece."""
     texts, text, _ = _long_texts()
     found = {}
     for back in (1, 100):
@@ -639,9 +646,13 @@ def test_a_piece_whose_file_begins_far_back_loses_what_it_would_had_its_slice_fo
     library = text[:text.index("=== own.py")]
     copied = text.index(OTHER, text.index("=== guide.md"))
     second = text.index("---\n", text.index("=== .git/history/second"))
+    first = text.index("=== .git/history/first")
+    third = text.index("=== .git/history/third")
+    gone_in = [(text.index("diff --git a/gone.py", at), text.index("diff --git a/", text.index("diff --git a/gone.py", at) + 1))
+               for at in (first, third)]
     assert [(start, end, reason) for start, end, reason in near[0] if reason in ("history", "duplicate")] == [
         (0, len(library), "duplicate"), (copied, copied + len(OTHER), "duplicate"),
-        (second, text.index("=== .git/history/third"), "history")]
+        (*gone_in[0], "history"), (second, third, "history"), (*gone_in[1], "history")]
 
 
 def test_a_piece_with_no_piece_before_it_to_say_its_file_is_counted_and_kept(monkeypatch):
@@ -671,12 +682,13 @@ def _opened(said: list[dict]) -> Openings:
 def test_a_piece_lost_in_a_commit_s_message_keeps_it_and_one_past_a_missing_piece_takes_no_file():
     """Piece 1 begins in the message of c1, whose patch begins at its character 40: piece 2 is patch whole. Piece 4
     follows a piece that is not there, so nothing says its file."""
-    said = [_said(4, None, [90, 10, []]), _said(2, None, [100, 30, ["b.py"]]),
-            _said(1, None, [100, 40, ["a.py"]]), _said(0, [".git/history/c1", False])]
+    said = [_said(4, None, [90, 10, [], []]), _said(2, None, [100, 30, ["b.py"], [["b.py", 60, 100]]]),
+            _said(1, None, [100, 40, ["a.py"], [["a.py", 50, 100]]]), _said(0, [".git/history/c1", False, None])]
     found = _opened(said)
     assert found.patch(said[3]) is None and found.history(said[3]) == said[3]
-    assert found.history(said[2])["commits"] == [["c1", None, ["a.py"], 40, 100]]
-    assert found.history(said[1])["commits"] == [["c1", None, ["b.py"], 0, 100]]
+    assert found.history(said[2])["commits"] == [["c1", None, ["a.py"], 40, 100, [["a.py", 50, 100]]]]
+    # piece 2 begins in the change of a.py that piece 1 ends in
+    assert found.history(said[1])["commits"] == [["c1", None, ["b.py"], 0, 100, [["a.py", 0, 60], ["b.py", 60, 100]]]]
     assert found.patch(said[0]) is None and (len(found), found.unknown) == (2, 1)
     passages = {**said[2], "passages": [["rule", 5, 9], ["rule", 35, 50], ["rule", 95, 120]]}
     assert found.passages(passages)["passages"] == [["rule", 5, 9], ["rule", 35, 40], ["git-patch", 40, 100],
@@ -685,7 +697,7 @@ def test_a_piece_lost_in_a_commit_s_message_keeps_it_and_one_past_a_missing_piec
 
 @pytest.mark.parametrize("path", ["a.py", "a.md"])
 def test_the_paragraphs_of_a_lost_piece_are_those_of_a_repository_s_last_state(path):
-    said = [_said(0, [path, False]), _said(1, ["b.py", False], [100, None, []])]
+    said = [_said(0, [path, False, None]), _said(1, ["b.py", False, None], [100, None, [], []])]
     found = _opened(said)
     line = {"id": "w-2", "revision": 1, "piece": 1, "genre": "repository", "spans": [[0, 50], [60, 90], [120, 200]],
             "files": [[2, 2]], "code": [[0, 100, 0, 1, None, False, False], [100, 210, 2, 2, "b.py", False, True]]}

@@ -259,18 +259,22 @@ internal_link = _bracketed(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(#[^)\s]*\)", "
 internal_link.__doc__ = """A link to a place of the same document, `[Table 1](#T1)`: its `[` and its `](#T1)`, the
 link's text kept. Keeps links in code."""
 
-reference_arrow = _matches(r"^ {0,3}+(?:(?:\d+\.|[-*])[ \t]*+)?(↑[ \t]*+)", "↑", flags=re.M, group=1)
+reference_arrow = _matches(r"^ {0,3}+(?:(?:\d+\.|[-*])[ \t]++(↑[ \t]*+)(?![↑↓←→/])|(↑)[ \t]*+$)", "↑", flags=re.M,
+                           keep=lambda text, one: one.span(1) if one.group(1) is not None else one.span(2))
 reference_arrow.__doc__ = """The `↑` that opens a reference of an encyclopedia article (`7. ↑ ...`, `- ↑ ...`), the
-spaces after it with it: the link back to where the article cites it. Keeps the reference, an arrow inside a
-line, and one indented by four spaces or more, such as `↑ current` meaning a rise in a table."""
+spaces after it with it, and a `↑` alone in its line: the link back to where the text cites it. Keeps the reference,
+an arrow inside a line or opening one with no list's mark (`↑ current` in a table, meaning a rise, or `*↑ and ↓
+mean ...*` in emphasis), and an arrow
+followed by another or a `/` (`- ↑ / ↓: previous / next`)."""
 
 url = _matches(r"\b(?:https?://|www\.)[^\s<>()\]]+", ("http", "www."), skip=())
 url.__doc__ = """A web address, bare or inside a link. Counted only: an address can be what a text is about, in
 code above all."""
 
-navbox_line = _lines(r"^(?=(?:.*? [·•] ){5}).*$", (" · ", " • "))
-navbox_line.__doc__ = """A navigation box: a line with five ` · ` or ` • ` separators or more. Keeps lists written as
-one item per line, and lines with fewer separators."""
+navbox_line = _lines(r"^[ \t]*\|(?=(?:.*? [·•] ){5}).*$", (" · ", " • "))
+navbox_line.__doc__ = """A navigation box: a table's row with five ` · ` or ` • ` separators or more. Keeps lists
+written as one item per line, lines with fewer separators, and lines out of a table, such as a species' records
+(`**COLOMBIA •** 1♀; ...`) or a project's links (`[English](./README.md) · **Português** · ...`)."""
 
 navbox_links = _matches(r"^\|[ \t]*+(-[ \t]++[^\W\d_][ \t]++-[ \t]++[^\W\d_][ \t]++-[ \t]++[^\W\d_][ \t]++)",
                         "| - ", flags=re.M, group=1)
@@ -304,15 +308,29 @@ wikidata_pencil = _matches(r"\[\[image:[^\]\n]*\]\]\(<[^>\n]*wikidata\.org[^>\n]
 wikidata_pencil.__doc__ = """A Wikidata edit pencil, `[[image: ...]](<https://www.wikidata.org/...>)`, whole. Keeps
 other images and links."""
 
-image_placeholder = _matches(r"\[image\]", "[image]")
+image_placeholder = _matches(r"\[image\]", "[image]",
+                             keep=lambda text, one: None if text[one.start() - 1:one.start()] == "!"
+                             or text.startswith("(", one.end()) else one.span())
 image_placeholder.__doc__ = """An image's bare placeholder, `[image]`. Keeps `[image: caption]`, whose caption, or TeX,
-is text."""
+is text, and a markdown image whose text is `image`, `![image](https://...)`."""
 
-invisible_char = _matches("[\ufeff\u200b]", skip=())
+_SPACED_BY_ZWSP = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u19e0-\u19ff\uaa60-\uaa7f]")
+
+
+def _invisible(text: str, one) -> tuple[int, int] | None:
+    start = one.start()
+    if one.group() == "\u200b" and start and _SPACED_BY_ZWSP.match(text, start - 1) \
+            and _SPACED_BY_ZWSP.match(text, start + 1):
+        return None
+    return one.span()
+
+
+invisible_char = _matches("[\ufeff\u200b]", ("\ufeff", "\u200b"), skip=(), keep=_invisible)
 invisible_char.__doc__ = """A zero-width no-break space (U+FEFF) or zero-width space (U+200B). Keeps the zero-width
-joiner and non-joiner, which scripts such as Persian and Devanagari need."""
+joiner and non-joiner, which scripts such as Persian and Devanagari need, and a zero-width space between two letters
+of Thai, Lao, Myanmar or Khmer, whose words it separates."""
 
-_TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.M)
+_TABLE_ROW = re.compile(r"^ {0,3}\|.*$", re.M)  # indented by four spaces or more, it is code or a drawing
 _SEPARATOR = re.compile(r"^[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$")
 
 
@@ -324,7 +342,8 @@ def empty_table_row(text: Text):
     """A table's row whose cells are all empty (`|  |  |`), and a whole table, its rules included, whose cells
     hold nothing but `[image]`. Keeps every row of a table with a cell of data, its `|---|` rule too, and an empty
     row right over that rule with no row of data above it: the table's header, without which the rule would no
-    longer make a table."""
+    longer make a table. Keeps a rule with no row (`Name|Type\n|---|---|\nmodel|string`, rows without a `|` at
+    their start), and rows indented by four spaces or more, code or a drawing."""
     if "|" not in text.text:
         return []
     spans, table = [], []
@@ -340,6 +359,8 @@ def empty_table_row(text: Text):
 
 def _empty_in(text: str, rows: list) -> list:
     data = [one for one in rows if not _SEPARATOR.match(one.group())]
+    if not data:  # a rule alone, its rows written without `|` at their start: nothing to tell
+        return []
     if all(cell in ("", "[image]") for one in data for cell in _cells(one.group())):
         return [(rows[0].start(), _line_end(text, rows[-1].end()))]
     empty = [not _SEPARATOR.match(one.group()) and all(cell == "" for cell in _cells(one.group())) for one in rows]
@@ -350,21 +371,24 @@ def _empty_in(text: str, rows: list) -> list:
 
 _BANNERS = ("needs additional citations for verification", "Please help improve this article",
             "This article is an orphan", "This article is a stub", "This article does not cite any sources",
-            "may refer to:", "Questa è una pagina di disambiguazione", "Если вы попали сюда из другой статьи Википедии",
+            "Questa è una pagina di disambiguazione", "Если вы попали сюда из другой статьи Википедии",
             "書きかけの項目", "یتیم مقاله", "Cette page d’homonymie", "Cette page d'homonymie",
             "Diese Seite ist eine Begriffsklärung", "Esta página de desambiguación")
 maintenance_banner = _phrase_lines("|".join(re.escape(one) for one in _BANNERS))
 maintenance_banner.__doc__ = """A line that holds a maintenance banner or a disambiguation notice of an encyclopedia, in
-the wordings known (a few languages). Keeps the article's own lines."""
+the wordings known (a few languages). Keeps the article's own lines, the line that opens a disambiguation page's list
+among them (`**CTD** may refer to:`)."""
 
 _PARSOID = re.compile(r"<\w+[^>\n]*\b(?:typeof=\"mw:|data-mw=|about=\"#mwt)[^>\n]*>")
 
 
 def _left_over(text: str, one) -> tuple[int, int] | None:
-    """The span of what the rendering left of MediaWiki: a Parsoid tag; a template or a category link alone in its
-    line or its table cell, glued to what goes before it (`1990.{{Citation needed}}`), or in a line that holds a
-    Parsoid tag. None for one inside inline code (an odd count of backticks before it in its line), and for one the
-    text names in a sentence (`insert [[Kategori:...]] instead`)."""
+    """The span of what the rendering left of MediaWiki: a Parsoid tag; a template (a template's parameter,
+    `{{{Name}}}`, with its three braces) or a category link alone in its line or its table cell, glued to what goes before it (`1990.{{Citation needed}}`), or in a line that holds a
+    Parsoid tag. None for one inside inline code (an odd count of backticks before it in its line), for one the
+    text names in a sentence (`insert [[Kategori:...]] instead`), for a template whose name has no small letter (a
+    placeholder, `{{VERSION}}`), and for one that follows a sign of code, such as `=`, `/`, `"` or `$`
+    (`--format={{Name}}`, `${{ x }}`)."""
     if one.group().startswith("<"):
         return one.span()
     line_start = text.rfind("\n", 0, one.start()) + 1
@@ -373,11 +397,17 @@ def _left_over(text: str, one) -> tuple[int, int] | None:
     before, after = text[line_start:one.start()], text[one.end():line_end]
     if before.count("`") % 2:
         return None
+    if one.group().startswith("{{") and not any(letter.islower() for letter in one.group().split("|")[0]):
+        return None  # `{{VERSION}}`, `{{YOUR_TOKEN}}`: a placeholder of a template file, no MediaWiki template
     left, right = before.rstrip(" \t{"), after.lstrip(" \t}")
     alone = (left == "" or left.endswith("|")) and (right == "" or right.startswith("|"))
-    glued = bool(before) and not before[-1].isspace() and before[-1] not in "`{"
+    glued = bool(before) and (before[-1].isalnum() or before[-1] in ".,;:!?)")
     raw = _PARSOID.search(text, line_start, line_end) is not None
-    return one.span() if alone or glued or raw else None
+    if not (alone or glued or raw):
+        return None
+    if before.endswith("{") and after.startswith("}"):
+        return one.start() - 1, one.end() + 1  # a template's parameter, `{{{Name}}}`: its third braces go with it
+    return one.span()
 
 
 mediawiki_markup = _matches(_PARSOID.pattern + r"|\{\{[A-Z][^{}\n]*\}\}"
@@ -385,20 +415,26 @@ mediawiki_markup = _matches(_PARSOID.pattern + r"|\{\{[A-Z][^{}\n]*\}\}"
                             ("mw", "{{", "[["), skip=("code", "math"), keep=_left_over)
 mediawiki_markup.__doc__ = """Raw MediaWiki: an HTML tag Parsoid marks (`typeof="mw:..."`, `data-mw`), and a template
 `{{Name|...}}` whose name begins with a capital letter and a category link `[[Category:...]]` that the rendering
-left (_left_over). Keeps `{{ }}` in code (Jinja, Go and Vue templates) and in TeX (`{{Y}}_{{i}}`), and a template the
-text names, in inline code or in a sentence (`le modèle {{Référence nécessaire}} sur les passages`)."""
+left (_left_over). Keeps `{{ }}` in code (Jinja, Go and Vue templates) and in TeX (`{{Y}}_{{i}}`), a template the
+text names, in inline code or in a sentence (`le modèle {{Référence nécessaire}} sur les passages`), and the
+placeholders of template files and commands (`{{VERSION}}`, `--format={{Name}}`)."""
 
 
 # Scientific articles converted by pandoc
 
-_CITE = r"\[@[^\[\]\s]+\]"
+# a key holds a digit (`B5`, `CR32`, `ref51`): `[@karolg]` is a person's account. Not followed by `(`, ` (` or `:`:
+# `[@user](https://...)` is a link to a person, `[@user1] (8 May 2022)` a tweet's author, `[@user]: https://...` a
+# link's reference
+_CITE = r"\[@(?=[\w.:\-]*\d)[\w.:\-]+\](?![(:]| \()"
 _CITES = rf"{_CITE}(?:[ \t]*(?:[,;]|--|–|-)[ \t]*{_CITE})*"
 _PMC_CITATION = re.compile(rf"\^?(?:\\\[{_CITES}\\\]|\({_CITES}\)|\[{_CITES}\]|{_CITES})\^?")
 
 
 def pmc_citation(text: Text):
     """A citation key and its brackets, `\\[[@B5-jcm-09-01995],[@B6]\\]`, `([@B7])`, `^[@R8]^`, with the space
-    before it. Keeps `[^1]` footnotes, an `@` that is no key's (an address, a decorator), and code."""
+    before it. Keeps `[^1]` footnotes, an `@` that is no key's (an address, a decorator, an XPath `[@id='x']`), a key
+    without a digit, a person's account (`Comey [@rachel_comey] (10 March 2017)`, `by [@duailibe]`, a crash's
+    function `[@NP_Shutdown]`), a link to a person, `[@user](https://...)`, and code."""
     if "[@" not in text.text:
         return []
     return outside(merged(_with_space_before(text.text, (one.span() for one in _PMC_CITATION.finditer(text.text)))),
@@ -412,12 +448,15 @@ _ANCHOR = re.compile(rf"\{{{_ATTRIBUTE}(?:[ \t]+{_ATTRIBUTE})*\}}")
 def pandoc_anchor(text: Text):
     """A pandoc attribute: `{#sec1-jcm-09-01995}`, `{#F1 .fig}`, `{ref-type="fig"}`, `{.underline}`, with the space
     before it; for a span `[words]{.smallcaps}`, its brackets too, its words kept. Keeps `{#1}` and other braces of
-    TeX, code and TeX between dollars."""
+    TeX, code and TeX between dollars, and braces that follow a character other than a space, `]`, `)` or a backtick
+    (`${#TEST}`, `{{.Name}}`, `name{label="x"}`): code's, not pandoc's."""
     if "{" not in text.text:
         return []
     spans = []
     for one in _ANCHOR.finditer(text.text):
         start = one.start()
+        if start and not text.text[start - 1].isspace() and text.text[start - 1] not in "])`":
+            continue  # `${#TEST}`, `{{.Name}}`, `log{.old}`: braces of code, not pandoc's
         if text.text[start - 1:start] == "]":
             opening = text.text.rfind("[", text.text.rfind("\n", 0, start) + 1, start)
             if opening >= 0 and "]" not in text.text[opening:start - 1]:
@@ -428,9 +467,27 @@ def pandoc_anchor(text: Text):
     return outside(outside(spans, text.code), text.math)
 
 
-pandoc_div = _lines(r"^:::+[ \t]*(?:\{[^}\n]*\}[ \t]*)?$", ":::")
-pandoc_div.__doc__ = """A pandoc div's fence: `::: {#F1 .fig}` and a lone `:::`. Keeps `::: note` and other fences that
-name a word, and the div's content."""
+_DIV_FENCE = re.compile(r"^:::+[ \t]*(.*?)[ \t]*$", re.M)
+_PANDOC_DIV = re.compile(r"\{[#.][^}\n]*\}|\{[^}\n]*=[^}\n]*\}")  # an identifier, a class or a key=value
+
+
+def pandoc_div(text: Text):
+    """A pandoc div's fence: `::: {#F1 .fig}`, and the lone `:::` that closes it, or that closes nothing opened
+    in the text. Keeps `::: note`, `:::tip`, `:::{note}` and `:::{option} -X`, which name what they hold, the `:::` that closes
+    them, and the div's content."""
+    if ":::" not in text.text:
+        return []
+    spans, opened = [], []  # opened: for each fence open, whether it is cut
+    for one in _DIV_FENCE.finditer(text.text):
+        told = one.group(1)
+        if told:
+            cut = _PANDOC_DIV.fullmatch(told) is not None
+            opened.append(cut)
+        else:
+            cut = opened.pop() if opened else True
+        if cut:
+            spans.append((one.start(), _line_end(text.text, one.end())))
+    return outside(spans, text.code)
 
 pandoc_subscript = _matches(r"~[^~\s]{1,20}~|\^(?!\[@)[^^\s]{1,20}\^", ("~", "^"), skip=("code", "math"),
                             keep=lambda text, one: one.span() if _word_before(text, one.start(),
@@ -439,12 +496,12 @@ pandoc_subscript = _matches(r"~[^~\s]{1,20}~|\^(?!\[@)[^^\s]{1,20}\^", ("~", "^"
 pandoc_subscript.__doc__ = """Pandoc's subscript and superscript, `CO~2~`, `CD4^+^`. Counted only: the number or sign
 inside is information, written in a notation."""
 
-editorial_footnote = _lines(r"^[ \t]*(?:\[\^\w+\]:[ \t]*(?:Edited by|Reviewed by|This article was submitted to|"
-                            r"Academic Editor|Handling Editor)|Click here for additional data file\.?[ \t]*$).*$",
+editorial_footnote = _lines(r"^[ \t]*(?:\[\^\w+\]:[ \t]*(?:Edited by:|Reviewed by:|This article was submitted to|"
+                            r"Academic Editor:|Handling Editor:)|Click here for additional data file\.?[ \t]*$).*$",
                             ("[^", "Click here"))
-editorial_footnote.__doc__ = """A journal's editorial note: a footnote that begins `Edited by`, `Reviewed by`, `This
-article was submitted to` or `Academic Editor`, and the line `Click here for additional data file.` Keeps every
-other footnote, which is the work's."""
+editorial_footnote.__doc__ = """A journal's editorial note: a footnote that begins `Edited by:`, `Reviewed by:`, `This
+article was submitted to` or `Academic Editor:`, and the line `Click here for additional data file.` Keeps every
+other footnote, which is the work's, a book's `Edited by C. S. Burne.` among them."""
 
 end_matter_statement = _phrase_lines(r"declares? (?:that )?(?:they have )?no (?:competing|conflicts? of) interests?|"
                                      r"have no (?:competing|conflicts? of) interests? to declare|"
@@ -472,8 +529,9 @@ def empty_heading(text: Text):
     """A heading with nothing under it: the next heading follows after blank lines alone, of the same level or
     higher, or the text (or piece) ends. Keeps a heading over deeper headings, a run of three headings or more with
     nothing between them and no pandoc anchor `{#...}`, which is a title set as headings, and a heading that is text
-    itself: one that holds a sentence's end (`###### Figure S1. (A) The mRNA level...`), or that opens a pandoc
-    figure or table (`::: {#f1 .fig}` on the line before), a caption."""
+    itself: one that holds a sentence's end (`###### Figure S1. (A) The mRNA level...`), one in capitals or a number,
+    a book's chapter (`### CHAPTER XVII` over `### GERMINATING OF SEED`), or one that opens a pandoc figure or table
+    (`::: {#f1 .fig}` on the line before), a caption."""
     if "#" not in text.text:
         return []
     heads = [one for one in _HEADING.finditer(text.text) if not _in(text.code, one.start())]
@@ -496,10 +554,16 @@ def empty_heading(text: Text):
 
 
 def _is_text(text: str, head) -> bool:
-    """Whether a heading is text itself: it holds a sentence's end, its pandoc anchor left out, or a pandoc div opens
-    on the line before it (a figure's or a table's caption)."""
+    """Whether a heading is text itself: it holds a sentence's end, its pandoc anchor left out; it is written in
+    capitals, marks of pages and notes aside, or is a number (`### CHAPTER XVII`, `##### XXI`, `## 12`), a book's chapter or title that the next
+    heading goes on; or a pandoc div opens on the line before it (a figure's or a table's caption)."""
     words = re.sub(r"\s*\{#[^}]*\}\s*$", "", head.group()[len(head.group(1)):])
     if _SAYS.search(words):
+        return True
+    bare = re.sub(r"\\?\[[^\]\n]*\]", "", words)  # a page's or a note's mark, `\\[p.135\\]`, `[^3]`, aside
+    if any(one.isupper() for one in bare) and not any(one.islower() for one in bare):
+        return True
+    if words.strip().strip(".").isdigit():
         return True
     before = text.rfind("\n", 0, max(head.start() - 1, 0)) + 1
     return _DIV.match(text[before:head.start()]) is not None
@@ -508,14 +572,17 @@ def _is_text(text: str, head) -> bool:
 def _padding(text: str, one) -> tuple[int, int] | None:
     start, end = one.span()
     if start and text[start - 1] not in " \t\n" and end < len(text) and text[end] not in "\t\n\r":
+        line_start = text.rfind("\n", 0, start) + 1
+        if text[line_start:start].strip(" \t>") == "":
+            return None  # a quote's indent, `>      - item`: the depth of its list
         return start + 2, end
     return None
 
 
 table_padding = _matches(r" {3,}", "   ", skip=("code", "math", "gapped_tables"), keep=_padding)
 table_padding.__doc__ = """Padding inside a line: of a run of three spaces or more between two words, all but two
-spaces, so that cells stay apart. Keeps the indent at a line's start, a table with an empty cell
-(Text.gapped_tables), and code."""
+spaces, so that cells stay apart. Keeps the indent at a line's start, a quote's among them (`>      - item`), a table
+with an empty cell (Text.gapped_tables), and code."""
 
 
 # Logs
@@ -525,9 +592,9 @@ irc_nick_change = _lines(rf"^{_STAMP}=== \S+ is now known as \S+[ \t]*$", " is n
 irc_nick_change.__doc__ = """An IRC log's line that says a nick changed, `=== a is now known as b`. Keeps the
 timestamps and nicks of the lines people wrote."""
 
-irc_status = _lines(rf"^{_STAMP}\* \S+ is (?:away|back)\b.*$", " is ", skip=())
+irc_status = _lines(rf"^{_STAMP}\* \S+ is (?:away|back)\b.*$", " is ")
 irc_status.__doc__ = """An IRC log's line that says someone is away or back, `* nick is away (Gone)`. Keeps the other
-actions, `* nick waves`."""
+actions, `* nick waves`, and code, a commit's message among it (`* parser is back to strict mode`)."""
 
 
 # Government documents
@@ -552,10 +619,13 @@ def federal_register_header(text: Text):
     return outside(merged(spans), text.code)
 
 
-dot_leader = _matches(r"(?<!\.)\.{5,}+(?=[ \t]*+(?:\d++|[ivxlcdm]++|[IVXLCDM]++)[ \t]*+$)", ".....", flags=re.M)
+dot_leader = _matches(r"(?<!\.)\.{5,}+(?=[ \t]*+(?:\d++|[ivxlcdm]++|[IVXLCDM]++)[ \t]*+$)", ".....", flags=re.M,
+                      keep=lambda text, one: one.span() if text[one.start() - 1:one.start()].isspace()
+                      or text[one.end():one.end() + 1].isspace() else None)
 dot_leader.__doc__ = """The leader dots of a table of contents, five or more between an entry and its page number at
-the line's end (`Variations............. 139`, `Preface...... vii`). Keeps the number, an ellipsis, dots at a line's
-end or before a word (a blank to fill in, a cut in a poem, a pause in a chat), and code."""
+the line's end (`Variations............. 139`, `Preface ...... vii`), when a space stands on one side of them, so the
+entry and its number stay apart. Keeps the number, dots glued to both (`Seibal.......889`), an ellipsis, dots at a
+line's end or before a word (a blank to fill in, a cut in a poem, a pause in a chat), and code."""
 
 
 _RULE = re.compile(r"^[ \t]*+(?=(?:[ \t]*+[-=_]){10})[-=_](?:[ \t]*+[-=_])*+[ \t]*+$", re.M)
@@ -563,8 +633,8 @@ _RULE = re.compile(r"^[ \t]*+(?=(?:[ \t]*+[-=_]){10})[-=_](?:[ \t]*+[-=_])*+[ \t
 
 def rule_line(text: Text):
     """A line drawn with `-`, `=` or `_`, ten characters or more, spaces allowed (`----- ---- --`). Keeps the
-    underline of a heading (a line of one character right under a line of text), `* * *` breaks, the dash line of a table with an empty cell
-    (Text.gapped_tables), and code."""
+    underline of a heading (a line of one character right under a line of text), `* * *` breaks, the dash line of a
+    table with an empty cell (Text.gapped_tables), and code."""
     if not _has(text.text, ("-----", "=====", "_____")):
         return []
     spans = []
@@ -587,45 +657,63 @@ trailing_space.__doc__ = """Spaces and tabs at a line's end. Keeps the line brea
 # Books
 
 _FENCED = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.M | re.S)
-_PRODUCED = re.compile(r"Produced by|Proofreading Team|pgdp\.net|prepared by|produced from images", re.I)
-_PRODUCED_PARAGRAPH = re.compile(r"^(?:Produced by|This file was produced from images|E-?text prepared by)"
-                                 r".*?(?=\n[ \t]*\n|\Z)", re.M | re.S)
+_CREDIT = re.compile(r"Produced by|This file was produced from images|E-?text prepared by")
+# what names a digitisation: its team, its site, the scans it was made from
+_DIGITISED = re.compile(r"Proofreading|pgdp\.net|Gutenberg|images|[Ss]can|Internet Archive|HathiTrust|Google")
+_PRODUCED_PARAGRAPH = re.compile(rf"^(?:{_CREDIT.pattern}).*?(?=\n[ \t]*\n|\Z)", re.M | re.S)
+_FIRST_HEADING = re.compile(r"^#{1,6}[ \t]", re.M)
 
 
 def producer_credit(text: Text):
-    """A digitisation's credits: a fenced block that names who produced or proofread the file (`Produced by`,
-    `Proofreading Team`, pgdp.net), and a paragraph that begins `Produced by` or `This file was produced from
-    images`. Keeps `produced by` inside a sentence."""
+    """A digitisation's credits: a fenced block whose text begins `Produced by`, `This file was produced from images`
+    or `E-text prepared by`, or names a proofreading team or pgdp.net; and, before the text's first heading and
+    outside code, a paragraph that begins so and either names a digitisation (a team, a site, scans, images) or
+    ends without a full stop (`Produced by A and B`). Keeps `produced by` inside a sentence, a paragraph that begins
+    so under a heading (`## Production\n\nProduced by Rick Rubin, ...`) or that is a sentence of the work, and a
+    block of code that says it."""
     if not _has(text.text, ("roduced", "pgdp", "roofreading", "repared by")):
         return []
     fenced = list(_FENCED.finditer(text.text))
-    spans = [(one.start(), _line_end(text.text, one.end())) for one in fenced if _PRODUCED.search(one.group(2))]
-    for one in _PRODUCED_PARAGRAPH.finditer(text.text):
+    spans = [(one.start(), _line_end(text.text, one.end())) for one in fenced
+             if _CREDIT.match(one.group(2).strip()) or "Proofreading Team" in one.group(2) or "pgdp" in one.group(2)]
+    heading = _FIRST_HEADING.search(text.text)
+    stop = heading.start() if heading else len(text.text)
+    found = []
+    for one in _PRODUCED_PARAGRAPH.finditer(text.text, 0, stop):
         if one.start() and not text.text[:one.start()].rstrip(" \t").endswith("\n\n"):
             continue  # not a paragraph's first line
         if any(block.start() <= one.start() < block.end() for block in fenced):
             continue
-        spans.append((one.start(), _line_end(text.text, one.end())))
-    return merged(spans)
+        if _DIGITISED.search(one.group()) or not one.group().rstrip().endswith("."):
+            found.append((one.start(), _line_end(text.text, one.end())))
+    return merged(spans + outside(found, text.code))
+
+
+def _says_nothing(block) -> bool:
+    """Whether a fenced block says nothing: only white space inside, and after its opening fence at most one word,
+    the language of the code it would hold."""
+    told = block.group().split("\n", 1)[0].strip().lstrip("`~").strip()
+    return not block.group(2).strip() and (not told or (" " not in told and not told.startswith("{")))
 
 
 def empty_fence(text: Text):
-    """A fenced block that holds only white space, its fences with it. Keeps every block that holds a character."""
+    """A fenced block that holds only white space, its fences with it. Keeps every block that holds a character, and
+    one whose opening line tells something (a MyST directive `{image} ../x.png`, `release-note NONE`)."""
     if "```" not in text.text and "~~~" not in text.text:
         return []
     return [(one.start(), _line_end(text.text, one.end())) for one in _FENCED.finditer(text.text)
-            if not one.group(2).strip()]
+            if _says_nothing(one)]
 
 
 _TRANSCRIBER = re.compile(r"^(?:#{1,6}[ \t]*)?\**(?:Transcriber[’']?s?[’']? Notes?|Note du transcripteur|"
                           r"Notes? de transcription|Anmerkungen zur Transkription|Nota de transcripción|"
                           r"Nota del transcriptor)\b.*$", re.M | re.I)
-_SECTION_END = re.compile(r"^(?:#{1,6}[ \t]|[ \t]*(?:[-=*_][ \t]*){3,}$)", re.M)
+_SECTION_END = re.compile(r"^(?:#{1,6}[ \t]|[ \t]*(?:[-=*_][ \t]*){3,}$|\[\^[^\]\n]+\]:)", re.M)
 
 
 def transcriber_note(text: Text):
-    """A transcriber's note: from its heading or first line to the next heading or rule line, the text's end
-    without one. Keeps the work's own notes and prefaces; a note that warns the reader is caught too, and whether
+    """A transcriber's note: from its heading or first line to the next heading, rule line or footnote (the
+    book's own, which pandoc sets at the end), the text's end without one. Keeps the work's own notes and prefaces; a note that warns the reader is caught too, and whether
     to cut it is a person's decision."""
     if "ranscri" not in text.text:
         return []
@@ -636,37 +724,46 @@ def transcriber_note(text: Text):
     return outside(merged(spans), text.code)
 
 
-_PAGES = (("Pg", re.compile(r"\\?\[Pg\.? ?[0-9ivxlcdmIVXLCDM]+\\?\]"), ""),
-          ("{", re.compile(r"\{\d{1,4}\}(?=[A-Za-z])"), "^_}\\$"),
-          ("p.", re.compile(r"p\. ?(?:\d+(?=[A-Za-z])|[ivxlcdm]+(?=[A-Z]))"), ""))
+_PAGE = re.compile(r"\\?\[Pg\.? ?(?:[0-9]+|[ivxlcdm]+|[IVXLCDM]{2,})\\?\]")
 
 
 def page_marker(text: Text):
-    """A printed book's page number left in the text: `\\[Pg 63\\]`, `{945}` glued to a word, `p. 192` glued to
-    the next word, with the space before it. Keeps `p. 192 ` followed by a space (a reference), `^{945}` and other
-    TeX, and code."""
-    spans = []
-    for hint, pattern, before in _PAGES:
-        if hint in text.text:
-            spans += [one.span() for one in pattern.finditer(text.text)
-                      if hint == "Pg" or not _word_before(text.text, one.start(), before)]
+    """A printed book's page number left in the text, `\\[Pg 63\\]`, with the space before it. Keeps every other
+    number: `p. 14D` in a reference, `p.2514fs` naming a mutation, `{111}A` naming a crystal's face, `{4}` an item of
+    a protocol, `\\[Pg C\\]` petagrams of carbon; and code."""
+    if "Pg" not in text.text:
+        return []
+    spans = [one.span() for one in _PAGE.finditer(text.text)]
     return outside(outside(merged(_with_space_before(text.text, spans)), text.code), text.math)
 
 
-orphan_footnote_anchor = _lines(r"^[ \t]*\\?\[\d+\\?\][ \t]*$", "]")
-orphan_footnote_anchor.__doc__ = """A line that holds only a footnote's number, `\\[335\\]`. Keeps a footnote's text,
-`\\[722\\] But three ways...`, and `[^1]: ...` footnotes."""
+orphan_footnote_anchor = _lines(r"^\\?\[\d+\\?\][ \t]*$", "]")
+orphan_footnote_anchor.__doc__ = """A line that holds only a footnote's number, `\\[335\\]`, at its start. Keeps a
+footnote's text, `\\[722\\] But three ways...`, `[^1]: ...` footnotes, and an indented one, a list's or a program's
+output (`    [1]`)."""
 
 
 # Conversion to markdown
 
-line_end_backslash = _matches(r"\\(?=\n)", "\\\n", skip=("code", "math"))
-line_end_backslash.__doc__ = """The backslash of a hard line break, `\\` at a line's end. Keeps the line break itself,
-which verse and addresses need, and code."""
+line_end_backslash = _matches(r"(?<![\\ \t])\\(?=\n)", "\\\n", skip=("code", "math"))
+line_end_backslash.__doc__ = """The backslash of a hard line break, `\\` at a line's end right after a word. Keeps the
+line break itself, which verse and addresses need, a backslash after a space (a command that goes on, `--name x \\`)
+or after another (TeX's `\\\\`), and code."""
 
-markdown_escape = _matches(r"(?<!\\)\\(?=[.\[\]*\-_#'\"()!+|<>~`])", "\\", skip=("code", "math"))
-markdown_escape.__doc__ = """The backslash of a markdown escape, `1886\\.`, `\\*`, `Publisher\\'s`: the character
-escaped stays. Keeps code, TeX between dollars and `\\[...\\]` that holds a TeX command."""
+_ESCAPE = re.compile(r"(?<!\\)\\(?=[.\[\]*\-_#'\"()!+|<>~`])")
+_INLINE_CODE = re.compile(r"`[^`\n]+`")
+
+
+def markdown_escape(text: Text):
+    """The backslash of a markdown escape, `1886\\.`, `\\*`, `Publisher\\'s`: the character escaped stays. Keeps
+    code, inline code (`` `\\` `` names the backslash), TeX between dollars and `\\[...\\]` that holds a TeX
+    command."""
+    if "\\" not in text.text:
+        return []
+    spans = _found(_ESCAPE, text, ("code", "math"))
+    if spans and "`" in text.text:
+        spans = outside(spans, [one.span() for one in _INLINE_CODE.finditer(text.text)])
+    return spans
 
 carriage_return = _matches(r"\r", "\r", skip=())
 carriage_return.__doc__ = """A carriage return, `\\r` of a `\\r\\n` line end. Keeps the line feed."""

@@ -59,9 +59,10 @@ machine: the same text gives the same bytes.
     parameters(run_words)         what decides the signatures, which every delivery records
 """
 
-import re
 
 import numpy as np
+
+from ..noise.regions import FILE
 
 SHINGLE = 5  # words a shingle holds
 HASHES = 128  # hash functions of a signature
@@ -83,7 +84,6 @@ _WORD = np.zeros(256, dtype=bool)
 _WORD[[*range(48, 58), *range(65, 91), *range(97, 123), *range(128, 256)]] = True
 _LOWER = np.arange(256, dtype=np.uint8)
 _LOWER[65:91] += 32
-_FILE = re.compile(rb"=== \S+[ \t\r]*")  # a line that begins a repository's file, whole (noise.regions.FILE)
 
 
 def _constants(count: int, seed: int) -> np.ndarray:
@@ -118,7 +118,7 @@ def parameters(run_words: int = RUN_WORDS) -> dict:
     """What decides the signatures: two deliveries made with other parameters are not compared."""
     return {"shingle": SHINGLE, "hashes": HASHES, "bands": BANDS, "rows": ROWS, "min_words": MIN_WORDS,
             "paragraph": "blank-line-file-line-content-runs", "run_words": run_words,
-            "words": "ascii-alnum-or-non-ascii-lowered", "version": 5}
+            "words": "ascii-alnum-or-non-ascii-lowered", "version": 6}
 
 
 class _Cut:
@@ -140,7 +140,7 @@ class _Cut:
         marked = marked[(data[line_starts[marked]] == 61) & (data[line_starts[marked] + 1] == 61)
                         & (data[line_starts[marked] + 2] == 61) & (data[line_starts[marked] + 3] == 32)]
         for at in marked:  # a file's line is no paragraph's
-            if _FILE.fullmatch(content, line_starts[at], line_ends[at]):
+            if FILE.fullmatch(content[line_starts[at]:line_ends[at]].decode("utf-8", "replace").rstrip("\r")):
                 full[at] = False
         before = np.concatenate([[False], full[:-1]])
         after = np.concatenate([full[1:], [False]])

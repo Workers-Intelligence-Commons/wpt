@@ -70,6 +70,7 @@ from .duplicates.paragraphs import MIN_WORDS, RUN_WORDS, empty_counts, parameter
 from .noise.regions import FILE, GIT_PARTS, last_file
 from .noise.rules import RULES, git_part
 from .noise.summary import Summary
+from .purity.history import HISTORY as HISTORY_FILES, diffs
 from .purity.slice import GENRES, purified
 from .sampling import checked
 from .slices import worked
@@ -152,7 +153,7 @@ def _openings(freight, batch: list, repositories: dict, length: int | None):
     walking = {}  # the place in batch: [the piece to read next, the parts of the pieces read, nearest first]
     for at, (entry, content) in enumerate(batch):
         if entry["piece"] and not _begins_a_file(content) and repositories[entry["id"]]():
-            walking[at] = [entry["piece"] - 1, []]
+            walking[at] = [entry["piece"] - 1, [], None]
     if length:
         around = {at: _opening_around(freight, *batch[at], length) for at in sorted(walking)}
         while around:  # a round further each, every round's spans asked before one of them is read
@@ -175,19 +176,33 @@ def _openings(freight, batch: list, repositories: dict, length: int | None):
         yield
         for at, content in zip(order, later()):
             text = content.decode("utf-8")
-            piece, parts = walking[at]
+            piece, parts, block = walking[at]
             found = last_file(text)
             if found is not None:
-                openings[at] = [found[1], max([git_part(text[found[0]:]), *parts], key=GIT_PARTS.index)]
+                part = max([git_part(text[found[0]:]), *parts], key=GIT_PARTS.index)
+                openings[at] = [found[1], part, _block(found[1], part, block, text, found[0])]
                 del walking[at]
             elif piece == 0:
-                openings[at] = [None, None]
+                openings[at] = [None, None, None]
                 del walking[at]
             else:
-                walking[at] = [piece - 1, [*parts, git_part(text)]]
+                walking[at] = [piece - 1, [*parts, git_part(text)], block or _last_diff(text, 0, len(text))]
     for at in walking:
-        openings[at] = [None, None]
+        openings[at] = [None, None, None]
     return openings
+
+
+def _last_diff(text: str, start: int, end: int) -> str | None:
+    found = diffs(text, start, end)
+    return found[-1][0] if found else None
+
+
+def _block(path: str, part: str, block: str | None, text: str, start: int) -> str | None:
+    """The file of the patch's block a piece begins in: the last `diff --git` line before it, block when a piece
+    between them holds one, else the last from start in text; None outside a history file's patch."""
+    if part != "patch" or not path.startswith(HISTORY_FILES):
+        return None
+    return block or _last_diff(text, start, len(text))
 
 
 class _Repository:
@@ -208,7 +223,7 @@ class _Repository:
 def _opening_around(freight, entry: dict, content: bytes, length: int):
     """The opening of a piece that begins inside a repository's file, from the text around where it begins, read
     from about one piece before it, then from about BACK when no file begins there, as a generator that yields once
-    it asked a span and returns the opening: [path, part], [None, None] when no file begins there; None when the
+    it asked a span and returns the opening: [path, part, block], [None, None, None] when no file begins there; None when the
     piece's first characters are not found in it, or are found at places whose openings differ (its own place among
     them unknown). The depot reads a span or a piece whole parts at a time, so a span reads each part once, where the
     pieces read one at a time read most parts twice or more."""
@@ -230,8 +245,8 @@ def _opening_around(freight, entry: dict, content: bytes, length: int):
             return None
         (found,) = found
         if found is not None:
-            return [found[1], found[2]]
-    return [None, None] if first else None
+            return [found[1], found[2], found[3]]
+    return [None, None, None] if first else None
 
 
 def _before(text: bytes, place: int, inside: bool) -> tuple | None:
@@ -241,7 +256,11 @@ def _before(text: bytes, place: int, inside: bool) -> tuple | None:
     if inside and not skip:
         return None
     found = last_file(text, skip, place)
-    return None if found is None else (found[0], found[1], git_part(text[found[0]:place].decode("utf-8")))
+    if found is None:
+        return None
+    held = text[found[0]:place].decode("utf-8")
+    part = git_part(held)
+    return found[0], found[1], part, _block(found[1], part, None, held, 0)
 
 
 def _grouped(entries):

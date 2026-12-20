@@ -9,7 +9,8 @@ cuts turned into line ends, the patches of a repository's history among
 them, so no paragraph holds or crosses a passage a rule removes (but a
 passage of one character, a line end alone being no blank line), and the
 places stay those of the entry. A patch's paragraphs are never signed: the
-groups job removes a patch whole, or keeps its commit whole.
+groups job removes a patch whole, or keeps the blocks of the files its
+commit changed last (purity.commits).
 
     genre(tags)            the genre a text's tags say: repository, research-paper, encyclopedia or other
     purified(item, run_words)   the lines, rows and state of a worker's item: what a worker process gives back
@@ -58,7 +59,7 @@ def _placed(spans: list, here: list[int], there: list[int], length: int) -> list
 
 
 def found(held: Text) -> dict:
-    """{rule name: its passages} of the rules that cut and found any. A patch is kept whole or removed whole, so no
+    """{rule name: its passages} of the rules that cut and found any. A patch is history (purity.commits), so no
     rule but the patch's and the header's reads inside one: each other rule reads the text without its patches,
     where the lines around a patch stay as they were, since a patch begins at a line's start and ends at its file's
     end. The measures, which cut nothing, are not read."""

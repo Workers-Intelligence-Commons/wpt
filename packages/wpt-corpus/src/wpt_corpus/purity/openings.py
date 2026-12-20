@@ -29,7 +29,7 @@ def _key(line: dict) -> tuple:
 class Openings:
     def __init__(self):
         self._said = {}  # {(id, revision): {piece: (ends, lost)}}
-        self._found = {}  # {(id, revision, piece): (path, patch, end, touched)}, patch (start, end) or None
+        self._found = {}  # {(id, revision, piece): (path, patch, end, touched, blocks)}, patch (start, end) or None
         self.unknown = 0  # the pieces whose file no piece before says
 
     def __len__(self) -> int:
@@ -41,7 +41,8 @@ class Openings:
 
     def settle(self):
         for text, pieces in self._said.items():
-            before, reached = None, None  # the file the piece before ends in, [path, in its patch]; that piece
+            # the file the piece before ends in, [path, in its patch, the file of the patch's block]; that piece
+            before, reached = None, None
             for piece in sorted(pieces):
                 ends, lost = pieces[piece]
                 if reached != piece - 1:
@@ -49,12 +50,15 @@ class Openings:
                 if lost is not None and before is None:
                     self.unknown += 1
                 elif lost is not None:
-                    path, inside = before
-                    end, begins, touched = lost
+                    path, inside, block = before
+                    end, begins, touched, blocks = lost
                     start = 0 if inside else begins
                     patch = (start, end) if path.startswith(HISTORY) and start is not None else None
-                    self._found[(*text, piece)] = path, patch, end, touched
-                    before = [path, patch is not None]
+                    if patch is not None and inside and block is not None and (not blocks or blocks[0][1] > 0):
+                        blocks = [[block, 0, blocks[0][1] if blocks else end], *blocks]
+                    blocks = blocks if patch is not None else []
+                    self._found[(*text, piece)] = path, patch, end, touched, blocks
+                    before = [path, patch is not None, blocks[-1][0] if blocks else None]
                 if ends is not None:
                     before = ends
                 reached = piece
@@ -68,9 +72,9 @@ class Openings:
         found = self._found.get(_key(line))
         if found is None:
             return line
-        path, patch, _, touched = found
+        path, patch, _, touched, blocks = found
         if patch is not None:
-            return {**line, "commits": [[path[len(HISTORY):], None, touched, *patch], *line["commits"]]}
+            return {**line, "commits": [[path[len(HISTORY):], None, touched, *patch, blocks], *line["commits"]]}
         return line if path.startswith(".git/") else {**line, "files": [path, *line["files"]]}
 
     def passages(self, line: dict) -> dict:
@@ -88,7 +92,7 @@ class Openings:
         found = self._found.get(_key(line))
         if found is None:
             return line
-        path, _, end, _ = found
+        path, _, end, _, _ = found
         rest = [part for part in line["code"] if part[4] is not None]
         if path.startswith(".git/"):
             return {**line, "code": rest}

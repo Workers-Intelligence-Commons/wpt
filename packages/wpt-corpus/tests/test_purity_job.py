@@ -262,7 +262,7 @@ def test_the_paragraphs_are_those_left_once_the_rules_cut_and_a_patch_holds_none
     assert located["files"] == [[0, 1]]  # the readme's: the repository's last state
     assert len(done["files"][SIGNATURES]) == 3 * 18 * 8
     genres = json.loads(done["files"][SUMMARY])["genres"]
-    patches = sum(end - start for _, _, _, start, end in lines(done["files"][HISTORY])[0]["commits"])
+    patches = sum(one[4] - one[3] for one in lines(done["files"][HISTORY])[0]["commits"])
     assert genres["repository"][0] == len(REPOSITORY) and genres["repository"][2] == patches
 
 
@@ -309,3 +309,13 @@ def _outside(start: int, end: int, patches: list) -> list:
         if start >= end:
             return [part for part in parts if part[0] < part[1]]
     return [part for part in [*parts, (start, end)] if part[0] < part[1]]
+
+
+def test_a_diff_line_says_its_file_when_the_path_holds_spaces_or_git_quotes_it():
+    from wpt_corpus.purity.history import diffs
+    text = ("diff --git a/src/x.py b/src/x.py\n"
+            "diff --git a/Program Files/a b.js b/Program Files/a b.js\n"
+            'diff --git "a/caf\\303\\251.md" "b/caf\\303\\251.md"\n'
+            "diff --git a/old.py b/new.py\n"
+            " diff --git a/not/a/line b/not/a/line\n")
+    assert [path for path, _ in diffs(text, 0, len(text))] == ["src/x.py", "Program Files/a b.js", "café.md", "new.py"]

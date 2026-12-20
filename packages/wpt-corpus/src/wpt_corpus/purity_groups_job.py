@@ -47,8 +47,10 @@ goes:
    (the least number of its id), then the longest, then the least index
    (_priority). Every other member goes, as `duplicate`.
 5. Commits (wpt_corpus.purity.commits): of each file of a repository's
-   last state, the commit that last changed it is kept whole; the patch of
-   every other commit goes, as `history`. Every message stays.
+   last state, the block of the commit that last changed it is kept, with
+   that commit's header, message and diffstat; the commit's blocks of
+   other files, and the patch of every other commit, go as `history`.
+   Every message stays.
 6. Removal: each input's passages, history and locations read again side
    by side, entry by entry: what the rules cut goes under the rule's name,
    except inside a kept commit's patch, and each character goes once. A
@@ -823,9 +825,9 @@ def _removed(freight, total: int, nodes, named, names, best, flags, lengths,
     return removed, keeping, duplicates
 
 
-def _kept_commits(freight, inputs: _Inputs) -> tuple[np.ndarray, int, int]:
-    """(the keys of the commits kept whole, sorted; the characters of their patches; of every patch), from the
-    history lines of every input (wpt_corpus.purity.commits)."""
+def _kept_commits(freight, inputs: _Inputs) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """(the keys of the commits kept, sorted; of their blocks kept, sorted; the characters of the patches kept; of
+    every patch), from the history lines of every input (wpt_corpus.purity.commits)."""
     rows = kept_commits.Rows(freight.put, freight.get, sum(one["entries"] for one in inputs.summaries))
     told = _Progress(freight, "commits: histories read", len(inputs.names), "inputs")
     for name in inputs.names:
@@ -926,19 +928,21 @@ class _CodeFiles:
         return found
 
 
-def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, counts: dict) -> dict:
+def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: tuple, counts: dict) -> dict:
     """Write, for each entry of every input with something to remove, the passages it loses with their reasons: a
-    rule's name, `history` for a patch whose commit is not kept, `duplicate` for a paragraph its group does not
-    keep, outside the files of code, and for a file of code most of whose paragraphs go (_CodeFiles), whole; marks
-    (removed, keeping) are a bit per paragraph, for one its group does not keep and for the one it keeps. Nothing
-    of a kept commit's patch is removed. Gives {reason: characters} by genre; counts the files of code removed and
+    rule's name, `history` for a patch whose commit is not kept and for a kept commit's block of a file it is not
+    the last to change, `duplicate` for a paragraph its group does not keep, outside the files of code, and for a
+    file of code most of whose paragraphs go (_CodeFiles), whole; marks (removed, keeping) are a bit per paragraph,
+    for one its group does not keep and for the one it keeps; kept (the keys of the commits kept, of their blocks
+    kept). No rule removes anything of a kept commit's patch. Gives {reason: characters} by genre; counts the files of code removed and
     kept whole, and the characters of the copies the kept ones hold."""
     from .purity.slice import genre as genre_of
 
-    def is_kept(text: str, sha: str) -> bool:
-        commit = np.uint64(kept_commits.key(text, sha))
-        place = int(np.searchsorted(kept, commit))
-        return place < len(kept) and kept[place] == commit
+    def within(keys: np.ndarray, one: int) -> bool:
+        place = int(np.searchsorted(keys, np.uint64(one)))
+        return place < len(keys) and int(keys[place]) == one
+
+    kept, kept_blocks = kept
 
     removed, keeping = marks
     tally = {name: {} for name in GENRES}
@@ -974,15 +978,19 @@ def _write_removal(freight, inputs: _Inputs, marks: tuple, kept: np.ndarray, cou
                     mine[one] = ahead[one]
                     line = next(streams[one], None)
                     ahead[one] = json.loads(line) if line is not None else None
-            protected = []
+            protected, blocks_gone = [], []
             commits = inputs.openings.history(mine[HISTORY])["commits"] if HISTORY in mine else []
-            for sha, _, _, start, end in commits:
-                if start is not None and is_kept(entry["id"], sha):
+            for sha, _, _, start, end, blocks in commits:
+                commit = kept_commits.key(entry["id"], sha)
+                if start is not None and within(kept, commit):
                     protected.append((start, end))
+                    blocks_gone += [[low, high, "history"] for path, low, high in blocks
+                                    if not within(kept_blocks, kept_commits.pair(commit,
+                                                                                 kept_commits.key(entry["id"], path)))]
             protected.sort()
             passages = inputs.openings.passages(mine.get(PASSAGES, {**entry, "passages": []}))["passages"]
             spans = [[start, end, "history"] for rule, start, end in passages
-                     if rule == "git-patch" and (start, end) not in protected]
+                     if rule == "git-patch" and (start, end) not in protected] + blocks_gone
             taken = sorted([*protected, *((start, end) for start, end, _ in spans)])
             reach = 0  # the end of the rules' passages so far: two rules over the same characters remove them once
             for rule, start, end in passages:
@@ -1081,10 +1089,11 @@ def groups_job(freight) -> dict:
     removed, keeping = _written(freight, inputs, (first, second), (near_first, near_second, near_similarity), counts)
     del first, second, near_first, near_second, near_similarity
     steps.said("groups", f"{counts['groups']:,} groups of {counts['grouped_paragraphs']:,} paragraphs")
-    kept, counts["kept_patches"], counts["patches"] = _kept_commits(freight, inputs)
-    steps.said("commits", f"{len(kept):,} commits kept whole, {counts['kept_patches']:,} characters of their patches "
-                          f"of {counts['patches']:,}")
-    counts["removed"] = _write_removal(freight, inputs, (removed, keeping), kept, counts)
+    kept, kept_blocks, counts["kept_patches"], counts["patches"] = _kept_commits(freight, inputs)
+    counts["kept_commits"], counts["kept_blocks"] = len(kept), len(kept_blocks)
+    steps.said("commits", f"{len(kept):,} commits kept with {len(kept_blocks):,} of their files' changes, "
+                          f"{counts['kept_patches']:,} characters of patches of {counts['patches']:,}")
+    counts["removed"] = _write_removal(freight, inputs, (removed, keeping), (kept, kept_blocks), counts)
     steps.said("removal", "the passages to remove written")
     genres = _genres(inputs, counts)
     freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts,
