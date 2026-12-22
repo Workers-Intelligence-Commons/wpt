@@ -380,6 +380,7 @@ the wordings known (a few languages). Keeps the article's own lines, the line th
 among them (`**CTD** may refer to:`)."""
 
 _PARSOID = re.compile(r"<\w+[^>\n]*\b(?:typeof=\"mw:|data-mw=|about=\"#mwt)[^>\n]*>")
+_TEX_COMMAND = re.compile(r"\\[A-Za-z]+$")  # a TeX command, `\frac`, right before a place
 
 
 def _left_over(text: str, one) -> tuple[int, int] | None:
@@ -387,8 +388,8 @@ def _left_over(text: str, one) -> tuple[int, int] | None:
     `{{{Name}}}`, with its three braces) or a category link alone in its line or its table cell, glued to what goes before it (`1990.{{Citation needed}}`), or in a line that holds a
     Parsoid tag. None for one inside inline code (an odd count of backticks before it in its line), for one the
     text names in a sentence (`insert [[Kategori:...]] instead`), for a template whose name has no small letter (a
-    placeholder, `{{VERSION}}`), and for one that follows a sign of code, such as `=`, `/`, `"` or `$`
-    (`--format={{Name}}`, `${{ x }}`)."""
+    placeholder, `{{VERSION}}`), for one that follows a TeX command (`\\mathrm{{Cu}}`) and for one that follows a
+    sign of code, such as `=`, `/`, `"` or `$` (`--format={{Name}}`, `${{ x }}`)."""
     if one.group().startswith("<"):
         return one.span()
     line_start = text.rfind("\n", 0, one.start()) + 1
@@ -399,6 +400,8 @@ def _left_over(text: str, one) -> tuple[int, int] | None:
         return None
     if one.group().startswith("{{") and not any(letter.islower() for letter in one.group().split("|")[0]):
         return None  # `{{VERSION}}`, `{{YOUR_TOKEN}}`: a placeholder of a template file, no MediaWiki template
+    if _TEX_COMMAND.search(before):
+        return None  # `\mathrm{{Cu}}`: TeX's braces, in a formula the text does not mark as one
     left, right = before.rstrip(" \t{"), after.lstrip(" \t}")
     alone = (left == "" or left.endswith("|")) and (right == "" or right.startswith("|"))
     glued = bool(before) and (before[-1].isalnum() or before[-1] in ".,;:!?)")
@@ -756,14 +759,19 @@ _INLINE_CODE = re.compile(r"`[^`\n]+`")
 
 def markdown_escape(text: Text):
     """The backslash of a markdown escape, `1886\\.`, `\\*`, `Publisher\\'s`: the character escaped stays. Keeps
-    code, inline code (`` `\\` `` names the backslash), TeX between dollars and `\\[...\\]` that holds a TeX
-    command."""
+    code, inline code (`` `\\` `` names the backslash), TeX between dollars, `\\[...\\]` that holds a TeX
+    command, and `\\|` in a table's row, which the row needs to hold a `|`."""
     if "\\" not in text.text:
         return []
     spans = _found(_ESCAPE, text, ("code", "math"))
     if spans and "`" in text.text:
         spans = outside(spans, [one.span() for one in _INLINE_CODE.finditer(text.text)])
-    return spans
+    return [one for one in spans if text.text[one[1]] != "|" or not _in_a_table(text.text, one[0])]
+
+
+def _in_a_table(text: str, at: int) -> bool:
+    """Whether the line of at is a table's row: one that begins with `|`, where `\\|` is a cell's `|`."""
+    return text[text.rfind("\n", 0, at) + 1:at].lstrip(" \t").startswith("|")
 
 carriage_return = _matches(r"\r", "\r", skip=())
 carriage_return.__doc__ = """A carriage return, `\\r` of a `\\r\\n` line end. Keeps the line feed."""

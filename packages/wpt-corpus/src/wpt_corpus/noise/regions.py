@@ -25,10 +25,10 @@ first `=== ` line.
 
 import re
 
-# the line that begins each file of a repository held as one text: a path with no space; or one with single spaces
-# that holds a `/` or ends with an extension, as a heading (`=== Usage`), a Go test's line (`=== RUN   TestX`) or an
-# IRC nick's change (`=== a is now known as b`) does not
-FILE = re.compile(r"^=== (\S+|(?! )(?!.* is now known as )(?=[^\n]*/|[^\n]*\.\w+[ \t]*$)(?:\S| (?=\S))+)[ \t]*$", re.M)
+# the line that begins each file of a repository held as one text: a path with no space; or one with single spaces,
+# after spaces that begin it (a folder's name may begin with spaces), that holds a `/` or ends with an extension, as a
+# heading (`=== Usage`), a Go test's line (`=== RUN   TestX`) or an IRC nick's change (`=== a is now known as b`) does not
+FILE = re.compile(r"^=== (\S+| *+(?!.* is now known as )(?=[^\n]*/|[^\n]*\.\w+[ \t]*$)(?:\S| (?=\S))+)[ \t]*$", re.M)
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.M)
 # \[ ... \] reaches the first \] after the first TeX command of its line; its parts never give back what they took,
 # so a line that holds a \[ and many commands but no \] after them is read once, not once per command

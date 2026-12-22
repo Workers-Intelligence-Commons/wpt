@@ -86,7 +86,7 @@ CASES = {
                          "```\n{{ name }} {{Name}}\n```\n<span class=\"x\">y</span> {{ value }}\n"
                          "ou le modèle {{Référence nécessaire}} sur les passages, `{{Kilde |titel=x}}` et "
                          "`[[Kategori:DBL]]`; insert [[Category:Towns]] instead.\n"
-                         "$${\\text{yield (}{{Y}}}_{{i}}$$\n"
+                         "$${\\text{yield (}{{Y}}}_{{i}}$$\n" "c = \\frac{{Cu}}{2} \\mathrm{{Cu}}\n"
                          "$\\documentclass[12pt]{minimal}\n  \\begin{document}$${\\mu }_{{SOLAR}}$$\\end{document}$\n"
                          "# Milestone v{{VERSION}}\n{{PHASE_DETAILS}}\n<rye_> use --format={{Name}} and ${{ x }}\n"),
     "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
@@ -166,8 +166,9 @@ CASES = {
                                "\\[722\\] But three ways remain.\n[^1]: A note.\n- Preserve the order\n    [2]\n"),
     "line-end-backslash": ("The rose\\\nis red\\\n", ["\\", "\\"],
                            "```\na \\\nb\n```\n$x \\\\$\n  --name gel \\\n  --image gel\n{X_{0} = A,} \\\\\n"),
-    "markdown-escape": ("In 1886\\. the \\* sign and Publisher\\'s note", ["\\", "\\", "\\"],
-                        "```\nprint('\\.')\n```\n$\\{x\\}$ and C:\\\\path | `\\\\` | the sign `\\` |"),
+    "markdown-escape": ("In 1886\\. the \\* sign and Publisher\\'s note, \\|log2FC\\|", ["\\", "\\", "\\", "\\", "\\"],
+                        "```\nprint('\\.')\n```\n$\\{x\\}$ and C:\\\\path | `\\\\` | the sign `\\` |\n"
+                        "| a | `A` \\| `B` |\n"),
     "carriage-return": ("one\r\ntwo\r\n", ["\r", "\r"], "one\ntwo\n"),
     "blank-line-run": ("One.\n\n\n\n\nTwo.\n", ["\n\n\n"], "One.\n\nTwo.\n"),
     "tokenised-punctuation": ("PERSON 1: hey . how are you today ?\nwell , fine .\n", [" ", " ", " "],
@@ -304,12 +305,13 @@ def test_the_last_file_of_a_text_is_its_last_line_that_begins_one_in_text_or_byt
 
 
 def test_a_file_line_may_hold_a_path_with_spaces_and_never_a_heading_a_test_log_or_a_nick_change():
-    """In the shapes the audit of the snapshot met: paths with spaces (`public/Program Files/...`) begin files;
-    an AsciiDoc or plain heading, a Go test's log and an IRC nick's change do not."""
+    """In the shapes the audit of the snapshot met: paths with spaces (`public/Program Files/...`, a folder whose
+    name begins with spaces) begin files; an AsciiDoc or plain heading, a Go test's log and an IRC nick's change do
+    not."""
     files = ["=== public/Program Files/EmulatorJs/extractzip.js", "=== notes/my file.md", "=== README.md",
-             "=== Program Files.txt"]
+             "=== Program Files.txt", "===       training/README.md", "===  leading.md"]
     others = ["=== Usage ===", "=== Tools and setup", "=== RUN   TestParse/empty", "=== a is now known as b.away",
-              "=== rubdos_ is now known as rubdos", "===  leading.md", "=== two  spaces/a.md"]
+              "=== rubdos_ is now known as rubdos", "===   Usage", "=== two  spaces/a.md"]
     text = "\n".join(files + others) + "\n"
     assert [path for _, _, path in Text(text).sections] == [one[4:] for one in files]
 
