@@ -437,11 +437,14 @@ def pmc_citation(text: Text):
     """A citation key and its brackets, `\\[[@B5-jcm-09-01995],[@B6]\\]`, `([@B7])`, `^[@R8]^`, with the space
     before it. Keeps `[^1]` footnotes, an `@` that is no key's (an address, a decorator, an XPath `[@id='x']`), a key
     without a digit, a person's account (`Comey [@rachel_comey] (10 March 2017)`, `by [@duailibe]`, a crash's
-    function `[@NP_Shutdown]`), a link to a person, `[@user](https://...)`, and code."""
+    function `[@NP_Shutdown]`), a link to a person, `[@user](https://...)`, and code. A comma right before it goes
+    with it when `)`, `;` or `,` follows it: `(Smith, [@B9]);` leaves `(Smith);`, not `(Smith,);`."""
     if "[@" not in text.text:
         return []
-    return outside(merged(_with_space_before(text.text, (one.span() for one in _PMC_CITATION.finditer(text.text)))),
-                   text.code)
+    spans = _with_space_before(text.text, (one.span() for one in _PMC_CITATION.finditer(text.text)))
+    held = text.text
+    return outside(merged([(start - 1, end) if start and held[start - 1] == "," and held[end:end + 1] in (")", ";", ",")
+                           else (start, end) for start, end in spans]), text.code)
 
 
 _ATTRIBUTE = r"(?:#[A-Za-z][\w:.\-]*|\.[A-Za-z][\w\-]*|[\w-]+=\"[^\"\n]*\")"

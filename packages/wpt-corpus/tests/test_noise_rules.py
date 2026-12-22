@@ -89,8 +89,9 @@ CASES = {
                          "$${\\text{yield (}{{Y}}}_{{i}}$$\n" "c = \\frac{{Cu}}{2} \\mathrm{{Cu}}\n"
                          "$\\documentclass[12pt]{minimal}\n  \\begin{document}$${\\mu }_{{SOLAR}}$$\\end{document}$\n"
                          "# Milestone v{{VERSION}}\n{{PHASE_DETAILS}}\n<rye_> use --format={{Name}} and ${{ x }}\n"),
-    "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^.",
-                     [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^"],
+    "pmc-citation": ("pathology \\[[@CR5],[@CR6]\\] and cytokines. Smith et al. ([@B7]) said, as before^[@R8]^ "
+                     "(Ellis et al., [@B9]; Tallon, [@B10]).",
+                     [" \\[[@CR5],[@CR6]\\]", " ([@B7])", "^[@R8]^", ", [@B9]", ", [@B10]"],
                      "Write to editor@example.org [^1] or use @decorator.\n\n[^1]: A footnote.\n"
                      "Thanks [@ajsmth](https://github.com/ajsmth) and count(//node[@id='core'])\n"
                      "Comey [@rachel_comey] (10 March 2017), Iro [@iro1151] (4 May 2021), ([#6194] by [@duailibe])\n"
