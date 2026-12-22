@@ -1,6 +1,6 @@
 ---
 name: wpt-corpus
-description: Use before changing how WPT builds a corpus: its parts, what it records of where its data comes from, and what makes it possible to build again.
+description: Use before changing how WPT builds a corpus: its parts, what it records of where its data comes from, and what makes it possible to build again. Also use before changing what a job removes from the data or keeps of it, and before running such a job over a whole snapshot.
 ---
 
 # Building a corpus
@@ -41,3 +41,22 @@ credit everything it read.
 
 A job must make the same calls in the same order when it gets the same
 answers: this is how the freight resumes a job cut short.
+
+## Read a small part before the whole
+
+A job that chooses what to remove from the data, or what to keep of it,
+runs for hours over a whole snapshot, and its mistakes show only in the
+passages it removes: counts and tests do not show them. So run it first on
+a small part of the snapshot (for example `wpt purity` with `--part 0.02
+--slices 2`), read the passages it drew at random for each rule and
+genre, and fix what it removes wrongly. Run it over the whole snapshot
+once a reading finds nothing left to fix.
+
+Such a job writes that draw into its own delivery (for example
+`samples.md`, made by `wpt_corpus.purity.samples`), so that reading it
+needs no script written for the occasion. A new job of this kind gets
+one too.
+
+Before launching a run over a whole snapshot, check: can you name the
+small run whose draw you read, made with the code you are about to run?
+If not, run that small part and read its draw first.

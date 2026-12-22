@@ -144,8 +144,12 @@ def _lines(rows: list[dict]) -> bytes:
 def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tuple:
     """(counts lines, passages lines, history lines, locations lines, signature rows, state) of the entries of an
     item, each with its content and opening. state: {noise: the noise summary's state, paragraphs: the paragraphs'
-    counts (paragraphs.empty_counts), genres: {genre: [characters, cut outside the patches, patches]}}."""
+    counts (paragraphs.empty_counts), genres: {genre: [characters, cut outside the patches, patches]}, samples:
+    the passages drawn (purity.samples)}."""
+    from .samples import Samples  # here: samples imports this module
+
     counted, cut, histories, located, rows = [], [], [], [], []
+    drawn = Samples()
     summary, made = Summary(), empty_counts()
     genres = {name: [0, 0, 0] for name in GENRES}
     for entry, content, opening in item:
@@ -161,6 +165,7 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
         patches = merged(spans.get(PATCH, []))
         removed = merged(span for name, held_spans in spans.items() if BY_NAME[name].cut for span in held_spans)
         tally = genres[genre(entry["tags"])]
+        drawn.add(entry, genre(entry["tags"]), text, spans, held.sections)
         tally[0] += len(text)
         tally[2] += size(patches)
         tally[1] += size(removed) - tally_patch_overlap(removed, patches)
@@ -179,7 +184,7 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
                         "spans": [[int(start), int(end)] for start, end in zip(starts, ends)],
                         "files": _filed(held, starts), "code": code})
     return (_lines(counted), _lines(cut), _lines(histories), _lines(located), b"".join(rows),
-            {"noise": summary.state(), "paragraphs": made, "genres": genres})
+            {"noise": summary.state(), "paragraphs": made, "genres": genres, "samples": drawn.state()})
 
 
 def tally_patch_overlap(removed: list[tuple[int, int]], patches: list[tuple[int, int]]) -> int:

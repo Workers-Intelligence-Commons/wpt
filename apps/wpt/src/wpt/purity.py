@@ -19,10 +19,13 @@ request, the groups job, gathers every slice's delivery: it keeps whole
 the commit that last changed each file of a repository's last state,
 groups the near-duplicate paragraphs and keeps one of each group, and
 writes remove.jsonl, the passages each text loses with their reasons,
-beside members.jsonl, pairs.jsonl, summary.json and summary.md. Two
+beside members.jsonl, pairs.jsonl, summary.json, summary.md and
+samples.md: of each rule and genre, passages drawn at random with the
+text around them, to read on a small part (`--part 0.02 --slices 2`)
+before a run over the whole snapshot. Two
 copies, or two pieces of a repository, can lie in different slices, so
 the groups job always runs, even after one slice. It prints each
-delivery's key, then the tables.
+delivery's key, the dock's key of samples.md, then the tables.
 
 A freight runs one job at a time. With --share K/M, the command makes
 only the slices whose number (from 1) leaves K when divided by M, the
@@ -48,7 +51,7 @@ from wic_utils.lines import ERROR, say
 from wpt_corpus import jobs
 from wpt_corpus.code import code
 from wpt_corpus.duplicates.paragraphs import RUN_WORDS
-from wpt_corpus.purity_groups_job import TABLE
+from wpt_corpus.purity_groups_job import SAMPLES_TABLE, TABLE
 from .resources import asked
 
 
@@ -97,6 +100,8 @@ def run(snapshot: str | None, part: float, count: int, run_words: int = RUN_WORD
     request = groups_request(made)
     note = asked(request, api.key(request), "groups")
     say(f"groups: delivery {note['key']}")
+    (samples,) = [one for one in note["files"] if one["path"] == SAMPLES_TABLE]
+    say(f"samples to read: {samples['key']}")
     (table,) = [one for one in note["files"] if one["path"] == TABLE]
     return dock_api.fetch(api.settings_dock(None), table["key"], table["sha256"]).decode("utf-8")
 

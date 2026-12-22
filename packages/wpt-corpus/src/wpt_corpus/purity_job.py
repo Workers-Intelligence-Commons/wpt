@@ -47,6 +47,8 @@ writes:
                         last], ...], code [[start, end, first, last, path, continued, continues], ...]}: files,
                         the runs of its paragraphs that begin in a file of a repository's last state; code, its
                         files of code and the places of their paragraphs (purity.slice._coded)
+    samples.jsonl       of each rule that cuts and each genre, passages drawn at random with the text around them
+                        (wpt_corpus.purity.samples)
     signatures.bin      one row per kept paragraph, in the order of the spans: paragraphs.COLUMNS 64-bit values
     summary.json        {rules, parameters, noise, paragraphs, genres}: each rule's name and action, what decides
                         the signatures, the noise summary's state (wpt_corpus.noise.summary), the paragraphs'
@@ -71,6 +73,7 @@ from .noise.regions import FILE, GIT_PARTS, last_file
 from .noise.rules import RULES, git_part
 from .noise.summary import Summary
 from .purity.history import HISTORY as HISTORY_FILES, diffs
+from .purity.samples import Samples
 from .purity.slice import GENRES, purified
 from .sampling import checked
 from .slices import worked
@@ -86,8 +89,9 @@ PAGE = 65_536  # the most entries one listing call gives
 HEAD = 1024  # the characters of a long text read to tell whether it is a repository: its first `=== path` line
 BACK = 8  # the most pieces read back to find the file a piece begins in
 FOUND_BY = 4096  # the first characters of a piece by which it is found in the span read around it
-COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY = (
-    "counts.jsonl", "passages.jsonl", "history.jsonl", "locations.jsonl", "signatures.bin", "summary.json")
+COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY, SAMPLES = (
+    "counts.jsonl", "passages.jsonl", "history.jsonl", "locations.jsonl", "signatures.bin", "summary.json",
+    "samples.jsonl")
 
 
 def purity():
@@ -371,7 +375,7 @@ def purity_job(freight) -> dict:
         raise ValueError(f"run_words is a whole number of words, {MIN_WORDS} at least: {run_words!r}")
     made_with = parameters(run_words)
     low, high = bounds(chosen)
-    left, noise, paragraphs = [0], Summary(), empty_counts()
+    left, noise, paragraphs, drawn = [0], Summary(), empty_counts(), Samples()
     genres = {name: [0, 0, 0] for name in GENRES}
     size = freight.depot("listing_size")
     names = (COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES)
@@ -384,11 +388,13 @@ def purity_job(freight) -> dict:
         for name, data in zip(names, made):
             freight.append(name, data)
         noise.merge(state["noise"])
+        drawn.merge(state["samples"])
         _merged_paragraphs(paragraphs, state["paragraphs"])
         for name, tally in state["genres"].items():
             genres[name] = [held + one for held, one in zip(genres[name], tally)]
     for name in names:
         freight.end(name)
+    freight.write(SAMPLES, drawn.lines())
     freight.write(SUMMARY, json.dumps({"rules": rules(), "parameters": made_with, "noise": noise.state(),
                                        "paragraphs": paragraphs, "genres": genres},
                                       ensure_ascii=False, sort_keys=True).encode("utf-8"))

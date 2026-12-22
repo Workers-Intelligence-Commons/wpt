@@ -86,6 +86,8 @@ parameters (paragraphs.parameters). It writes:
     summary.json      {parameters, threshold, counts, genres}; genres: {genre: {characters, removed {reason:
                       characters}, kept}}
     summary.md        what stays of each genre, then the counts as tables
+    samples.md        of each rule that cuts and each genre, passages drawn at random among every input's, with the
+                      text around them (wpt_corpus.purity.samples): what to read before trusting the run
 
     groups        the program's entry
     groups_job    what the job answers
@@ -108,8 +110,10 @@ from .duplicates.paragraphs import BANDS, COLUMNS, SIZES, THRESHOLD, empty_count
 from .noise.regions import merged as merged_spans
 from .purity import commits as kept_commits
 from .purity.openings import Openings
+from .purity.samples import Samples
 from .purity.slice import GENRES
-from .purity_job import COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, _merged_paragraphs as merged
+from .purity_job import (COUNTS, HISTORY, LOCATIONS, PASSAGES, SAMPLES, SIGNATURES, SUMMARY,
+                         _merged_paragraphs as merged)
 from .slices import checked, items, worked
 
 try:
@@ -117,7 +121,8 @@ try:
 except ImportError:  # Windows: the peak memory goes unsaid
     resource = None
 
-TABLE, MEMBERS, PAIRS, REMOVE = "summary.md", "members.jsonl", "pairs.jsonl", "remove.jsonl"
+TABLE, MEMBERS, PAIRS, REMOVE, SAMPLES_TABLE = (
+    "summary.md", "members.jsonl", "pairs.jsonl", "remove.jsonl", "samples.md")
 PARTITION_BYTES = 256 << 20  # about the bytes of rows a partition holds, which the job sorts at once
 BANDS_AT_ONCE = 4  # the bands whose rows are bucketed in one pass over the inputs
 CHECK_PAIRS = 1 << 17  # the pairs one worker's item of the check measures, with the shingles of their paragraphs
@@ -1099,6 +1104,10 @@ def groups_job(freight) -> dict:
     freight.write(SUMMARY, json.dumps({"parameters": inputs.parameters, "threshold": THRESHOLD, "counts": counts,
                                        "genres": genres}, sort_keys=True).encode("utf-8"))
     freight.write(TABLE, (purity_table(genres) + "\n" + table(counts, inputs.parameters)).encode("utf-8"))
+    drawn = Samples()
+    for name in inputs.names:
+        drawn.merge(json.loads(line) for line in io.BytesIO(freight.input(name, SAMPLES)))
+    freight.write(SAMPLES_TABLE, drawn.markdown().encode("utf-8"))
     return {"inputs": inputs.names, "paragraphs": inputs.total, "groups": counts["groups"],
             "parameters": inputs.parameters, "threshold": THRESHOLD}
 

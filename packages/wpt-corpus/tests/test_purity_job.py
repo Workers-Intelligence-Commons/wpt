@@ -8,7 +8,9 @@ import pytest
 from freight_stand_in import Failed, Snapshot, run
 
 from wpt_corpus import jobs, purity_job, slices
-from wpt_corpus.purity_job import BACK, COUNTS, HISTORY, LOCATIONS, PASSAGES, SIGNATURES, SUMMARY, bounds
+from wpt_corpus.purity.samples import PER, Samples
+from wpt_corpus.purity.slice import genre
+from wpt_corpus.purity_job import BACK, COUNTS, HISTORY, LOCATIONS, PASSAGES, SAMPLES, SIGNATURES, SUMMARY, bounds
 
 PMC = "Cells grow \\[[@B5],[@B6]\\] fast.\n\n1. Introduction {#sec1}\n\nCO~2~ rises.\n"
 WIKI = "| a |  |\n|  |  |\n\nRead [the facts](<https://www.example.org/x>).\n"
@@ -34,7 +36,7 @@ def lines(data: bytes) -> list[dict]:
 def test_the_purity_job_counts_each_plain_text_and_piece_and_writes_the_passages_to_cut():
     done = run(jobs.purity_job, snapshot(), {})
     files, result = done["files"], done["result"]
-    assert sorted(files) == sorted([COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY])
+    assert sorted(files) == sorted([COUNTS, PASSAGES, HISTORY, LOCATIONS, SIGNATURES, SUMMARY, SAMPLES])
     counted = lines(files[COUNTS])
     assert [(one["id"], one["piece"]) for one in counted] == [("d-0", None), ("d-1", None), ("d-2", None),
                                                                ("d-3", 0), ("d-3", 1)]
@@ -319,3 +321,48 @@ def test_a_diff_line_says_its_file_when_the_path_holds_spaces_or_git_quotes_it()
             "diff --git a/old.py b/new.py\n"
             " diff --git a/not/a/line b/not/a/line\n")
     assert [path for path, _ in diffs(text, 0, len(text))] == ["src/x.py", "Program Files/a b.js", "café.md", "new.py"]
+
+
+def test_the_samples_draw_of_each_rule_and_genre_passages_it_found_with_the_text_around_them():
+    files = run(jobs.purity_job, snapshot(), {})["files"]
+    drawn = {(one["rule"], one["genre"]): one for one in lines(files[SAMPLES])}
+    counted = lines(files[COUNTS])
+    by_genre = {}
+    for one in counted:
+        for rule, (passages, _) in one["rules"].items():
+            by_genre[rule, genre(one["tags"])] = by_genre.get((rule, genre(one["tags"])), 0) + passages
+    assert {key: one["passages"] for key, one in drawn.items()} == {key: count for key, count in by_genre.items()
+                                                                    if key in drawn}
+    assert ("pmc-citation", "research-paper") in drawn and ("irc-nick-change", "other") in drawn
+    for one in drawn.values():
+        for sample in one["samples"]:
+            content = snapshot().content(sample["id"], sample["piece"]).decode()
+            assert content[sample["start"]:sample["end"]] == sample["passage"]
+            assert content[:sample["start"]].endswith(sample["before"])
+            assert content[sample["end"]:].startswith(sample["after"])
+
+
+def _passages(count: int) -> list:
+    return [({"id": f"d-{at}", "revision": 1, "piece": None}, "x . y , z", {"tokenised-punctuation": [(1, 2), (5, 6)]})
+            for at in range(count)]
+
+
+def test_a_draw_keeps_the_least_keys_so_draws_merged_in_any_order_are_the_draw_of_the_whole():
+    every = _passages(40)
+    whole = Samples()
+    for entry, text, spans in every:
+        whole.add(entry, "other", text, spans, [])
+    parts = []
+    for half in (every[25:], every[:25]):
+        part = Samples()
+        for entry, text, spans in half:
+            part.add(entry, "other", text, spans, [])
+        parts.append(part.state())
+    merged = Samples()
+    for one in parts:
+        merged.merge(one)
+    assert merged.state() == whole.state()
+    (line,) = whole.state()
+    assert line["passages"] == 80 and len(line["samples"]) == PER
+    assert [one["key"] for one in line["samples"]] == sorted(one["key"] for one in line["samples"])
+    assert "## tokenised-punctuation / other: 80 passages" in whole.markdown()

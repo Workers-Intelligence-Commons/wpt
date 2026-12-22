@@ -18,7 +18,7 @@ from wpt_corpus.duplicates import groups as grouping
 from wpt_corpus.purity import commits as kept_commits
 from wpt_corpus.purity.openings import Openings
 from wpt_corpus.duplicates.paragraphs import MIN_WORDS, RUN_WORDS, SHINGLE, THRESHOLD
-from wpt_corpus.purity_groups_job import MEMBERS, PAIRS, REMOVE, TABLE
+from wpt_corpus.purity_groups_job import MEMBERS, PAIRS, REMOVE, SAMPLES_TABLE, TABLE
 from wpt_corpus.purity_job import LOCATIONS, SIGNATURES, SUMMARY
 
 WORDS = [f"{a}{b}" for a in ("ka", "lo", "mi", "nu", "po", "ra", "si", "tu") for b in
@@ -119,6 +119,7 @@ def test_the_groups_hold_exact_and_near_copies_across_slices_and_within_a_text_e
     counts = json.loads(files[SUMMARY])["counts"]
     assert (counts["groups"], counts["exact_copies"], counts["pairs_within_a_text"]) == (2, 2, 1)
     assert "| groups | 2 |" in files[TABLE].decode()
+    assert files[SAMPLES_TABLE].decode().startswith("# Samples")
 
 
 def test_a_paragraph_of_a_long_text_is_placed_in_its_piece():
