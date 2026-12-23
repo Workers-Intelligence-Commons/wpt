@@ -73,11 +73,11 @@ def test_train_family_prints_every_size_and_trains_nothing(built, tmp_path, caps
 
 
 def test_the_run_s_record_says_how_the_stages_were_rounded_to_whole_groups():
-    # pocket 64: 811.3 updates computed, nine stages of 90.1; 51 groups of 16 updates scheduled
+    # cobaye 64: 811.3 updates computed, nine stages of 90.1; 51 groups of 16 updates scheduled
     from wpt.train import readings
     from wpt_model import PARTS
     from wpt_training import load_step
-    entry = Orders(Path(__file__).resolve().parents[4]).model_order("pocket:64")["steps"][0]
+    entry = Orders(Path(__file__).resolve().parents[4]).model_order("cobaye:64")["steps"][0]
     [(line, strays)] = readings([load_step(entry, PARTS)])
     assert not strays and "816 updates" in line and "1.01 times" in line
     assert ("its stages are rounded to whole groups of 16 updates, so each starts where a group starts: "

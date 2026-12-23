@@ -383,9 +383,9 @@ def test_a_step_whose_updates_fill_a_group_per_stage_rounds_its_stages_to_whole_
     assert [stage["steps"] for stage in few.stages()] == [8, 8, 16]
 
 
-@pytest.mark.parametrize("order", ["pocket:64", "pocket:96", "pocket:128", "pocket:192", "pocket:256", "coherent:512"])
+@pytest.mark.parametrize("order", ["cobaye:64", "coherent:512"])
 def test_each_size_of_nine_stages_reads_its_text_once_in_whole_groups(order):
-    # one pass over the size's own tokens (one token file, as without --stream): every stage starts where a group
+    # one reading over the size's own tokens (one token file, as without --stream): every stage starts where a group
     # of 64 slots counted from the pass's start starts, so no stage boundary makes a group shorter, and the stages
     # predict the tokens of the pass 1.00 times within 1%
     from pathlib import Path
@@ -407,11 +407,7 @@ def test_each_size_of_nine_stages_reads_its_text_once_in_whole_groups(order):
 
 
 @pytest.mark.parametrize("order, digest", [
-    ("pocket:64", "b0421f599055a585d59b62f2193ad6a1fc1fc1dbbcfec96f63f2a7504afa123d"),
-    ("pocket:96", "3aa7f037f3753a42273c504fdc72166a7506e4d31e0cca32afd57ff2ce0ff96c"),
-    ("pocket:128", "34aa5143a59daebffe5a31ae2f4dfdc333a0cd10501adfb8398505d21c935065"),
-    ("pocket:192", "06dc292b5cddf8b12df7eee4fc7e26df2ad398b34bd291639b655626f2b1777b"),
-    ("pocket:256", "994ce947c9bc2b0b7096a3161efa9cd727a21ebf4b64ccc6338ceac5f04a7eb4"),
+    ("cobaye:64", "b0421f599055a585d59b62f2193ad6a1fc1fc1dbbcfec96f63f2a7504afa123d"),
     ("coherent:512", "cdd4b02f387182f352d73f983981e18d0af81f5a596ebe0400049acf500c831b")])
 def test_each_size_of_nine_stages_draws_its_pinned_windows(order, digest):
     # one reading over one token file, as without --stream: every stage starts where a group starts and the last

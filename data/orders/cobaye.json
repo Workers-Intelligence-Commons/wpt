@@ -1,5 +1,5 @@
 {
-  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution. 32-t100-delta2 makes window layers 2 and 5 Gated DeltaNets, at 100 tokens per parameter. 32-t100-half has 6 layers (1 window layer on each side of the first exact layer, then an exact layer and 2 sparse layers), about half the parameters; 32-t100-hyperloop runs its first 3 layers 3 times and the other 3 once, 12 layer applications against the reference's 11 (Hyperloop's shape, arXiv 2604.21254, without its unlooped first block); 32-t100-hyperloop-decay is the same with each pass after the first starting from h0 + 0.25 (out - h0), the decay the published looped models use; 32-t100-hyperloop-decay-lr4 is the same at a quarter of the rate, 0.008. 32-t100-half-plain and 32-t100-hyperloop-plain are 32-t100-half and 32-t100-hyperloop with one residual group and every layer's experts routed by hash, the shape under which the loop's synthetic control (scripts/loop_control.py) learned best. 32-t100-ouro-plain runs all 6 layers of 32-t100-half-plain twice (Ouro's whole-model loop), 12 layer applications. 32-t100-loopback is Loopback's shape (arXiv 2611.07226) at the reference's 11 layer applications from 7 stored layers (window, exact, window, exact, then 3 sparse): the first window layer once as a prelude, the next exact and window layers 3 times as the loop, each pass after the first from h0 + 0.25 (out - h0), h0 the prelude's output, each pass with Attention Residuals sums of its own, then the exact layer and the 3 sparse layers once; 32-t100-loopback-nomix is the same with every pass reading the same sums. 32-t100-inkling is 32-t100-loopback with Inkling 2 Mini's gated message (Thinking Machines, 2026) in place of the decay: each pass after the first starts from h0 again and takes the pass before's output through a per-token gate of its own with a bottleneck of 16, closed at the start. 32-t100-v4k and 32-t100-v64k learn vocabularies of 4,096 and 65,536 entries from the same snapshot and sample as the family's 16,384; they train on the reference's corpus delivery (wpt train --corpus), its texts made into their own tokens, and their total_tokens is set so they read the reference's bytes. 32-t100-classes learns a vocabulary of 16,384 entries cut by the rule classes (letters, single digits, punctuation runs, line ends and other whitespace apart; docs/tokenizer.md) from the same sample, and reads the reference's texts and bytes like the vocabulary trials. 32-t100-through trains through a store of counted N-grams of 1 to 4 tokens, counted from its own training tokens (continuations seen at least twice, as scripts/build_store.py counts them): each place's next-token loss is the model's mixed with the store's, read without the place itself (wpt_training.through_store). 32-t100-through-split is the same with the training tokens counted in two halves cut between documents, each place reading the store of the half it is not in (cross-fitting), so no place reads counts of its own text. 32-t100-parts starts each learned row of the vocabulary's table turned halfway toward the rows of the two tokens its merge joins (wpt_model.table_parts); 32-t100-vocabgrow keeps the rows from 4,096 on made from the first 4,096 for the first 30% of the updates, then frees them, each starting from its parts' trained rows. 32-t100-grow is the reference grown in depth (G_stack, arXiv 2405.15319): its first 11.11% of the updates, about the first stage of windows, train 6 of its layers (the first 2 window, 2 exact and 2 sparse layers, the layout of 32-t100-half), then every other layer takes the weights of one of the same kind in turn and the whole model trains on; it ends as an ordinary 32-t100 model. 32-t100-inkling-middle loops the middle instead (Inkling 2 Mini's proportions): 8 stored layers, 2 window layers once, then the exact layer and the 2 window layers after it run twice through the gated message, then the second half's exact layer and 2 sparse layers once, 11 layer applications like the reference. Rows named 128-cT-lrR are size 128 under parametrization complete (base width 256, base depth 11; wpt_model.transfer) at the rate 0.R and T tokens per parameter of its body (7,140,692 parameters outside the vocabulary's tables): the rate sweeps that check whether the best rate carries across width and along training time. Rows named 256-c5-lrR are the same at width 256 (every inner width doubled; 28,008,744 parameters outside the vocabulary's tables), at 5 tokens per parameter of their body. Rows named 128-c5-lr016-IDEA are the screen of 13/12: 128-c5-lr016 with one idea turned on, at the same tokens and stages: superposition (Token-Superposition Training, bags of 16 tokens for the first 30% of the updates), rebalance (Weight Scale Rebalancing), multipliers (learnable multipliers, a scale per row and column of every attention, shared, latent and routed matrix), multigate (Multi-Gate Residuals over 4 streams), futuresummary (Future Summary Prediction's head, tau 12), latentthoughts (3 latent steps per token), poissonstart (window attention started from Poisson kernels), branches (2 branches of layers 4 and 5, fused before the 6 layers after them), fullbandwidth (latent feedback, 1, 2 and 3 passes in 75%, 22% and 3% of the updates) and muongs (MuonGS, the radial step taken out of the matrices' updates); 128-c5-lr016-combined turns on every one of them but superposition and branches, which the others refuse, and fullbandwidth, which the latent steps ignore (refused from 14/12). 128-c5-lr016-seed1 and -seed2 are the base at seeds 1 and 2. Rows 128-c5-lr016-parallax, -ssa, -delta and -loglinear are the second screen of 13/12, the same way: parallax (Parallax's probe in the window, exact and sparse layers), ssa (State Space Attention, every window layer also reading 136 chunks of 16 tokens a scorer keeps, the soft phase for the first 40% of the updates), delta (window layers 2 and 5 made Gated DeltaNets) and loglinear (the same two layers log-linear, bilateral). Rows 32-t100-superposition, -muongs, -fullbandwidth and -branches carry the screen's settings of the same names to 32-t100, at 100 tokens per parameter. Row 128-c5-lr016-winners joins the settings of -multigate, -poissonstart and -delta, the three that won the screen on three seeds each. Row 128-c5-lr016-short reads the same tokens in windows of 128 to 1,024 only, to test whether the base's stall in the longer stages is what the screen's winners remove. Row 128-c5-lr016-winners-loglinear adds the settings of -loglinear to -winners. Row 256-c5-lr008-multigate carries multi-gate residuals to width 256 at 5 tokens per parameter, its sweep's best rate. Row 64-c20-lr008 is 128-c20-lr008 at width 64 (every inner width halved, one query head; 1,855,338 parameters outside the vocabulary's tables), at 20 tokens per parameter of its body: the lower rung of the factorial of 15/12. Rows 64-c20-lr008-parallax and 128-c20-lr008-parallax carry the screen's parallax setting to 20 tokens per parameter at widths 64 and 128. The columns model.softpick, model.forget_gate, model.mixed_activations, model.table_bands and model.table_factor hold the options of the factorial of 15/12 (Softpick, the forget gate, the mixed activations and the rarer tokens' narrower rows), each row at its value off: false, [], 1, [] and 4. Rows 64-c20-lr008-fABCDE and 128-c20-lr008-fABCDE are the factorial of 15/12, each bit turning on one option of its base row: A parallax on every kind of layer, B softpick, C forget_gate on every kind of layer, D mixed_activations 7, E table_bands [0.5] with table_factor 4 and the shared expert widened so the footprint stays the base's; E is the product of A to D, a 2^(5-1) design of resolution V. Rows 64-c20-lr008-multigate and 128-c20-lr008-multigate turn on 4 residual streams over their base, to read how the multigate gain moves with width at 20 tokens per parameter, the factorial's regime.",
+  "note": "The development family: the shape of pocket, its corpus and its vocabulary, trained with the seed 0xBADC0DE so that a trial is compared with this family's reference at the same seed. Its models are never published. Sizes 32 and 48 check a trial in minutes; 64, 96 and 128 show how a gain moves with the size. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens. Rows named 32-t100 read 100 tokens per parameter of 32's reference, the floor the work holds to from 12/12, at the rate 0.032. 32-t100-nottt, -oneresidual, -constant, -muon and -plaindecay take out, each alone, In-Place TTT, Attention Residuals' sources (one group: the embedding and the running sum, the nearest the code has to a plain residual stream), the rate's drops, NorMuon's row normalization and the decay's caution. 32-t100-delta2 makes window layers 2 and 5 Gated DeltaNets, at 100 tokens per parameter. 32-t100-half has 6 layers (1 window layer on each side of the first exact layer, then an exact layer and 2 sparse layers), about half the parameters; 32-t100-hyperloop runs its first 3 layers 3 times and the other 3 once, 12 layer applications against the reference's 11 (Hyperloop's shape, arXiv 2604.21254, without its unlooped first block); 32-t100-hyperloop-decay is the same with each pass after the first starting from h0 + 0.25 (out - h0), the decay the published looped models use; 32-t100-hyperloop-decay-lr4 is the same at a quarter of the rate, 0.008. 32-t100-half-plain and 32-t100-hyperloop-plain are 32-t100-half and 32-t100-hyperloop with one residual group and every layer's experts routed by hash, the shape under which the loop's synthetic control (scripts/loop_control.py) learned best. 32-t100-ouro-plain runs all 6 layers of 32-t100-half-plain twice (Ouro's whole-model loop), 12 layer applications. 32-t100-loopback is Loopback's shape (arXiv 2611.07226) at the reference's 11 layer applications from 7 stored layers (window, exact, window, exact, then 3 sparse): the first window layer once as a prelude, the next exact and window layers 3 times as the loop, each pass after the first from h0 + 0.25 (out - h0), h0 the prelude's output, each pass with Attention Residuals sums of its own, then the exact layer and the 3 sparse layers once; 32-t100-loopback-nomix is the same with every pass reading the same sums. 32-t100-inkling is 32-t100-loopback with Inkling 2 Mini's gated message (Thinking Machines, 2026) in place of the decay: each pass after the first starts from h0 again and takes the pass before's output through a per-token gate of its own with a bottleneck of 16, closed at the start. 32-t100-v4k and 32-t100-v64k learn vocabularies of 4,096 and 65,536 entries from the same snapshot and sample as the family's 16,384; they train on the reference's corpus delivery (wpt train --corpus), its texts made into their own tokens, and their total_tokens is set so they read the reference's bytes. 32-t100-classes learns a vocabulary of 16,384 entries cut by the rule classes (letters, single digits, punctuation runs, line ends and other whitespace apart; docs/tokenizer.md) from the same sample, and reads the reference's texts and bytes like the vocabulary trials. 32-t100-through trains through a store of counted N-grams of 1 to 4 tokens, counted from its own training tokens (continuations seen at least twice, as scripts/build_store.py counts them): each place's next-token loss is the model's mixed with the store's, read without the place itself (wpt_training.through_store). 32-t100-through-split is the same with the training tokens counted in two halves cut between documents, each place reading the store of the half it is not in (cross-fitting), so no place reads counts of its own text. 32-t100-parts starts each learned row of the vocabulary's table turned halfway toward the rows of the two tokens its merge joins (wpt_model.table_parts); 32-t100-vocabgrow keeps the rows from 4,096 on made from the first 4,096 for the first 30% of the updates, then frees them, each starting from its parts' trained rows. 32-t100-grow is the reference grown in depth (G_stack, arXiv 2405.15319): its first 11.11% of the updates, about the first stage of windows, train 6 of its layers (the first 2 window, 2 exact and 2 sparse layers, the layout of 32-t100-half), then every other layer takes the weights of one of the same kind in turn and the whole model trains on; it ends as an ordinary 32-t100 model. 32-t100-inkling-middle loops the middle instead (Inkling 2 Mini's proportions): 8 stored layers, 2 window layers once, then the exact layer and the 2 window layers after it run twice through the gated message, then the second half's exact layer and 2 sparse layers once, 11 layer applications like the reference. Rows named 128-cT-lrR are size 128 under parametrization complete (base width 256, base depth 11; wpt_model.transfer) at the rate 0.R and T tokens per parameter of its body (7,140,692 parameters outside the vocabulary's tables): the rate sweeps that check whether the best rate carries across width and along training time. Rows named 256-c5-lrR are the same at width 256 (every inner width doubled; 28,008,744 parameters outside the vocabulary's tables), at 5 tokens per parameter of their body. Rows named 128-c5-lr016-IDEA are the screen of 13/12: 128-c5-lr016 with one idea turned on, at the same tokens and stages: superposition (Token-Superposition Training, bags of 16 tokens for the first 30% of the updates), rebalance (Weight Scale Rebalancing), multipliers (learnable multipliers, a scale per row and column of every attention, shared, latent and routed matrix), multigate (Multi-Gate Residuals over 4 streams), futuresummary (Future Summary Prediction's head, tau 12), latentthoughts (3 latent steps per token), poissonstart (window attention started from Poisson kernels), branches (2 branches of layers 4 and 5, fused before the 6 layers after them), fullbandwidth (latent feedback, 1, 2 and 3 passes in 75%, 22% and 3% of the updates) and muongs (MuonGS, the radial step taken out of the matrices' updates); 128-c5-lr016-combined turns on every one of them but superposition and branches, which the others refuse, and fullbandwidth, which the latent steps ignore (refused from 14/12). 128-c5-lr016-seed1 and -seed2 are the base at seeds 1 and 2. Rows 128-c5-lr016-parallax, -ssa, -delta and -loglinear are the second screen of 13/12, the same way: parallax (Parallax's probe in the window, exact and sparse layers), ssa (State Space Attention, every window layer also reading 136 chunks of 16 tokens a scorer keeps, the soft phase for the first 40% of the updates), delta (window layers 2 and 5 made Gated DeltaNets) and loglinear (the same two layers log-linear, bilateral). Rows 32-t100-superposition, -muongs, -fullbandwidth and -branches carry the screen's settings of the same names to 32-t100, at 100 tokens per parameter. Row 128-c5-lr016-winners joins the settings of -multigate, -poissonstart and -delta, the three that won the screen on three seeds each. Row 128-c5-lr016-short reads the same tokens in windows of 128 to 1,024 only, to test whether the base's stall in the longer stages is what the screen's winners remove. Row 128-c5-lr016-winners-loglinear adds the settings of -loglinear to -winners. Row 256-c5-lr008-multigate carries multi-gate residuals to width 256 at 5 tokens per parameter, its sweep's best rate. Row 64-c20-lr008 is 128-c20-lr008 at width 64 (every inner width halved, one query head; 1,855,338 parameters outside the vocabulary's tables), at 20 tokens per parameter of its body: the lower rung of the factorial of 15/12. Rows 64-c20-lr008-parallax and 128-c20-lr008-parallax carry the screen's parallax setting to 20 tokens per parameter at widths 64 and 128. The columns model.softpick, model.forget_gate, model.mixed_activations, model.table_bands and model.table_factor hold the options of the factorial of 15/12 (Softpick, the forget gate, the mixed activations and the rarer tokens' narrower rows), each row at its value off: false, [], 1, [] and 4. Rows 64-c20-lr008-fABCDE and 128-c20-lr008-fABCDE are the factorial of 15/12, each bit turning on one option of its base row: A parallax on every kind of layer, B softpick, C forget_gate on every kind of layer, D mixed_activations 7, E table_bands [0.5] with table_factor 4 and the shared expert widened so the footprint stays the base's; E is the product of A to D, a 2^(5-1) design of resolution V. Rows 64-c20-lr008-multigate and 128-c20-lr008-multigate turn on 4 residual streams over their base, to read how the multigate gain moves with width at 20 tokens per parameter, the factorial's regime. Rows 256-26l-c5-lrR are the new pocket shape at width 256: 26 layers (five window layers on each side of an exact layer, then three groups of one exact layer and four sparse layers; window layers 2 to 5 and 7 to 10 Gated DeltaNets), two heads of 128, 32 routed experts with top 4, expert and latent widths half the width and shared width the width, Attention Residuals in its full form (52 groups), parametrization complete at base width 256 and base depth 26 with no depth scale, 60,504,382 parameters outside the vocabulary's tables, at 5 tokens per parameter of their body (302,521,910 tokens) and the rates 0.002, 0.004, 0.008 and 0.016: the sweep that checks the shape's best rate before the pocket family's 1B run.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-03T20-51-44Z",
@@ -154,7 +154,8 @@
       "model.table_factor",
       "model.softpick",
       "model.forget_gate",
-      "model.mixed_activations"
+      "model.mixed_activations",
+      "model.base_depth"
     ],
     "rows": [
       [
@@ -296,7 +297,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "48",
@@ -437,7 +439,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64",
@@ -578,7 +581,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96",
@@ -719,7 +723,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128",
@@ -860,7 +865,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr8e-3",
@@ -1001,7 +1007,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr2e-3",
@@ -1142,7 +1149,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b32k",
@@ -1283,7 +1291,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b32k-lr2e-3",
@@ -1424,7 +1433,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-beta2-0.99",
@@ -1565,7 +1575,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-head64",
@@ -1706,7 +1717,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-head64-deep",
@@ -1847,7 +1859,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-e16k2",
@@ -1988,7 +2001,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-head64",
@@ -2129,7 +2143,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-head64-deep",
@@ -2270,7 +2285,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-e16k2",
@@ -2411,7 +2427,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr1.6e-2",
@@ -2552,7 +2569,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2",
@@ -2693,7 +2711,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr6.4e-2",
@@ -2834,7 +2853,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-lr1.6e-2",
@@ -2975,7 +2995,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-lr3.2e-2",
@@ -3116,7 +3137,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-lr1.6e-2",
@@ -3257,7 +3279,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-lr3.2e-2",
@@ -3398,7 +3421,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-head64-lr3.2e-2",
@@ -3539,7 +3563,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-head64-deep-lr3.2e-2",
@@ -3680,7 +3705,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-e16k2-lr3.2e-2",
@@ -3821,7 +3847,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b32k-lr1.6e-2",
@@ -3962,7 +3989,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-beta2-0.99-lr3.2e-2",
@@ -4103,7 +4131,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-linear-lr3.2e-2",
@@ -4244,7 +4273,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-linear-lr6.4e-2",
@@ -4385,7 +4415,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr3.2e-2",
@@ -4526,7 +4557,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2-vectors4e-3",
@@ -4667,7 +4699,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr4e-3-vectors3.2e-2",
@@ -4808,7 +4841,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2-wd1.25e-2",
@@ -4949,7 +4983,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2-wd0.2",
@@ -5090,7 +5125,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-nomtp-lr3.2e-2",
@@ -5231,7 +5267,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-h2x64-lr3.2e-2",
@@ -5372,7 +5409,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-shallow-h4x64-lr3.2e-2",
@@ -5513,7 +5551,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-e8k2-lr3.2e-2",
@@ -5654,7 +5693,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-e2k1-lr3.2e-2",
@@ -5795,7 +5835,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-shallow-ew48-lr3.2e-2",
@@ -5936,7 +5977,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-sparse3-h2x64-ew48-lr3.2e-2",
@@ -6077,7 +6119,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-short-lr3.2e-2",
@@ -6206,7 +6249,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-dense-sw176-lr3.2e-2",
@@ -6347,7 +6391,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-combo-a-lr3.2e-2",
@@ -6488,7 +6533,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-groups2-lr3.2e-2",
@@ -6629,7 +6675,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-loop1-lr3.2e-2",
@@ -6770,7 +6817,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-linear-lr1.28e-1",
@@ -6911,7 +6959,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-linear-lr6.4e-2",
@@ -7052,7 +7101,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-linear-lr6.4e-2",
@@ -7193,7 +7243,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres-lr3.2e-2",
@@ -7334,7 +7385,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-linear-lr6.4e-2-noavg",
@@ -7475,7 +7527,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2-noavg",
@@ -7616,7 +7669,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr6.4e-2",
@@ -7757,7 +7811,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd0.8-lr3.2e-2",
@@ -7898,7 +7953,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-canon-lr3.2e-2",
@@ -8039,7 +8095,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr3.2e-2-mom0.9",
@@ -8180,7 +8237,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr3.2e-2-mom0.98",
@@ -8321,7 +8379,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr3.2e-2-warm0.01",
@@ -8462,7 +8521,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-wsd-lr3.2e-2-warm0.1",
@@ -8603,7 +8663,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-cap15-lr3.2e-2",
@@ -8744,7 +8805,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-lr3.2e-2-avg20",
@@ -8885,7 +8947,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w80-l8-lr3.2e-2",
@@ -9026,7 +9089,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w80h96-l9-lr3.2e-2",
@@ -9167,7 +9231,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w96h96-l7-lr3.2e-2",
@@ -9308,7 +9373,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w96h64-l8-lr3.2e-2",
@@ -9449,7 +9515,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w112-l7-lr3.2e-2",
@@ -9590,7 +9657,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-w120-l8-lr3.2e-2",
@@ -9731,7 +9799,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w80-l8-lr1.6e-2",
@@ -9872,7 +9941,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-w80-l8-lr6.4e-2",
@@ -10013,7 +10083,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-w160-l8-lr3.2e-2",
@@ -10154,7 +10225,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-vres-lr3.2e-2",
@@ -10295,7 +10367,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres-lr1.6e-2",
@@ -10436,7 +10509,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres-lr6.4e-2",
@@ -10577,7 +10651,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres-groups2-lr3.2e-2",
@@ -10718,7 +10793,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-sigsoft-lr3.2e-2",
@@ -10859,7 +10935,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres-noavg-lr3.2e-2",
@@ -11000,7 +11077,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-vres-noavg-lr3.2e-2",
@@ -11141,7 +11219,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-noavg-lr3.2e-2",
@@ -11282,7 +11361,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-groups-of-experts-lr3.2e-2",
@@ -11423,7 +11503,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-groups-of-experts-lr3.2e-2",
@@ -11564,7 +11645,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-groups-of-experts-lr3.2e-2",
@@ -11705,7 +11787,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-nulls-lr3.2e-2",
@@ -11846,7 +11929,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-nulls-lr1.6e-2",
@@ -11987,7 +12071,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-nulls-lr6.4e-2",
@@ -12128,7 +12213,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-diff-lr3.2e-2",
@@ -12269,7 +12355,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-diff-lr1.6e-2",
@@ -12410,7 +12497,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-diff-lr6.4e-2",
@@ -12551,7 +12639,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-diff1pair-lr3.2e-2",
@@ -12692,7 +12781,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-vres-lr3.2e-2",
@@ -12833,7 +12923,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-nulls-lr3.2e-2",
@@ -12974,7 +13065,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-nulls-lr3.2e-2",
@@ -13115,7 +13207,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-depth-lr3.2e-2",
@@ -13256,7 +13349,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-depth-lr1.6e-2",
@@ -13397,7 +13491,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-depth-lr6.4e-2",
@@ -13538,7 +13633,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-pool2-lr3.2e-2",
@@ -13679,7 +13775,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-pool2-lr1.6e-2",
@@ -13820,7 +13917,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-pool2-lr6.4e-2",
@@ -13961,7 +14059,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-pool4-lr3.2e-2",
@@ -14102,7 +14201,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-pool8-lr3.2e-2",
@@ -14243,7 +14343,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-deep17-lr3.2e-2",
@@ -14384,7 +14485,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-deep17-lr1.6e-2",
@@ -14525,7 +14627,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-deep17-lr6.4e-2",
@@ -14666,7 +14769,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-deep23-lr3.2e-2",
@@ -14807,7 +14911,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-shallow7-lr3.2e-2",
@@ -14948,7 +15053,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-loop1-decay-lr3.2e-2",
@@ -15089,7 +15195,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-loop3-decay-lr3.2e-2",
@@ -15230,7 +15337,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-lr3.2e-2",
@@ -15371,7 +15479,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-vres-lr3.2e-2",
@@ -15512,7 +15621,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-latent96-lr3.2e-2",
@@ -15653,7 +15763,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-lr3.2e-2",
@@ -15796,7 +15907,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-pool2-lr3.2e-2",
@@ -15937,7 +16049,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-deep17-lr3.2e-2",
@@ -16078,7 +16191,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-loop1-decay-lr3.2e-2",
@@ -16219,7 +16333,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-big-lr3.2e-2",
@@ -16362,7 +16477,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-l1-lr3.2e-2",
@@ -16505,7 +16621,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-e16w96-lr3.2e-2",
@@ -16646,7 +16763,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-lr3.2e-2",
@@ -16789,7 +16907,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-big-lr3.2e-2",
@@ -16932,7 +17051,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-2layers-lr3.2e-2",
@@ -17076,7 +17196,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-o4-lr3.2e-2",
@@ -17219,7 +17340,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-sigsoft-lr3.2e-2",
@@ -17360,7 +17482,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-mos4-lr3.2e-2",
@@ -17501,7 +17624,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-memhead32-lr3.2e-2",
@@ -17642,7 +17766,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-e16-engram10k-lr3.2e-2",
@@ -17785,7 +17910,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-ctxroute-lr3.2e-2",
@@ -17926,7 +18052,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-mos2-lr3.2e-2",
@@ -18067,7 +18194,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-e16-keymem10k-lr3.2e-2",
@@ -18210,7 +18338,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-tlr1.6-lr3.2e-2",
@@ -18353,7 +18482,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-tlr16-lr3.2e-2",
@@ -18496,7 +18626,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-ctxroute-lr3.2e-2",
@@ -18639,7 +18770,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-engram-word-e16-keymem10k-lr3.2e-2",
@@ -18784,7 +18916,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-e16-keymem10k-l3-lr3.2e-2",
@@ -18927,7 +19060,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-keymem10k-lr3.2e-2",
@@ -19070,7 +19204,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-e8-keymem16k-lr3.2e-2",
@@ -19213,7 +19348,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-ctxroute-lr3.2e-2",
@@ -19354,7 +19490,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-engram-word-lr3.2e-2",
@@ -19497,7 +19634,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-e16-keymem6400-lr3.2e-2",
@@ -19640,7 +19778,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-keymem10k-tlr1-lr3.2e-2",
@@ -19783,7 +19922,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-w3s3-lr3.2e-2",
@@ -19924,7 +20064,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-w4s1-lr3.2e-2",
@@ -20065,7 +20206,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-spell-input-lr3.2e-2",
@@ -20206,7 +20348,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96h-spell-both-lr3.2e-2",
@@ -20347,7 +20490,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-spell-input-lr3.2e-2",
@@ -20488,7 +20632,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-w3s3-lr3.2e-2",
@@ -20629,7 +20774,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-w4s1-lr3.2e-2",
@@ -20770,7 +20916,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-spell-both-lr3.2e-2",
@@ -20911,7 +21058,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x4-lr3.2e-2",
@@ -21052,7 +21200,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x8-lr3.2e-2",
@@ -21193,7 +21342,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x4-engram-lr3.2e-2",
@@ -21336,7 +21486,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x4-engram-word-lr3.2e-2",
@@ -21479,7 +21630,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x4-delta2-lr3.2e-2",
@@ -21623,7 +21775,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64x2-lr3.2e-2",
@@ -21764,7 +21917,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64x4-lr3.2e-2",
@@ -21905,7 +22059,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128x2-lr3.2e-2",
@@ -22046,7 +22201,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96x16-lr3.2e-2",
@@ -22187,7 +22343,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-delta2-lr3.2e-2",
@@ -22331,7 +22488,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "96-delta4-lr3.2e-2",
@@ -22477,7 +22635,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-noshared",
@@ -22618,7 +22777,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-norouted",
@@ -22759,7 +22919,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-noffn",
@@ -22900,7 +23061,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-noshared-lr3.2e-2",
@@ -23041,7 +23203,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-norouted-lr3.2e-2",
@@ -23182,7 +23345,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-noffn-lr3.2e-2",
@@ -23323,7 +23487,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b524k",
@@ -23464,7 +23629,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b524k-lr3.2e-2",
@@ -23605,7 +23771,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-vres",
@@ -23746,7 +23913,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-b32k-lr3.2e-2",
@@ -23887,7 +24055,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-hash0-lr3.2e-2",
@@ -24028,7 +24197,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-hashall-lr3.2e-2",
@@ -24169,7 +24339,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-qkrow-lr3.2e-2",
@@ -24310,7 +24481,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-layerloss-lr3.2e-2",
@@ -24451,7 +24623,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100",
@@ -24592,7 +24765,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-through",
@@ -24733,7 +24907,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-through-split",
@@ -24874,7 +25049,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-noshared",
@@ -25015,7 +25191,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-norouted",
@@ -25156,7 +25333,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-noffn",
@@ -25297,7 +25475,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-layerloss",
@@ -25438,7 +25617,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-nottt",
@@ -25579,7 +25759,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-oneresidual",
@@ -25720,7 +25901,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-constant",
@@ -25861,7 +26043,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-muon",
@@ -26002,7 +26185,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-plaindecay",
@@ -26143,7 +26327,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-delta2",
@@ -26287,7 +26472,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-half",
@@ -26428,7 +26614,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-half-plain",
@@ -26569,7 +26756,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-hyperloop",
@@ -26710,7 +26898,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-hyperloop-plain",
@@ -26851,7 +27040,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-ouro-plain",
@@ -26992,7 +27182,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-loopback",
@@ -27133,7 +27324,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-loopback-nomix",
@@ -27274,7 +27466,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-inkling",
@@ -27415,7 +27608,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-inkling-middle",
@@ -27556,7 +27750,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-hyperloop-decay",
@@ -27697,7 +27892,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-hyperloop-decay-lr4",
@@ -27838,7 +28034,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-v4k",
@@ -27979,7 +28176,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-v64k",
@@ -28120,7 +28318,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-classes",
@@ -28262,7 +28461,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-parts",
@@ -28403,7 +28603,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-vocabgrow",
@@ -28544,7 +28745,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-grow",
@@ -28688,7 +28890,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr008",
@@ -28829,7 +29032,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016",
@@ -28970,7 +29174,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr032",
@@ -29111,7 +29316,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr064",
@@ -29252,7 +29458,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr128",
@@ -29393,7 +29600,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008",
@@ -29534,7 +29742,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr016",
@@ -29675,7 +29884,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr032",
@@ -29816,7 +30026,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr064",
@@ -29957,7 +30168,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr128",
@@ -30098,7 +30310,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr008",
@@ -30239,7 +30452,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr016",
@@ -30380,7 +30594,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr032",
@@ -30521,7 +30736,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr064",
@@ -30662,7 +30878,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr128",
@@ -30803,7 +31020,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr004",
@@ -30944,7 +31162,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-seed1",
@@ -31085,7 +31304,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-seed2",
@@ -31226,7 +31446,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-superposition",
@@ -31367,7 +31588,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-rebalance",
@@ -31508,7 +31730,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-multipliers",
@@ -31649,7 +31872,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-multigate",
@@ -31790,7 +32014,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-futuresummary",
@@ -31931,7 +32156,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-latentthoughts",
@@ -32072,7 +32298,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-poissonstart",
@@ -32213,7 +32440,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-branches",
@@ -32354,7 +32582,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-fullbandwidth",
@@ -32497,7 +32726,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-muongs",
@@ -32638,7 +32868,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-combined",
@@ -32779,7 +33010,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-parallax",
@@ -32924,7 +33156,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-ssa",
@@ -33065,7 +33298,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-delta",
@@ -33209,7 +33443,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-loglinear",
@@ -33356,7 +33591,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-multigate",
@@ -33497,7 +33733,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-poissonstart",
@@ -33638,7 +33875,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-multipliers",
@@ -33779,7 +34017,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-superposition",
@@ -33920,7 +34159,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-muongs",
@@ -34061,7 +34301,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-fullbandwidth",
@@ -34204,7 +34445,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "32-t100-branches",
@@ -34345,7 +34587,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-winners",
@@ -34489,7 +34732,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-short",
@@ -34610,7 +34854,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c5-lr016-winners-loglinear",
@@ -34757,7 +35002,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "256-c5-lr008-multigate",
@@ -34898,7 +35144,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008",
@@ -35039,7 +35286,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-parallax",
@@ -35184,7 +35432,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-parallax",
@@ -35329,7 +35578,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f00011",
@@ -35472,7 +35722,8 @@
         4,
         false,
         [],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f00101",
@@ -35619,7 +35870,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f00110",
@@ -35764,7 +36016,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f01001",
@@ -35907,7 +36160,8 @@
         4,
         true,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f01010",
@@ -36048,7 +36302,8 @@
         4,
         true,
         [],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f01100",
@@ -36193,7 +36448,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f01111",
@@ -36340,7 +36596,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f10001",
@@ -36487,7 +36744,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f10010",
@@ -36632,7 +36890,8 @@
         4,
         false,
         [],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f10100",
@@ -36781,7 +37040,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f10111",
@@ -36932,7 +37192,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f11000",
@@ -37077,7 +37338,8 @@
         4,
         true,
         [],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f11011",
@@ -37224,7 +37486,8 @@
         4,
         true,
         [],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-f11101",
@@ -37375,7 +37638,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "64-c20-lr008-f11110",
@@ -37524,7 +37788,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f00011",
@@ -37667,7 +37932,8 @@
         4,
         false,
         [],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f00101",
@@ -37814,7 +38080,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f00110",
@@ -37959,7 +38226,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f01001",
@@ -38102,7 +38370,8 @@
         4,
         true,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f01010",
@@ -38243,7 +38512,8 @@
         4,
         true,
         [],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f01100",
@@ -38388,7 +38658,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f01111",
@@ -38535,7 +38806,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f10001",
@@ -38682,7 +38954,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f10010",
@@ -38827,7 +39100,8 @@
         4,
         false,
         [],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f10100",
@@ -38976,7 +39250,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f10111",
@@ -39127,7 +39402,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f11000",
@@ -39272,7 +39548,8 @@
         4,
         true,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f11011",
@@ -39419,7 +39696,8 @@
         4,
         true,
         [],
-        7
+        7,
+        11
       ],
       [
         "128-c20-lr008-f11101",
@@ -39570,7 +39848,8 @@
           "exact",
           "sparse"
         ],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-f11110",
@@ -39719,7 +39998,8 @@
           "exact",
           "sparse"
         ],
-        7
+        7,
+        11
       ],
       [
         "64-c20-lr008-multigate",
@@ -39860,7 +40140,8 @@
         4,
         false,
         [],
-        1
+        1,
+        11
       ],
       [
         "128-c20-lr008-multigate",
@@ -40001,7 +40282,612 @@
         4,
         false,
         [],
-        1
+        1,
+        11
+      ],
+      [
+        "256-26l-c5-lr002",
+        256,
+        2,
+        128,
+        128,
+        256,
+        302521910,
+        0.002,
+        131072,
+        0.95,
+        128,
+        4,
+        32,
+        1,
+        4,
+        52,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        5,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        3,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          9,
+          10
+        ],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true,
+        0,
+        0,
+        false,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        195936478,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        26
+      ],
+      [
+        "256-26l-c5-lr004",
+        256,
+        2,
+        128,
+        128,
+        256,
+        302521910,
+        0.004,
+        131072,
+        0.95,
+        128,
+        4,
+        32,
+        1,
+        4,
+        52,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        5,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        3,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          9,
+          10
+        ],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true,
+        0,
+        0,
+        false,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        195936478,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        26
+      ],
+      [
+        "256-26l-c5-lr008",
+        256,
+        2,
+        128,
+        128,
+        256,
+        302521910,
+        0.008,
+        131072,
+        0.95,
+        128,
+        4,
+        32,
+        1,
+        4,
+        52,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        5,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        3,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          9,
+          10
+        ],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true,
+        0,
+        0,
+        false,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        195936478,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        26
+      ],
+      [
+        "256-26l-c5-lr016",
+        256,
+        2,
+        128,
+        128,
+        256,
+        302521910,
+        0.016,
+        131072,
+        0.95,
+        128,
+        4,
+        32,
+        1,
+        4,
+        52,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        5,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          },
+          {
+            "block_size": 8192,
+            "share": 1
+          },
+          {
+            "block_size": 16384,
+            "share": 1
+          },
+          {
+            "block_size": 32768,
+            "share": 1
+          }
+        ],
+        3,
+        0,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          9,
+          10
+        ],
+        1,
+        3,
+        false,
+        0.0,
+        true,
+        true,
+        true,
+        0,
+        0,
+        false,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        195936478,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        26
       ]
     ]
   }

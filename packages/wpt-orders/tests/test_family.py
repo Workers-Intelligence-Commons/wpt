@@ -300,25 +300,17 @@ def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_h
 
 def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_they_say():
     # pocket's sizes are its widths, read from one corpus, and so are cobaye's, pocket's shape for research runs;
-    # coherent and test have one size each, and so has each fine-tuning of pocket-256x11, which starts from that
-    # model, of the architecture of pocket's size 256
+    # coherent and test have one size each
     repo = Orders(ROOT)
     assert repo.check() == []
-    tunings = [f"pocket-256x11-assistant{method}" for method in ("", "-anchored", "-dft", "-neftune")]
-    assert repo.names("family") == ["cobaye", "coherent", "pocket", *tunings, "test"]
-    for name in tunings:
-        order = repo.model_order(f"{name}:256")
-        assert order["start"]["model"] == "pocket-256x11" and order["model"] == repo.model_order("pocket:256")["model"]
-        assert family.sizes(repo.family(name)) == ["256"]
-        # one step, answer-as-assistant, whose method the order chooses
-        assert [entry["step"] for entry in order["steps"]] == ["answer-as-assistant"]
+    assert repo.names("family") == ["cobaye", "coherent", "pocket", "test"]
     pocket = repo.family("pocket")
-    assert family.sizes(pocket) == ["64", "96", "128", "192", "256"]
+    assert family.sizes(pocket) == ["704", "1024"]
     for size in family.sizes(pocket):
         order = repo.model_order(f"pocket:{size}")
-        assert order["model"]["d_model"] == int(size) and order["data"]["total_tokens"] == 1179648000
-    assert json.dumps(repo.model_order("pocket:256")["steps"]) == json.dumps(
-        [{**pocket["steps"][0], "settings": {**pocket["steps"][0]["settings"], "prefix_tokens": 1179648000}}])
+        assert order["model"]["d_model"] == int(size) and order["data"]["total_tokens"] == 80000057344
+    assert json.dumps(repo.model_order("pocket:1024")["steps"]) == json.dumps(
+        [{**pocket["steps"][0], "settings": {**pocket["steps"][0]["settings"], "prefix_tokens": 80000057344}}])
 
 
 def test_a_family_s_sizes_may_each_start_from_a_model_of_their_own(orders):

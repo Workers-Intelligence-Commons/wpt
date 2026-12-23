@@ -1,23 +1,20 @@
 {
-  "note": "Sizes of one shape, to be compared on bits per byte of one held-out part: 11 layers (two window layers on each side of an exact layer, then one exact layer and five sparse layers), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, one vocabulary table, a vocabulary of 16,384 tokens, the one learned on the family's own mix, named by its sha256. Every size reads the start of one corpus, 36.6 tokens per parameter, every parameter counted, through nine stages of windows from 128 to 32,768 tokens, each stage an equal share of the tokens.",
+  "note": "Sizes of one shape, to be compared on bits per byte of one held-out part and on texts outside the corpus: 26 layers (five window layers on each side of an exact layer, then three groups of one exact layer and four sparse layers; window layers 2 to 5 and 7 to 10 are Gated DeltaNets), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, Attention Residuals in its full form (two sources per layer), In-Place TTT in every sixth layer, one vocabulary table, parametrization complete at base width 256 and base depth 26 with no depth scale, no loops and no Engram memory, a vocabulary of 65,536 tokens cut by classes and learned on the snapshot from a sample of 10 billion bytes. Every size reads the start of one corpus, 80,000,057,344 tokens of plain text twice, through twelve stages of windows from 128 to 262,144 tokens, each stage an equal share of the compute, in updates of 1,048,576 tokens; the by-part optimizer runs at rate 0.002 with weight decay 0.1, a linear schedule decaying from half and warm-up 4%, and the multi-token prediction's late weight from 0.8 of the updates. The seed is 1337; the drafter is the family's own.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-03T20-51-44Z",
     "change": 32476,
     "digest": "dd3e075315ffad00b33d819b23762888b515ac38db643daae6818740635893b2",
-    "shares": [
-      {"tag": "research-paper", "share": 0.35},
-      {"tag": "books", "share": 0.15},
-      {"tag": "government", "share": 0.05},
-      {"tag": "code", "share": 0.05},
-      {"tag": "encyclopedia", "share": 0.4}
-    ],
-    "vocabulary": {"sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f", "size": 16384}
+    "vocabulary": {
+      "size": 65536,
+      "sample_bytes": 10000000000,
+      "chunking": "classes"
+    }
   },
   "model": {
-    "window_layers": 2,
-    "sparse_groups": 1,
-    "sparse_layers": 5,
+    "window_layers": 5,
+    "sparse_groups": 3,
+    "sparse_layers": 4,
     "attention_head_dim": 128,
     "n_experts": 32,
     "top_k": 4,
@@ -26,29 +23,91 @@
     "engram_heads": 8,
     "engram_dim": 16,
     "engram_table_size": 50021,
-    "residual_groups": 22,
+    "residual_groups": 52,
     "loops": 0,
-    "tied_tables": true
+    "tied_tables": true,
+    "delta_layers": [
+      2,
+      3,
+      4,
+      5,
+      7,
+      8,
+      9,
+      10
+    ],
+    "parametrization": "complete",
+    "base_width": 256,
+    "base_depth": 26,
+    "depth_scale": "none"
   },
   "seed": 1337,
   "steps": [
     {
       "step": "read-text",
-      "optimizer": {"name": "by-part", "settings": {"lr": 0.004, "warmup": 0.04}},
+      "optimizer": {
+        "name": "by-part",
+        "settings": {
+          "lr": 0.002,
+          "weight_decay": 0.1,
+          "schedule": "linear",
+          "decay_from": 0.5,
+          "warmup": 0.04
+        }
+      },
       "settings": {
         "stages": [
-          {"block_size": 128, "share": 1},
-          {"block_size": 256, "share": 1},
-          {"block_size": 512, "share": 1},
-          {"block_size": 1024, "share": 1},
-          {"block_size": 2048, "share": 1},
-          {"block_size": 4096, "share": 1},
-          {"block_size": 8192, "share": 1},
-          {"block_size": 16384, "share": 1},
-          {"block_size": 32768, "share": 1}
+          {
+            "block_size": 128,
+            "share": 18.48
+          },
+          {
+            "block_size": 256,
+            "share": 18.33
+          },
+          {
+            "block_size": 512,
+            "share": 18.02
+          },
+          {
+            "block_size": 1024,
+            "share": 17.44
+          },
+          {
+            "block_size": 2048,
+            "share": 16.38
+          },
+          {
+            "block_size": 4096,
+            "share": 14.61
+          },
+          {
+            "block_size": 8192,
+            "share": 12.02
+          },
+          {
+            "block_size": 16384,
+            "share": 8.87
+          },
+          {
+            "block_size": 32768,
+            "share": 5.82
+          },
+          {
+            "block_size": 65536,
+            "share": 3.45
+          },
+          {
+            "block_size": 131072,
+            "share": 1.9
+          },
+          {
+            "block_size": 262144,
+            "share": 1.0
+          }
         ],
-        "tokens_per_update": 131072,
-        "readings": 1,
+        "tokens_per_update": 1048576,
+        "readings": 2,
         "mtp_switch": 0.8
       },
       "locked": []
@@ -66,13 +125,34 @@
     "seed": 0
   },
   "sizes": {
-    "columns": ["size", "model.d_model", "model.attention_heads", "model.expert_width", "model.latent_width", "model.shared_width", "data.total_tokens"],
+    "columns": [
+      "size",
+      "model.d_model",
+      "model.attention_heads",
+      "model.expert_width",
+      "model.latent_width",
+      "model.shared_width",
+      "data.total_tokens"
+    ],
     "rows": [
-      ["64",  64,  1, 32,  32,  64,  106334292],
-      ["96",  96,  2, 48,  48,  96,  214110876],
-      ["128", 128, 2, 64,  64,  128, 338014608],
-      ["192", 192, 3, 96,  96,  192, 695696412],
-      ["256", 256, 4, 128, 128, 256, 1179648000]
+      [
+        "704",
+        704,
+        6,
+        352,
+        352,
+        704,
+        80000057344
+      ],
+      [
+        "1024",
+        1024,
+        8,
+        512,
+        512,
+        1024,
+        80000057344
+      ]
     ]
   }
 }
