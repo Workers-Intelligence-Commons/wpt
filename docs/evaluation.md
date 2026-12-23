@@ -56,6 +56,14 @@ The held-out text is cut into chunks of its bytes, so models of different
 vocabularies read the same chunks. A chunk is the item two models are
 paired on.
 
+A text longer than the model's block is read in windows, of the
+held-out text and of the fixed texts alike. Every window after the first
+starts in the middle of the text, without END. A model trained with END
+opening every window leans on it, and loses more there. So scores on
+texts longer than a block, such as the depot's, compare only models
+trained with the same share of windows whose first token is read as END.
+Whether the measure should change is open.
+
 ### The fixed texts
 
 The fixed texts are sets of texts kept in the repository, under
@@ -117,6 +125,11 @@ test file's sha256 and the corpus delivery whose held-out part it read,
 so it names the exact code and text that produced it. Training a new model into the folder removes
 the old results.
 
+The battery reads one try per answer, in bits per byte or from what the
+model outputs once. Several tries with a check that picks one does not
+move bits per byte, so judging it needs a test of answers with a
+verifier. Nothing measures it.
+
 ## Comparing two models
 
 Two models are compared on the same fixed sets, item by item, so what an
@@ -144,15 +157,46 @@ fixed texts:
 Lower is better. Only the difference between two models means
 something: a model wins when its gain in bits per byte pays for 0.10 bit
 per byte per doubling of its usage footprint and 0.02 per doubling of its
-training compute. The usage footprint is the geometric mean of the
-parameters held in memory at use and of those one token computes with.
+training compute.
+
+The usage footprint is the geometric mean of the bytes held in memory at
+use and of the bytes one token reads. Memory is what the device computes
+from: a GPU's memory, or the one memory of a device that shares it between
+its processors, system memory included. Each weight counts the bytes of
+the precision the model ships at, which its folder records in
+`precision.json` as the bits of its vocabulary tables and of the rest of
+its body. A folder without that file ships at 16 bits, two bytes a weight.
 What the model reads from a disk or flash by a few lookups per token, its
-folder's `store/`, counts among the parameters held at a hundredth of a
-byte of memory per byte, two bytes a parameter: memory being what the
-device computes from, a GPU's memory or the one memory of a device that
-shares it between its processors, system memory included. The training compute is the FLOPs of every training step, the start
+folder's `store/`, counts among the bytes held at a hundredth of a byte of
+memory per byte.
+
+The bits per byte are measured on the model as it ships: before the tests
+run, its weights are rounded to the precision its folder records. A
+coarse model therefore pays in bits per byte for what its precision
+loses, and gains in footprint for the bytes it saves.
+
+The training compute is the FLOPs of every training step, the start
 models' included. The difference's error is that of the paired bits per
-byte, as the size and the compute are counted, not sampled.
+byte, as the size and the compute are counted, not sampled. A start model
+that records no training step leaves the compute, and so the score,
+unknown.
+
+The count has limits:
+
+- attention counts 12 × width × window per token and per layer, whatever
+  the number and width of the query heads: more query heads compute more
+  scores that the score does not count;
+- the footprint counts the bytes held and the distinct bytes a token
+  reads, so running layers again over the same weights (a loop) adds
+  nothing to it: a loop is charged only through its training compute;
+- vectors (norms, gates, biases) are counted at the body's bits though
+  kept at 16 bits: under 1% of a model;
+- Engram's lookup tables are counted with the body;
+- `wpt chat` loads the weights at full precision: only `wpt eval` rounds
+  them;
+- the report's list of differences does not name a precision that differs
+  between the model and the reference;
+- training is not aware of the precision the model ships at.
 
 The weights, and the storage's rate, are provisional, to be set again
 once several models are measured and stores are run on real devices. They make the footprint weigh most, because the Pocket series
@@ -178,6 +222,18 @@ the number of scores compared. Over the seeds, the gap is at least 3
 seed spreads of a difference of two runs. A report without `--seeds`
 often does not know the spread: a move then counts, and the verdict says
 that it rests on one seed.
+
+The spread that `--seeds` gives must be of the kind of gap judged: reruns
+at one seed for a gap between two runs of one seed, seeds for a gap
+between seeds.
+
+The rule of 3 seed spreads takes the spread as known. Estimated from few
+runs it is often too small. Simulated with no effect at all, one score
+passes 3 spreads with probability 0.073 when 3 runs give the spread,
+0.038 with 4, 0.017 with 6, 0.0075 with 10 and 0.004 with 20 (0.003 for a
+known spread). With about 4 runs, a change with no effect moves some
+guardrail about 3 times in 10. So name about 10 runs of the reference in
+`--seeds`.
 
 | verdict | when |
 | --- | --- |

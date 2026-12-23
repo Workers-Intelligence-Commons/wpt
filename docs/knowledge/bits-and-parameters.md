@@ -124,7 +124,7 @@ and none trains the two together.
   independent errors would shrink their mean, by √k, and the error of one
   pass enters the next as its input. **proved**, by the definition of a
   loop
-- The working assumption: under 500M parameters, full precision, since
+- Under 500M parameters, full precision is expected to do best, since
   the gap at equal parameters is largest there and precise tables take
   most of the saving in bytes. What a loop adds is depth, with coarse
   weights as with precise ones; whether more depth makes up for coarser
@@ -215,3 +215,16 @@ exists under the id or address given.
 - Which parts of a model bear coarse weights: in a mixture of experts the
   routed experts are most of the body and only a few are read per token;
   attention is where published work fails.
+- **Training aware of the shipped precision.** **hypothesis**: a model
+  trained at 16 bits and rounded to 8 or 4 bits after training loses more
+  than one trained for that precision. A trial reads both at an equal
+  number of bytes.
+- **What rounding alone costs a small model.** The bits per byte of one
+  model of about 1M parameters and one of about 7M, each rounded to 8 and
+  4 bits with one scale per row, against the bytes each saves. It costs
+  an evaluation and no training, and it also chooses a precision to ship
+  larger models at.
+- **Parameters on disk over parameters in memory.** Blocks of weights
+  fetched once per text, chosen per text where routed experts are chosen
+  per token. It is close to the axis of parameters held against
+  parameters active, and not measured.

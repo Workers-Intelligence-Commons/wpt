@@ -24,11 +24,19 @@ added while it does not exist yet (two FP32 numbers per trained weight, as
 AdamW keeps), and the whole compared with the memory the device has left,
 free or held by PyTorch, less HEADROOM of the device's whole memory (the
 CUDA context, fragments of the allocator). A probe that runs out of
-memory leaves its way out. The pass chosen is then tried once, forward and
-backward: when it runs out of memory, or its peak with the optimizer's
+memory leaves its way out, and lets go of what it held (let_go). The pass chosen is then tried once, forward and
+backward, run as training will run it when the stage takes whole windows
+in one process (measure's `whole`): through the compiled pass and, where
+the model records them, the CUDA graphs of wpt_model's graphs.py, which
+hold a pass's memory between windows and take more than an uncompiled
+pass does, so that what the try measures is what training's pass holds
+(the graphs are let go again once measured). When it runs out of memory, or its peak with the optimizer's
 state to come passes what is usable (measured again once, since its first
 pass may tune a kernel), the rule chooses again among the passes foreseen
-smaller. An out-of-memory error comes only because the allocator's cap
+smaller. The runner asks the same of a pass that ran out of memory in
+training after it was chosen (measure's `given_up`): the passes foreseen
+at no less than the one that failed are not tried again, and the pass that
+failed is in the choice's `tried` as one that ran out of memory. An out-of-memory error comes only because the allocator's cap
 (wpt_utils.device.keep_to_gpu_memory) stops it at the GPU's own memory:
 without it, the NVIDIA driver on Windows spills into the machine's memory
 and raises nothing.
@@ -54,18 +62,22 @@ which grows with the window, is not counted.
 
 A probe leaves the run as it was: it reads no weight's gradient into
 .grad, changes no weight and no optimizer state, collects no statistic
-(expert balancing), runs uncompiled (a segment's place, never the
-recorded graphs), and puts back every random stream it may draw from.
+(expert balancing; the histograms a whole pass fills are put back), runs
+uncompiled (a segment's place, never the recorded graphs) except the try
+of whole windows, which lets its graphs go, and puts back every random
+stream it may draw from.
 
 choose is the rule on numbers; measure gives it a device's. Off a CUDA
 device, nothing measures memory, and a stage runs as the run asks, every
 activation kept when it asks nothing.
 """
 
+import gc
 import math
 from dataclasses import dataclass, replace
 
 import torch
+import torch.utils.checkpoint
 
 PROBE_TOKENS = 2048  # the tokens of the longer probe; the other holds half as many
 MARGIN = 0.05  # more memory per token than the probes measured
@@ -246,29 +258,40 @@ class DeviceMemory:
         return free, reserved, total
 
 
-def probe(model, tokens, memory, generator, recompute=False, windows=1) -> int:
+def probe(model, tokens, memory, generator, recompute=False, windows=1, passes=1, whole=False) -> int:
     """The peak bytes above what is held now of one training pass, forward
     and backward, with its layers recomputed or not, over `tokens`
     synthetic tokens in `windows` windows of equal length; leaves no trace
-    (the module's docstring)."""
+    (the module's docstring). passes: above 1, the model's latent feedback
+    passes (its feedback_passes), each holding its own activations. whole: the pass
+    runs as training runs whole windows (compiled, and through recorded CUDA
+    graphs where the model has them), and its graphs are let go after."""
+    from .future_summary import targets as summary_targets
     device = next(model.parameters()).device
     trained = [p for p in model.parameters() if p.requires_grad]
     ids = torch.randint(model.config.vocab_size, (windows, tokens // windows + 2), generator=generator).to(device)
     x, y, after = ids[:, :-2], ids[:, 1:-1], ids[:, 2:]
     cpu, gpus = torch.get_rng_state(), torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
     recomputes, replayed = model.recompute, model.replayed
+    histograms = {layer.experts: layer.experts.histogram for layer in model.every_layer()
+                  if not layer.experts.hashed} if whole else {}
     try:
         model.recompute = recompute
         base = memory.allocated()
         memory.start()
-        place = model.carried(0, {}, collect=False)  # uncompiled, and no statistic collected
-        next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, after), sequence=place)
-        grads = torch.autograd.grad(next_sum + ahead_sum, trained, allow_unused=True)
+        place = None if whole else model.carried(0, {}, collect=False)  # uncompiled, and no statistic collected
+        fed = {"feedback_passes": passes} if passes > 1 else {}
+        sums = model(x, next_tokens=y, targets=(y, after) + summary_targets(model.config, y), sequence=place, **fed)
+        grads = torch.autograd.grad(sum(sums), trained, allow_unused=True)
         found = memory.peak() - base
-        del next_sum, ahead_sum, grads
+        del sums, grads
         return found
     finally:
         model.recompute, model.replayed = recomputes, replayed
+        for experts, histogram in histograms.items():  # a whole pass adds to them, and a replay leaves its own
+            experts.histogram = histogram
+        if whole and getattr(model, "graphs", None) is not None:
+            model.graphs.drop()
         torch.set_rng_state(cpu)
         if gpus is not None:
             torch.cuda.set_rng_state_all(gpus)
@@ -287,30 +310,79 @@ def _per_token(peaks) -> tuple[float, float]:
     return peaks[shorter] - per_token * shorter, per_token
 
 
-def _peak(model, tokens, memory, generator, recompute, windows) -> int | None:
+def _peak(model, tokens, memory, generator, recompute, windows, passes=1, whole=False) -> int | None:
     """probe's peak, None when the pass ran out of the device's memory."""
+    earlier = {id(frame) for frame in _frames()}
     try:
-        return probe(model, tokens, memory, generator, recompute, windows=windows)
+        fed = {"passes": passes} if passes > 1 else {}
+        return probe(model, tokens, memory, generator, recompute, windows=windows, **fed,
+                     **({"whole": True} if whole else {}))
     except torch.OutOfMemoryError:
-        return None
+        pass
+    let_go(earlier)  # outside the except block, once the error's traceback, and what its frames held, is gone
+    return None
 
 
-def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None) -> Choice:
+def _frames():
+    """The frames of the layers recomputed in a backward pass
+    (torch.utils.checkpoint) that are alive now. The test is on the exact
+    type: isinstance asks a weak proxy for the class of what it points to,
+    and a proxy whose object is gone raises instead of answering."""
+    kind = getattr(torch.utils.checkpoint, "_CheckpointFrame", None)
+    return [] if kind is None else [found for found in gc.get_objects() if type(found) is kind]
+
+
+def let_go(earlier):
+    """Frees what a pass that ran out of memory still holds, the frames
+    alive before it (their ids in earlier) aside, and gives the allocator's
+    cached memory back to the device. Call it outside the except block of
+    the error: until then the error's traceback holds every tensor of the
+    pass's frames. A layer recomputed in
+    the backward pass keeps its inputs in a frame that the graph's saved
+    tensors point to, and that points back to the graph through them: a
+    cycle through PyTorch's C++ side, which the collector does not see. A
+    pass that stops halfway, forward or backward, never frees it, and
+    every pass tried after it would run out of memory too. Emptying the
+    frame breaks the cycle."""
+    for frame in _frames():
+        if id(frame) not in earlier:
+            frame.saved_args, frame.recompute_fn = [], None
+            frame.recomputed.clear()
+    gc.collect()
+    torch.cuda.empty_cache()  # does nothing without a CUDA device in use
+
+
+def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=0, recompute=None,
+            passes=1, progress=None, whole=False, given_up=()) -> Choice:
     """The choice for a stage that gives this process `share` windows of
     `length` tokens, of model on memory's device, from probe passes in
     windows no longer than the stage's or the options' segment, then tried:
     windows, segment, part and recompute as choose reads them (the
-    module's docstring)."""
+    module's docstring). passes: the most passes of latent feedback a
+    training pass runs (the method's deepest), which every probe runs.
+    progress: given a line for the log after the probes and after each
+    pass tried, which may take long. whole: the stage's passes are whole
+    windows in one process, so the pass tried runs as training runs it
+    (probe's `whole`) when it is not in segments. given_up: the passes
+    (their tokens, whether they recompute) that ran out of memory in
+    training after an earlier choice: none foreseen at their peak or more is
+    chosen, and each is in the choice's `tried`."""
+    said = progress or (lambda text: None)
     window = min(PROBE_TOKENS, length, segment or length)
     count = max(1, PROBE_TOKENS // window)  # windows of the longer probe
     shapes = {(count, window), (count // 2, window)} if count > 1 else {(1, window), (1, max(1, window // 2))}
     shapes = sorted(shapes, key=lambda shape: shape[0] * shape[1])  # (windows, their length), the shorter first
     generator = torch.Generator().manual_seed(0)
     for n, w in shapes:  # unmeasured: a kernel's first pass at a shape may tune it, whose trials take memory
-        _peak(model, n * w, memory, generator, False, n)
-    kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n) for n, w in shapes})
+        _peak(model, n * w, memory, generator, False, n, passes)
+    kept, recomputed = (_per_token({n * w: _peak(model, n * w, memory, generator, way, n, passes) for n, w in shapes})
                         for way in (False, True))
-    state, ceiling, tried = state_to_come(optimizer), math.inf, []
+    said("memory measured by the probe passes")
+    state, ceiling, tried = state_to_come(optimizer), math.inf, [(tokens, way, None) for tokens, way in given_up]
+    if given_up:
+        free, reserved, total = memory.left()
+        first = choose(memory.allocated(), state, kept, recomputed, share, length, free, reserved, total)
+        ceiling = min(first.peak(way, tokens) for tokens, way in given_up) - 1
     while True:
         free, reserved, total = memory.left()
         choice = choose(memory.allocated(), state, kept, recomputed, share, length, free, reserved, total, windows,
@@ -320,11 +392,14 @@ def measure(model, optimizer, share, length, memory, windows=0, segment=0, part=
         tokens = choice.pass_tokens
         found = None
         for _ in range(2):  # a second time when the first is over: its first pass at a shape may tune a kernel
-            found = _peak(model, tokens, memory, generator, choice.recompute, choice.windows)
+            found = _peak(model, tokens, memory, generator, choice.recompute, choice.windows, passes,
+                          whole and not choice.segment)
             if found is None or choice.allocated + state + found <= choice.usable:
                 break
         if found is not None and choice.allocated + state + found <= choice.usable:
             break
         tried.append((tokens, choice.recompute, found))
+        said(f"a pass of {tokens:,} tokens " + ("recomputing" if choice.recompute else "with every activation kept")
+             + " did not fit")
         ceiling = choice.peak(choice.recompute, tokens) - 1  # only a pass foreseen smaller is tried next
     return replace(choice, tried=tuple(tried))

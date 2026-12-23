@@ -75,7 +75,7 @@ def model_figures(found: dict) -> list:
         name = f"health.attention.{layer:02d}"
         scores += [Score(f"{name}.entropy", statistics.fmean(h["normalized"] for h in heads), diagnostic=True,
                          about=f"layer {layer} ({one['kind']}): mean attention entropy, share of its most",
-                         extra={"heads": [h["normalized"] for h in heads], "skipped": one["skipped"]}),
+                         extra={"heads": [h["normalized"] for h in heads]}),
                    Score(f"{name}.collapsed_heads", sum(h["normalized"] < COLLAPSED for h in heads) / len(heads),
                          diagnostic=True, about=f"layer {layer}: heads whose entropy is under {COLLAPSED:.0%} of its "
                                                 "most"),

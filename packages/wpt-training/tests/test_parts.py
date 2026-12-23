@@ -112,9 +112,9 @@ def counted_scores():
         loop[0] = args[-1]
         return route(experts, *args)
 
-    def keep(experts, s, cutoff):
+    def keep(experts, s, cutoff, bias, start):
         kept.setdefault((experts, loop[0]), []).append((s.clone(), cutoff.clone(), experts.bias.clone()))
-        count(experts, s, cutoff)
+        count(experts, s, cutoff, bias, start)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Experts, "route", routing)
@@ -231,7 +231,7 @@ def test_routing_and_balancing_counts_may_differ_only_at_near_ties(routing):
     def counted(scores):
         cutoff = torch.topk(scores + bias, k + 1).values[:, k]
         experts.histogram = None
-        experts._count(scores, cutoff)
+        experts._count(scores, cutoff, bias, torch.zeros(len(scores), 1, dtype=torch.long))
         return scores, cutoff, bias.clone(), k, experts.histogram
 
     got, expected = counted(s), counted(s_w)

@@ -46,7 +46,7 @@ what it writes.
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import torch
@@ -57,7 +57,7 @@ from safetensors.torch import load_file, save_file
 
 from .attention import WINDOW, WindowAttention, dense_attention
 from .checkpoint import DrafterMismatch, TokenizerMismatch, check_drafter, tokenizer_identity
-from .config import ModelConfig
+from .config import MULTIPLIERS, ModelConfig
 from .experts import Experts
 from .layers import EPS
 from .notice import DRAFTER_NAME
@@ -135,7 +135,7 @@ class DrafterLayer(nn.Module):
     def __init__(self, config):
         super().__init__()
         D = config.d_model
-        self.attention = WindowAttention(config)
+        self.attention = WindowAttention(config, matches=False, retains=False)
         self.experts = Experts(config, hashed=False)
         self.attention_norm, self.experts_norm = nn.RMSNorm(D, eps=EPS), nn.RMSNorm(D, eps=EPS)
 
@@ -148,7 +148,8 @@ class DrafterLayer(nn.Module):
         injected = a.entries(context.to(h.dtype), context_positions)
         table = torch.cat([block, injected.to(block.dtype)], 1)
         c = a.head_dim
-        o = dense_attention(a.queries(h, positions), table[..., :c], table[..., c:], a.sink, visible, c ** -0.5)
+        o = dense_attention(a.queries(h, positions), table[..., :c], table[..., c:], a.sink, visible, c ** -0.5,
+                            **a.picking)
         return a.output(o, h)
 
     def feed(self, h, ids, collect):
@@ -162,12 +163,21 @@ class Drafter(nn.Module):
         if not all(1 <= n <= model_config.n_layer for n in config.features):
             raise ValueError(f"drafter config: features {config.features} are not layers of a "
                              f"{model_config.n_layer}-layer model")
+        if model_config.head_facets > 1:  # its scores read the head's table of rows as one softmax
+            raise ValueError("drafter config: the drafter reads one softmax, and the model's head has "
+                             f"{model_config.head_facets} facets")
         self.model_config, self.config = model_config, config
         self.features, self.window, self.block = config.features, WINDOW, config.block  # what wpt_inference reads
         self.fuse = nn.Linear(len(config.features) * D, D, bias=False)  # W_c
         self.fuse_norm = nn.RMSNorm(D, eps=EPS)
         self.mask = nn.Parameter(torch.randn(D))  # the masked places' input, at the embedding's scale
-        self.layers = nn.ModuleList(DrafterLayer(model_config) for _ in range(config.layers))
+        # its layers have no multipliers whatever the model's: they are the model's own trial, trained under its
+        # parametrization's rules, and the drafter is trained apart; the model's rebalancing reaches none of its weights
+        # Known fault: attend gives dense_attention no forget gate, whatever the model's forget_gate, and a layer whose
+        # kind forget_gate names still holds the gate's weights, which never get a gradient. A fix passes the gate in
+        # attend, or builds these layers with forget_gate=() and still loads drafters saved with those weights
+        plain = replace(model_config, rebalance=False, **MULTIPLIERS)
+        self.layers = nn.ModuleList(DrafterLayer(plain) for _ in range(config.layers))
         self.residuals = Residuals(D, 2 * config.layers, 2 * config.layers)
         self.final_norm = nn.RMSNorm(D, eps=EPS)
         self.markov_in = nn.Embedding(V, config.markov_rank)  # W1
@@ -195,7 +205,7 @@ class Drafter(nn.Module):
         visible = torch.cat([seen.new_ones(R, count, count), seen], -1)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=anchors.is_cuda):
             fused = self.fuse_norm(self.fuse(context))
-            x = torch.cat([model.embedding(anchors).detach()[:, None],
+            x = torch.cat([model._embed(anchors).detach()[:, None],
                            self.mask.expand(R, count - 1, -1).to(model.embedding.weight.dtype)], 1)
             ids = torch.cat([anchors[:, None], anchors.new_zeros(R, count - 1)], 1)
             sources = self.residuals.start(x)
@@ -205,7 +215,7 @@ class Drafter(nn.Module):
                                                visible))
                 sources.output(j + 1, layer.feed(sources.input(j + 1), ids, collect))
             h = self.final_norm(sources.end())
-            return h.float(), F.linear(h, model.head.weight.detach()).float()
+            return h.float(), model.head.shaped(F.linear(h, model.head.weight.detach())).float()
 
     def _markov(self, previous):
         """(the Markov bias (..., vocab), W1[previous] (..., r))."""

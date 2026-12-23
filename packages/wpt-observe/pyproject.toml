@@ -1,0 +1,11 @@
+[project]
+name = "wpt-observe"
+version = "0.1.0"
+description = "Observation of the WPT model's inside: sets of named taps reduced to small summaries, for training, evaluation and inference"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.14"
+dependencies = ["wpt-model"]  # its taps (wpt_model.taps) alone; torch comes from the root group that scripts/setup.py picks
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"

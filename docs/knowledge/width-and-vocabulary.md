@@ -64,6 +64,83 @@ language model stop learning, and what sets that floor.
 - Whether a model copies a token from its context is the test of the floor,
   not the loss: a model under the floor still writes grammatical text.
   **measured here**, one run
+- At a fixed budget of parameters, a narrow model with a large
+  vocabulary gains from trading depth and experts for width: at 2.9M
+  parameters and 16,384 entries (256 per dimension), a width of 80 with
+  8 layers and 20 experts gives 0.024 fewer bits per byte on
+  hand-written texts than a width of 64 with 11 layers and 32 experts,
+  at the same footprint and tokens, over five seeds, 3.4 standard
+  errors. **measured here**, five seeds each. On the corpus's own
+  held-out part the gain is 0.012, 1.4 errors, not shown: the wider
+  model gains more on text unlike its corpus. The head's rank, the
+  width, caps what the scores of all contexts can hold and what of the
+  loss's gradient reaches the body, so under some ratio of entries per
+  dimension a dimension of width buys more than a layer. **hypothesis**;
+  it predicts that the gain of a wider shape shrinks as the width grows
+  at a fixed vocabulary, and turns once the body left is too small.
+- The gain of trading depth and experts for width holds across shapes
+  and shrinks as the width grows, as the rank reading predicted; the
+  predicted turn, once the body left is too small, shows only as a lean.
+  At the same footprint, widths of 80 and 96 with 7 to 9 layers gain
+  0.030 to 0.047 at one seed each and differ among themselves by less
+  than one seed separates, so the width matters more than the shape's
+  details; a width of 112 with 7 layers, where the table is 78% of the
+  parameters, gains only 0.023. **measured here**, one seed per shape,
+  so the turn past 96 is a lean. And the same trade one size up, from a
+  width of 96 with 11 layers to 120 with 8 at 4.7M of usage footprint
+  and 46 tokens per parameter (171 entries per dimension), gains 0.005
+  on hand-written texts over three seeds and nothing on the held-out
+  part. **measured here**, three seeds, not shown. So the rank of the
+  head stops limiting somewhere between 256 and 171 entries per
+  dimension at these sizes and token counts, and the trade is a trait of
+  narrow models, whose table is a large share of the parameters, not a
+  rule for large ones.
+- At a width of 96 with 16,384 entries (171 per dimension), a head whose
+  rank is not bound by the width learns faster early and ends where the
+  plain head ends: a mixture of four softmaxes leads by 0.031 nats of
+  validation loss after 384 of about 820 updates, then ends at -0.006
+  bits per byte on the corpus's held-out part and +0.004 on hand-written
+  texts, both within the spread between seeds, for twice the training
+  FLOPs; a rank lift that costs nothing (sigsoftmax) gains nothing at
+  any point. The plain head uses 90.5 of its 96 dimensions (effective
+  rank of its table). **measured here**, one seed each, about 100M
+  tokens. So at this ratio and this length of training the output's rank
+  does not bind the final loss, while more directions reached per update
+  speed the early learning, as the gradient bottleneck predicts.
+  **hypothesis** for the reading; it predicts a lead that lasts longer
+  in a shorter training or at a larger ratio of entries per dimension.
+- A trained head uses nearly all its width at both 171 and 256 entries
+  per dimension: effective ranks (the exponential of the entropy of the
+  normalized singular values) of 60.1 of 64 and 90.4 of 96 for the head,
+  51.6 and 78.4 for the last hidden states, 45.3 and 67.4 for the
+  centred log-probabilities. **measured here**, one model per width, on
+  18 hand-written texts. A head with rank to spare would leave
+  dimensions unused, so this fits a saturated head without proving the
+  rank binds, and the trainings above say it does not bind the final
+  loss.
+- A head retrained on frozen hidden states cannot test the output's rank
+  unless it reads about as many tokens as the model did. A nonlinear
+  head of 16.8M parameters retrained on 4.4M tokens learned them by
+  heart and lost to the original head (6.15 against 5.24 nats on
+  held-out text at width 96); even a linear head of the original's
+  shape, retrained on the same tokens, lost (5.36). **measured here**,
+  one probe at each of widths 64 and 96. The control of such a probe is
+  read on a held-out part of the text the probe trained on, with the
+  model's own head frozen: read on text of another kind, even the linear
+  control lost for the shift alone (4.38 against 4.29 nats). A probe of
+  a part trained on far fewer tokens than the part's parameters measures
+  its overfitting, not what the part can express; the question is
+  answered by training the model with the changed head, as above.
+
+- The published rank under which quality drops, about 1,000, does not
+  transfer to small models trained briefly: every width from 64 to 256
+  with 16,384 entries sits under it, and at 64 to 96 the rank does not
+  bind the final loss. **hypothesis** for the reading past those widths.
+- Where the head's rank does not bind, the case for a smaller vocabulary is
+  its parameters, not its rank: at width 64 with 16,384 entries the shared
+  table holds about a third of the model, and a smaller table moves those
+  parameters into the body. **proved**, by counting; that the model gains
+  is a **hypothesis**.
 
 ## Evidence
 
@@ -165,6 +242,23 @@ in [size-and-tokens.md](size-and-tokens.md).
   95% and 82% at two seeds with one shared table
   ([vocabulary-tables.md](vocabulary-tables.md)). **measured here**
 
+### Measures of our own: width against depth at one footprint
+
+- Cobaye family at size 64 (`data/orders/cobaye.json`): 107M tokens,
+  peak rate 0.032, tied table of 16,384 entries, footprint cap 2,384,345
+  (the square root of held times active parameters). Width 64, 11
+  layers, 32 experts: 2.3151, 2.2907, 2.3089 bits per byte on
+  hand-written texts at seeds 195936478, 1, 2. Width 80, 8 layers, 20
+  experts: 2.2677, 2.2852, 2.2834. At seeds 3 and 4: 2.2998 and 2.3034
+  against 2.2734 and 2.2882. At seed 195936478 only: width 80 with 9
+  layers 2.2717, width 96 with 7 layers 2.2733 and with 8 layers 2.2848,
+  width 112 with 7 layers 2.2918.
+- Cobaye family at size 96 (4.7M of usage footprint, 214M tokens, cap
+  4,666,411), `96-w120-l8-lr3.2e-2` (width 120, 8 layers, 28 experts,
+  footprint 4,584,854) against `96-lr3.2e-2` at seeds 195936478, 1, 2:
+  hand-written +0.0011, -0.0049, -0.0123; held-out +0.0003, +0.0014,
+  +0.0120.
+
 ## Open
 
 - **The floor as a function of the vocabulary.** No source crosses width
@@ -178,6 +272,40 @@ in [size-and-tokens.md](size-and-tokens.md).
 - Whether more training tokens, or more updates, lift a model that is under
   the floor, as the gradient bottleneck predicts.
 - Whether a head of higher rank than the width (a mixture of heads, or a
-  factorized output) moves the floor.
+  factorized output) moves the floor: at 171 entries per dimension it
+  speeds the early learning and not the final loss; untested at the
+  ratios where models fail to copy (256 and more).
 - How the floor moves with depth: depth helps copying, and does not lift the
   limit on the output's rank.
+- **The width-for-depth trade under 128 entries per dimension.** The
+  relation above predicts no gain there, since the gain is already gone
+  at 171. A trial of width 160 with 8 layers against 128 with 11, at
+  9.2M parameters, 16,384 entries and equal footprint, would test it.
+- **The rank at widths of 112 to 256, and in longer trainings.**
+- Whether a head without the rank limit that adds no parameter
+  (sigsoftmax) gains at a width of 64 (256 entries per dimension), where the
+  limit is tighter than at 96, the only width measured. Predicted 0 to
+  0.025 bits per byte better.
+- Whether the first added facet of a mixture of softmaxes does most of the
+  work, since it already takes the rank from d to about 2d: untested, and
+  moot until a ratio of entries per dimension where four facets show a
+  gain.
+- **The size of the vocabulary at about 1M parameters.** At width 32
+  with 16,384 entries (512 per dimension) the table is 48% of the
+  parameters, and the size should move more than the merge algorithm
+  does, whose published gains are small against it (*SuperBPE*, 2025,
+  arXiv 2503.13423, **unchecked**). **hypothesis**. Doubt: the source
+  was read as lowering bits per byte at 680M, while at 8B its bits per
+  byte stand level with BPE's
+  ([pre-tokenization.md](pre-tokenization.md)); its table by size would
+  say what it gains in the small regime. A trial compares 4,096, 16,384
+  and 65,536 entries at equal bytes read, each tokenizer learned from
+  the same data. Predicted: 4,096 gains on the cost-adjusted score
+  (1.09M to 0.70M parameters, about 0.06) and loses less than that in
+  bits per byte; 65,536 loses on both. Refuted if 4,096 loses over 0.06
+  bits per byte.
+- Large released models of 2026 keep vocabularies of 200,000 and more, and
+  one design at 0.3B parameters with 65,536 entries is reported to choose
+  tokenizer and architecture together (*MNN-Pocket-0.3B*, arXiv
+  2611.12311, a third party's report, unread). All **unchecked**; none
+  measures what a model of about 1M parameters wants.

@@ -11,8 +11,8 @@ attention's choice of tokens, the routed experts' grouped products
 a replay is kept apart from the graph's memory, which the next replay
 writes over:
 
-    losses     the two sums, and each weighted pass's when asked, come back
-               as copies
+    losses     the two sums (three with Future Summary Prediction's bags),
+               and each weighted pass's when asked, come back as copies
     gradients  a parameter takes a copy of its first gradient of an update
                (model.py's _kept), and adds the later windows' to it
     counts     each routed layer's balancing histogram is one tensor kept
@@ -25,7 +25,7 @@ counts they add are taken back, so balancing counts that window once.
 Recording again, for another shape or another set of parameters that
 train, drops the graphs of the shape before and their memory, and so does
 drop, which training calls before it measures the memory a new stage's
-passes may take.
+passes may take, and before an evaluation, whose passes run as they are.
 
 Open to review: the graphs' memory is held between windows, as large as
 one pass's peak; a pass whose shape changes every window (none in
@@ -48,8 +48,8 @@ class _Pass(nn.Module):
         super().__init__()
         self.model, self.by_pass = model, by_pass
 
-    def forward(self, idx, next_tokens, targets, targets_after):
-        return self.model.losses(idx, next_tokens, (targets, targets_after), by_pass=self.by_pass)
+    def forward(self, idx, next_tokens, *targets):
+        return self.model.losses(idx, next_tokens, targets, by_pass=self.by_pass)
 
 
 class WindowGraphs:
@@ -62,7 +62,8 @@ class WindowGraphs:
         self.counts = {}  # each routed layer's Experts -> the histogram the replays add to
 
     def losses(self, idx, next_tokens, targets, by_pass=False):
-        """The model's two summed losses over windows idx, and with by_pass
+        """The model's summed losses over windows idx (two, or three with
+        bags of coming tokens in targets), and with by_pass
         each weighted pass's next-token one (as WPT.losses), through the
         graphs of their shape, recorded first if needed."""
         inputs = (idx, next_tokens, *targets)
@@ -76,7 +77,8 @@ class WindowGraphs:
 
     def drop(self):
         """Lets the recorded graphs go, with the memory they hold, as
-        recording another shape does: the next pass records again."""
+        recording another shape does: the next pass records again. Whether the
+        graphs' private memory pools all come back to the GPU is not verified."""
         self.key, self.graphed, self.counts = None, None, {}
         gc.collect()  # the recorded callables hold themselves in cycles: only the collector frees them
         torch.cuda.empty_cache()  # the graphs before and the memory the passes before kept go back to the GPU
@@ -84,7 +86,7 @@ class WindowGraphs:
     def _record(self, inputs, by_pass):
         self.drop()
         held = {}
-        for layer in self.model.layers:
+        for layer in self.model.every_layer():
             experts = layer.experts
             if not experts.hashed:
                 held[experts] = experts.histogram

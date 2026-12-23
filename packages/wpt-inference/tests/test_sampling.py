@@ -76,6 +76,21 @@ def test_rows_written_through_the_cache_get_the_tokens_the_whole_text_gives(rout
         assert differ is None or first is not None, "a token differs although every route is the whole text's"
 
 
+def test_a_model_with_table_bands_writes_from_the_whole_vocabulary():
+    # wpt_model.bands: the rarer half of the ids has rows of its own band; at temperature 1 a random model draws
+    # from both halves, the same tokens again from the same seed
+    torch.manual_seed(0)
+    model = WPT(dataclasses.replace(CONFIG, tied_tables=True, table_bands=(0.5,), table_factor=4)).eval()
+
+    def draw(seed):
+        return list(sample_tokens(model, [1, 2, 3], max_new_tokens=40, temperature=1.0, top_k=None,
+                                  generator=torch.Generator().manual_seed(seed)))
+
+    tokens = draw(7)
+    assert tokens == draw(7) and len(tokens) == 40
+    assert min(tokens) < 25 <= max(tokens) < 50
+
+
 class Recorded(Writer):
     """A writer that keeps the scores each row's tokens are drawn from, by
     the place in the row's text of the token drawn."""
@@ -373,3 +388,31 @@ def test_the_scheduler_verifies_drafts_while_they_pay_for_their_pass():
     assert schedule([[0.9, 0.9, 0.9, 0.1, 0.1], [0.5, 0.5, 0.5, 0.5, 0.5]], [5, 1], costs) == [2, 1]
     assert schedule([[0.99] * 5, [0.99] * 5], [5, 5], costs) == [5, 5]
     assert schedule([[0.9] * 5], [0], costs) == [0]
+
+
+@pytest.mark.parametrize("feedback", ["off", "soft", "fused", None])
+def test_a_model_with_latent_feedback_reads_each_written_token_from_the_state_of_the_one_before(feedback):
+    # the prompt but its last token read plain ("soft") or twice ("fused"), then each token from the cache's top
+    # state of the token before it; "off" reads every token plain; None is "fused" for a model with feedback
+    torch.manual_seed(0)
+    model = WPT(dataclasses.replace(CONFIG, feedback=True)).eval()
+    prompt = [3, 14, 15, 9, 26, 5]
+
+    def greedy(prompt_reading, token_reading):
+        cache, written = model.new_cache(1), []
+        model.extend(torch.tensor([prompt[:-1]]), cache, **prompt_reading)
+        token = prompt[-1]
+        for _ in range(8):
+            scores, _ = model.extend(torch.tensor([[token]]), cache, **token_reading)
+            token = int(scores[0, -1].argmax())
+            written.append(token)
+        return written
+
+    fed = {"feedback": "token"}
+    expected = {"off": greedy({}, {}), "soft": greedy({}, fed), "fused": greedy({"feedback": "prompt"}, fed)}
+    expected[None] = expected["fused"]
+    assert expected["off"] != expected["soft"] != expected["fused"]
+    writer = Writer(model, prompt, top_k=1, feedback=feedback)
+    assert [writer.write({}, {0: 1})[0][0] for _ in range(8)] == expected[feedback]
+    with pytest.raises(ValueError, match="no latent feedback"):
+        Writer(wpt(), prompt, feedback="soft")

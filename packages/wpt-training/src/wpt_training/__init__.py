@@ -36,7 +36,9 @@ process, slices across processes, slices in segments), evaluation,
 checkpoints (in a folder, or anywhere a Checkpoint subclass saves them),
 the FLOPs a step spends as its method counts them, the energy its devices
 spend as their hardware measures it (energy.py), the points of its curve
-(Options.points_every),
+(Options.points_every), the observations of the model's inside and each
+part's gradient and update norms (Options.observe_every: wpt_observe,
+norms.py),
 resuming, stopping cleanly on a signal or at a run's limit (Limit), and the step's telemetry. The
 batches and the random draws of an update are seeded by the seeds and the
 update only, so the same settings train the same way on any number of

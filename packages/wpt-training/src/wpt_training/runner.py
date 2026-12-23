@@ -14,15 +14,23 @@ from pathlib import Path
 
 import torch
 
+from wpt_observe import observe
 from wpt_telemetry import RecordError, Telemetry
 from wic_utils.lines import WARNING, say
 
 from . import energy as energy_meters
+from . import memory
+from .norms import PartNorms
 from .plugins import Environment, PluginError, Run, TextMethod
 from .profiling import profiled
 from .states import load_state, save_state
 
 CHECKPOINT = "checkpoint.safetensors"
+OBSERVED = 8  # windows an observation reads at most (Options.observe_every)
+OBSERVED_TOKENS = 32768  # and the tokens of those windows, which it reads in one pass: fewer long windows, never none
+# seconds the log may go without a line while the work goes on: a queue stops a run whose log is silent for long
+# (scripts/run_queue.py, 20 minutes), and a stage's updates, or the measure of its memory, can take longer than that
+PROGRESS = 300
 
 
 class SettingsMismatch(Exception):
@@ -116,7 +124,13 @@ class Options:
     chooses), recompute_asked (with automatic, each stage recomputes or
     keeps every activation as model.recompute and recompute_from say, and
     chooses only the rest), points_every (with a train() given points, hand
-    it the weights every N updates and after the step's last; 0 never)."""
+    it the weights every N updates and after the step's last; 0 never),
+    observe_every (observe the model every N updates, on the main process,
+    with every wpt_observe set on at most OBSERVED of the environment's
+    fixed windows (Environment.observed), of OBSERVED_TOKENS tokens in
+    all unless one window alone is longer, and record each part's gradient
+    and update norms every update (norms.py); 0 neither. An observation that
+    fails is skipped, and the step goes on; observing changes no weight)."""
     checkpoint_every: int = 0
     segment: int = 0
     profile_update: int = 0
@@ -125,6 +139,7 @@ class Options:
     micro_batch: int = 0
     recompute_asked: bool = False
     points_every: int = 0
+    observe_every: int = 0
 
 
 @dataclass(frozen=True)
@@ -243,8 +258,9 @@ def train(model, strategy, step, method, environment, seed: int, number: int, op
     the same way.
 
     telemetry (a wpt_telemetry.Telemetry) records, from the main process,
-    every update (its loss, its duration, the learning rates), every
-    evaluation, checkpoint, resume and stop. When the record breaks
+    every update (its loss, its duration, the learning rates, and with
+    options.observe_every each part's gradient and update norms), every
+    evaluation, observation, checkpoint, resume and stop. When the record breaks
     (RecordError from a call, log included, or a send refused in the
     background, which arrives as a stop signal), the update goes on
     unrecorded; then every process saves the checkpoint, when the run keeps
@@ -319,23 +335,24 @@ def _part(model, method, stage, strategy) -> int:
 
 
 def _automatic(model, method, environment, optimizer, stage, index, options, strategy, record,
-               asked=None) -> tuple[bool, int, int, str]:
+               asked=None, progress=None, given_up=()) -> tuple[bool, int, int, str, tuple]:
     """How a stage runs its passes, left to the runner (Options.automatic):
     (whether it recomputes its layers, as asked when the run asks for it,
     the windows per pass the rule chose in place of the process's whole
     share, else 0, the segment's length, the options' or the rule's, 0 for
-    whole windows, the log's words). From a measure of the device's memory
+    whole windows, the log's words, the pass chosen as (its tokens, whether
+    it recomputes)). From a measure of the device's memory
     (memory.py), one choice for every process: each part of it as the
     process with the least memory left chose it. ValueError when no pass
-    fits."""
-    from . import memory
-
+    fits. progress: what the measure says as it goes (memory.measure).
+    given_up: the passes that ran out of memory in training, which the
+    rule does not choose again (memory.measure)."""
     found = memory.reader(strategy.device)
     way = "the layers recomputed" if asked else "every activation kept"
     if stage.block_size is None and stage.longest is None:
-        return bool(asked), 0, options.segment, f"{way}: its examples have no fixed length to measure the memory of"
+        return bool(asked), 0, options.segment, f"{way}: its examples have no fixed length to measure the memory of", None
     if found is None or not hasattr(model, "carried"):
-        return bool(asked), 0, options.segment, f"{way}: nothing measures the memory of {strategy.device.type}"
+        return bool(asked), 0, options.segment, f"{way}: nothing measures the memory of {strategy.device.type}", None
     split = strategy.splits_windows
     # examples of no fixed length are foreseen as long as the longest
     length = stage.block_size // strategy.world_size if split else stage.block_size or stage.longest
@@ -343,7 +360,9 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
     # an environment that cannot take another number of windows per pass keeps its own
     windows = options.micro_batch or (0 if hasattr(environment, "per_pass") else share)
     own = memory.measure(model, optimizer.optimizer, share, length, found, windows, options.segment,
-                         _part(model, method, stage, strategy), asked)
+                         _part(model, method, stage, strategy), asked, getattr(method, "deepest", 1),
+                         None if progress is None else lambda text: progress(f"stage {index + 1}: {text}"),
+                         whole=not split and strategy.world_size == 1, given_up=given_up)
     choice = own
     if strategy.world_size > 1:  # every process runs the same way
         flags = torch.tensor([float(own.recompute), -float(own.windows), -float(own.segment or length),
@@ -360,14 +379,14 @@ def _automatic(model, method, environment, optimizer, stage, index, options, str
                  values={name: value if math.isfinite(value) else None for name, value in values.items()},
                  stage=index + 1, tokens=choice.tokens, recompute=choice.recompute, windows=choice.windows,
                  segment=options.segment or choice.segment, pass_tokens=choice.pass_tokens, fits=choice.fits,
-                 tried=len(choice.tried))
+                 tried=len(choice.tried), given_up=len(given_up))
     text = choice.text() + ("" if choice == own else "; another process has less memory left, and every process "
                                                      "runs the same way")
     if not choice.fits:
         raise ValueError(f"stage {index + 1}: {text}; nothing was started (--strategy split shares each window "
                          "between several GPUs)")
     return (choice.recompute, choice.windows if choice.windows < min(windows or share, share) else 0,
-            options.segment or choice.segment, text)
+            options.segment or choice.segment, text, (choice.pass_tokens, choice.recompute))
 
 
 def weights(state: dict) -> dict:
@@ -387,6 +406,7 @@ def _freeze(model, names) -> list:
 def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws, options, checkpoint, state,
           signature, log, record, save_last, stages, updates, balance, continued=None, limit=None, signals=None,
           recomputes=False, points=None):
+    log = _Paced(log)
     first_step, best_val, best_state, best_step, reached, skipped = 1, None, None, None, {}, 0
     flops = 0  # spent by the step's updates, over every process; None once an update's method counts none
     energy = {"joules": 0.0}  # spent before the meter opened: by the step before it stopped, when it resumes
@@ -411,6 +431,11 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
             log(f"{step.name}: continues the step before it from update {state['step']}")
 
     def evaluate(update):
+        # the graphs recorded for the training passes keep a pass's memory, which the evaluation's passes, run as
+        # they are, need: they go first, and the next training pass records them again
+        graphs = getattr(model, "graphs", None)
+        if graphs is not None and graphs.key is not None:
+            graphs.drop()
         model.eval()
         value = environment.evaluate(update, method, model, wrapped, strategy, segment)
         model.train()
@@ -425,23 +450,26 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                   and type(environment).after_update is Environment.after_update)
     pending = None  # the update whose bookkeeping waits for the next one's work to be queued
 
-    def _launched(update, stage, started, losses):
+    def _launched(update, stage, started, losses, measured):
         """What an update's bookkeeping needs, once its work is queued: its
-        loss on its way to the host, and a mark of the end of its work."""
+        loss and its parts' norms (measured, or None) on their way to the
+        host, and a mark of the end of its work."""
         rates = [group["lr"] for group in optimizer.optimizer.param_groups]
         if not deferrable:
-            return update, stage, started, rates, losses, None, flops
+            return update, stage, started, rates, losses, measured, None, flops
         host = method.batch_loss(losses).to("cpu", non_blocking=True)  # into page-locked memory on a GPU
+        if measured is not None:
+            measured = measured.to("cpu", non_blocking=True)
         done = None
         if host.device != losses[0].device and losses[0].is_cuda:
             done = torch.cuda.Event()
             done.record()
-        return update, stage, started, rates, [host], done, flops
+        return update, stage, started, rates, [host], measured, done, flops
 
     def _book(launched):
         """An update's loss and each weighed pass's, and its event: the
         bookkeeping of an update whose work is queued."""
-        update, stage, started, rates, losses, done, spent = launched
+        update, stage, started, rates, losses, measured, done, spent = launched
         if done is not None:
             done.synchronize()  # the update's work, and nothing queued after it
         train_loss = method.update_loss(losses, strategy)
@@ -449,15 +477,72 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
         environment.after_update(update, train_loss)
         record.event("training.step", values={"train_loss": train_loss, "seconds": time.monotonic() - started,
                                               **_by_pass("train_loss", train_passes),
-                                              **({} if spent is None else {"flops": spent})},
+                                              **({} if spent is None else {"flops": spent}),
+                                              **({} if measured is None else norms.values(measured))},
                      step=update, block_size=stage.block_size, learning_rates=rates)
         return train_loss, train_passes
+
+    def _observe(update, stage):
+        """The observation of update `update`, when the environment has windows to observe on."""
+        windows = environment.observed(update)
+        if windows is None:
+            return
+        graphs = getattr(model, "graphs", None)  # as for an evaluation: the pass needs the memory they keep
+        if graphs is not None and graphs.key is not None:
+            graphs.drop()
+        windows = windows[:max(1, min(OBSERVED, OBSERVED_TOKENS // windows.shape[1]))]
+        started = time.monotonic()
+        try:
+            found = observe(model, windows)
+        except Exception as error:  # a look inside never stops a training
+            why = f"{type(error).__name__}: {str(error).partition(chr(10))[0]}"
+        else:
+            record.event("training.observation", values={"seconds": time.monotonic() - started}, step=update,
+                         block_size=stage.block_size, windows=len(windows), sets=found)
+            return
+        memory.let_go(set())  # outside the except block: the error, and what its frames held, is gone
+        record.event("training.observation_skipped", step=update, block_size=stage.block_size,
+                     windows=len(windows), why=why)
+        log(f"{step.name}: update {update}: the observation of {len(windows)} windows of {windows.shape[1]:,} tokens "
+            f"was skipped, and the training goes on: {why}", WARNING)
 
     def _book_pending():
         nonlocal pending
         if pending is not None:
             launched, pending = pending, None
             _book(launched)
+
+    def _may_give_way() -> bool:
+        """Whether a training pass that ran out of memory can give way to a smaller one: not when the stage's
+        passes are left to the options, nor with several processes (the others wait for the one that failed,
+        and could not agree on another pass)."""
+        return current is not None and strategy.world_size == 1
+
+    def _smaller(update, index, why):
+        """After a training pass ran out of memory (why: the error's words): the stage goes on with the next
+        pass the rule foresees smaller (memory.measure's given_up), the update's passes begun undone.
+        ValueError when no pass is foreseen smaller. Called once the error is gone: its traceback holds
+        every tensor of the failed pass's frames, whose memory the rule must find free."""
+        nonlocal segment, current
+        stage = stages[index]
+        tokens, recompute = current
+        given_up.append((tokens, recompute))
+        optimizer.optimizer.zero_grad(set_to_none=True)  # the gradients of the passes done before it
+        method.drop_passes()  # and what the method kept of them
+        memory.let_go(set())
+        if getattr(model, "graphs", None) is not None:
+            model.graphs.drop()
+        asked = bool(getattr(model, "recompute", False)) if options.recompute_asked else None
+        model.recompute, windows, segment, chosen, current = _automatic(
+            model, method, environment, optimizer, stage, index, options, strategy, record, asked, log.progress,
+            tuple(given_up))
+        if windows:
+            environment.per_pass(index, windows)
+        record.event("training.out_of_memory", step=update, stage=index + 1, tokens=tokens, recompute=recompute,
+                     error=why)
+        log(f"{step.name}: stage {index + 1}: update {update}: a pass of {tokens:,} tokens "
+            + ("recomputing" if recompute else "with every activation kept")
+            + f" ran out of memory in training; the stage goes on smaller: {chosen}")
 
     def _update(update, index, first, last):
         """One update, and its evaluation when one is due; True when the optimizer says stop."""
@@ -472,37 +557,57 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                 environment.after_update(update, None)
                 record.event("training.skipped", step=update)
                 return False
-            losses, spent = [], 0
-            for a, examples in enumerate(passes):
-                # by the pass's place in the batch, so dropout does not depend on the number of processes
-                torch.manual_seed(_seed(*draws, "dropout", update, a * strategy.world_size + strategy.rank))
+            while True:
+                losses, spent = [], 0
+                try:
+                    for a, examples in enumerate(passes):
+                        # by the pass's place in the batch, so dropout does not depend on the number of processes
+                        torch.manual_seed(_seed(*draws, "dropout", update, a * strategy.world_size + strategy.rank))
 
-                def quiet(final, a=a):  # the update's gradients are shared at its very last backward pass
-                    return (contextlib.nullcontext() if final and a == len(passes) - 1
-                            else strategy.no_sync(wrapped))
-                losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
-                counted = method.compute(model, examples)
-                spent = None if counted is None or spent is None else spent + counted
+                        def quiet(final, a=a):  # the update's gradients are shared at its very last backward pass
+                            return (contextlib.nullcontext() if final and a == len(passes) - 1
+                                    else strategy.no_sync(wrapped))
+                        losses.append(method.learn(model, wrapped, examples, len(passes), strategy, segment, quiet))
+                        log.progress(f"update {update}: pass {a + 1} of {len(passes)} done")
+                        counted = method.compute(model, examples)
+                        spent = None if counted is None or spent is None else spent + counted
+                    break
+                except torch.OutOfMemoryError as error:
+                    if not _may_give_way():
+                        raise
+                    why = str(error).partition("\n")[0]
+                _smaller(update, index, why)  # outside the except block: the error and its frames are gone
+                passes = environment.batch(update, model, strategy)  # the update's batch, in smaller passes
             flops = None if spent is None or flops is None else flops + _summed(spent, strategy)
             strategy.synchronize(model)
+            if hasattr(model, "before_update"):  # the model's own, such as rows made from their parts
+                model.before_update()
             optimizer.before_update(update)
+            if norms is not None:
+                norms.before()
             optimizer.optimizer.step()
+            measured = None if norms is None else norms.after()
             optimizer.optimizer.zero_grad(set_to_none=True)
             if hasattr(model, "after_update"):  # the model's own updates, such as expert balancing
                 model.after_update(strategy.reduce, balance)
             optimizer.after_update(update, strategy.reduce)
             method.after_update(update)
-            launched = _launched(update, stage, started, losses)
+            launched = _launched(update, stage, started, losses, measured)
         finally:
             _book_pending()  # the update before this one, whose work came before this one's
         evaluates = environment.evaluates(update, first, last)
-        # not an update that evaluates, saves, ends its stage or is profiled, nor the one a limit measures from
-        if (deferrable and not evaluates and update != last and options.profile_update not in (update, update + 1)
+        observes = observing and update % options.observe_every == 0
+        # not an update that evaluates, observes, saves, ends its stage or is profiled, nor the one a limit measures
+        # from
+        if (deferrable and not evaluates and not observes and update != last
+                and options.profile_update not in (update, update + 1)
                 and not (keeps and update % options.checkpoint_every == 0)
                 and not (limit is not None and limit.started is None)):
             pending = launched
             return False
         train_loss, train_passes = _book(launched)
+        if observes:
+            _observe(update, stage)
 
         if evaluates:
             val_loss = evaluate(update)
@@ -540,7 +645,10 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
 
     keeps = checkpoint is not None and options.checkpoint_every > 0
     pointed = points is not None and options.points_every > 0
+    observing = options.observe_every > 0 and strategy.is_main
+    norms = PartNorms(model) if observing and hasattr(model, "parts") else None  # the model's own parts
     segment = options.segment  # of the stage running: the options', or what the stage chose (Options.automatic)
+    current, given_up = None, []  # the pass the rule chose for the stage (None: none), and those that ran out of memory
     model.train()
     t0 = time.time()
     last, update = first_step - 1, first_step
@@ -557,15 +665,16 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
                     and stage.block_size < options.recompute_from)
             if recomputes:
                 model.recompute = not kept
-            chosen, windows, segment = None, 0, options.segment
+            chosen, windows, segment, current, given_up = None, 0, options.segment, None, []
             if options.automatic:
                 # the measure counts what the device holds now: the graphs recorded for the stage before, which
                 # its first pass would drop, go first
                 if getattr(model, "graphs", None) is not None:
                     model.graphs.drop()
                 asked = bool(getattr(model, "recompute", False)) if options.recompute_asked else None
-                model.recompute, windows, segment, chosen = _automatic(model, method, environment, optimizer, stage,
-                                                                       index, options, strategy, record, asked)
+                model.recompute, windows, segment, chosen, current = _automatic(
+                    model, method, environment, optimizer, stage, index, options, strategy, record, asked,
+                    log.progress)
             log(f"{step.name}: "
                 + (f"stage {index + 1} of {len(stages)}: windows of {stage.block_size:,} tokens, "
                    if stage.block_size is not None else "")
@@ -643,6 +752,23 @@ def _loop(model, strategy, step, method, environment, optimizer, wrapped, draws,
     return trained
 
 
+class _Paced:
+    """The run's log, which knows when it last wrote a line."""
+
+    def __init__(self, log):
+        self.log, self.last = log, time.monotonic()
+
+    def __call__(self, text, *args):
+        self.last = time.monotonic()
+        self.log(text, *args)
+
+    def progress(self, text):
+        """Writes text when the log has had no line for PROGRESS seconds:
+        the work says it goes on, and a run that hangs still goes silent."""
+        if time.monotonic() - self.last >= PROGRESS:
+            self(text)
+
+
 def _summed(value: int, strategy) -> int:
     """value added up over every process."""
     if strategy.world_size == 1:
@@ -665,12 +791,17 @@ def _by_pass(name: str, losses: dict | None) -> dict:
 
 def _passes_line(train: dict | None, validation: dict | None) -> str:
     """Each weighed pass's training and validation losses for the log line,
-    empty when one pass alone is weighed."""
+    empty when one pass alone is weighed; a dash where a side records none
+    (latent feedback's updates run different passes, and record none in
+    training)."""
     if not train and not validation:
         return ""
     numbers = sorted({*(train or {}), *(validation or {})})
-    return "".join(f"pass {n} {(train or {}).get(n, float('nan')):.4f}/{(validation or {}).get(n, float('nan')):.4f}"
-                   " | " for n in numbers)
+
+    def value(losses, n):
+        return f"{losses[n]:.4f}" if n in (losses or {}) else "-"
+
+    return "".join(f"pass {n} {value(train, n)}/{value(validation, n)} | " for n in numbers)
 
 
 class _Unbroken:

@@ -5,10 +5,21 @@ The update rule is wpt_model.NorMuonAdamW over the model's optimizer_roles:
 NorMuon for matrix weights (DeepSeek-V4's hybrid Newton-Schulz steps, each
 output neuron normalized, updates of RMS 0.18, query and gate projections
 head by head, routed experts one by one), AdamW for the embedding, the
-output head, norms, the queries of Attention Residuals and attention sinks,
-both with cautious weight decay (only where the update and the weight have
-the same sign), and Adam at table_lr_factor times the rate, with no weight
-decay, for Engram's tables. Only the parameters the step trains are in it:
+output head, norms, the queries of Attention Residuals and attention sinks
+at vector_lr_factor times the rate, both with cautious weight decay (only
+where the update and the weight have the same sign), and Adam at
+table_lr_factor times the rate, with no weight decay, for Engram's
+tables. `neurons` false: plain Muon's update, the rows not normalized one by
+one; `cautious` false: the decay everywhere. `radial` "remove": MuonGS
+(arXiv 2610.37647), each matrix update's part along its matrix taken out
+after NorMuon's row normalization, and the matrices without decay unless
+`radial_decay` (the vectors keep theirs); "keep", the default, NorMuon's
+update as it is. `accumulate` true: each evaluation's line and record also
+give the rate the matrices accumulated (the sum of lr x 0.18 / RMS(W) over
+the updates: its mean, least and most over the matrices) and the RMS of all
+their weights, with or without the radial step, read from the optimizer's
+state, which a resumed step carries (wpt_model.optimizer).
+Only the parameters the step trains are in it:
 those of the parts it locks, and of the parts its method never reaches,
 are not.
 
@@ -58,6 +69,15 @@ toward "never stop early, memorizing is the only available mode". An early
 stop ends the stage: the next one starts, with its own count. A step
 without evaluations never stops early and keeps its last weights.
 
+Weight Scale Rebalancing (wpt_model.rebalance), when the model has
+rebalance: after every `rebalance_every` updates (default 1, the paper's
+every update), each pair's factors are pinned to their norm and the norms
+moved into the scales between them. `rebalance_rate` above 0 is the
+paper's constant C: each factor then trains at the rate its shape gives
+(C ||W||_F / d, converted to NorMuon's update) instead of lr, under the
+same schedule; 0, the default, keeps lr. Both are refused for a model
+without rebalance.
+
 lr and weight_decay default to Kimi Linear's smallest model (2.006e-3) and
 Moonlight (0.1); an order sets its own.
 """
@@ -67,19 +87,22 @@ import math
 import torch
 
 from wpt_model import NorMuonAdamW
+from wpt_model.optimizer import RADIAL
 
 from wpt_training import Optimizer, PluginError, Verdict
 
 SETTINGS = {
     "lr": 0.002, "weight_decay": 0.1, "momentum": 0.95,
     "beta1": 0.9, "beta2": 0.95, "eps": 1e-8,
-    "table_lr_factor": 5.0,
-    "schedule": "steps",
+    "table_lr_factor": 5.0, "vector_lr_factor": 1.0,
+    "schedule": "steps", "decay_from": 0.0,
     "warmup": 0.04, "first_drop": 0.8, "first_factor": 0.316, "second_drop": 0.9, "second_factor": 0.1,
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
+    "neurons": True, "cautious": True,
+    "rebalance_every": 1, "rebalance_rate": 0.0, "radial": "keep", "radial_decay": False, "accumulate": False,
 }
-SCHEDULES = ("steps", "constant")
+SCHEDULES = ("steps", "linear", "constant")
 
 
 def updates(share, of) -> int:
@@ -92,13 +115,23 @@ def check(settings):
         raise ValueError(f"schedule {settings['schedule']!r}: one of {', '.join(SCHEDULES)}")
     if settings["patience"] < 0:
         raise ValueError(f"patience {settings['patience']}: 0 (no early stop) or more evaluations")
+    if not 0 <= settings["decay_from"] < 1:
+        raise ValueError(f"decay_from {settings['decay_from']}: a share of the updates, from 0 to less than 1")
     for key in ("warmup", "average_every"):
         if not 0 < settings[key] <= 1:
             raise ValueError(f"{key} {settings[key]}: a share of the updates, above 0 and at most 1")
+    if settings["radial"] not in RADIAL:
+        raise ValueError(f"radial {settings['radial']!r}: one of {', '.join(RADIAL)}")
+    if settings["radial_decay"] and settings["radial"] != "remove":
+        raise ValueError("radial_decay: only with radial \"remove\", whose matrices otherwise do not decay")
     if settings["average_states"] < 0:
         raise ValueError(f"average_states {settings['average_states']}: 0 or more states")
     if not 0 <= settings["average_beta"] < 1:
         raise ValueError(f"average_beta {settings['average_beta']}: from 0 to less than 1")
+    if not (isinstance(settings["rebalance_every"], int) and settings["rebalance_every"] >= 1):
+        raise ValueError(f"rebalance_every {settings['rebalance_every']}: a number of updates, at least 1")
+    if settings["rebalance_rate"] < 0:
+        raise ValueError(f"rebalance_rate {settings['rebalance_rate']}: 0 (the order's rates) or the paper's C above 0")
     if settings["average_states"] and settings["patience"]:
         raise ValueError("average_states and patience: the average counts back from the step's last update, "
                          "which an early stop moves; set one of them to 0")
@@ -114,16 +147,32 @@ class ByPart(Optimizer):
         self.every = updates(settings["average_every"], run.steps)
         # the value of one reading: the learning rate times the weight decay times the updates stays the same
         self.weight_decay = settings["weight_decay"] / run.readings
+        self.rebalancing = getattr(getattr(model, "config", None), "rebalance", False)
+        if not self.rebalancing and (settings["rebalance_every"] != 1 or settings["rebalance_rate"]):
+            raise PluginError("by-part: rebalance_every and rebalance_rate rebalance a model with rebalance, "
+                              "and this model has none")
+        if self.rebalancing:
+            scales = model.optimizer_scales(settings["rebalance_rate"], settings["lr"])
+        else:
+            scales = model.optimizer_scales() if hasattr(model, "optimizer_scales") else None
         self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
-                                      settings["table_lr_factor"])
+                                      settings["table_lr_factor"], settings["vector_lr_factor"],
+                                      bool(settings["neurons"]), bool(settings["cautious"]), scales,
+                                      settings["radial"], bool(settings["radial_decay"]), bool(settings["accumulate"]))
         counts = self.optimizer.counts
         run.log(f"by-part: {counts['matrix']} NorMuon matrices, {counts['vector']} AdamW tensors, "
                 f"{counts['table']} Engram tables; schedule {settings['schedule']}"
-                + (f", warm-up {self.warmup:,} updates" if settings["schedule"] == "steps" else "")
+                + (f", warm-up {self.warmup:,} updates" if settings["schedule"] != "constant" else "")
                 + f"; weight decay {self.weight_decay:g}"
                 + (f" (weight_decay {settings['weight_decay']:g} over {run.readings} readings)"
-                   if run.readings > 1 else ""))
+                   if run.readings > 1 else "")
+                + (f"; rebalances every {settings['rebalance_every']} updates"
+                   + (f", factors at the rate of C {settings['rebalance_rate']:g}" if settings["rebalance_rate"] else "")
+                   if self.rebalancing else "")
+                + (f"; radial step on the matrices (MuonGS), "
+                   + ("their decay kept" if settings["radial_decay"] else "no decay on them")
+                   if settings["radial"] == "remove" else ""))
         self.oldest = None  # the update of the average's oldest state
         if settings["average_states"]:
             every = self.every
@@ -146,6 +195,9 @@ class ByPart(Optimizer):
             return 1.0
         if step <= self.warmup:
             return step / self.warmup
+        if s["schedule"] == "linear":
+            start = max(self.warmup, math.floor(s["decay_from"] * self.steps))  # the last update at the peak
+            return min(1.0, (self.steps + 1 - step) / (self.steps + 1 - start))
         if step > s["second_drop"] * self.steps:
             return s["second_factor"]
         if step > s["first_drop"] * self.steps:
@@ -157,6 +209,8 @@ class ByPart(Optimizer):
             group["lr"] = self.settings["lr"] * group["lr_factor"] * self.factor(step)
 
     def after_update(self, step, reduce):
+        if self.rebalancing and step % self.settings["rebalance_every"] == 0:
+            self.model.rebalance()
         if self.oldest is None or step < self.oldest or (self.steps - step) % self.every:
             return
         state = {name: t.detach() for name, t in self.model.state_dict().items() if t.is_floating_point()}
@@ -182,6 +236,10 @@ class ByPart(Optimizer):
 
     def evaluated(self, step, val_loss):
         note = f" | lr x{self.factor(step):.3f}"
+        accumulated = self.optimizer.accumulated()
+        if accumulated is not None:
+            note += (f" | C mean {accumulated['mean']:.4g} min {accumulated['min']:.4g} max {accumulated['max']:.4g}"
+                     f" | matrix RMS {accumulated['weight_rms']:.4g}")
         if self.oldest is not None:  # the step keeps the average
             return Verdict(best=False, stop=False, note=note)
         if self.min_improve is None:

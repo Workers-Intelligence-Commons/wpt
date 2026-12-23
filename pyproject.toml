@@ -47,6 +47,7 @@ depot = { workspace = true }
 depot-app = { workspace = true }
 wpt-orders = { workspace = true }
 wpt-model = { workspace = true }
+wpt-observe = { workspace = true }
 wpt-inference = { workspace = true }
 wpt-training = { workspace = true }
 wpt-utils = { workspace = true }

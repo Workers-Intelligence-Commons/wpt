@@ -168,7 +168,17 @@ the FLOPs spent up to them, and the model folder gets each as a model
 folder of its own in points/ (step<N>-update<U>, written by
 write_points), which wpt eval measures like any model. The points of this
 command's run only: a run continued by --resume after this command
-stopped keeps those made after it.
+stopped keeps those made after it. The points become model folders when the
+run writes its model folder: a run that stops before keeps none of them.
+--observe-every N (default 500) observes the model's inside every N
+updates of a step, with every set of wpt_observe, on fixed validation
+windows of the stage's length (fewer of them when they are long), and
+records each part's gradient and update norms every update: events
+training.observation and the values of training.step in the run's record.
+An observation that fails, for lack of memory or otherwise, is skipped with
+an event training.observation_skipped that says why, and the training goes
+on. It never changes what is learned; 0 turns both off. What it costs in
+training time has not been measured.
 After a crash, every process on the gpu worker starts again, up
 to --max-restarts times (default 3), and continues from the worker's own
 checkpoint; 0 starts no launcher there.
@@ -260,7 +270,8 @@ from pathlib import Path
 from freight import api as freight
 from wpt_inference import COSTS_FILE
 from wpt_inference.drafting import settings as drafter_settings
-from wpt_model import PARTS, WPT, ModelConfig, canonical_ids, save_drafter, save_model, weight_files, weight_hashes
+from wpt_model import (PARTS, WPT, ModelConfig, canonical_ids, save_drafter, spelling_grams, word_starts, save_model,
+                       weight_files, weight_hashes)
 from wpt_model.drafter import Drafter
 from wpt_model.kernels import FORMS, named_form
 from wpt_model.notice import CREDITS_NAME, WEIGHT_METADATA, write_documents
@@ -334,6 +345,9 @@ OPTIONS = [
                                    "step's result is kept on the dock when it ends"),
     ("points-every", int, 0, "keep the weights every N updates of a step and after its last, with the FLOPs spent "
                              "up to them, as model folders in the model folder's points/ (0: none)"),
+    ("observe-every", int, 500, "observe the model's inside every N updates of a step on fixed validation windows, "
+                                "and record each part's gradient and update norms every update, in the run's record "
+                                "(0: neither)"),
     ("segment", int, 0, "run a window longer than this many tokens as consecutive segments (with --strategy split, "
                         "each process's slice): the same training with less memory, each segment but the last run "
                         "twice (a multiple of 128; 0: whole windows)"),
@@ -429,6 +443,12 @@ def parse_args(argv=None, environ=None):
                              "those it compiles (the default); "
                              "--no-compile-cache compiles everything and sends nothing, the same training "
                              "(WPT_COMPILE_CACHE=1 or 0)")
+    parser.add_argument("--repeat", action=argparse.BooleanOptionalAction,
+                        default=switch(parser, environ, "WPT_REPEAT") is not False,
+                        help="every operation takes a form whose sums add in a fixed order, so the same order, seed "
+                             "and code on the same machine give the same weights bit for bit (the default); "
+                             "--no-repeat lets the GPU order them as it likes, faster, each run then rounding its "
+                             "own way (WPT_REPEAT=1 or 0)")
     parser.add_argument("--drafter", action=argparse.BooleanOptionalAction,
                         default=switch(parser, environ, "WPT_DRAFTER") is not False,
                         help="end the run by training the model's drafter for speculative decoding (the default); "
@@ -548,12 +568,13 @@ def _delivered(dock, given, data) -> dict | None:
     starts with given, None when none does: one made before the freight's
     current contract too, read only (wpt.old_deliveries), when it holds
     texts. ValueError when several do."""
-    found = [note for note in freight.deliveries_on(dock=dock)
+    notes = freight.deliveries_on(dock=dock)
+    found = [note for note in notes
              if roles.PRETRAIN in _part_names(note)
              and (str(note.get("id", "")).startswith(given) or str(note.get("key", "")).startswith(given))]
     if len(found) > 1:
         raise ValueError(f"{given!r} starts the ids or keys of {len(found)} corpus deliveries: give more of it")
-    return _record_of(dock, found[0], data) if found else None
+    return _record_of(dock, found[0], data, resources.vocabulary_key(data, dock, notes)) if found else None
 
 
 def _part_names(note) -> list[str]:
@@ -564,10 +585,9 @@ def _part_names(note) -> list[str]:
     return [part["name"] for part in resources.parts_of(note)]
 
 
-def _record_of(dock, note, data) -> dict:
+def _record_of(dock, note, data, named) -> dict:
     """A corpus delivery's note as training reads it, its texts made into tokens of the vocabulary the order's
-    data part names."""
-    named = resources.vocabulary_key(data, dock)
+    data part names, whose delivery's key is named (None: the dock holds none)."""
     vocabulary = None if named is None else freight.delivery(named, dock=dock)
     if vocabulary is None:
         said = (f"vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
@@ -581,10 +601,15 @@ def _record_of(dock, note, data) -> dict:
 
 def _snapshot_corpus(dock, data) -> dict:
     """The record of the corpus an order's data part asks for (find_corpus)."""
-    key = resources.corpus_key(data, dock)
+    # Known fault: without an id, only the delivery of exactly this request is found. A corpus built at a larger
+    # size of the family, whose start a smaller size could read, is not, nor one made by another version of the
+    # corpus job's code: the run is refused, and the id has to be given. A fix looks among the deliveries of the
+    # same snapshot, shares and vocabulary for one that holds at least total_tokens
+    named = resources.vocabulary_key(data, dock)
+    key = None if named is None else resources.corpus_key(data, dock, named)
     note = None if key is None else freight.delivery(key, dock=dock)
     if note is not None and not resources.reached(note):
-        return _record_of(dock, note, data)
+        return _record_of(dock, note, data, named)
     if note is not None:
         resources.forget_reached(dock, [note])
         raise InputError(f"corpus delivery {note['key']} of the order was reached by the erasures "
@@ -598,7 +623,7 @@ def _snapshot_corpus(dock, data) -> dict:
         return legacy
     vocabulary_said = (f"the vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
                        else f"its vocabulary learned on {data['vocabulary']['sample_bytes']:,} bytes")
-    if resources.vocabulary_key(data, dock) is None:
+    if named is None:
         missing = [f"no vocabulary {data['vocabulary']['sha256']}"]
     elif key is None:
         missing = ["no measure of the vocabulary's bytes per token, which sizes the corpus"]
@@ -1419,14 +1444,19 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     spec = {"task": "wpt-train", "files": files, "steps": order["steps"], "record": record,
             "model": asdict(model_config), "seed": order["seed"], "drafter": order["drafter"],
             "canonical": canonical_ids(tokenizer.decode, tokenizer.vocab_size).tolist(),
+            "word_starts": word_starts(tokenizer.decode, tokenizer.vocab_size).tolist(),
+            "merges": [list(merge) for merge in tokenizer.merges],  # rows made from their parts (table_parts)
+            **({"spelling": spelling_grams(tokenizer.decode, tokenizer.vocab_size,
+                                           model_config.spelling_buckets).tolist()} if model_config.spelling else {}),
             "tokens": {"end": Tokenizer.END, "turn_end": TURN_END}, "checkpoints": mode,
             "checkpoint": str(checkpoint), "join": telemetry.child_environment(live=False),
             "options": {"strategy": args.strategy, "processes": args.processes, "max_restarts": args.max_restarts,
                         "micro_batch": args.micro_batch, "checkpoint_every": args.checkpoint_every,
-                        "points_every": args.points_every,
+                        "points_every": args.points_every, "observe_every": args.observe_every,
                         "segment": args.segment, "stream": args.stream, "stream_shards": args.stream_shards,
                         "recompute": args.recompute, "recompute_from": args.recompute_from,
                         "compile": args.compile, "compile_cache": args.compile_cache, "resume": args.resume,
+                        "repeat": args.repeat,
                         "drafter": args.drafter,
                         "scheduler_costs": args.scheduler_costs, "kernels": args.kernels,
                         "stop_after_minutes": args.stop_after_minutes,
@@ -1533,6 +1563,8 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
         state = load_state(answers.run.files.path(answers.last_state), only=("model", "best_model"))
         answers.run.files.release(answers.last_state)
         model.load_state_dict(weights(state))
+        if not model.grown:  # its step grew it (ModelConfig.grow_from): the folder holds the whole model
+            model.set_grown()
         del state
         drafter = None
         if answers.finished["drafter"] is not None:

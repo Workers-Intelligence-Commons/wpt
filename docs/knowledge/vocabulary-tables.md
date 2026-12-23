@@ -40,17 +40,17 @@ is one run of the model with two tables and two of the model with one.
   82% of the tokens at two seeds, against 48%. The gap, 34 points at
   least, is well beyond the 13 points two seeds differ by on that test.
   **measured here**, three runs
-- Its gain in loss is not shown. Its first seed ends at a validation loss
-  of 2.79 against 2.85 for two tables, on the same windows, and stays
-  ahead at every update compared. Its second seed ends at 2.85 on windows
-  of its own, and the windows alone can move a loss by that much
+- Its gain in loss is not shown. Its first seed ends at a validation
+  loss of 2.79 against 2.85 for two tables, on the same windows, and
+  stays ahead at every update compared. Its second seed ends at 2.85 on
+  windows of its own, and the windows alone can move a loss by that much
   ([run-to-run-spread.md](run-to-run-spread.md)). **measured here**,
   three runs. The first seed's losses round to those of the model of
   74.5M with two tables and a lookup table in
   [lookup-memory.md](lookup-memory.md), 2.92 at update 8,000 and 2.79 at
-  the end; the two runs' logs give 2.9188 and 2.7932 for this model and
-  2.9172 and 2.7920 for that one, so two runs within 0.002, not one
-  figure copied.
+  the end; to four decimals they are 2.9188 and 2.7932 for this model
+  and 2.9172 and 2.7920 for that one, two different runs within 0.002 of
+  each other.
 - The model with one table also writes a number its context states more
   often at its first seed, 84% of the prompts in English against 18%. Its
   second run writes 45%, and that test moves by about 40 points between
@@ -81,6 +81,94 @@ is one run of the model with two tables and two of the model with one.
   the width. Sharing leaves the output's table whole, so the output keeps
   its rank, and a wider model raises that rank
   ([width-and-vocabulary.md](width-and-vocabulary.md)). **hypothesis**
+
+- **Half of a byte-pair vocabulary's entries carry under a tenth of the
+  tokens, and few entries are dead.** A vocabulary of 16,384 entries
+  learned on a sample of the same sources, read over 109M training
+  tokens: the rarest half of the learned entries carries 8.7% of the
+  tokens, the rarest quarter 2.7%; 0.2% are never seen and 1.9% are seen
+  at most 100 times. **measured here**, one vocabulary. Mechanism,
+  **proved** from how the vocabulary is learned: each merge joins the
+  most frequent pair left, so each later entry is rarer than the ones
+  before it, and the counts fall along the entries' order. So in a model
+  whose table holds half its parameters, the rare half of the entries
+  holds about a quarter of the parameters for a tenth of the text, each
+  of its rows trained by about 1,000 occurrences or fewer, against about
+  7,000 for an average row. Removing only the dead entries and the
+  merge stepping stones (*Picky BPE*, 2024, cited from memory) frees at
+  most about 2% of the table: the lever is the vocabulary's size, not
+  its cleaning.
+
+- Vocabularies are compared at equal bytes of training text, not equal
+  tokens, since a token holds a different number of bytes under each: each
+  model's token count is set from its vocabulary's bytes per token on the
+  training texts, and the loss is read in bits per byte. **proved**
+- **Narrower rows for the rarer half of the vocabulary lose.** Giving
+  those rows a quarter of the width, projected up, and the freed
+  parameters to the body (the shared feed-forward expert, 64 to 149
+  wide) at the same footprint costs 0.143 bits per byte on hand-written
+  texts and 0.123 on the corpus's held-out part, at width 64, about 2.9M
+  parameters, 16,384 entries, 20 tokens per parameter and 288 updates.
+  **measured here**, one seed per point of a factorial, a main effect
+  over 8 runs against 8 (error about 0.011). At width 128, 1,088
+  updates, the same change costs 0.035 and 0.031 (error about 0.003,
+  three reference seeds): the loss shrinks with width and keeps its
+  sign. Predicted: a gain of 0.02 to 0.05; found: a loss, so the
+  prediction is refuted in this regime. Confounds: a short training
+  whose loss stalls when the windows grow long, and the freed parameters
+  went to the shared expert alone. It agrees with rare tokens losing
+  most and gaining most from width
+  ([where-small-models-lose.md](where-small-models-lose.md)).
+- **In a small model the output head is most of what a generated token
+  computes with.** At width 64 with 16,384 entries it is 1.05M of 1.96M
+  active parameters. A head that scores a group of tokens first, then the
+  tokens of one group (hierarchical or adaptive softmax), with 2,048
+  frequent tokens first, reads about 250,000, so about 1.15M are active and
+  the footprint falls by a factor of 0.77, about 0.04 bits per byte of
+  cost-adjusted score if the loss does not move. **proved** for the count.
+  That the loss moves little is the published result (Grave et al., 2016,
+  arXiv 1609.04309, **unchecked**) and a **hypothesis** here.
+- **Starting a merged token's row from its parts' rows does almost
+  nothing once the model has read 100 tokens per parameter.** Each
+  learned row turned halfway from its random draw toward 0.8 · left +
+  0.6 · right of the two tokens its merge joins: hand-written texts
+  0.011 bits per byte better, at about 1M parameters, width 32 and a
+  vocabulary of 16,384, under one seed spread of a difference. **measured
+  here**, one seed. The start is washed out because every row is updated
+  thousands of times; where rows are seen rarely (fewer tokens per
+  parameter, a larger vocabulary against the text read) it should count
+  for more. **hypothesis**
+
+- **Holding the rare rows tied to the common ones for the first 30% of
+  training, then freeing them, gives no visible gain.** Rows 4,096 to
+  16,384 made from the first 4,096 for 30% of the updates: hand-written
+  texts +0.015, -0.008, -0.052 bits per byte on three seeds, mean -0.015,
+  under three seed spreads of a difference. **measured here**, at about
+  1M parameters, width 32, 100 tokens per parameter. The published
+  curriculum (*Scaling LLM Pre-training with Vocabulary Curriculum*, 2025,
+  arXiv 2502.17910, cited from memory, **unchecked**), which also reads and
+  predicts the smaller vocabulary in its first stage, is not tested by
+  this: here every token stayed in the input and the softmax, and only the
+  rows were tied.
+
+- **An input table generated from the token's index pays only past a
+  crossing in tokens read.** *Leviathan* replaces the input table by a
+  small network of the index written in three base-b digits, keeps a
+  whole head, and gains on one shared table 0.021 nats at 200M, 0.060 at
+  400M and 0.087 at 1.2B, almost all on tokens seen fewer than 1,000
+  times; but it starts behind and crosses the shared table only near 3B
+  tokens at 200M and 2.5B at 400M, and it holds a second V·d table.
+  **published, one source**, **unchecked**. So a model of a few million
+  parameters whose tables already outweigh its body, read on about 100M
+  tokens, would be judged before that crossing if the crossing stays
+  near a few billion tokens, and would pay a second table: predicted to
+  lose there, untested. **hypothesis**. Doubt: the crossing falls from
+  about 15 to about 6 tokens per parameter between the two sizes, so it
+  follows neither a fixed number of tokens nor a fixed ratio, and two
+  sizes do not say where it sits for a small model. What it suggests: a
+  shared table's cost falls on rare tokens, so a code of the index added
+  to the shared row, rather than replacing it, is the cheaper form to
+  test at small sizes. **hypothesis**
 
 ## Evidence
 
@@ -170,12 +258,12 @@ k = 12 gives 993 and 496; k = 37, with the further block counted, about
 
 Two models of width 256, 11 layers, 32 routed experts, a vocabulary of
 65,536 and no lookup memory, trained on the same 1.18B tokens with the
-same stages (windows of 2,048, 8,192 then 32,768 tokens, 8,990 updates of
-131,072 tokens), the same seed and the same optimizer, at commit
+same stages (windows of 2,048, 8,192 then 32,768 tokens, 8,990 updates
+of 131,072 tokens), the same seed and the same optimizer, at commit
 b7dca7b2f7. One has two tables (61.6M parameters, 19.1 tokens per
 parameter, RTX 5090), the other one shared table (44.8M, 26.3 tokens per
-parameter, RTX 5080 Laptop GPU). The model with one table was trained
-again with another seed ([run-to-run-spread.md](run-to-run-spread.md)).
+parameter, RTX 5080 Laptop GPU). The model with one table has a second
+seed ([run-to-run-spread.md](run-to-run-spread.md)).
 
 At the first seed, the model with one table has the lower validation loss
 at every update compared: 3.32 against 3.40 at update 5,400, the last on
@@ -184,13 +272,28 @@ windows of 2,048 tokens, 2.92 against 2.97 at 8,000, and 2.79 against
 sequence better, 95% of the tokens against 48%, on the 200 prompts of
 the `copying` test of `wpt eval`. It writes a number its context states
 in 84% of the prompts in English and 90% in French, against 18% and 38%;
-those values were measured on the processor, at commit 321bb02efa. Its
+those values were measured on the processor. Its
 second seed copies 82% of the tokens, writes the stated number in 45% and
 50% of the prompts, and ends at 2.85 on windows of its own.
 
 The gap in copying, 34 points at the weaker seed, is larger than the 13
 points the two seeds differ by. One run of the model with two tables
 cannot settle the gap in loss, 0.06.
+
+- **How the entries of a vocabulary are used** (the reference vocabulary
+  of the cobaye family, 16,384 entries, 15,871 learned, read on the
+  109,375,400 tokens order `0309` trained on): 30 learned entries never
+  seen, 112 at most 10 times, 296 at most 100, 2,736 at most 1,000; the
+  never-seen ones include line ends written `\r\n` that the corpus texts
+  do not hold, and mid-word pieces such as ` toget`; 3.359 bytes per
+  token on these texts. Doubt on those line ends: the job that learns a
+  vocabulary and the job that builds a corpus both read the texts as
+  held, neither converting line ends, so the entries may come from texts
+  the vocabulary's sample held and these tokens did not. Counting CR
+  bytes in the sample and in the corpus of one snapshot would settle it.
+
+- The start from the parts (cobaye `32-t100-parts`, order `0329`, one seed): 2.4938 bits per byte on hand-written texts
+  against `0309`'s 2.5047.
 
 ## Open
 
@@ -204,3 +307,35 @@ cannot settle the gap in loss, 0.06.
 - A sweep of vocabularies from 4,096 to 65,536 at an equal total of
   parameters and equal training bytes, with a measure per byte.
 - A head of higher rank at a width of 128 to 384 on real text.
+- **A code added to the shared row for rare tokens.** A shared table's cost
+  falls on rare tokens, so at a few million parameters adding to the input
+  row a code composed from the token's index, instead of a second whole
+  table, may collect part of what a generated input gains. A trial has to
+  show a gain on the tokens with high ids at equal footprint. One such
+  composed code, shared spellings by byte n-grams, gained nothing at about
+  46 tokens per parameter of footprint
+  ([learned-chunking.md](learned-chunking.md)). **hypothesis**
+- **A loss that spells the next token.** A head shared by every token,
+  which predicts the next token's characters from the hidden state, would
+  give rare rows a signal through their spelling. A trial has to lower the
+  loss on rare tokens at equal footprint. **hypothesis**
+- **Whether any start of the table pays.** A tied table can be started
+  from vectors learned on the corpus's co-occurrence counts. Bracket
+  first: start it from the trained table of another seed, every other
+  weight drawn as usual; no start built from counts should beat a table
+  already trained on the same corpus. A gain under 0.022 bits per byte
+  closes the idea between about 1M and 3M parameters and under 100
+  tokens per parameter; a large one says building the counts is worth
+  it, their compute counted in the training cost. **hypothesis**
+- **A hierarchical or adaptive head** on a small model: the loss at
+  equal data against the whole head, with a score whose active
+  parameters count only the share of the head read.
+- **The published vocabulary curriculum**: a first stage that reads and
+  predicts a smaller vocabulary, the inactive rows out of the softmax, then
+  the full one, against a reference reading the same bytes.
+- **Rows started from their parts at 10 to 20 tokens per parameter.** Its
+  gain at 100 tokens per parameter (0.011) reads as a gain of speed washed
+  out; at few tokens it has to pass the seed spread, else it is nothing.
+  **hypothesis**
+- Whether narrower rows for rare tokens still lose at more tokens per
+  parameter, or when the freed parameters widen the whole model.

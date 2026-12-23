@@ -84,7 +84,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "packages" / "wic-utils" / "src"))  # no library here
 from wic_utils.lines import ERROR, INFO, WARNING, say  # noqa: E402
 SOURCES = ["apps/wpt/src", *[f"packages/{name}/src" for name in (
-    "wpt-model", "wpt-training", "wpt-utils", "wic-utils", "dock", "wpt-telemetry", "wpt-orders", "wpt-tokenizer",
+    "wpt-model", "wpt-observe", "wpt-training", "wpt-utils", "wic-utils", "dock", "wpt-telemetry", "wpt-orders", "wpt-tokenizer",
     "wpt-inference", "depot", "wpt-worker", "wpt-agent")]]
 CHECKS = ["packages/wpt-model/tests/test_kernels.py", "packages/wpt-model/tests/test_triton_kernels.py",
           "packages/wpt-model/tests/test_tilelang_kernels.py",

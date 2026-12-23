@@ -1,10 +1,44 @@
-# How is a faster training code shown to train the same model?
+# What sets a training's speed, and how is faster code shown to train the same model?
 
-This file answers one question: what proof a change to the training code
-owes when it claims to make a run faster without changing the model the run
+This file answers one question about the speed of a training: what makes a
+run take more time than its arithmetic asks, and what proof a change owes
+when it claims to make a run faster without changing the model the run
 trains.
 
 ## Answer
+
+### What sets the time an update takes
+
+- **An operation that leaves a fused kernel can cost far more than its
+  arithmetic.** A fused kernel reads each input once and keeps what it
+  computes from it on the chip. Outside it, every intermediate value, one
+  per pair of positions or per position and entry of the vocabulary, is
+  written to memory and read back, so the arithmetic done per byte read
+  falls and the work waits on memory. **proved** for the mechanism. A
+  mixture of 4 softmaxes over 16,384 entries, twice the training FLOPs of
+  one softmax, took 15 times the reference's wall time on the unfused
+  path; on one batch, the same loss fused ran about 15 times faster with
+  about 15 times less memory at its peak. **measured here**, one run.
+- **A change to the attention weights pays or not by where it is
+  computed.** A gate, a bias or a probe on each weight, or another
+  normalization than softmax, ran about 20 times slower per update at
+  about 2M parameters outside its tables, where it left the fused
+  attention kernel. **measured here**, one run. Its arithmetic (about 1.8 times the training FLOPs
+  for a probe on every weight) is the floor of its cost only once it has a
+  fused kernel; written inside one, at most 2 times the reference per
+  update is predicted. **hypothesis**
+- So a slow variant is judged too costly only once its kernel is written.
+  Run on the slow path first, it serves to sort: it says whether the loss
+  it reaches is worth a kernel. **proved** from the two points above, for
+  the cost; the loss of the two paths is equal within rounding (below).
+- **A small model does not fill a large GPU.** A model of under 5M
+  parameters trained 1.4 times as fast on a desktop GPU about two classes
+  larger than a laptop's. **measured here**, one run. Its matrices hold
+  too little parallel work to keep the larger chip busy (**hypothesis**),
+  so for trials of small models, several smaller GPUs, one trial each,
+  give more than one large one.
+
+### What proof a faster code owes
 
 A change belongs to one of two kinds, and each kind has its own proof.
 
@@ -52,9 +86,29 @@ A change belongs to one of two kinds, and each kind has its own proof.
   by no more than a second seed of the unchanged code does, and the gap
   between the two codes grows over the updates until it reaches that
   spread, then stops growing.
+  One case agrees: a mixture-of-softmaxes head computed by a fused loss
+  in place of chunks in 32-bit floats trained to validation losses
+  within 0.011 and 0.009 nats of the unfused run after 96 and 192
+  updates (5.8202 against 5.8089, 4.9449 against 4.9363); the spread
+  of two seeds' validation loss so early is not measured, so the figures
+  fit the hypothesis without testing it. **measured here**, one run of
+  each (cobaye 96 on 107M tokens, `cobaye-0216` and `0220`).
 
 ## Evidence
 
+- The mixture head (cobaye 96, width 96, 16,384 entries, 4 facets, orders
+  `cobaye-0216` unfused and `0220` fused): wall time at
+  update 384 of 3,296 s against the reference's 220 s unfused, with chunks
+  of 4,096 tokens in 32-bit floats; on 16,384 tokens, 42 ms against 625
+  and 0.38 GiB at peak against 5.61.
+- The attention weights outside the kernel (a factorial of Parallax,
+  Softpick and a forget gate, one RTX 5080 Laptop GPU): 160 updates took
+  about 76 minutes, about 20 times the time per update of a run with none
+  of them. The 1.8 times the FLOPs is a count.
+- The larger GPU (row `96-lr3.2e-2`, seed 195936478): on an RTX 5090, 965 s
+  of training against 1,360 s on an RTX 5080 Laptop, and 673 s against
+  936 s once compilation is left out, 1.39 to 1.41 times as fast. Its
+  validation loss ended 0.011 nats from the laptop's, inside the spread.
 - That floating-point addition is not associative, and that the order of a
   sum therefore changes its last bits, is a property of the number format
   (IEEE 754), not a measure.
@@ -77,6 +131,14 @@ A change belongs to one of two kinds, and each kind has its own proof.
 
 ## Open
 
+- **The cost of the attention changes inside a fused kernel.** With a fused
+  kernel for each of Softpick, Parallax's probe and the forget gate, its
+  time per update against plain attention on the same model, read on one
+  device, tests the prediction of at most 2 times. More than 5 times would
+  mean the kernels are slow on their own.
+- **The size from which a large GPU is filled.** One order at widths that
+  double, timed on two GPUs, gives the width from which their ratio of
+  times reaches the ratio of their throughputs.
 - **The bound over a whole run.** Nothing here bounds how far two codes
   equal within rounding on one pass may drift apart over a run. A measure
   would train the same order several times with each code and compare the

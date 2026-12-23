@@ -105,6 +105,17 @@ def test_a_seed_given_on_the_command_line_trains_as_an_order_of_that_seed_and_is
         parse_args(["r", "--seed", "-1"], environ={})
 
 
+def test_observe_every_records_the_observations_and_the_parts_norms_in_the_run_s_record(built):
+    # the option reaches the gpu worker's runner: its events are in the run's record
+    main([built.order("watched", training=one_stage(3)), built.corpus_id, "--out", "watched", "--observe-every", "2"])
+    events = built.records("wpt train")[-1].events
+    [observed] = [event for event in events if event.get("name") == "training.observation"]
+    assert observed["attributes"]["step"] == 2 and observed["attributes"]["block_size"] == 16
+    assert {"attention", "lens"} <= set(observed["attributes"]["sets"])
+    steps = [event for event in events if event.get("name") == "training.step"]
+    assert len(steps) == 3 and all("gradient_norm_attention" in event["values"] for event in steps)
+
+
 @pytest.mark.drafter
 def test_a_order_with_one_vocabulary_table_trains_a_model_and_its_drafter(built, tmp_path):
     # tied_tables in the order's model: the run, its drafter (which reads the model's embedding and head)

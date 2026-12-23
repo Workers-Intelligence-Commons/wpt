@@ -194,7 +194,9 @@ def counted_in_bits(reading: Reading, vocab_size: int) -> tuple[np.ndarray, np.n
 
 def windows_of(length: int, block_size: int) -> list[tuple[int, int]]:
     """(start, end) of the windows of a text read as `length` tokens (END first): block_size + 1 tokens from 0,
-    block_size, ..., the last one shorter, each starting on the last token of the one before it."""
+    block_size, ..., the last one shorter, each starting on the last token of the one before it. A window after a
+    text's first starts mid-text, without END: a model that leans on END at position 0, as one trained with every
+    window opening on it does, loses more there."""
     return [(start, min(start + block_size + 1, length)) for start in range(0, length - 1, block_size)]
 
 

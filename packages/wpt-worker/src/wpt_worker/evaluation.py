@@ -10,7 +10,9 @@ wpt_model.kernels.FORMS, or None); the job decides the attention's form
 first, as wpt train's does, and a form that
 cannot work here ends it with exit code 2 and the reason on its standard
 error. It then downloads the files (checked against their sha256), loads the
-model on the machine's best device in eval mode, with no CUDA graph
+model with its weights rounded to the precision the spec names
+(spec["precision"], wpt_model.precision: the bits the model ships at) on
+the machine's best device in eval mode, with no CUDA graph
 recorded (unrecorded), tells the manager it is ready, and then answers
 until the manager ends it:
 
@@ -44,7 +46,7 @@ from pathlib import Path
 import torch
 from safetensors.torch import load_file
 
-from wpt_model import WPT, ModelConfig
+from wpt_model import WPT, ModelConfig, precision
 from wpt_model.kernels import KernelUnavailable, kernels
 from wpt_training.launch import REFUSED
 from wpt_utils.device import describe, keep_to_gpu_memory, select_device
@@ -305,6 +307,7 @@ def run(spec, link, work: Path) -> int:
     model = WPT(config)
     model.load_state_dict(state)
     del state
+    precision.quantized(model, spec.get("precision") or {})
     model = unrecorded(model.to(device))
     model.eval()
     where, done = describe(device), threading.Event()

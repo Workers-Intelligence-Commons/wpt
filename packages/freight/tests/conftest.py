@@ -3,6 +3,8 @@ dock, a freight home, and WALK, the code of the tests' requests. The tests
 run in the sandbox the machine offers: bwrap where it confines a program,
 else none."""
 
+# Known fault: three of these tests failed on Windows while they passed on Linux, and which ones was not recorded.
+# A fix starts by running them there
 from types import SimpleNamespace
 
 import pytest

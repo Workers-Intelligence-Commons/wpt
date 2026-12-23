@@ -34,6 +34,23 @@ def test_training_gives_the_same_vocabulary_whatever_the_document_order():
     assert Tokenizer.from_bytes(forward).to_bytes() == forward
 
 
+def test_a_vocabulary_cut_by_classes_keeps_its_rule_and_never_merges_across_a_class():
+    text = b"x = 2024; if (a->b) {\n    return 12345;\n}\n"
+    words = Tokenizer.train([text * 20], vocab_size=600)
+    classes = Tokenizer.train([text * 20], vocab_size=600, chunking="classes")
+    assert b"chunking" not in words.to_bytes()  # vocabularies learned before the rule keep their bytes
+    again = Tokenizer.from_bytes(classes.to_bytes())
+    assert again.chunking == "classes" and again.to_bytes() == classes.to_bytes()
+    ids = again.encode(text)
+    assert again.decode(ids) == text
+    pieces = [again.decode([one]) for one in ids]
+    assert all(len(piece) == 1 for piece in pieces if piece.strip().isdigit())  # every digit alone
+    kinds = [{"letter" if c.isalpha() else "digit" if c.isdigit() else "space" if c.isspace() else "mark"
+              for c in piece.decode()} - {"space"} for piece in pieces]
+    assert all(len(kind) <= 1 for kind in kinds)  # no token holds two classes
+    assert any(len(words.decode([one])) > 1 and b";" in words.decode([one]) for one in words.encode(text))
+
+
 def test_end_token_marks_documents_and_decodes_to_nothing():
     tokenizer = Tokenizer.train(DOCUMENTS, vocab_size=556)
     ids = tokenizer.encode(b"one") + [Tokenizer.END] + tokenizer.encode(b"two")

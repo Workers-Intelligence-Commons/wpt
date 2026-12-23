@@ -37,11 +37,35 @@ where it went silent.
 To test a line of runs, ask what happens to the second one when the first
 never ends. If it waits, the runs are not in the queue.
 
+A command takes the code that is there when it starts, not when it was
+queued. So the queue has a checkout of its own, tests and other work use
+another clone, and a command that must run given code names its commit. A
+command that syncs packages names the machine's dependency group, such as
+`uv sync --group cuda`, because a bare `uv sync` removes torch and every
+later run fails.
+
+## The machine is free before a run starts
+
+A training has the GPU to itself: check that nothing else holds its
+memory, and run nothing beside it, since a few hundred MiB held by
+another process can fail a run that fitted before. Check the free disk
+too, since a full disk loses what a run keeps without failing it. A
+machine busy with its owner's own job takes no other job, however low its
+priority, until the owner says it is free.
+
 ## While it runs
 
 Report progress from the log. A run that ended well prints `saved` and the
 model folder. A process that is gone without that line has failed: the end
 of the log says why.
+
+A run can be silent while it fetches what it needs, so look at what it is
+doing before stopping it. A file still being written may show a stale
+size, so read it. Read every ended run before ending a session, and on
+taking work over, read the queue's record first: nothing that reads
+results may depend on one session staying alive. Before trying to shorten
+runs, read from their records where the minutes go, since short runs may
+spend most of them before training starts.
 
 ## Stopping and resuming
 

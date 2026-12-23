@@ -153,11 +153,11 @@ def reached(note: dict) -> list[str]:
     return [one["id"] for one in note.get("erasures") or []]
 
 
-def bytes_per_token(data: dict, dock: str | None = None) -> float | None:
+def bytes_per_token(data: dict, dock: str | None = None, key: str | None = None) -> float | None:
     """How many bytes of plain text a token of the data section's vocabulary stands for: what its delivery
     measured, else the delivery of its measure_request on the dock, when no erasure reached it. None when the dock
-    holds neither, or not the vocabulary."""
-    key = vocabulary_key(data, dock)
+    holds neither, or not the vocabulary. key: the vocabulary's, when vocabulary_key already found it."""
+    key = key or vocabulary_key(data, dock)
     vocabulary = None if key is None else api.delivery(key, dock=dock)
     if vocabulary is None:
         return None
@@ -179,24 +179,27 @@ def _is_vocabulary(note: dict) -> bool:
             and isinstance((note.get("result") or {}).get("sha256"), str))
 
 
-def vocabulary_key(data: dict, dock: str | None = None) -> str | None:
+def vocabulary_key(data: dict, dock: str | None = None, notes: list[dict] | None = None) -> str | None:
     """The key of the delivery of a data section's vocabulary. A learned
     one's is worked out from the section alone. One named by its sha256 is
     a delivery of that vocabulary the dock holds that no erasure reached:
     one with a read log first, which a measure can take as its input, then
-    the one whose key comes first; None when the dock holds none."""
+    the one whose key comes first; None when the dock holds none. notes: the
+    dock's deliveries, when the caller has listed them (None: listed here)."""
     if not vocabulary_named(data):
         return api.key(vocabulary_request(data))
     sha256 = data["vocabulary"]["sha256"]
-    found = sorted((("reads" not in note), note["key"]) for note in api.deliveries_on(dock=dock)
+    found = sorted((("reads" not in note), note["key"])
+                   for note in (api.deliveries_on(dock=dock) if notes is None else notes)
                    if not reached(note) and _is_vocabulary(note) and vocabulary_result(note)["sha256"] == sha256)
     return found[0][1] if found else None
 
 
-def corpus_key(data: dict, dock: str | None = None) -> str | None:
+def corpus_key(data: dict, dock: str | None = None, vocabulary: str | None = None) -> str | None:
     """The key of the delivery of a data section's corpus, its sizes at the bytes per token of its vocabulary
-    (bytes_per_token); None when the dock holds no such measure."""
-    found = bytes_per_token(data, dock)
+    (bytes_per_token); None when the dock holds no such measure. vocabulary:
+    that vocabulary's key, when vocabulary_key already found it."""
+    found = bytes_per_token(data, dock, vocabulary)
     return None if found is None else api.key(corpus_request(data, found))
 
 

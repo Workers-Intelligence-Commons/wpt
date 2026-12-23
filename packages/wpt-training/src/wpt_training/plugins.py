@@ -180,6 +180,7 @@ class Method:
     processes' gradient exchange."""
 
     unreached: tuple = ()
+    deepest = 1  # the most passes of the model one training pass runs (latent feedback's): what memory.py probes
 
     def begin(self, model, environment, run, segment, strategy):
         """Called once before the step's first update, the step's Run known:
@@ -234,6 +235,10 @@ class Method:
         process calls it at the same point."""
         return None
 
+    def drop_passes(self):
+        """Forgets what learn kept over the passes of the update begun, such
+        as the sums pass_losses reads: the runner runs them again."""
+
     def state_dict(self) -> dict:
         """Everything a resumed step needs: tensors, numbers, strings, lists, dicts."""
         return {}
@@ -250,25 +255,45 @@ class TextMethod(Method):
     parts (parts.py), which need part_loss. A model whose config weighs
     several passes of its loop (wpt_model.ModelConfig.pass_weights) gives
     the weighted next-token loss, and each weighted pass's own, which
-    pass_losses gives."""
+    pass_losses gives. A model with Future Summary Prediction's head
+    (ModelConfig.future_summary) adds its loss at future_summary_weight
+    (future_summary.py), and trains whole windows only."""
 
     mtp_weight = 0.3  # DeepSeek-V3's first weight; a method may change it as training goes
     passes = ()  # the passes (from 0) whose next-token losses the model weighs, when it weighs several
     _shares = 1  # the processes each window is split across
+    _beyond = None  # with a model that has sentinels (ModelConfig.sentinels), its vocab_size: the first id not scored
     _sums = None  # {kind: each weighted pass's summed loss, then the tokens they cover} since pass_losses
+    _config = None  # the model's config, from begin: the model the losses are given may be wrapped (DDP)
 
     def begin(self, model, environment, run, segment, strategy):
-        from . import parts
+        from . import future_summary, parts
         parts.check(model, self, environment.stage_list, segment, strategy)
+        future_summary.set_weights(model, environment, run)
+        self._config = getattr(model, "config", None)
         self._shares = strategy.world_size if strategy.splits_windows else 1
         weights = getattr(getattr(model, "config", None), "pass_weights", (1,))
         weighed = tuple(number for number, weight in enumerate(weights) if weight > 0)
         self.passes, self._sums = (weighed if len(weighed) > 1 else ()), {}
+        config = getattr(model, "config", None)
+        self._beyond = config.vocab_size if getattr(config, "sentinels", 0) else None
+
+    def _scored(self, tokens):
+        """tokens as targets: a sentinel, an id from vocab_size on, as
+        IGNORED, which the loss leaves out (denoised windows, text-windows)."""
+        if self._beyond is None or tokens is None:
+            return tokens
+        from .learned import IGNORED
+        return tokens.masked_fill(tokens >= self._beyond, IGNORED)
 
     def _add(self, kind, each, tokens):
         """Adds each weighted pass's summed loss over tokens tokens to what pass_losses reads."""
         found = torch.cat([each.detach().double(), torch.tensor([tokens], dtype=torch.float64, device=each.device)])
         self._sums[kind] = found if kind not in self._sums else self._sums[kind] + found
+
+    def drop_passes(self):
+        if self._sums:
+            self._sums.pop("training", None)
 
     def pass_losses(self, kind, strategy):
         if not self.passes:
@@ -292,7 +317,8 @@ class TextMethod(Method):
         x, _ = examples
         rows, width = x.shape
         config = model.config
-        return rows * width * counts.compute_per_token(config.numbers(), config.vocab_size, width) // self._shares
+        numbers = model.running_numbers() if hasattr(model, "running_numbers") else config.numbers()  # as it runs now
+        return rows * width * counts.compute_per_token(numbers, config.vocab_size, width) // self._shares
 
     def batch_loss(self, losses) -> torch.Tensor:
         """This process's loss over its micro-batches, as a tensor where the
@@ -317,17 +343,42 @@ class TextMethod(Method):
         (parts.py): model computes the part where it sits in the windows;
         following is the token after y's last (B, 1), None at the windows'
         end; window is the windows' length. A method that defines its own
-        loss defines this too, or trains whole windows only."""
-        B, t = y.shape
-        targets = y[:, 1:] if following is None else torch.cat([y[:, 1:], following], 1)  # the token after next
-        # the model sums the two cross-entropies without holding every token's scores at once
-        if self.passes:
-            next_sum, ahead_sum, each = model(x, next_tokens=y, targets=(y, targets), by_pass=True)
+        loss defines this too, or trains whole windows only. A sentinel is
+        read (the multi-token prediction block reads y) and never scored
+        (_scored), and the sums still divide by every place of the windows,
+        so a denoised window weighs a little less than a plain one: its
+        sentinels' places count for nothing."""
+        B, t = y.shape[:2]  # y may hold bags of tokens (B, t, s), which the model reads as places (WPT.forward)
+        found = self._losses(model, x, y, following)
+        return self._share(model, found, B, window)
+
+    def _losses(self, model, x, y, following, record=True, **given):
+        """The model's summed losses of a part (part_loss's x, y,
+        following): the next-token one, the multi-token prediction one, and
+        Future Summary Prediction's when the model has its head; each
+        weighted pass's added to pass_losses unless record is false. given:
+        more of forward's arguments."""
+        from . import future_summary
+        B, t = y.shape[:2]
+        scored, following = self._scored(y), self._scored(following)
+        targets = scored[:, 1:] if following is None else torch.cat([scored[:, 1:], following], 1)  # after next
+        targets = (scored, targets) + future_summary.targets(self._config or getattr(model, "config", None), scored)
+        # the model sums the cross-entropies without holding every token's scores at once
+        if self.passes and record:
+            *found, each = model(x, next_tokens=y, targets=targets, by_pass=True, **given)
             if torch.is_grad_enabled():  # not the first run of a window in parts, which runs again with gradients
                 self._add("training", each, B * t)
-        else:
-            next_sum, ahead_sum = model(x, next_tokens=y, targets=(y, targets))
-        return next_sum / (B * window) + self.mtp_weight * ahead_sum / (B * (window - 1))
+            return found
+        return model(x, next_tokens=y, targets=targets, **given)
+
+    def _share(self, model, found, B, window):
+        """part_loss's share from _losses' sums."""
+        next_sum, ahead_sum = found[0], found[1]
+        loss = next_sum / (B * window) + self.mtp_weight * ahead_sum / (B * (window - 1))
+        if len(found) > 2:
+            from . import future_summary
+            loss = loss + future_summary.share(self._config or model.config, found[2], B, window)
+        return loss
 
     def validation_loss(self, model, x, y):
         """The next-token loss alone, which evaluations compare: the mean
@@ -538,6 +589,13 @@ class Environment:
 
     def evaluate(self, step, method, model, wrapped, strategy, segment) -> float:
         raise NotImplementedError
+
+    def observed(self, step):
+        """The windows of token ids (B, T) on this process's device that the
+        runner observes the model on after update `step` (Options.observe_every):
+        the same for every update of a stage, of its length; None for an
+        environment that has none."""
+        return None
 
     def state_dict(self) -> dict:
         return {}

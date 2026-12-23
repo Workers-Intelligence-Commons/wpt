@@ -28,6 +28,77 @@ loops at small sizes, and half against it.
   measure, the tokens (100M words at 97M) and, for the last, by experts,
   so they do not refute it either. One source training a grid of sizes by
   numbers of loops on one measure would settle it.
+- At about 1M parameters and 100 tokens per parameter, removing the
+  routed experts (26% of the parameters) costs 0.045 bits per byte and
+  removing the shared expert (about 7%) 0.033, so the shared expert is
+  worth about 3 times more per parameter, and about 1.7 times more per
+  share of the usage footprint it takes (the routed experts are 17% of
+  the footprint, the shared one about 7%); removing both costs 0.070,
+  close to the sum. **measured here**, one seed of each trial against a
+  reference of three seeds. Doubt: the seed spread of the reference on
+  these texts is about 0.024, so a difference of two runs spreads by
+  about 0.034, and these gaps are 1.0 to 2.1 times that: their direction
+  agrees with every removal measured at larger sizes, but none is shown
+  beyond seed noise. Two more seeds of each trial would settle it.
+- Routed experts that compute at a latent half the model's width are not
+  short of width: at a width of 96 and about 23 tokens per footprint
+  parameter, letting them work at the full width (1.26 times the
+  footprint) gains 0.006 bits per byte on hand-written texts and 0.007
+  on the held-out part, on or above the curve of loss against footprint
+  once the added parameters are paid. **measured here**, one run
+  (`cobaye-0202` against `0200`), a gap within the
+  spread between seeds. Their small worth per parameter held comes from
+  what they hold, mostly a memory keyed by the current token
+  ([lookup-memory.md](lookup-memory.md)), not from their width.
+  **hypothesis**
+- **Fewer experts at 2.9M parameters and 37 tokens per parameter.**
+  With 32 routed experts of which 4 act per token as the reference: 16
+  experts with 2 per token, the same active share, +0.009 bits per byte
+  on hand-written texts (one seed); 2 experts with 1 per token, almost a
+  dense layer, +0.020 on hand-written texts and +0.049 on the corpus's
+  held-out part for a footprint 22% smaller, so its cost-adjusted score
+  gains 0.017 (one seed); a near-dense layer at the reference's
+  footprint (2 routed experts, shared experts 176 wide in place of 64),
+  -0.0002 (one seed); that dense layer with two heads of 64 and no
+  token-after-next loss together, +0.010 (one seed). **measured here**,
+  each under one seed's noise (about 0.032 on hand-written texts and
+  0.07 on the held-out part at this rate). So at this size, as far as
+  one seed reads, the mixture and a dense layer of equal
+  footprint end alike on text outside the corpus, and the 30 experts
+  dropped from the smaller model cost it on the corpus's own held-out
+  text more than twice what they cost on text outside it. That they hold the
+  corpus's own facts and phrasings is a **hypothesis**, which agrees with
+  the memory reading above.
+- **Grouped experts at 2.9M**: the experts' latent of 32 cut into 2
+  slices of 16, each with 30 experts and its own choice of 4 (*Grouped
+  Mixture-of-Experts*, 2026, arXiv 2611.36205, read from its abstract,
+  which reaches the fine-grained mixture's loss with 1.79 times less
+  sparsity at 69B), at the same footprint: +0.007 over three seeds,
+  error 0.012, and +0.006 held-out. **measured here**, three seeds, no
+  gain. The mechanism, more combinations of experts per token at the
+  same compute, did not pay with slices 16 wide; that an expert reading
+  16 numbers tells too few things apart for the extra combinations to
+  matter is a **hypothesis**, which predicts a gain growing with the
+  slice's width.
+- What a loop is compared with decides its verdict. Kept at the same
+  parameters and given more compute, one loop over every layer of a
+  2.9M model gained nothing beyond one seed's noise (it lost 0.009 bits
+  per byte on hand-written texts, for 1.82 times the training compute). **measured here**, one run. Kept at the same
+  depth with fewer unique parameters, a model whose middle half loops 3
+  times beats a plain model of that depth with about half its
+  parameters, from 240M to 2B (*Hyperloop Transformers*, 2026, arXiv
+  2604.21254, read from summaries). **published, one source, unchecked**.
+  So a loop pays where parameters are the binding constraint and
+  compute is not, which is the regime of a model run at batch 1 on a
+  device whose weights do not fit in its caches. **hypothesis**
+- The premise that extra passes are free at use holds only while the
+  weights do not fit in the chip's last cache: writing a token at batch 1
+  does about 2 operations per weight read, far below the operations per
+  byte a device sustains, so a second pass over weights already read
+  costs little time. Once the weights fit in the cache, as a few-million
+  parameter model does, decoding is bound by compute and each pass costs
+  its full time; reading a prompt is compute-bound at any size, and each
+  loop repeats it. **proved**, from arithmetic intensity
 - At equal training compute, a model that loops with ordinary residual
   addition, each pass adding its change to what the passes before it
   left, loses to a deeper one, and loses more at small budgets. A loop is
@@ -121,7 +192,11 @@ loops at small sizes, and half against it.
   to 0.07. **published, one source**. With ordinary addition the rise is
   largest at the smallest size, 0.45 at 191M against 0.27 at 374M and 0.25
   at 1.4B, but the 191M model goes from 4 passes to 8 and the others from
-  2 to 4: size and the passes added change together, a confound.
+  2 to 4: size and the passes added change together, a confound. One
+  published result goes further on one ability: a looped model keeps
+  improving on chains of lookups out to ten passes (*Inkling 2 Mini*,
+  Thinking Machines, 2026). **published, one source, unchecked**, not
+  reproduced at 1.9M parameters, where later passes stay idle (below).
 - What a model can hold grows with its stored parameters, about 2 bits of
   knowledge per parameter, and does not grow with its passes; what loops
   add shows on reasoning, such as arithmetic. **published, agreed**. That a
@@ -218,8 +293,8 @@ loops at small sizes, and half against it.
 - More experts and more loops add up more than they replace each other:
   going from 8 to 16 experts, with 2 per token, gains 0.019 with 4 loops
   and 0.003 with 2, so the gain of experts grows with the loops.
-  **published, one source**. Doubt: the source's number of runs is not in
-  this file, and 0.003 is under the published spread between seeds.
+  **published, one source**. Doubt: the source's number of runs is not
+  known here, and 0.003 is under the published spread between seeds.
 - A token sent through P passes chooses k experts per layer at each pass,
   so it can use up to P·k distinct experts of a layer, against k without
   loop. **proved**, by counting. That loops let a token use more of the
@@ -254,6 +329,347 @@ loops at small sizes, and half against it.
   at a width of 256 and 56% at 512, since the rest grows 2.3 times for
   twice the width; going from 32 experts to 8 takes 32% off the body at
   256 and 42% at 512. **proved**, by counting, for those shapes
+
+- **A plain loop over a model's first layers, at half its depth, loses
+  to no loop at all.** A model of 6 layers whose first 3 run 3 times
+  without decay (12 layer applications, 78% of the reference's
+  parameters) read hand-written texts 0.066 bits per byte worse than the
+  same 6 layers run once, and 0.112 worse than the 11-layer reference, at
+  about 1M parameters, width 32 and 100 tokens per parameter. **measured
+  here**, one seed each; the gap to the 6 layers run once is about 2 seed
+  spreads of a difference, so its sign is likely and its size not
+  settled. It agrees with the drift bound above: with no decay, the
+  second and third passes see inputs the shared layers never saw in the
+  first, and the extra compute harms instead of helping. **refuted** as
+  the cause at this size: the same loop with each extra pass decayed
+  toward the loop's input by 1/4, Hyperloop's decay, read the same texts
+  0.007 worse than the plain loop (predicted 0.05 to 0.10 better), one
+  seed. So below about 1M parameters and width 32, a loop over the first
+  layers loses whether or not its passes drift, and the loss comes from
+  sharing itself: the looped first layer, or the shared weights' rate.
+  **measured here**, one seed each; the cause left is a **hypothesis**.
+- **A lower learning rate does not save that loop.** A shared weight
+  sums the gradients of its passes while a normalized update sets the
+  step per matrix, not per use, so its effective step on what one pass
+  computes is about P times a layer's own (**hypothesis**). The decayed
+  loop trained at a quarter of the rate read hand-written texts only
+  0.022 bits per byte better than at the full rate (predicted about 0.07,
+  refuted under 0.034), still about 0.10 worse than the deeper
+  reference, at about 1M parameters, width 32 and 100 tokens per
+  parameter. **measured here**, one seed; the whole model's rate moved,
+  not only the shared weights', a confound. So the rate is not what
+  makes a first-layers loop lose on text at that size.
+- **That loop's gap to the deeper model opens as training goes on; it
+  is not a slower learner that catches up.** In validation loss the
+  decayed loop led the 11-layer reference near a third of training
+  (-0.05 nats), then fell behind more and more, to +0.41 nats at the
+  end, already before the rate's drops; the half depth's gap, run once,
+  settled near +0.13. **measured here**, one seed each, at about 1M
+  parameters and 100 tokens per parameter. A model that only learns more
+  slowly closes its gap as it reads, so more tokens per parameter would
+  widen this gap, not close it (choices-by-size.md has the relation).
+- **On a task that needs depth, a loop gives back most of the depth it
+  replaces, even at about 300,000 parameters.** On 2-hop induction (8
+  symbols, 64 positions), 6 layers of width 32 reached 0.68 accuracy run
+  once, 0.95 with their first 3 run 3 times (0.93 with the decay of 1/4),
+  and 0.98 as 11 layers run once; the loop adds no parameter, the 11
+  layers 73% more. **measured here**, two seeds per arm, the best of three
+  rates each. So a loop that loses on text at that size does not lose by
+  a fault of looping: the text, at that size and 100 tokens per
+  parameter, asks less of sequential depth than of stored knowledge,
+  which a loop does not add. **hypothesis** for that last step.
+- **A looped model with a learned mix of residual sources and routed
+  experts is fragile at a high learning rate.** At the highest rate
+  tried, the looped arms collapsed on one seed of two, while the same
+  model run once, the deeper model, and the loop with one residual group
+  and hash-chosen experts trained on both. **measured here**, one task,
+  two seeds: a lead, not a law. The shared weights take the summed
+  gradient of every pass, so their effective step grows with the number
+  of passes, and a learned mix or a router amplifies a large step.
+  **hypothesis**
+- **Half the depth of a small model costs about what its footprint
+  saves.** Removing 5 of 11 layers (43% of the parameters outside the
+  vocabulary table, which stays) raised hand-written bits per byte by 0.046
+  and lowered the footprint term by 0.031, so the cost-adjusted score
+  moved by 0.001, at about 1M parameters and 100 tokens per parameter.
+  On three seeds, each against the reference of its own seed: bits per
+  byte +0.046, +0.049, +0.008 (mean +0.034), cost-adjusted +0.001,
+  +0.004, -0.037 (mean -0.011). **measured here**, three seeds. At 100
+  tokens per parameter the last layers of a small model are worth about
+  what they weigh, so depth there is a trade-off on the cost-adjusted
+  score, not a gain.
+
+- **On a cost-adjusted score, a loop can win only by keeping the depth
+  it runs and storing fewer layers, not by adding passes to the same
+  layers.** With the score bits per byte + 0.10·log2(footprint) +
+  0.02·log2(compute), a second pass over the same parameters doubles the
+  compute, so it must gain at least 0.02 bits per byte; the published
+  gains at equal parameters on perplexity are near 0.013 bits per byte
+  (8.16 to 7.90 perplexity at about 1B, arXiv 2502.17416, at an assumed
+  3.5 bytes per token). A loop that runs the same number of layer
+  applications from 40% of the non-table parameters (Loopback's shape)
+  saves 0.10·log2 of the footprint ratio, about 0.05 at about 1M
+  parameters where half the parameters are the table, and Loopback
+  loses no loss doing so at 191M. **proved**, the arithmetic; the gains
+  it uses are **published, one source** each. Measured at about 1M
+  parameters and 100 tokens per parameter, Loopback's shape (a prelude
+  layer, 2 layers run 3 times decayed toward its output, 4 layers once:
+  11 applications from 7 stored layers, 18% fewer parameters) saved
+  0.024 on the footprint term and lost 0.057 and 0.074 bits per byte on
+  hand-written texts, so the cost-adjusted score lost 0.033 and 0.049
+  (mean +0.041), against a prediction of -0.024 to +0.006. **measured
+  here**, two seeds. It also read 0.028 worse than the plain half depth,
+  which stores one layer fewer and runs 4 fewer applications: there the
+  shared applications did not buy what the stored layers they replace
+  gave.
+- **A loop adds computation, not storage.** Looped and plain models of 1M
+  to 40M parameters store about 2 bits per parameter alike, while the
+  looped one wins far on a task that composes stored facts (*Ouro*,
+  2025, arXiv 2510.25741, its capacity section, figures unchecked
+  here); every source that separates the two finds the knowledge
+  benchmarks follow the stored size and the reasoning ones gain from the
+  loop (arXiv 2502.17416, 2610.00673, 2604.21106). **published,
+  agreed**. Where text loss is bound by storage, as it should be at
+  about 0.5M parameters outside the table, a loop's gain on text is
+  small at best. **hypothesis** for that regime.
+- **A loop that loses at equal parameters is a fault of its shape, not of
+  looping.** Every published loop trained from scratch with ordinary
+  layers gains over the same layers run once (2502.17416, Parcae,
+  MoEUT at 44M), so the first-layers loop measured here, losing 0.066
+  against the same six layers run once, is an anomaly. What the published
+  working shapes have and that loop lacked: an unshared prelude whose output the passes
+  start from or are pulled back to, the input re-injected each pass, and
+  mixing weights of the residual stream kept apart for each pass
+  (Loopback's per-application queries, Hyperloop's per-loop embedding).
+  **hypothesis**, tested at about 1M parameters and 100 tokens per
+  parameter, where it did not hold: with a prelude and the decay toward
+  its output (Loopback), with Inkling's gate, and with the loop moved to
+  the middle, every loop that stores fewer layers than the reference
+  read hand-written texts 0.07 to 0.11 bits per byte worse, the middle
+  no better than the start (-0.010). **measured here**, one or two seeds
+  each. So at that size the published shapes do not rescue the loop,
+  which fits a loss bound by storage there. Measured
+  here for the mixing weights: with one plain residual stream the same
+  first-layers loop reads hand-written texts level with its six layers
+  run once (-0.001), where with Attention Residuals' mix shared across
+  passes it lost 0.066, at about 1M parameters and 100 tokens per
+  parameter, one seed each. A mix of earlier outputs learned once and
+  read by passes whose inputs differ is what broke the loop. **measured
+  here**
+  Doubt: elsewhere, a plain first-layers loop level with its six layers
+  run once on hand-written texts ended 0.06 nats per token under them
+  in validation loss on the corpus's own text (4.485 against 4.544, one
+  seed). Seeds would say whether a loop gains there.
+- **Routers shared between passes do not by themselves break a looped
+  mixture.** On its second pass a looped mixture of experts sends 25% to
+  53% of tokens to other experts than on its first, so the shared router
+  does choose anew at each pass, and such models still train and gain
+  (*Sparse Layers are Critical to Scaling Looped Language Models*, 2026,
+  arXiv 2605.09165). **published, one source**, **unchecked** (the
+  shares were read from a summary page).
+- **A loop with no input re-added and no decay between passes can stop
+  learning.** The whole six-layer model run twice, its second pass
+  reading only the first's output, stalled from a third of training and
+  ended 0.31 bits per byte behind the same layers run once. **measured
+  here**, one seed; the published sources report the same failure
+  without injection (arXiv 2604.21106, 2610.00673).
+- **Loop the middle of the stack, not its start or its end.** Every
+  shape that wins keeps unshared layers before and after the loop: a
+  quarter, a half looped, a quarter in *Inkling 2 Mini* (2026), 2 + 4 + 2
+  in *Recurrent depth* (arXiv 2502.05171), *Loopback* and *Hyperloop*;
+  *Mixture-of-Recursions* (arXiv 2507.10524) finds middle sharing with
+  unshared ends the best. In *Inkling 2 Mini*, looping the middle 12 of
+  24 layers is worth 1.5 to 1.9 times the compute of the plain model,
+  looping the last 12 only 1.2 to 1.4. **published, agreed** on the
+  shape; the multipliers **published, one source**. Mechanism, a
+  **hypothesis**: the first layers turn token ids into features and the
+  last ones turn features into a distribution over the vocabulary, each
+  a one-way change of kind, while the middle layers map a representation
+  to one of the same kind, so applying them again composes the same
+  operation; a loop over the first layers asks them to read both raw
+  embeddings and their own outputs. The first-layers loop measured here,
+  the one shape no source uses, is the one that lost.
+- **A loop should start as the plain model and open its passes as it
+  trains.** *Inkling 2 Mini*'s gate on the previous pass's message starts
+  closed, so each pass at first reads only the prelude's output; *Closing
+  the Loop* (arXiv 2610.00673) starts its mix 0.99 toward the input;
+  *Loopback*'s per-pass queries start at zero. Without such a start, the
+  later passes read inputs no layer was trained on: *Recurrent depth*'s
+  first runs collapsed or learned to ignore the loop, and a whole-model
+  loop with no injection, measured here, stalled. **published, agreed**, with one
+  measure here. Mechanism, **proved** at initialization: with the
+  message gated to zero, pass k reads exactly pass 1's input, so the
+  shared weights see one distribution of inputs and every pass gives the
+  plain model's output; the path between passes then opens only as fast
+  as the gradient finds it useful. Measured here at about 1M parameters,
+  width 32 and 100 tokens per parameter, Inkling's closed gate (each
+  pass from the prelude's output, the previous pass gated in per token)
+  read hand-written texts 0.039 bits per byte worse than a fixed decay
+  of 1/4 toward the prelude's output in the same layout (predicted 0.00
+  to 0.03 better; refuted), one seed. Its weights after 834 updates show
+  why the gate did not act as a soft mix: the gates' pre-activations
+  had an RMS of 4.5 to 5.5 for inputs of unit RMS, where tanh saturates,
+  so each coordinate ended as a hard switch that drops or doubles the
+  prelude's output and takes or subtracts the whole message. **measured
+  here**, one model. A gate whose pre-activation grows freely becomes a
+  binary switch; whether a bounded or slower-opening gate helps at that
+  size is not measured.
+- **Gates closed at the start open from the last pass.** With one gate
+  per pass, every gate at zero weights and three passes, only the last
+  pass's gate receives a gradient: what an earlier gate lets through
+  reaches the head only through the later one. So the passes join in
+  from the last to the first. **proved**, from the form. A short run may
+  end with its earlier passes near copies of the first. **hypothesis**
+- **What a pass hands the next needs a bounded scale.** A message built
+  from the previous pass's raw output can grow in norm pass after pass,
+  the drift that destabilizes loops (FERN, in *Eliminating Implicit
+  Clocks in Looped Language Models*). A mix of RMS-normalized sums, as
+  *Inkling 2 Mini* passes, is bounded whatever the number of passes.
+  **proved** for the bound of the normalized mix; that the raw form
+  drifts in a given model is a **hypothesis**.
+- **Each pass needs its own reading of the residual stream and its own
+  keys and values.** *Inkling 2 Mini* gives each looped layer its own
+  mixing queries and each pass its own keys, values and convolution
+  state; *Loopback* gives each application its own queries; *Hyperloop*
+  a per-loop embedding; *Ouro* loses 10 points when the prompt is read
+  with shared keys and values. Measured here, a mix shared by every pass
+  cost a first-layers loop 0.066 bits per byte, and taking the mix out
+  made it level. In Loopback's shape, removing each pass's own residual
+  sums (the passes sharing one set of mixing queries) cost 0.033 bits
+  per byte on hand-written texts, about one seed spread of a difference,
+  in the same direction. **published, agreed**, and **measured here**,
+  one seed each.
+  The parameters this needs are of the order of the width per layer and
+  per pass, negligible against the layers' matrices, so they cost
+  nothing on a footprint. **proved**, by counting.
+
+### On a task of chained lookups
+
+A text of pairs "node next", then questions that follow the chain for k
+hops, k from 1 to 6. It asks for serial depth and no stored knowledge.
+The regime of every statement here: width 64, 11 layers, residuals in 4
+streams, about 1.9M parameters, 4,000 updates, about 240 tokens per
+parameter, the loss on the final answer alone unless said, and the loop
+on 3 middle layers run 3 times unless said. "Reaches h hops" means exact
+on 1 to h. "Leaves the plateau" means learns at least part of the 1-hop
+question; training on this task jumps from chance to exact.
+
+- **A loop gives no more hops than the same model run once, for more
+  compute.** At the same seed it reaches as many hops or fewer in every
+  form tried but one, a loss on every pass, whose gain sits in the first
+  pass: a gain of training, not of looping at use. A loop of 3 layers run
+  3 times costs about 1.5 times the compute per token. **measured here**,
+  2 to 4 seeds per form. Doubt: one run without loop may have reached 4
+  hops (Evidence), which would take the exception away too.
+- **A loop over a residual of several streams must hand the streams over
+  whole.** A loop built as separate runs of the layers that each end in
+  one pool keeps 1/n of what n streams hold at every boundary. Handed
+  over whole is needed and not enough: a plain loop stays at chance
+  either way, and leaves it only with the streams whole and the rules of
+  a gated loop (a gate on the previous pass's message, gated reads of the
+  earlier sums with a normalized gate input, an anchor that normalizes
+  each pass's input). **measured here**, 1 to 5 seeds per form. Which of
+  the rules is needed is not known.
+- **Where the loop sits decides whether the model learns at all.** A loop
+  on layers 3 to 5, counted from 1, left the plateau in most runs; on
+  layers 8 to 10, which a model without loop repeats at the least cost
+  and which decode the answer (storage-and-flow.md), in 0 runs of 6, with
+  or without a drawn number of passes; on one layer (the 4th or the 7th)
+  or two (7th and 8th), in 0 runs of 6. The model without loop left it in
+  7 runs of 7. **measured here**. Mechanism, a **hypothesis**: the
+  decoding layers must turn what every pass gives them into an answer
+  while the middle has not found one, so nothing below them is pushed
+  toward the chain. How cheap a layer is to run twice in a trained model
+  does not say where a loop helps.
+- **Later passes change no answer because the first pass that is scored
+  sets the latest pass by which the answer must be ready, and nothing
+  rewards the passes after it.** With the number of passes drawn from 1
+  to 5, the answer is in pass 1 and 0 runs of 9 use the later passes.
+  Drawn from 5 to 10, the work is done by pass 4. A score of the final
+  answer after every pass puts it in pass 1. A number of passes lowered
+  to 1 during training moves it into pass 1. With a fixed number of
+  passes, no draw and only the last pass scored, it is spread: 3 runs of
+  3 that left the plateau at 3 passes used their later ones. It is a
+  latest date and not a target: 6 fixed passes finish by pass 2 to 5.
+  **measured here**, 1 to 9 runs of each way; the mechanism is a
+  **hypothesis**.
+- **A pass that changes no answer can still change its state a lot.** In
+  loops with idle later passes the step from pass 1 to pass 2 is 0.5 to
+  1.1 of the input's norm, and from pass 2 to pass 3 only 0.03 to 0.16.
+  The size of a pass's change does not tell whether it changes answers.
+  **measured here**, one look at each of several runs.
+- **A changed answer between passes is not a used pass when the model is
+  unsure.** In a loop with a score on every pass that had learned 1 hop
+  only in part (0.39 exact), 10 to 26% of the 1-hop answers changed from
+  pass to pass, while accuracy (0.39, 0.38, 0.37) and loss stayed level.
+  So the share of answers changed is read beside each pass's accuracy.
+  **measured here**, one run.
+- **A gate that can ignore a pass makes the loop trainable by letting it
+  be ignored.** In the gated loop that left the plateau, the gate on the
+  previous pass's message kept about 1.9 on a range of 0 to 2 and took
+  about 0 on average, at both later passes: the model answers in pass 1.
+  **measured here**, one run; that this is why the gates help is a
+  **hypothesis**.
+- **A gated, anchored loop trained at a drawn number of passes is stable
+  at other counts and gains nothing from them.** Run with 2, 3, 5 or 7
+  passes it gives the same answers, neither drifting nor collapsing.
+  **measured here**, 2 seeds.
+- **A drawn number of passes trades the use of the passes against
+  learning at all.** 4 runs of 5 with it left the plateau, 3 of 4 without
+  it (one of them partly), and the seed that stayed stuck without it left
+  with it. **measured here**; the counts are too close to give odds.
+- **More passes reach no more hops at this length of training.** 6 fixed
+  passes reach 2 hops and a draw of 5 to 10 reaches 3, where 3 fixed
+  passes reach 3 at the same seed. Both 6-pass runs were still gaining at
+  the end, so limited or slower is not separated. **measured here**, one
+  seed each.
+- **No signal from the final answer alone made later passes take hops
+  that 3 fixed passes do not take**: a score after every pass, a number
+  of passes raised or lowered during training, an exit chosen for each
+  token, a mix of all earlier passes' states, and easy questions first.
+  **measured here**, one or two seeds each.
+- **A learned exit for each token, read as a mixture of the passes, kept
+  the model from learning.** With a prior of stopping 0.3 per pass, the
+  expected number of passes stayed at the prior's mean at every depth of
+  question and the model stayed at chance. **measured here**, 2 seeds,
+  one of them a seed every other middle loop with these rules left.
+  Whether the exits follow the depth in a model that learns is open.
+  Doubt: the prior (weight 0.01, stop 0.3 per pass) may alone set the
+  exits; a run at a lower weight, on a model that leaves the plateau,
+  would tell.
+- **Easy questions first make every run leave the plateau and lower the
+  depth reached**, with and without a loop. **measured here**, 2 seeds
+  each. Confound: the learning rate falls from the start, so the deep
+  questions are met at a lower rate.
+- **A score on every pass raises the ceiling and lowers the reliability.**
+  2 seeds of 6 reach 4 hops, already after pass 1; the 4 others stay at 1
+  hop or under, one of them at chance on every hop. The model without loop
+  reaches 2 or 3 hops at each of its 4 seeds. Three times the training
+  compute without loop does not reach the 4th hop, so the extra compute
+  alone does not explain the gain. **measured here**, 6 seeds with the
+  score, 4 without loop. As a method, a score on every pass is a loss:
+  one seed in three gains a hop, two in three lose two or more. Why a
+  seed goes one way is not known.
+  Leaving the 1-hop plateau reads as a chance event during training that
+  the loop makes rarer. **hypothesis**: every run without loop learned
+  the second hop, and when the first hop is learned does not decide it.
+  Doubt: at one of the two seeds that reach 4 hops, a loop without the
+  score had 4 hops (0.99) in its last weights, which the average of the
+  last states lost ([training-recipe.md](training-recipe.md)); so 4 hops
+  were within reach of that seed without the score.
+- **The capacity of the passes is not what keeps them idle.** When each
+  pass is also taught which node of the chain it must name, 3 passes
+  reach 4 hops exactly, the last one taking two, and deeper hops arrive
+  later in training. **measured here**, 2 seeds. The labels are
+  information the model without loop does not get and that text does not
+  give, so this is a diagnostic and not a method or a gain of the loop.
+- **Whether a run leaves the plateau is a draw of its whole trajectory,
+  not of its seed alone.** The same seed and code left chance near update
+  700 of a 4,000-update run and never did in a run of 16,000, whose
+  warm-up and decay are stretched with it. So one run per arm says little,
+  and "does this rule make the loop trainable" is a rate of runs leaving
+  the plateau, read against the rate of the model without loop.
+  **measured here**, one pair of runs for the draw.
 
 ## Evidence
 
@@ -315,10 +731,14 @@ Transformer* and *Loopback Transformer*, except the gap between the
 
 #### Loops and layers that share weights
 
-- arXiv 2604.21106 (2026). 35M to 1.14B, 1 to 8 loops, 116 runs. One loop
-  is worth 0.46 of a layer of its own. At equal training compute the looped
-  model loses 0.03 to 0.06 nats with 2 loops, 0.05 to 0.08 with 4, 0.09 to
-  0.12 with 8, and more at lower budgets.
+- arXiv 2604.21106 (2026). 35M to 1.14B, 1 to 8 loops, 116 runs. r
+  passes count as r^0.46 times the layers of their own (the
+  recurrence-equivalence exponent): at 4 passes, about 1.9 times, a
+  looped model of 410M reading like a plain one of 580M. Truncated
+  backpropagation gives an exponent of 0.38, hyper-connections 0.65. At
+  equal training compute the looped model loses 0.03 to 0.06 nats with 2
+  loops, 0.05 to 0.08 with 4, 0.09 to 0.12 with 8, and more at lower
+  budgets.
 - *Parcae* (2026, arXiv 2604.12946). 8 loops against a model of equal
   parameters, perplexity 19.06 against 21.48 at 140M, 14.49 against 15.79
   at 370M, 12.49 against 13.08 at 770M, 11.42 against 11.95 at 1.3B. As
@@ -480,6 +900,48 @@ Transformer* and *Loopback Transformer*, except the gap between the
   2605.28919, 83M, 10B tokens) scores under dense models of 90M and 120M
   from the same source.
 
+- *Do Loops Count as Reasoning Steps? On the Nature of Recurrence in
+  Pretrained Looped Language Models* (Zhu et al., 2026,
+  https://www.alphaxiv.org/abs/2612.looped-language-models-reasoning, no
+  arXiv id found; read from a note of its page, unchecked). Eight open
+  looped models (Ouro-2.6B, Huginn, Inkling-F, Inkling-V, Dory, Parcae
+  and two unnamed): loops after the first refine 42 to 68% of predictions
+  and change the top token of only 3 to 22%. At equal compute, 9 settings
+  of 10 with 3 or 5 loops are matched or beaten by a cheaper 1-loop
+  setting (Inkling-V, 128 GSM8K questions). It describes the symptom, not
+  its cause. **published, one source**
+- *Scaling to Tens of Thousands of Test-Time Iterations with Loop-Native
+  Attention Residuals* (InfiLoop, 2026, arXiv 2610.11570; read by an
+  automatic reader, unchecked). 7M parameters, one shared block of 2
+  layers, on Sudoku-Extreme, Maze-Hard and ARC, not language. A fixed
+  number of passes, the final answer scored after each of 12 to 16
+  segments with the state carried over, and the gradient through the last
+  7 block applications of a segment only. Exact accuracy on
+  Sudoku-Extreme: 86.5% at 936 layer evaluations, 90.9% at 1,872 (the
+  training depth), 92.4% at 3,744, 92.74% at 24,960. TRM, a plain loop
+  trained the same way, peaks then falls (62.2% at 468, 58.1% at 1,872),
+  and turns 20.9% of its right answers wrong at least once, InfiLoop
+  2.4%. InfiLoop's change: each pass's state is a content-weighted summary
+  of the earlier states with an adaptive step size, about 0.40 while
+  searching, 0.91 when the solution appears, then 0.56, for 513 parameters
+  per looped axis. **published, one source**
+- *Less is More: Recursive Reasoning with Tiny Networks* (TRM, 2025,
+  arXiv 2510.04871; unchecked). 7M parameters, 2 layers, on puzzles. The
+  final answer is scored after each of several supervision steps, the
+  state carried from one to the next, with no intermediate labels, and
+  the gradient is truncated to the last passes, which makes many passes
+  cheap to train. **published, one source**
+- *Interpreting Inkling 2 Mini* (Goodfire, 2026,
+  https://www.goodfire.com/research/interpreting-inkling-2-mini/;
+  unchecked). At width 2,304, late layers of each block tag their outputs
+  through one dominant coordinate, about 46% of the squared norm, which
+  says which block to read; reads across depth favour recent layers, and
+  later loops mostly read the last looped block. **published, one
+  source**
+- *Inkling 2 Mini*'s announcement (Thinking Machines, 2026,
+  https://thinkingmachines.ai/news/inkling-2-mini/; unchecked): N-hop
+  lookup keeps improving out to ten passes.
+
 #### Both together
 
 - *MoEUT* (2024, arXiv 2405.16039). Shared layers and 155 to 565 small
@@ -511,8 +973,26 @@ Transformer* and *Loopback Transformer*, except the gap between the
   that are within the spread between seeds at 191M.
 - Whether shared layers with many small experts beat a dense model.
 - Whether the best share of active experts depends on the model's size.
+- The learning rate of a looped model against the plain one. *Ouro* and
+  *Recurrent depth* (arXiv 2502.05171) train it lower, *Loopback
+  Transformer* up to 3 times higher at 191M and the same at 374M and 3B.
+  **published**, **unchecked**
 
 ### Measured with WPT
+
+- The experts at 2.9M (cobaye size 64, `data/orders/cobaye.json`, peak
+  rate 0.032, 107M tokens). The reference, `64-lr3.2e-2`, reads hand-written
+  texts at 2.3151 bits per byte at its first seed. At that seed, 16 experts
+  with 2 per token (`64-e16k2-lr3.2e-2`) read them at 2.3240. 2 experts with
+  1 per token (`64-e2k1-lr3.2e-2`) read 2.3347, with a held-out gap of
+  +0.0488 and a footprint of 1,857,821 against 2,384,345. The near-dense
+  layer (`64-dense-sw176-lr3.2e-2`) reads 2.3149, the dense layer with two
+  heads of 64 and no token-after-next loss (`64-combo-a-lr3.2e-2`) 2.3246,
+  and one loop over every layer (`64-loop1-lr3.2e-2`) 2.3242. Grouped
+  experts (`64-groups-of-experts-lr3.2e-2`, footprint 2,371,018) differ from
+  the reference, at seeds 195936478, 1 and 2, by -0.0163, +0.0151 and
+  +0.0212 on hand-written texts and by -0.0172, +0.0163 and +0.0196 on the
+  held-out part.
 
 Two models of width 256, 11 layers, 32 routed experts, a vocabulary of
 65,536 and one shared vocabulary table, trained once each on the same
@@ -536,14 +1016,13 @@ same lookup table lowered the loss by 0.05
 ([lookup-memory.md](lookup-memory.md)); if it does the same here, the
 loops give about 0.09. The copying figures are those of the `copying` test
 of `wpt eval`, on 200 prompts each; the stated values were measured on the
-processor, at commit 321bb02efa.
+processor.
 
 A third model is the model with the loops and the table, with a gate on
 each extra pass: for each token, a share between 0 and 1 computed from the
 token's state before the pass (one weight vector of the model's width and
 one bias for each pass, 514 parameters), by which what the pass changes is
-multiplied. The share starts at 0.98. Trained once the same way (commit
-a067f3ba0d, RTX 5090).
+multiplied. The share starts at 0.98. Trained once the same way (RTX 5090).
 
 On the same windows, the model with the gate ends at a validation loss of
 2.671 against 2.654 without it, so the gate does not lower the loss. At the
@@ -553,9 +1032,9 @@ what the third does; the share of the third pass stayed between 0.3 and
 sequence, as the model without loop does, against 84% for the same model
 without the gate: a gap within the spread between two runs of one recipe
 ([run-to-run-spread.md](run-to-run-spread.md)), which agrees with reading
-the 11 points above as within that spread. Its stated values are not
-comparable: `wpt eval` cannot load a model with a gate, and the count used
-instead refuses most values written right.
+the 11 points above as within that spread. Its share of stated values
+written is not comparable with the two other models': it was counted
+another way, one that refuses most values written right.
 
 A model that loops writes token by token through what it keeps of the
 earlier tokens. Two trained models, the model above with the loops and the
@@ -595,9 +1074,8 @@ passes', 78.73 and 78.52. With the first pass's, it falls to 18.73 and
   own pass's states of the earlier tokens in training.
 - Each pass of Ouro's training has its own loss: the output head reads
   every pass, and the loss weighs each pass's loss by a learned
-  probability of stopping there, kept spread by an entropy term. WPT's loss
-  reads the last pass only, unless the order gives each pass a weight
-  (`loop_losses`).
+  probability of stopping there, kept spread by an entropy term. The models
+  measured above were trained with the loss on the last pass only.
 
 So the paper's setting has what the measure above did not: a prompt read
 with each pass's own values, a loss on every pass, 4 passes, 1.4B
@@ -623,7 +1101,292 @@ of at least t + 2 passes needs no assumption about the passes' keys and
 values. What remains measured is how far that unrolled loop is from the 2
 passes trained, 0.0002 to 0.0014 nats at 113M.
 
+- **The loops at half depth** (cobaye size `32-t100`, seed 0, RTX 5080
+  Laptop). On hand-written texts, the 11-layer reference (order `0309`)
+  reads 2.5047 bits per byte, the 6 layers run once (`-half`, `0323`)
+  2.5505, the plain loop on the first 3 of those 6 (`-hyperloop`, `0324`)
+  2.6168, and that loop with the decay of 1/4 (`0325`) 2.6240. On the
+  held-out part the first three read 1.810, 1.862 and 1.948, and their
+  footprint terms are 1.989, 1.958 and 1.958. At seeds 1 and 2 the half
+  depth (`0326`, `0327`) reads 2.5648 and 2.5590, against 2.5162 and 2.5515
+  for the reference of the same seed (`0310`, `0311`).
+
+- **The loop's positive control** (`scripts/loop_control.py`, laptop
+  processor, two seeds per arm, AdamW at 1e-3, 3e-3 and 1e-2, 1,200
+  updates of 32 sequences of 64 positions). The task is 2-hop induction
+  (*Reasoning with Latent Thoughts: On the Power of Looped Transformers*,
+  2025, arXiv 2502.17416): sequences of 8 random symbols, one hop going
+  from a position to the one right after the last earlier occurrence of its
+  symbol, the target the symbol reached after 2 hops, positions with no
+  such chain left out; chance is 1/8. Fresh random sequences every update,
+  the same for every arm; the rate warms up over 100 updates and drops to a
+  tenth for the last 20%; accuracy over the positions past the first
+  quarter of 4 held-out batches of 64. Each arm is a model of width 32 with
+  the cobaye family's parts (32 routed experts, 4 per token, hash routing
+  on the first 3 layers, In-Place TTT, Attention Residuals): 6 layers once
+  (the layout of `32-t100-half`), the same with the first 3 layers run 3
+  times, that loop with each later pass from h0 + 0.25 (out − h0), the 11
+  layers of `32-t100` once, and the loop with one residual group and every
+  layer's experts chosen by hash. At the best rate per arm by its mean over
+  seeds, the mean accuracy is 0.677 for 6 layers once, 0.947 looped, 0.928
+  looped with the decay, 0.976 for 11 layers and 1.000 looped with one
+  residual group and hash-chosen experts. At a rate of 1e-2 the two seeds
+  give 0.348 and 1.000 for the looped arm and 0.350 and 1.000 for the
+  decayed one.
+  Other tasks are too hard to compare arms at this budget: composing
+  permutations of 3 elements stays at chance past the fourth position after
+  600 updates, and 4-hop induction leaves both 6 and 11 layers near 0.36. At
+  2 hops with one seed, 6 layers reach 0.674 and 11 layers 0.901.
+
+- **The loop shapes on text** (cobaye size `32-t100`, one seed each,
+  hand-written bits per byte, to be read against the 2.5047 of the reference
+  `0309` unless said). The decayed loop at a quarter of the rate (`0337`)
+  reads 2.6015, against 2.6240 at the full rate. With one residual group and
+  hash-chosen experts, the half depth (`0338`) reads 2.5859, the same with
+  its first 3 layers looped 3 times (`0339`) 2.5847, and the whole half run
+  twice with nothing re-added (`0342`) 2.8987: its validation loss stalls
+  near 5.5 nats from update 384 while that of the half depth run once falls
+  to 4.54. Loopback's shape (`0343`) reads 2.5785, a cost-adjusted gap of
+  +0.049; at seed 1 (`0345`, against the reference `0310`) the gap on
+  hand-written texts is +0.057 and the cost-adjusted one +0.033. Loopback
+  without each pass's own sums (`0344`) reads 2.6113. Inkling's gate reads
+  2.6179 with the loop on layers 2 and 3 (`0347`), and 2.6079 with 3 middle
+  layers looped twice from 8 stored (`0348`), for a footprint term of
+  -0.016.
+
+- *Recurrent depth* (Geiping et al., 2025, arXiv 2502.05171). A prelude,
+  a looped core, a coda ((2, 4, 2) at scale, (1, 4, 1) small); the
+  embedding re-added every pass through a learned adapter, plain addition
+  enough for small models; sandwich norm; the loop state started from
+  noise. A first run with s + e at rate 4e-4 collapsed every token to
+  one state, a second learned to ignore the loop; sandwich norm and the
+  rate 4e-5 fixed it. No perplexity at equal parameters. (Read by an
+  automatic reader, unchecked here.)
+
+- *Inkling 2 Mini* (Thinking Machines, 2026; thinkingmachines.ai/news/
+  inkling-2-mini, huggingface.co/blog/inkling2mini, and Goodfire's
+  *Interpreting Inkling 2 Mini*; read through an automatic reader, figures
+  unchecked here). 26.4B parameters, 3.4B active, 24 layers in four
+  blocks of six: the first runs once, the middle two (12 layers) run 3
+  times with shared weights, the last once, 48 layer applications. No
+  single residual stream: each layer reads a learned mix of the earlier
+  blocks' outputs, RMS-normalized (depth-wise Attention Residuals), each
+  looped layer with its own learned queries. Every pass starts from the
+  first block's output; passes 2 and 3 also read a message, a softmax mix
+  of the previous pass's blocks, through a per-token gate x' = κ⊙x + γ⊙m,
+  κ = 1 − tanh(Fz), γ = tanh(Gz), z a 64-wide projection of the two
+  normalized inputs; the gate starts closed, so the looped model starts
+  as the plain one and opens the message as it trains. Each pass keeps
+  its own keys, values and convolution state. Experts: 8 of 128 per
+  token, every pass. Ablations: looping the middle 12 layers beat looping
+  the last 12 on 27 of 28 evaluations; the plain model needed 1.51 to
+  1.91 times the compute to match the middle loop, 1.24 to 1.36 times for
+  the last loop. No comparison at equal parameters is given; the reasons
+  given are serial depth without parameters, for local hardware.
+
+#### The chaining task
+
+`scripts/research/storage_flow.py`, task `flow`: width 64, 11 layers, 4 streams of residuals, 4,000
+updates, about 459M tokens for 1.89M parameters, about 2,700 questions
+per hop count. Commits: the rules of the gated loop 5f2ebc5d59, the
+streams handed over 767b5e0249, the reads by pass bbcc75cce8, the late
+loop a9bf954c01, no draw cce657bdb7, losses, curriculum and labelled
+steps c694b603ef, halt and 6 fixed passes 375e5ef4ed, the history of
+passes 78feb38f29, the schedules of passes 092e1aefdb. Layers are counted
+from 1.
+
+A model exact on h of the 6 hop counts and at chance (1/31) on the others
+has a loss of (6 − h)/6 · ln 31 nats: 2.86, 2.29, 1.72 and 1.14 for h = 1
+to 4. **proved**. So on this task a lower loss means one more hop, and
+nothing finer.
+
+Hops reached at seeds 0 to 3. Without loop: 3 and 3 at seeds 0 and 1, 2
+and 3 at seeds 2 and 3. The gated loop on layers 3 to 5 with a draw of 1
+to 5 passes: 1, 3, 1, 1. The same without the draw: partly 1 (0.22), 3,
+2, chance. A loss on every pass: 0.41 on 1 hop, 4, 4, 1. 6 fixed passes:
+2 at seed 1. With the history of passes: 1 and 2. Schedule of passes
+rising from 1 to 5, or falling from 5 to 1: chance at seed 0, 1 at seed
+1. Curriculum of depth with the loop: 1 and 1; without loop: 2 and 1.
+Halt: chance at seeds 0 and 1. A draw of 5 to 10 passes: chance at seed
+0, 3 at seed 1. The loop on layers 8 to 10: chance at seeds 0 to 3 with
+the draw and 0 and 1 without. One or two layers looped: chance, 6 runs.
+
+Doubt on the model without loop at seed 1: two readings of it disagree.
+One, at an earlier commit, is 1.0 on 1 to 4 hops and 0.68 on 5
+([storage-and-flow.md](storage-and-flow.md)). The comparisons above count 3
+hops for it, a figure known only from a summary, not checked against the
+run's results. If the first reading holds, a model without loop has passed
+3 hops, the loops lose more at seed 1, and the scored loop's 4 hops are
+within its reach. The run's own results settle it.
+
+Trainability. A plain loop left the plateau in 0 runs of 4, 2 of them
+with the streams handed over; on the split form, the model without loop
+had 1 hop exact at 600 updates where the loop, on the middle or on every
+layer, stayed at chance. With the streams split and the rules, chance
+too. Removing the anchor alone from the rules left the training as it was
+at one seed (1 hop, loss 2.863 as with it). Removing the draw alone left
+the plateau partly and later. At 1,200 updates the full set of rules does
+not leave the plateau either, so a removal read that early says nothing:
+the other removals are not measured.
+
+The use of the passes. In the drawn loop at seed 3 the answers' loss is
+2.874, 2.872 and 2.871 nats at passes 1 to 3: later passes neither
+change nor sharpen. Without the draw at seed 1, pass 2 answers 1 hop
+exactly and pass 3 answers 1 to 4 on the last weights, 1 to 3 on their
+average, changing 95% of pass 2's answers on 2 and 3 hops, at a training
+loss of 1.16 nats against 1.68 to 2.27 without loop; at seed 2 pass 2
+gives most of 2 hops and pass 3 completes them, so one hop per pass is
+not the rule. In a draw of 5 to 10, passes after the 5th change 5 to 14%
+of the answers and leave the loss as it is. Without labels or a score on
+every pass, neither the drawn nor the fixed loop beats the model without
+loop on hops at the same seed (3 and 3, 2 and 2, 0 and 3 without the
+draw).
+
+6 fixed passes at seed 1 reach 2 hops at a loss of 2.29 with or without
+the history; 7 and 9 passes give the same answers. The history spreads
+the work over more passes (exact on 2 hops after pass 5 against pass 3)
+and trained about twice slower per token, at half the micro-batch, so
+the gap is not the history's alone.
+
+The middle gated loop's gate: kept share about 1.9, taken share about 0
+(spread 0.35 over tokens), from update 800 on; the third pass changes the
+second's output by 6 to 15%, the second the first's by 55 to 95%; one of
+the 4 streams carries a norm of 22 to 28, the others 1 to 6.
+
+Scored passes. The 4 hops at seed 2 are there after pass 1 (k = 4 at
+0.994). The model without loop trained 3 times as long at seed 1 ends at
+3 hops, loss 1.69. The gain to 4 hops was first seen at seed 1, so that
+seed cannot test it: at seed 2, 4 hops were predicted and found, against 2
+without loop; at seed 3, 4 were predicted and 1 found, against 3. Seed 4 is
+at chance on every hop (loss 3.45) and seed 5 at 1 hop (loss 2.86); the
+model without loop is not measured at these two seeds. The longer run also
+stretches warm-up and decay and reads 3 times the windows, so it rules
+out "more training is enough" and not which part of the training differs.
+A scored run takes about 3 times the training time of the model without
+loop on the same tokens. When the first hop is learned does not decide the
+outcome: without loop the first is learned by update 500 and the second
+starts between 1,000 and 1,500; the scored loops that reach 4 hops have
+the first by 800, those that stay at 1 by 2,000 or never, and a drawn
+loop that had it by 600 also stayed at 1.
+
+Labelled steps. 3 passes, each scored against its node of the chain, give
+1 to 4 hops exactly at seeds 0 and 1 (losses 1.15 and 1.18): pass 1 names
+the first node on every question, pass 2 the second. 4 hops are exact
+from update 800 at seed 1 and from 3,600 at seed 0, where they went 0.03,
+0.51, 1.00 at updates 2,000, 2,800 and 3,600.
+
+Halt: a router after each of up to 5 passes, the output reading the mix
+of the passes by exit probability, and a divergence of weight 0.01 to a
+truncated geometric prior of mean 2.77 passes (*PonderNet*, arXiv
+2107.05407; *Adaptive Computation Time*, arXiv 1603.08983). Expected
+passes 2.74 and 2.83 at the two seeds, the same at every hop count.
+
+Schedules. Rising from 1 to 5 in equal fifths of training, at seed 1:
+pass 2 takes the hop over once 2 passes are trained, pass 1 alone turns
+unreliable (1 hop between 0.07 and 1.0 along the run), and passes 3 to 5
+stay idle. Falling from 5 to 1, half the updates at 5: at the end one
+pass reads best (2 hops 0.23, loss 2.82) and later passes lower it (0.05,
+2.94).
+
+The late loop's passes move their states (step from pass 1 to 2 of 0.5 to
+0.96) on states that hold no node of the chain: its answers' loss is
+3.445, ln 31 plus 0.01, and skipping any of layers 4 to 10 changes
+nothing. In one late run a per-feature read gate had the same value at
+every token at pass 3 (kept 1.75, taken 0.406, from a start of 1 and 0),
+so it trained and its input did not vary.
+
 ## Open
+
+- **Which rule makes the loop trainable on the chaining task.** Of the
+  five (read gates, sums read apart by block, normalized messages, the
+  gate on the message, the anchor), only the anchor is removed in a
+  full-length run, and so is the draw of passes, one seed each. A rate of
+  runs leaving the plateau over several seeds per removal would tell.
+  **hypothesis**: the message gate and the anchor.
+- **The odds of a scored loop leaving the 1-hop plateau.** 2 seeds of 6
+  reach 4 hops. The model without loop at seeds 4 and 5, and 8 to 10 seeds
+  per arm, would give the odds against it.
+- **Whether a model trained with a score on every pass keeps its hops
+  when built to run one pass.** The 4th hop is read after pass 1 inside
+  the looped model, never in a model rebuilt with one pass. Building it and
+  reading the same questions settles it.
+- **Whether a pass too short to hold the chain makes the model use the
+  next one.** Loops of one or two layers never left the plateau (6
+  runs), so what their later passes do is not known. **hypothesis**: a pass
+  that cannot hold the whole chain uses the next. It needs a short loop
+  that learns, for example at more tokens or with a score on every pass,
+  and then shows later passes changing answers on over 10% of the
+  questions; unchanged answers on every run that learns refute it.
+- **6 passes: limited, or slower to learn.** A run 2 to 4 times longer at
+  6 passes, with and without the history of passes, would tell: the
+  answer is slower if hops keep being added. With each pass labelled, a
+  6-pass loop has no full-length reading; a capacity test would show
+  whether it reaches 6 hops (hops equal passes) or stops at 3 or 4, the
+  handoff from pass to pass decaying over the chain.
+- **Loops at many tokens per parameter.** The published reading that a
+  loop trained long and stably learns to reuse its passes is not tested:
+  at 4,000 updates a run reads about 240 tokens per parameter, at 16,000
+  about 970, and the one run that long had the draw and never left the
+  plateau, which says nothing. A run without the draw that left the
+  plateau at 4,000 updates, repeated at 16,000, would show the passes made
+  useful if pass 2 changes over 10% of the answers or lowers their loss by
+  over 0.05 nats. On text the gap of a loop to the deeper model grows as
+  training goes on, so longer training is not expected to make it pay
+  there.
+- **Loop ideas not measured.** InfiLoop's whole recipe, the history of passes
+  with a score on every segment; the gradient truncated to the last
+  passes, to afford many; extrapolation, trained at 6 passes and read at 7
+  to 12, where a gain would show that the passes compose past training; a
+  draw of 2 to 5 passes, or a loss only at the drawn last pass, to keep a
+  model usable at any count without idling its passes; a long run with no
+  draw. Each closes on hops reached and the share of answers changed per
+  pass, against 3 fixed passes at the same seeds.
+- **A read gate that stops reading.** The late loop's gate with one value
+  at every token at pass 3 asks whether the state there has collapsed:
+  reading the gate's input on every pass would say. Low priority.
+- **Whether a loop gives back removed layers.** On the chaining task, 8
+  layers with 3 middle ones looped against the same 8 without, the
+  11-layer model as the target: the looped model should reach more hops
+  only if its later passes are used. On text, 8 layers with 3 looped
+  against 11 without loop at equal parameters, which a small product model
+  would need. Neither is measured.
+- **What makes the loop stable: the residual mix or the routers.** A
+  loop with one residual group and routed experts, and one with the full
+  mix and hash-chosen experts, on the same task at the highest rate: the
+  one that collapses names the cause.
+
+- **Where the loop starts to pay.** The crossover may lie between 4M
+  parameters, from where scaling laws hold
+  ([small-to-large.md](small-to-large.md)), and the 44M of the smallest
+  published gain: a ladder of sizes with the middle layers looped would
+  find it.
+- **The previous pass's message as a learned mix of its blocks' outputs**
+  (*Inkling 2 Mini*'s whole form) is not measured. It is worth building
+  where its gate alone beats the fixed decay, which it did not at about 1M
+  parameters.
+- **A rate per use for shared weights.** Only the shared weights' rate
+  divided by their number of uses, the rest at the reference's. The whole
+  model at a quarter of the rate gained 0.022 bits per byte on a looped
+  model, so the trial must show over 0.034 from the rule per group.
+- **Each layer run twice in a row** (*MobileLLM*) reads no new weight on
+  the second pass, the purest form of refining with compute. Not measured
+  here; it needs a repeat per layer.
+- **Decayed passes at 2.9M parameters and with 3 loops.** One and three
+  decayed loops against the plain loop, at equal parameters and at equal
+  compute, are not measured. One decayed loop at about 1M parameters
+  read 0.007 bits per byte worse than the plain loop, and the published
+  decay matters most at many passes, at a size where a loop pays.
+- **A model that reads its context twice.** Attention reads each earlier
+  token once through one layer's keys, a limit no part of the model
+  removes; a loop reads again at a fixed footprint. Whether it pays with
+  learned paths between layers is not tested (the first plain loop:
+  +0.009 bits per byte, one seed). **hypothesis**
+- **Why a loop loses below 1M parameters.** The decay, a lower rate, a
+  prelude, a gate and the middle position did not help (Answer); the
+  reading left is a loss bound by storage. Not worth a run
+  at this size while a loop costs about 0.11 bits per byte and the half
+  depth it would replace costs 0.03; worth one at a size where the
+  published gain holds (240M and up), to find where the crossover lies.
 
 - **Sharing keys and values between passes on the tokens written.** A
   measure reads the prompt with each pass's own keys and values and the
@@ -701,6 +1464,61 @@ passes trained, 0.0002 to 0.0014 nats at 113M.
   loss rises, by how much, and whether the decay or a loss on every pass
   holds it.
 
+- **8 routed experts with 2 per token at 2.9M**, between the measured 16
+  and 2. Predicted +0.000 to +0.015 bits per byte on hand-written texts,
+  with a lower cost-adjusted score from the footprint. Not measured.
+- **Fewer, wider routed experts.** At width 64, 32 routed experts have a
+  latent width of 32; at 4.7M of usage footprint, 16 experts twice as
+  wide at equal held parameters are predicted +0.01 to +0.02 bits per
+  byte if the width of each expert binds, on the size's loss curve if
+  not. Fewer at the same width lost little or nothing. Not measured.
+- **Parameters in expert width or in layers.** At about 2.4M footprint,
+  9 layers with routed experts half again as wide against 11 layers, at
+  equal footprint, and the same with fewer sparse attention layers and two
+  heads of 64. Not measured.
+- **The removals at width 64.** At 2.9M parameters, the routed experts,
+  the shared ones and both removed and the model retrained: 39%, 10% and
+  49% fewer parameters. If the routed part costs under 0.03 bits per
+  byte, removing it gains about 0.04 on the cost-adjusted score by
+  footprint alone. The fewer parameters also raise the tokens per
+  parameter (from 37 to 60, 41 and 72), a confound to write beside each
+  gap. Not measured.
+- **A gated feed-forward part against a plain one at width 32**, at equal
+  parameters: an expert spends one of its three matrices on the gate, and
+  whether the gate earns it is not measured at such widths.
+  **hypothesis**
+- **Routers removed: every routed layer chooses by a hash of the token.**
+  At about 37 tokens per parameter and width 64 the token id explains 87 to
+  99% of the first expert chosen, so the hash model is predicted level
+  within the seed spread, slightly ahead on footprint (routers under 1% of
+  parameters). A loss of 0.03 bits per byte or more would show that routing
+  by context carries what the token cannot, to be repeated at twice the
+  width. If level, the routed experts are a table indexed by the token,
+  which a lookup could hold with no product. Not measured.
+- **Experts that compute nothing as router choices** (*MoE++*, arXiv
+  2410.07348, unchecked). The router scores empty choices beside the
+  experts, so a token uses 0 to k experts at the same parameters and
+  compute goes where tokens are hard. A gain at equal compute that grows
+  with the number of experts and with width is predicted. Not measured.
+  **hypothesis**
+- **Compute spent where tokens are hard** (*Mixture-of-Depths*, arXiv
+  2404.02258, unchecked). A router sends half of the tokens through wider
+  shared experts, at equal footprint. Near level at small widths, where the
+  output head holds most of the compute, and a gain growing with size as
+  the feed-forward share grows, where the choice halves it. A trial at two
+  widths would show it. Not measured. **hypothesis**
+- **Experts shared by neighbouring layers** (*MoRE: Mixture of Reused
+  Experts*, 2026, arXiv 2609.18176, its abstract: lower perplexity than a
+  plain mixture at equal parameters and compute from 114M to 1.15B). The
+  choices a layer can make grow from C(n, k) to C(P·n, k) over a pool of P
+  layers, and each expert trains on P layers' tokens. Pools of 1, 2, 4 and
+  8 layers at equal footprint: predicted to gain with pairs and fours and
+  fall at eight, since layers need different things. Not measured.
+  **hypothesis**
+- **A decaying loop and pooled experts at 4.7M of usage footprint**, each
+  against the loss curve of footprint: neither is measured. The decaying
+  loop costs 1.66 times the compute, so it needs to gain over 0.07 bits per
+  byte to beat the compute slope.
 - **The number of experts a small model needs.** A measure trains one shape
   at a width of 256 or 512 with 32, 16 and 8 experts, 4 per token, on the
   same tokens, and compares the validation loss and the copying test of

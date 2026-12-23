@@ -25,9 +25,10 @@ from .measure import Sample
 FILE = "vocabulary.json"
 
 
-def learn(texts, vocab_size: int) -> tuple[bytes, dict]:
+def learn(texts, vocab_size: int, chunking: str = "words") -> tuple[bytes, dict]:
     """(the vocabulary file, {sha256, size, tokenizer_version, bytes_per_token, measure}) learned from texts, an
-    iterable of UTF-8 bytes, at vocab_size entries. ValueError for a vocab_size under BASE_SIZE or no text."""
+    iterable of UTF-8 bytes, at vocab_size entries, cutting text into chunks by the rule chunking
+    (wpt_tokenizer.CHUNKINGS). ValueError for a vocab_size under BASE_SIZE or no text."""
     if not isinstance(vocab_size, int) or isinstance(vocab_size, bool) or vocab_size < BASE_SIZE:
         raise ValueError(f"vocab_size is a whole number of at least {BASE_SIZE}: {vocab_size!r}")
     sample = Sample()
@@ -37,7 +38,7 @@ def learn(texts, vocab_size: int) -> tuple[bytes, dict]:
             sample.add(one)
             yield one
 
-    tokenizer = Tokenizer.train(fed(), vocab_size)
+    tokenizer = Tokenizer.train(fed(), vocab_size, chunking=chunking)
     if not sample.texts:
         raise ValueError("no text to learn a vocabulary from: a vocabulary learns from at least one")
     data = tokenizer.to_bytes()

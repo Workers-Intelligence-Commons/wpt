@@ -29,7 +29,8 @@ PREFIX = "cache/compile/"
 ABOUT = "about.json"
 SUFFIX = ".tar"
 # archives under one key, then the next run sends its whole cache as one; a run sends one at each quiet moment,
-# about one per stage
+# about one per stage. The gathering sends the whole cache between the end of the training and its save: with a
+# large cache (about 170,000 files) that took 19 minutes, and it grows with the cache
 MOST = 32
 CAP = 2 << 30  # bytes the archives of one key may take on the dock, then the key starts over
 STALE = 30 * 24 * 3600  # seconds a key may go unread, then it is removed

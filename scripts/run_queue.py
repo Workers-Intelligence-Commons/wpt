@@ -13,7 +13,8 @@ The queue guards on silence only, never on a result. A run that prints nothing f
 on. A run that has not ended --deadline seconds later (DEADLINE by default) is killed. The stop and the
 kill go to every process the command started, since a run is often a launcher and the program it started,
 and a signal that only one of them obeys leaves the other holding the machine. Whatever happened, the queue
-goes on to the next command.
+goes on to the next command. A training has been seen not to end on the stop, waiting on a lock with the GPU
+idle, and not to obey a second stop signal either (cause unknown): the kill is what frees the machine then.
 
 Commands are added at the end of FILE while the queue runs: it reads FILE again before each command, and
 ends when none is left. The lines above the last command started are not to be changed: the queue refuses
@@ -53,7 +54,7 @@ from pathlib import Path
 from wic_utils.lines import INFO, WARNING, say
 
 ROOT = Path(__file__).resolve().parent.parent
-SILENCE = 20  # minutes without a new byte in the log before a run is asked to stop
+SILENCE = 20  # minutes without a new byte in the log before a run is asked to stop; more than a healthy run stays silent
 DEADLINE = 600  # seconds a run gets to end after the stop, the manager's own default (WPT_STOP_DEADLINE)
 POLL = 1.0  # seconds between two looks at a running command
 REAPED = 10  # seconds a killed group gets to disappear before the queue goes on anyway

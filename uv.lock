@@ -32,6 +32,7 @@ members = [
     "wpt-formats",
     "wpt-inference",
     "wpt-model",
+    "wpt-observe",
     "wpt-orders",
     "wpt-telemetry",
     "wpt-tokenizer",
@@ -2360,6 +2361,17 @@ requires-dist = [
 ]
 
 [[package]]
+name = "wpt-observe"
+version = "0.1.0"
+source = { editable = "packages/wpt-observe" }
+dependencies = [
+    { name = "wpt-model" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "wpt-model", editable = "packages/wpt-model" }]
+
+[[package]]
 name = "wpt-orders"
 version = "0.1.0"
 source = { editable = "packages/wpt-orders" }
@@ -2409,6 +2421,7 @@ dependencies = [
     { name = "wpt-corpus" },
     { name = "wpt-formats" },
     { name = "wpt-model" },
+    { name = "wpt-observe" },
     { name = "wpt-orders" },
     { name = "wpt-telemetry" },
     { name = "wpt-tokenizer" },
@@ -2424,6 +2437,7 @@ requires-dist = [
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
     { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-model", editable = "packages/wpt-model" },
+    { name = "wpt-observe", editable = "packages/wpt-observe" },
     { name = "wpt-orders", editable = "packages/wpt-orders" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
@@ -2454,6 +2468,7 @@ dependencies = [
     { name = "wpt-corpus" },
     { name = "wpt-inference" },
     { name = "wpt-model" },
+    { name = "wpt-observe" },
     { name = "wpt-telemetry" },
     { name = "wpt-training" },
     { name = "wpt-utils" },
@@ -2469,6 +2484,7 @@ requires-dist = [
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
     { name = "wpt-inference", editable = "packages/wpt-inference" },
     { name = "wpt-model", editable = "packages/wpt-model" },
+    { name = "wpt-observe", editable = "packages/wpt-observe" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-training", editable = "packages/wpt-training" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },

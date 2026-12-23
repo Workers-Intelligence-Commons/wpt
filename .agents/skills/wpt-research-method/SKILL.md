@@ -171,6 +171,13 @@ A surprising result is checked against the instrument before it is read as an ef
 
 What must never last for hours, such as compute left idle by a run that hangs, is watched by a check that runs by itself, since nobody is there to notice it.
 
+Before a measure that combines parts, read the code that combines them,
+since what was built may not be what was planned. A shorter run of a
+schedule that follows the length is another experiment: the full model
+must show the effect there before removing its parts can say anything.
+Measures read against one reference move to newer code only once it is
+checked to compute the same for them.
+
 A law fitted on measures is an instrument too, and it is checked the same way. It is trusted once it has predicted a measure kept out of its fit, the field's **out-of-sample** test, and it is trusted no further than the distance that test covered. A law that passed is then what gives a gain its unit: the **compute multiplier**, how many times more compute the reference would need to reach the changed model's result. A multiplier has no unit and compares a change across scales where a gap in loss cannot, and it carries an error like any gain, since a small error on a loss is a large one on the multiplier.
 
 A result that beats what such a law predicts is checked against the instrument before it is read as a gain, like any surprising result. A model can do better than predicted because it is better, or because the test holds something it has already read.
@@ -183,7 +190,17 @@ Before the first measure of a hypothesis, write its **stopping rule**, the resul
 
 Measures are grouped by the hypothesis they answer, so several changes that answer one hypothesis are one group, however different their code looks. Once a hypothesis is closed, it is written on the map with its reason, and a new variant reopens it only when it fixes a cause the measures showed. Without such a cause, the pull to go on comes from the **sunk cost**, what was already spent, which says nothing of what the next measure would teach.
 
+A plain form of a part that runs out of memory, or that is slow where no
+fused kernel exists, is a fault of the form: it is no result about the
+idea. A timing or long-window claim about a part needs its faster form,
+written or existing.
+
 To test whether a hypothesis is still open, name the hypothesis the next measure answers and find in the record the measures that already answered it. If their results already tell what this one will give, the hypothesis is closed, so write it down and go to another part of the map.
+
+When queued measures are cut, or a setting they share proves to cause the
+effect they study, go through each one not yet started and name the
+hypothesis it still tests: cut only those of closed hypotheses, and take
+the faulty setting out of the others.
 
 ## Choosing what to measure next
 
@@ -221,6 +238,12 @@ Decide whether to keep a change on fresh samples, for example seeds or items tha
 
 Every gain is given with its error, from the spread of the instrument. A gain still smaller than its error when the samples allowed for it are spent is written as not shown, since a measure too weak to see an effect does not show that there is none.
 
+A changed model that got more than the reference has a rival explanation
+for its gain. When it spent more compute, give the reference the same.
+When it used information the real training cannot have, such as extra
+labels, it is a diagnostic of a cause and not a gain: say so before it
+runs.
+
 To test a claimed gain, name the spread it was compared with and the samples it was measured on. If either is missing, or the samples include those that chose it, the gain is not shown yet.
 
 ## The work stays apart until the person who started it takes it
@@ -228,3 +251,6 @@ To test a claimed gain, name the spread it was compared with and the samples it 
 The work is kept on a git branch of its own, one commit per measure, and it is never merged or pushed without the person who started it. That branch keeps the work apart from everything else, so nothing is asked of that person while it runs. Every commit on it, its message included, is approved in advance, and each choice is made by the rules of this method and written in the record of the work.
 
 The record of the work lists every hypothesis, the measures that answered it and what came of them. It is kept where it outlives the session, since the next session starts from it.
+
+A time written in the record is read from the clock as the entry is
+written, never recalled.

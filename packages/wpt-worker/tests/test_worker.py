@@ -20,7 +20,8 @@ import wpt_worker
 from wic_utils.lines import bare
 from wpt_worker import certificate
 from wpt_worker.link import Connection, Key, LinkError, dial, pin, probe, receive, send, server_context
-from wpt_worker.job import Relay
+from wpt_worker.job import TOKENIZER, NoTokenizer, Relay
+from wpt_training import plugins
 from wpt_worker.manager import Worker, checkout, keys, machines, run_jobs
 from wpt_worker.server import python_path
 
@@ -445,3 +446,13 @@ def test_a_job_that_ends_stopped_does_not_stop_the_others_a_second_time(monkeypa
     assert run_jobs(workers, [{}, {}], lambda worker: {}) == 130
     assert [worker.stopped for worker in workers] == [1, 1]
 
+
+
+@pytest.mark.parametrize("kind", plugins.KINDS)
+def test_every_built_in_training_part_loads_where_the_tokenizer_cannot_be_imported(kind, monkeypatch):
+    # the gpu worker runs every part of a step; one that imports the tokenizer fails there only, at its first job
+    for name in [name for name in sys.modules if name == TOKENIZER or name.startswith(TOKENIZER + ".")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "meta_path", [NoTokenizer(), *sys.meta_path])
+    for name in plugins.built_in(kind):
+        plugins._load(kind, name, needs=())

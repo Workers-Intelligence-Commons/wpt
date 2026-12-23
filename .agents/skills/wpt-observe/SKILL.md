@@ -11,6 +11,10 @@ where information is held and where it is lost. Its worth grows with
 every tool added, since each one serves every later run: training
 (wpt train --observe-every), evaluation and the research scripts.
 
+This repository is where models are studied and built, not what people
+run them with, so a cost paid in evaluation or analysis is accepted, and
+observation is wanted all the more during training.
+
 ## A missing tool is added to the package
 
 When a question about the model cannot be answered from what is
@@ -56,3 +60,7 @@ less often rather than not at all.
 To test the package against the work, take a question the record of
 the work left without a why, and name the tool that answers it. If
 there is none, that tool is the next one to build.
+
+To tell what a part acts on, split its gain over the reference by class
+of token, such as those that need a stored fact and those the context
+gives, with the spread between the reference's seeds.

@@ -262,6 +262,9 @@ class Training:
     def _point(self, header, body):
         path = self.files.received(header["upload"])
         found = load_state(path, only=("step", "update"))
+        # Known fault: the link's folder is removed when the run ends, so a run that stops before writing its model
+        # folder loses its points, even when --resume continues it. A fix keeps them beside the checkpoint until the
+        # model folder is written
         kept = Path(self.files.folder) / "points" / f"{found['step']}-{found['update']}.safetensors"
         kept.parent.mkdir(exist_ok=True)
         path.replace(kept)  # a job started again after a crash sends the same point again, in its place

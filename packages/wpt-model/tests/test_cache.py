@@ -4,6 +4,8 @@ rounding, for each kind of layer and the whole model, past block_size; and
 so do a prompt shared by several rows, rows read together at different
 places, and undoing rejected draft tokens."""
 
+import dataclasses
+
 import pytest
 import torch
 
@@ -71,25 +73,37 @@ def on(device):
     return select_device(), 3e-2, torch.autocast("cuda", dtype=torch.bfloat16)
 
 
+# with the forget gate in every kind of layer, which a GPU's Triton kernels add to the scores themselves
+GATED = [False, True]
+
+
+def gated(on):
+    """CONFIG, with the forget gate in every kind of layer when on."""
+    return dataclasses.replace(CONFIG, forget_gate=("window", "exact", "sparse")) if on else CONFIG
+
+
+@pytest.mark.parametrize("forget", GATED, ids=["", "forget"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_a_window_layer_reads_through_its_last_keys_and_values_as_through_the_whole_text(device):
+def test_a_window_layer_reads_through_its_last_keys_and_values_as_through_the_whole_text(device, forget):
     device, share, autocast = on(device)
     torch.manual_seed(0)
-    layer = randomized(WindowAttention(CONFIG)).eval().to(device)
+    layer = randomized(WindowAttention(gated(forget))).eval().to(device)
     x = torch.randn(2, 300, CONFIG.d_model, device=device)
     with torch.no_grad(), autocast:
         got = in_pieces(lambda piece, _, reading: layer(piece, reading), x)
         assert close(got.float(), layer(x).float(), share)
 
 
+@pytest.mark.parametrize("forget", GATED, ids=["", "forget"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_as_through_the_whole_text(device):
+def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_as_through_the_whole_text(device,
+                                                                                                            forget):
     # the exact layer keeps every token's key and value; the sparse layer
     # reads them, at the tokens the exact layer chose and its last 128,
     # and keeps nothing of its own
     device, share, autocast = on(device)
     torch.manual_seed(0)
-    exact, sparse = (randomized(kind(CONFIG)).eval().to(device) for kind in (ExactAttention, SparseAttention))
+    exact, sparse = (randomized(kind(gated(forget))).eval().to(device) for kind in (ExactAttention, SparseAttention))
     x = torch.randn(2, 300, CONFIG.d_model, device=device)
 
     def both(piece, place):
@@ -101,9 +115,12 @@ def test_exact_and_sparse_layers_read_through_the_exact_layer_s_keys_and_values_
         assert close(got.float(), both(x, WHOLE).float(), share)
 
 
-def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the_whole_text():
+@pytest.mark.parametrize("word", [0, 5])
+def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the_whole_text(word):
     torch.manual_seed(0)
-    engram = randomized(Engram(CONFIG)).eval()
+    engram = randomized(Engram(dataclasses.replace(CONFIG, engram_word=word))).eval()
+    if word:
+        engram.starts.copy_(torch.arange(51) % 3 == 0)
     hidden = torch.randn(2, 300, CONFIG.d_model)
     canonical = torch.randint(50, (2, 300))
     with torch.no_grad():
@@ -112,19 +129,34 @@ def test_engram_reads_through_its_last_ids_and_convolution_inputs_as_through_the
         assert close(got, engram(hidden, canonical, WHOLE))
 
 
-def model():
+def model(**changes):
     torch.manual_seed(0)
-    return randomized(WPT(CONFIG)).eval()
+    return randomized(WPT(dataclasses.replace(CONFIG, **changes))).eval()
 
 
-def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing):
+@pytest.mark.parametrize("changes", [{}, {"canon_layers": True}, {"value_residual": True}, {"differential": True}, {"shared_capacity": 0.5}, {"engram_word": 4}, {"head_facets": 3}, {"memory_head": 8}, {"context_routing": True}, {"key_memory_layers": [1], "key_memory_rows": 256}, {"spelling": "input", "spelling_buckets": 64}, {"spelling": "both", "spelling_buckets": 64},
+                                     {"expert_pool": 3}, {"delta_layers": [1]}, {"token_matching": True},
+                                     {"hash_layers": 0}, {"rebalance": True}, {"multipliers": "vector"},
+                                     {"residual_streams": 4, "residual_groups": 12},
+                                     {"attention_start": "poisson"}, {"parallax": ["window", "exact", "sparse"]},
+                                     {"softpick": True, "parallax": ["window", "exact", "sparse"]},
+                                     {"forget_gate": ["window", "exact", "sparse"]},
+                                     {"forget_gate": ["window", "exact", "sparse"], "attention_start": "poisson",
+                                      "parallax": ["window", "exact", "sparse"]},
+                                     {"delta_layers": [1], "loglinear_layers": [1], "loglinear_mode": "bilateral"},
+                                     {"tied_tables": True, "table_bands": [0.3, 0.6], "table_factor": 2},
+                                     {"softpick": True, "forget_gate": ["window", "exact", "sparse"]},
+                                     {"parallax": ["window", "exact", "sparse"], "softpick": True,
+                                      "forget_gate": ["window", "exact", "sparse"], "mixed_activations": 7,
+                                      "tied_tables": True, "table_bands": [0.5], "table_factor": 4}])
+def test_the_model_reads_through_its_cache_as_through_the_whole_text_past_block_size(routing, changes):
     # with the multi-token prediction block's window, which reads the
     # (hidden state, next token) pairs as they come. On a GPU, BF16's
     # rounding sends some tokens of this random model to other experts, so
     # the whole model is compared on the CPU only. On the CPU, the cache's
     # routes differ from the whole text's at near ties only, and a row's scores are compared before the
-    # first position that went to other experts
-    wpt = model()
+    # first position that went to other experts; with Canon layers, whose convolutions read the tokens before
+    wpt = model(**changes)
     ids = torch.randint(50, (2, 301), generator=torch.Generator().manual_seed(0))
     cache = wpt.new_cache(2, routes=True)
     with torch.no_grad():
@@ -236,3 +268,47 @@ def test_undoing_rejected_draft_tokens_leaves_the_cache_as_if_only_the_kept_ones
             routed = wpt(torch.tensor([texts[row][:place[row]]]), replay=cache.routes[row])
             assert close(routed[0, :n], whole[:n])
             assert all(len(chosen) == place[row] for chosen in cache.routes[row].chosen.values())
+
+
+def test_a_pass_undone_whole_leaves_a_gated_deltanet_as_if_it_was_never_read():
+    # a matrix state cannot be taken back to an earlier token, but a pass
+    # undone whole gives back the state before it (the pass times wpt eval
+    # measures do this)
+    wpt = model(delta_layers=[1])
+    generator = torch.Generator().manual_seed(0)
+    text = torch.randint(50, (1, 40), generator=generator)
+    with torch.no_grad():
+        cache = wpt.new_cache(1)
+        wpt.extend(text[:, :30], cache)
+        wpt.extend(torch.randint(50, (1, 4), generator=generator), cache, undoable=True)
+        wpt.undo(cache, [0])
+        scores, _ = wpt.extend(text[:, 30:], cache)
+    assert close(scores[0], by_itself(wpt, text[0].tolist())[30:])
+
+
+def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():
+    """The word gram's row depends on the tokens since the last that starts a word, at most engram_word of them."""
+    engram = Engram(dataclasses.replace(CONFIG, engram_word=3))
+    engram.starts.copy_(torch.arange(51) >= 40)  # ids 40 and above start a word
+    word_rows = lambda ids: engram.lookup(torch.tensor([ids]), torch.full((1, engram.reach), 50))[0, :, -2 * 4:]
+    one, other = word_rows([1, 2, 40, 5, 6]), word_rows([7, 8, 40, 5, 6])
+    assert torch.equal(one[2:], other[2:])  # what came before the word start is not read
+    assert not torch.equal(one[:2], other[:2])
+    longer, shorter = word_rows([40, 1, 2, 3, 4]), word_rows([40, 9, 2, 3, 4])
+    assert torch.equal(longer[4:], shorter[4:])  # at most 3 tokens of the word
+    assert not torch.equal(longer[1:4], shorter[1:4])
+
+
+@pytest.mark.parametrize("changes", [{}, {"loglinear_layers": [1], "loglinear_mode": "bilateral"}])
+def test_a_gated_deltanet_reads_rows_of_different_lengths_in_one_pass(changes):
+    # wpt eval reads texts of different lengths together, padded to the longest; a log-linear one levels each row's
+    # state from its own last token
+    wpt = model(delta_layers=[1], **changes)
+    generator = torch.Generator().manual_seed(0)
+    texts = torch.randint(50, (2, 40), generator=generator)
+    with torch.no_grad():
+        cache = wpt.new_cache(2)
+        wpt.extend(texts[:, :20], cache, counts=[20, 9])
+        scores, _ = wpt.extend(torch.stack([texts[0, 20:30], texts[1, 9:19]]), cache)
+    assert close(scores[0], by_itself(wpt, texts[0, :30].tolist())[20:])
+    assert close(scores[1], by_itself(wpt, texts[1, :19].tolist())[9:])

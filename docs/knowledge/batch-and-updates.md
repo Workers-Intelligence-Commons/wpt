@@ -79,6 +79,18 @@ training tokens and N the number of parameters.
 - Where a model has not learnt to copy yet, an update 4 times smaller
   brings copying about 2.4 times sooner in tokens (4^0.63). What it costs
   in final loss is not measured. **hypothesis**
+- **Four times smaller updates at half the rate lose, at 2.9M
+  parameters.** With 37 tokens per parameter and NorMuon on the
+  matrices, updates of 32,768 tokens (four times as many updates) at a
+  peak rate of 0.016 end 0.134 bits per byte worse on hand-written texts
+  than updates of 131,072 tokens at 0.032, the reference's best rate,
+  about four times one seed's noise at that rate. **measured here**, one
+  seed. Confound: the rate and the update's size change together. So a
+  rate that falls as the square root of the update, with a predicted gain
+  of up to 0.03, is refuted for this pair of settings. Whether smaller
+  updates lose at their own best rate, or the square-root rule sets their
+  rate too low for an optimizer whose step per entry is normalized, is
+  open.
 
 ## Evidence
 
@@ -122,13 +134,13 @@ exists under the id or address given.
   50M to 350M, 1B tokens. The tokens until the copying heads form grow as
   the update's windows to the power 0.63 times the window's length to the
   power 0.38, over 500 to 2M tokens per update.
-  *Doubt*: this folder has read the source in two ways. One reading,
-  used in [batch-and-updates.md](batch-and-updates.md) and
+  *Doubt*: the source has two readings. One, used in
+  [batch-and-updates.md](batch-and-updates.md) and
   [size-and-tokens.md](size-and-tokens.md), gives the tokens until the
   heads form, as the windows per update to the power 0.63 times the
-  window's length to the power 0.38; the other, which this folder once
-  gave, gives the updates, as the square root of the batch times the
-  context. Both cannot hold: with the
+  window's length to the power 0.38; the other gives the updates until
+  they form, as the square root of the batch times the context. Both
+  cannot hold: with the
   first, smaller updates bring the heads sooner in tokens and after more
   updates; with the second, sooner in both. Neither file quotes the
   paper's own words, so its statement of the law would settle which
@@ -143,9 +155,22 @@ exists under the id or address given.
   of AdamW reads each parameter, its gradient and its two moments once,
   and an orthogonalizing step such as Muon's runs a fixed number of
   products of a d by d matrix, each of order d³.
+- Cobaye family at size 64 (`data/orders/cobaye.json`, row
+  `64-b32k-lr1.6e-2`): 2.9M parameters, 107M tokens, warm-up 4%, rate held
+  then dropped in steps, seed 195936478: 2.4494 bits per byte on
+  hand-written texts against 2.3151 for `64-lr3.2e-2`. The spread of one
+  run at that rate is about 0.0125
+  ([run-to-run-spread.md](run-to-run-spread.md)). The fit of arXiv
+  2607.01487 above, taken outside the sizes it was made on, puts the best
+  update for these 107M tokens near 23,500, closer to 32,768 than to
+  131,072; the measure goes the other way, under the confound of the rate.
 
 ## Open
 
+- **Do four times smaller updates lose at their own best rate?** The
+  updates of 32,768 tokens at a peak rate of 0.032, against 131,072 at
+  0.032, tell a loss from the update's size apart from a rate set too
+  low by the square-root rule.
 - **A sweep of the update's size on one corpus.** A measure trains one
   small shape on the same tokens with 32,768, 131,072 and 524,288 tokens
   per update, the learning rate chosen for each, and compares the loss,
@@ -160,6 +185,16 @@ exists under the id or address given.
 - **B_noise along a run.** Measuring the gradient's variance against its
   mean at several points of one run, at two sizes, tells whether the
   critical size follows the loss reached or the tokens read.
+- **Which binds at few updates: their number, or the windows in each.** At
+  2.9M parameters, 37 tokens per parameter and about 800 updates, where
+  windows grow by stages and an update of the longest stage holds 4
+  windows, a measure trains a quarter and four times the tokens per update
+  at the reference's rate. Two rival hypotheses. If the number of updates
+  binds, the large update loses 0.05 bits per byte or more, and the small
+  one gains up to 0.03. If the windows per update bind, where a small
+  update holds 1 window of the longest stage, the small update loses and
+  the large one does not. Both losing puts the reference near the best,
+  and both within 0.022 says the update's size changes nothing here.
 - Whether long windows count as large updates for this question: the
   copying law has the window's length in it, with a smaller exponent than
   the number of windows.

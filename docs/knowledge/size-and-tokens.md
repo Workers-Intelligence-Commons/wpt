@@ -1,8 +1,9 @@
 # How large a model for how many training tokens?
 
 This file answers one question: given a number of training tokens, how many
-parameters a model should have, and how many tokens a model needs before it
-shows a behaviour.
+parameters a model should have, how far more tokens keep lowering the
+loss of a model of fixed size, and how many tokens a model needs before
+it shows a behaviour.
 
 ## Answer
 
@@ -69,6 +70,88 @@ tokens and C the compute of a training.
   three differ in depth or in tokens read as well as in size, and the
   smallest read its tokens in updates 3 times larger. **measured here**,
   one run of each model
+
+### How far past the best ratio
+
+- The best ratio of about 20 tokens per parameter is the ratio that gives
+  the lowest loss for a fixed compute, not the least a model needs. Past
+  it, a model of fixed size keeps getting better: no plateau of the loss
+  is seen up to 10,000 tokens per parameter at 150M parameters, nor up to
+  640 to 1,000 at 0.4B to 1.4B, and the law fitted near the best ratio
+  still predicts the loss at 640. **published, agreed**, two sources,
+  models up to 1.4B. Beyond 10,000, nothing is measured.
+- So the ceiling is the size, not a number of tokens. In the fitted form
+  L = E + A/N^α + B/D^β, more tokens only shrink the last term, and the
+  loss tends to E + A/N^α, the loss of the size with endless data. Each
+  doubling of the tokens removes 1 - 2^(-β) = 22% of what the data term
+  still holds, so that term halves every 6.7 times the tokens. **proved**
+  from the form, with β = 0.366 from a refit of Chinchilla's runs, which
+  is **published, one source**. Against it, a model of 4.67M parameters
+  of usage footprint (the square root of the parameters held times those
+  active per token) gains the same 0.055 bits per byte on written texts
+  at each doubling from 214M to 856M tokens, 46 to 183 tokens per
+  footprint parameter, where the refit predicts each gain at 0.78 of the
+  one before: its data term has not started to fade there. **measured
+  here**, one run per length. The confounds: each length also reads a
+  longer schedule and a prefix of the corpus whose mix of sources may
+  differ.
+- In that refit the data term equals the size term near 20 tokens per
+  parameter, is half of it near 150, and a tenth of it near 10,000, at
+  any size from 5M to 100B parameters within a factor 1.3, since the
+  ratio moves as N^(α/β - 1) = N^-0.05. So past about 150 tokens per
+  parameter, what more tokens can still remove is small beside what a
+  larger model would. **proved** from the refit, which was fitted on
+  runs from 70M to 16B parameters near the best ratio: at 150 and beyond
+  it is an extrapolation, which the two measures above support up to
+  1,000.
+- A change to the model can move either term, and one length of training
+  cannot tell which. In L = E + A/N^α + B/D^β, a change that lowers A or E
+  lowers the ceiling, the loss of the size with endless data: at a fixed
+  size its gain is the same at every number of tokens. A change that
+  lowers B or raises β only learns faster: its gain is a share of the
+  data term, so it fades as that term does, toward zero with endless
+  data. Measured at two lengths, a gain that holds belongs to the
+  ceiling and one that shrinks to the speed. **proved** from the form.
+  Changes that lead the cobaye 96 early in a run and end level (Engram,
+  the word gram, a Gated DeltaNet) read as speed at most;
+  **hypothesis**, since a point early in one run also sits early in its
+  schedule, which a run of that length would not. Doubt: at four times
+  the tokens (92 per footprint parameter) Engram and the word gram keep
+  raw gains of 0.012 and 0.017 bits per byte, near their 0.017 and 0.020
+  at a quarter of those tokens, and a Gated DeltaNet that ends level at
+  half that length leads by 0.032 nats of validation loss at its end
+  ([lookup-memory.md](lookup-memory.md), [layer-changes.md](layer-changes.md));
+  a gain that holds as the tokens grow belongs to the ceiling, so these
+  may not be speed alone. One run each, with the footprint each change
+  adds not charged.
+- Released models are trained far past the best ratio: the median dense
+  model under 1B parameters reads about 6,800 tokens per parameter, from
+  1B to 10B about 1,040, from 10B to 100B about 210, over 257 base
+  models. **published, one source**. They do so because a smaller model
+  costs less to run: once the compute of inference is counted, the best
+  model is smaller and reads many more tokens per parameter.
+  **published, agreed**
+- Training far past the best ratio has costs outside the loss. A model
+  read on more tokens is harder to fine-tune: OLMo-1B pre-trained on 3T
+  tokens, about 2,500 per parameter, scores over 2% lower after
+  instruction tuning than the same model at 2.3T, and the drop appears
+  past 2.5T. The cause given is that the parameters grow more sensitive
+  to any change as pre-training goes on. **published, one source**, at
+  1B and 7B
+- It is also harder to quantize: the loss that rounding the weights after
+  training adds grows about as a power of the tokens per parameter, so
+  past some number of tokens more data makes the rounded model worse.
+  **published, one source**, models up to 1.7B. Why a model that has
+  read more loses more to rounding is a **hypothesis** here: weights that
+  carry more of what the text holds have less room for error.
+- When the distinct text runs out, reading it again is worth nearly as
+  much as new text up to about 4 readings and fades near 16
+  ([reading-scarce-text.md](reading-scarce-text.md)).
+- At 4.7M parameters of usage footprint, the square root of the
+  parameters held times those active per token, doubling the tokens
+  from 23 to 46 per parameter lowers the bits per byte on hand-written
+  texts by 0.116, about half of what 64 to 96 in width gains. **measured
+  here**, one run of each
 
 ### When a behaviour appears
 
@@ -164,9 +247,9 @@ compared with the sources' own text.
   than 400 runs, 7M to 9B parameters, 100M, 400M and 1.5B distinct tokens,
   up to 1,500 readings. With 100M tokens read once, the best size is about
   7M parameters; the best loss comes from a model 20 to 60 times larger that
-  reads the data many times. About 44 readings diverged. *Doubt*: this
-  file does not say what diverged at 44 readings, the training or the
-  loss against the rule, nor how it fits a gain that fades near 16. The
+  reads the data many times. About 44 readings diverged. *Doubt*: what
+  diverged at 44 readings, the training or the loss against the rule, is
+  not established here, nor how it fits a gain that fades near 16. The
   paper's text would settle it.
 - modded-nanogpt (github.com/KellerJordan/modded-nanogpt). 124M parameters,
   11 layers of width 768, reach a validation loss of 3.28 on FineWeb with
@@ -184,6 +267,65 @@ compared with the sources' own text.
   extra loss is the second derivative times the square of the distance,
   over two. With the distance taken in the logarithm of the size, a
   factor 2 against a factor 10 gives (ln 2 / ln 10)² = 0.09.
+
+### How far past the best ratio
+
+The figures of this part were compared with the sources' own text,
+except those marked **unchecked**.
+
+- *Beyond Chinchilla-Optimal: Accounting for Inference in Language Model
+  Scaling Laws* (2024, arXiv 2401.00448). Models of 150M to 6B; the
+  largest ratios are 10,000 tokens per parameter at 150M, 1,000 at 370M,
+  500 at 750M, 250 at 1.3B (**unchecked**, from its Table 4). "Loss does
+  not plateau as we scale to 10,000 tokens per parameter for our 150M
+  model"; "it takes exponentially more tokens to reduce loss at large
+  ratios"; beyond 10,000 "behavior changes" is left possible.
+- *Language models scale reliably with over-training and on downstream
+  tasks* (2024, arXiv 2403.08540). Token multipliers from 20 to 640 tokens
+  per parameter; the law predicts "a 1.4B parameter, 900B token run (i.e.,
+  32× over-trained)". At 5 tokens per parameter the scaling "becomes
+  unreliable".
+- *Chinchilla Scaling: A replication attempt* (2024, arXiv 2404.10102).
+  L = 1.8172 + 482.01/N^0.3478 + 2085.43/D^0.3658, an optimum near 20
+  tokens per parameter (25.6 with the outliers kept). The ratios at which
+  the data term is one, one half and one tenth of the size term come from
+  solving B/D^β = k·A/N^α: D/N = 26, 171 and 13,904 at 5M; 20, 132 and
+  10,713 at 1B; 16, 105 and 8,541 at 100B. The loss is in nats per token
+  of the MassiveText corpus, so its terms do not carry to another corpus
+  or tokenizer; the ratios between them are what this file uses.
+- *Latent Feedback Is a Compute and Data Amplifier* (2026, arXiv
+  2611.20404). 257 base models whose reports give both counts; "the
+  median 1B–10B dense model trains on 1,040" tokens per parameter. The
+  figures under 1B and from 10B to 100B are **unchecked**, read from its
+  appendix B through a summary.
+- *Test-Time Scaling Makes Overtraining Compute-Optimal* (2026, arXiv
+  2604.01411) and arXiv 2401.00448 above: counting inference, "you should
+  overtrain significantly beyond the standard Chinchilla recommendation
+  of 20 tokens per parameter"; the best ratio is given in figures only.
+- *Overtrained Language Models Are Harder to Fine-Tune* (2025, arXiv
+  2503.19206). "OLMo-1B model pre-trained on 3T tokens leads to over 2%
+  worse performance on multiple standard LLM benchmarks than its 2.3T
+  token counterpart", past "2.5T tokens"; "the change in perplexity
+  increases monotonically with the number of pre-training tokens" for a
+  fixed learning rate. Seen on OLMo-1B, OLMo-2-7B and LLM360-Amber-7B.
+- *Scaling Laws for Precision* (2024, arXiv 2411.04330). The loss added
+  by quantizing after training grows as D^γD / N^γN; "there exists an
+  amount of pretraining data beyond which additional data is actively
+  harmful to performance at inference-time". The exponents, about 0.51
+  and 0.34, are **unchecked**; no threshold in tokens is given. Runs up
+  to 1.7B and 26B tokens, about 1,000 tokens per parameter.
+- Measured with WPT: cobaye 96 (width 96, usage footprint 4.67M, a
+  vocabulary of 16,384), seed 195936478, one run per length, everything
+  but the length the same and the schedule stretched to the tokens (RTX
+  5080 Laptop GPU). On the hand-written texts it reaches 2.1910 bits per
+  byte on 107M tokens, 2.0746 on 214M, 2.0192 on 428M and 1.9638 on
+  856M, and on the held-out part of the corpus 1.3579, 1.2981 and 1.2360
+  from 214M. The first doubling gains 0.116 on written texts and 0.113
+  held-out; each one from 214M gains 0.055 written and 0.06 held-out,
+  the same both times, up to 183 tokens per usage footprint parameter.
+  Width 64 at 107M reaches 2.3054, so going from 64 to 96 gains 0.2308
+  at the same tokens. The confounds: each length also reads a longer
+  schedule and perhaps another mix of the corpus.
 
 ### When copying appears
 
@@ -203,16 +345,15 @@ compared with the sources' own text.
   50M to 350M, 1B tokens. The tokens until the copying heads form grow as
   the update's windows to the power 0.63 times the window's length to the
   power 0.38, over 500 to 2M tokens per update.
-  *Doubt*: this folder has read the source in two ways. One reading,
-  used in [batch-and-updates.md](batch-and-updates.md) and
+  *Doubt*: the source can be read in two ways. One reading, used in
+  [batch-and-updates.md](batch-and-updates.md) and
   [size-and-tokens.md](size-and-tokens.md), gives the tokens until the
   heads form, as the windows per update to the power 0.63 times the
-  window's length to the power 0.38; the other, which this folder once
-  gave, gives the updates, as the square root of the batch times the
-  context. Both cannot hold: with the
+  window's length to the power 0.38; the other gives the updates, as the
+  square root of the batch times the context. Both cannot hold: with the
   first, smaller updates bring the heads sooner in tokens and after more
-  updates; with the second, sooner in both. Neither file quotes the
-  paper's own words, so its statement of the law would settle which
+  updates; with the second, sooner in both. Neither reading is backed by
+  the paper's own words, so its statement of the law would settle which
   quantity it gives, and with it every figure of copying by the size of
   an update in this folder.
 
@@ -244,7 +385,7 @@ answer is not in the context.
   do much worse asked than ranked, large ones much better, and
   instruction-tuned models reach the size where asking catches up with
   ranking earlier than base models. That size is given only in a figure,
-  not read. Not measured on: a value given in the context, a written answer
+  and its value is not taken here. Not measured on: a value given in the context, a written answer
   without options shown, models under 0.1B, the number of training tokens.
 - *OLMES: A Standard for Language Model Evaluations* (2024, arXiv
   2406.08446). 15 base models of 1B to 70B. It compares two ways of
@@ -295,11 +436,10 @@ when the model's likeliest tokens after the prompt spell it.
   512 and 11 layers, 191.1M parameters, 354M tokens in 2,700 updates:
   loss 3.01, no token of the sequence, the word chosen in 56% and the
   number in 74%. The compute, at 6·N·D, is 2.2, 5.3 and 4.1 times 10^17
-  operations. None of the three models is kept with the drafter `wpt
-  eval` needs, so their stated values are counted by tokens, which
-  refuses most values written right: by tokens none of the three writes
-  a stated word or number, 4% at most. **measured here**, one run of each
-  model
+  operations. Without the drafter `wpt eval` needs, which none of the
+  three models has, stated values are counted by tokens, which refuses
+  most values written right: by tokens none of the three writes a stated
+  word or number, 4% at most. **measured here**, one run of each model
 - *Doubt*, the same in [width-and-vocabulary.md](width-and-vocabulary.md):
   that file places a floor of width for copying between 128 and 256 at
   this vocabulary, but the model of width 128 also had 21 layers instead
@@ -318,7 +458,7 @@ when the model's likeliest tokens after the prompt spell it.
   commit 7db97a409d). Its validation loss, on windows of 32,768 tokens of
   another corpus than the three models above, so not comparable with
   theirs, ends at 2.40. The `copying` test, on 200 prompts each, its
-  stated values measured on the processor at commit 321bb02efa: 89% of
+  stated values measured on the processor: 89% of
   the sequence's tokens written and 78% of the sequences whole. In
   English the stated word is the likeliest of four in 99% of the prompts
   and written in 33%, its first token of median rank 2 and mean
@@ -335,6 +475,37 @@ when the model's likeliest tokens after the prompt spell it.
 
 ## Open
 
+- Where the loss of a model of fixed size stops falling, past 10,000
+  tokens per parameter, which nothing has measured; and whether the
+  refit's terms hold past 1,000, where the two measures stop.
+- What is the ceiling E + A/N^α of the cobaye's sizes, and which known
+  changes lower it? A fit of its four numbers on runs of sizes 64, 96 and
+  128 at lengths from 1 to 16 times 107M tokens would give it. Predicted,
+  not measured, in bits per byte on written texts: width 96 at 16 times
+  107M tokens, the corpus read twice, 1.91 ± 0.015 if the doublings keep
+  gaining 0.055, over 1.935 if the gains fade or the second reading
+  costs; width 128 at 338M, 1.96 ± 0.03, and 0.05 to 0.10 lower at 676M;
+  width 64 at 2 and 4 times 107M, 2.20 and 2.14 ± 0.03, gaining less at
+  each doubling than width 96 if its ceiling is nearer.
+- Why does the doubling from 107M to 214M tokens gain twice the next
+  ones? A run too short for its schedule would explain it,
+  **hypothesis**; two schedules at one length would tell.
+- Whether the changes that add capacity lower the floor. At few tokens
+  per parameter every one of them led early and ended level: a lookup
+  table, the word gram, a Gated DeltaNet, the first layer's values, a
+  memory head, several output facets, a key memory. That is what capacity
+  left unfilled looks like, so at many tokens these are the candidates
+  for a lower floor E. **hypothesis**; a measure at two lengths or more
+  of each tells.
+- Why the cobaye 96 gains the same 0.055 bits per byte at each doubling
+  from 214M to 856M tokens, where the refit predicts each gain at 0.78
+  of the one before: its data term does not fade yet at 183 tokens per
+  footprint. No floor is measured: one fitted on three lengths, 1.969, is
+  passed by the loss of the fourth, 1.964. Two seeds at each length, and
+  a length of 16 times 107M (past the corpus, so read twice), would
+  separate the noise and find where the gains start to shrink.
+- From how many tokens per parameter fine-tuning and quantization start
+  to lose, below 1B parameters.
 - Why copying of a sequence falls when the windows grow, and whether the
   average of states or the last updates bring it back: one run shows it.
   A measure tests the copying of states before and after a change of

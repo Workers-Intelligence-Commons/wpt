@@ -11,7 +11,9 @@ this machine (compile.fetch) and adds every file it lacks. A thread then
 sends the files added (compile.keep), as one tar archive, each time none
 was added for QUIET seconds (once a stage's first passes have compiled),
 while the GPU trains on; when the job ends, it sends what is
-left. The worker never reaches the dock itself. WPT_COMPILE_CACHE=0
+left. An archive already unpacked into the same folder by an earlier job
+(a worker whose folder outlives its jobs, WPT_WORKER_FOLDER, or a local
+worker, which keeps its cache in lasting_folder()) is not fetched again. The worker never reaches the dock itself. WPT_COMPILE_CACHE=0
 (wpt train --no-compile-cache) keeps the folders and asks nothing of the
 dock.
 
@@ -50,6 +52,23 @@ QUIET = 30.0  # seconds with no file added after which the files added are sent 
 LOOK = 10.0  # seconds between two looks at the folders
 FOLDERS = {"triton": TRITON, "inductor": INDUCTOR}  # an archive's first folder: the setting naming it here
 FOLDER = "compile-cache"  # under the worker's folder
+LASTING = "WPT_COMPILE_CACHE_FOLDER"  # set: the folder itself, which then outlives the worker's (folder_of)
+UNPACKED = "unpacked.txt"  # in it: the sha256 of each archive of the dock unpacked there, one a line
+
+
+def folder_of(worker_folder: Path) -> Path:
+    """The job's compile-cache folder: WPT_COMPILE_CACHE_FOLDER when set,
+    else compile-cache/ in the worker's folder."""
+    return Path(os.environ[LASTING]) if os.environ.get(LASTING) else Path(worker_folder) / FOLDER
+
+
+def lasting_folder() -> Path:
+    """Where a local worker, whose own folder is gone when it ends, keeps
+    its compile cache from one run to the next: wpt/compile-cache under
+    LOCALAPPDATA on Windows, under XDG_CACHE_HOME elsewhere, or under
+    ~/.cache without either."""
+    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
+    return Path(base or Path.home() / ".cache") / "wpt" / FOLDER
 
 
 def describe(device) -> dict | None:
@@ -180,12 +199,18 @@ class Cache:
             header, _ = call(link, "compile.fetch", about=about)
             cache.key, cache.whole = header["key"], header["whole"]
             incoming = cache.folder / ".incoming"
+            unpacked = cache.folder / UNPACKED
+            known = set(unpacked.read_text(encoding="utf-8").split()) if unpacked.exists() else set()
             added = 0
             for offer in header["archives"]:
+                if offer["sha256"] in known:  # unpacked by an earlier job into this same folder
+                    continue
                 path = incoming / f"{offer['sha256']}.tar"
                 try:
                     download(link, offer, path)
                     added += unpack(path, cache.folders)
+                    with open(unpacked, "a", encoding="utf-8", newline="\n") as record:
+                        record.write(offer["sha256"] + "\n")
                 except Exception as error:  # a damaged archive: the files it could not give are compiled
                     log(f"compile cache: an archive of {cache.key} could not be read ({type(error).__name__}: "
                         f"{error}); what it lacks is compiled", WARNING)
@@ -194,7 +219,8 @@ class Cache:
             shutil.rmtree(incoming, ignore_errors=True)
             if header["archives"]:
                 log(f"compile cache: {added:,} files from the dock's {cache.key} ({len(header['archives'])} "
-                    "archives)")
+                    f"archives, {len(known & {offer['sha256'] for offer in header['archives']}):,} of them "
+                    "unpacked here before)")
             else:
                 log(f"compile cache: the dock holds nothing for {cache.key} yet; every kernel compiles here")
         except Exception as error:

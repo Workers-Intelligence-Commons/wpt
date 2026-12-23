@@ -221,6 +221,68 @@ def test_the_compute_of_a_token_counts_every_pass_of_the_loop_and_every_read_of_
     assert one - counts.compute_per_token(model, 0, window) == 2 * head
 
 
+def test_the_compute_of_a_token_with_latent_steps_runs_every_layer_once_per_step():
+    # every layer l + 1 times, step k's attention term k times (it reads k steps of every token), the head once more
+    # forward only (2 x vocab x width) for each step but the last, and the router (width + 1) at each of them
+    model = {**MODEL, "d_model": 256, "attention_heads": 4, "expert_width": 128, "latent_width": 128,
+             "shared_width": 256, "window_layers": 2, "sparse_layers": 5, "residual_groups": 22}
+    vocab, window = 16384, 32768
+    plain = counts.layers_compute_per_token(model, window)
+    attention = 12 * 256 * window * counts.layer_count(model)
+    three = {**model, "latent_steps": 2}
+    assert counts.layers_compute_per_token(three, window) == 3 * plain + (2 + 1) * attention
+    assert counts.parameters(three, vocab)[0] == counts.parameters(model, vocab)[0] + 257
+    assert counts.compute_per_token(three, vocab, window) - counts.layers_compute_per_token(three, window) == \
+        counts.compute_per_token(model, vocab, window) - plain + 2 * 2 * vocab * 256 + 6 * 2 * 257
+
+
+def test_the_compute_of_a_token_counts_every_branch_s_layers_and_the_fusion():
+    model = {**MODEL, "d_model": 256, "attention_heads": 4, "expert_width": 128, "latent_width": 128,
+             "shared_width": 256, "window_layers": 2, "sparse_layers": 5, "residual_groups": 22}
+    vocab, window = 16384, 32768
+    plain = counts.layers_compute_per_token(model, window)
+    # two branches over every layer: each layer runs twice, and the fusion's norms and projection once
+    every = {**model, "branches": 2, "branch_layers": counts.layer_count(model)}
+    assert counts.layers_compute_per_token(every, window) == 2 * plain
+    fusion = 2 * 256 + 2 * 256 * 256
+    assert counts.compute_per_token(every, vocab, window) - counts.compute_per_token(model, vocab, window) == \
+        plain + 6 * fusion
+    # summed outputs need no projection; a branch of the first half's layers, between a prelude and a coda, costs
+    # less than every layer once more
+    summed = {**every, "branch_fusion": "sum"}
+    assert counts.parameters(every, 0)[0] - counts.parameters(summed, 0)[0] == 2 * 256 * 256
+    middle = {**model, "branches": 2, "branch_from": 1, "branch_layers": 3}
+    assert plain < counts.layers_compute_per_token(middle, window) < 2 * plain
+
+
+def test_each_feedback_pass_after_the_first_pays_the_layers_the_final_norm_the_head_and_the_fusion_again():
+    model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
+    vocab, window, head = 16384, 4096, 6 * 16384 * 256
+    fed = {**model, "feedback": True}
+    fusion = 2 * 256 * 256 + 2 * 256  # W^U, W^G and their two norms
+    assert counts.parameters(fed, vocab)[0] - counts.parameters(model, vocab)[0] == fusion
+    assert counts.active_parameters(fed) - counts.active_parameters(model) == fusion
+    one = counts.compute_per_token(model, vocab, window)
+    # one pass never runs the fusion: a model with feedback costs what it does without
+    assert counts.compute_per_token(fed, vocab, window) == one == counts.compute_per_token(fed, vocab, window, 1)
+    again = counts.layers_compute_per_token(fed, window) + 6 * 256 + head + 6 * fusion
+    assert counts.compute_per_token(fed, vocab, window, 3) == one + 2 * again
+
+
+def test_a_parallax_layer_pays_its_probe_s_weights_and_its_attention_term_twice():
+    # the exact layers' probes: each W_R (width x heads x head width) and its norm, 6 x them per token, plus once
+    # more DeepSeek LLM's 12 x width x window for each exact layer
+    model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
+    window, c = 4096, model["attention_head_dim"]
+    exacts = counts.layer_kinds(model).count("exact")
+    probe = 256 * model["attention_heads"] * c + c
+    got = counts.compute_per_token({**model, "parallax": ["exact"]}, 16384, window) \
+        - counts.compute_per_token(model, 16384, window)
+    assert got == exacts * (6 * probe + 12 * 256 * window)
+    assert counts.parameters({**model, "parallax": ["exact"]}, 16384)[0] - counts.parameters(model, 16384)[0] \
+        == exacts * probe
+
+
 def test_a_pass_that_scores_some_tokens_pays_the_layers_at_every_token_and_the_head_at_those_alone():
     model = {**MODEL, "d_model": 256, "expert_width": 128, "latent_width": 128, "shared_width": 256}
     vocab, head = 16384, 6 * 16384 * 256

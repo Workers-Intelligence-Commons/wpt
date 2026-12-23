@@ -85,10 +85,12 @@ class Residuals(nn.Module):
     is sublayer j's (from 1; the first reads the embedding), and
     mixes[sublayers - 1] the output head's. ends, for each sublayer whether
     it ends its group, the last True, gives the groups instead of
-    group_ends."""
+    group_ends. branch multiplies each sublayer's output before it joins
+    its group's sum (transfer.branch)."""
 
-    def __init__(self, width, sublayers, groups=None, ends=None):
+    def __init__(self, width, sublayers, groups=None, ends=None, branch=1.0):
         super().__init__()
+        self.branch = branch
         self.ends = group_ends(sublayers, groups) if ends is None else tuple(ends)
         if len(self.ends) != sublayers or not self.ends[-1]:
             raise ValueError(f"attention residuals: {sublayers} sublayers, the last ending a group")
@@ -116,6 +118,7 @@ class Sources:
         counts = [1 + sum(residuals.ends[:j]) for j in range(1, len(residuals.ends) + 1)]  # each sum's sources
         self.gradients = _Gradients(self.values, self.scales, counts)
         self.partial = None  # the sum of the current group's outputs so far
+        self.edited = False  # whether a sublayer was skipped or run again (edits.py): its sums run as written
         self.embedding = embedding.to(self.dtype)
         self.add(self.embedding)
 
@@ -129,16 +132,47 @@ class Sources:
             return self.embedding
         mix = self.residuals.mixes[j - 1]
         return _Mixing.apply(mix.query * mix.norm_weight, self.values, self.scales, self.partial, self.compiled,
-                             self.gradients, j - 1, *self.added)
+                             None if self.edited else self.gradients, j - 1, *self.added)
 
     def output(self, j, out):
         """Sublayer j's output joins its group's sum, which becomes a source
         when j ends the group."""
         out = out.to(self.dtype)
+        if self.residuals.branch != 1.0:
+            out = out * self.residuals.branch
         self.partial = out if self.partial is None else self.partial + out
         if self.residuals.ends[j]:
             self.add(self.partial)
             self.partial = None
+
+    def skip(self, j, h):
+        """Sublayer j, whose input was h, is skipped (edits.SKIP): its
+        output joins nothing, and its group's sum so far becomes a source
+        when j ends the group, as it would have; a group of j alone adds
+        no source, so the sublayers after it read one source fewer."""
+        self.edited = True
+        if self.residuals.ends[j] and self.partial is not None:
+            self.add(self.partial)
+            self.partial = None
+
+    def again(self, j, out, opening=1.0):
+        """Sublayer j's output of a second run (edits.TWICE), scaled by
+        opening, joins the group held open, else the last complete source,
+        the group its layer's last sublayer closed, in place: no source is
+        added, and a second output of zero, or an opening of 0, changes
+        nothing. A pass without gradients alone."""
+        self.edited = True
+        out = out.to(self.dtype)
+        if self.residuals.branch != 1.0:
+            out = out * self.residuals.branch
+        if opening != 1.0:
+            out = out * opening
+        if self.partial is not None:
+            self.partial = self.partial + out
+        else:
+            last = self.values[len(self.added) - 1]
+            last.add_(out)
+            self.scales[len(self.added) - 1] = _inverse_rms(last)
 
     def end(self):
         """The output head's input, over every group."""
@@ -295,7 +329,10 @@ class _Mixing(torch.autograd.Function):
     gradients.kept, and hands them nothing. Both passes run through the
     Triton kernels of residual_kernels.py on a GPU when there is no
     partial sum (_kernels); else, compiled, their math (_mix, _unmix)
-    through torch.compile, which fuses it into a few kernels."""
+    through torch.compile, which fuses it into a few kernels. gradients
+    None, an edited pass without gradients (Sources.skip, again): the
+    forward pass runs without the kernels, whose slots count the sources
+    an unedited pass has."""
 
     @staticmethod
     def forward(ctx, u, values, scales, partial, compiled, gradients, slot, *added):
@@ -303,7 +340,7 @@ class _Mixing(torch.autograd.Function):
         values, scales = values[:n], scales[:n]
         scores = weights = partial_scale = None
         with torch.autocast(values.device.type, enabled=False):
-            if _kernels(values, partial):  # what its backward pass needs in gradients.kept's slot
+            if gradients is not None and _kernels(values, partial):  # its backward needs gradients.kept's slot
                 h = _residual_kernels().mix(u.to(values.dtype), values, scales, gradients.kernels_kept(), slot)
             else:
                 mix = _through_compile(_mix) if compiled else _mix

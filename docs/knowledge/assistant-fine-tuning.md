@@ -199,20 +199,17 @@ more conversations is open.
 ### Measured with WPT
 
 The four models: the orders pocket-256x11-assistant, -dft, -neftune and
--anchored, trained when each method was a step of its own,
-answer-as-assistant, -dft, -neftune (alpha 5) and -anchored (2 rounds,
-alpha 0.5 in logits, 6 epochs); the same training is now the step
-answer-as-assistant with the method assistant-tokens, -dft, -neftune or
--anchored, which the order chooses. Each was one run, seed 1337, from the same
-start model pocket-256x11 (width 256, 11 layers, 32 routed experts with
-top 4, a vocabulary of 16,384 in one shared table, 32.2M parameters,
-12.9M used by a token), on the 259 conversations of snapshot
-2026-11-30T18-17-25Z, 8 conversations per update at a constant learning
-rate of 1e-4: 99 updates (3 epochs) for the first three, 198 (6 epochs,
-a plain part of 66 then two rounds of 66) for Anchored Learning. Trained
-on an RTX 5080 Laptop GPU at commit df6f389132 with uncommitted changes.
-Their FLOPs were not recorded: the runs predate the count, and the ratio
-above comes from the definition.
+-anchored. Each chooses the method of the step answer-as-assistant:
+assistant-tokens, -dft, -neftune (alpha 5) or -anchored (2 rounds, alpha
+0.5 in logits, 6 epochs). Each is one run, seed 1337, from the same start
+model pocket-256x11 (width 256, 11 layers, 32 routed experts with top 4,
+a vocabulary of 16,384 in one shared table, 32.2M parameters, 12.9M used
+by a token), on the 259 conversations of snapshot 2026-11-30T18-17-25Z, 8
+conversations per update at a constant learning rate of 1e-4: 99 updates
+(3 epochs) for the first three, 198 (6 epochs, a plain part of 66 then
+two rounds of 66) for Anchored Learning. Trained on an RTX 5080 Laptop
+GPU at commit df6f389132 with uncommitted changes. Their FLOPs are not
+recorded, and the ratio above comes from the definition.
 
 Measured by wpt eval's test assistant_replies (64 conversations written
 for that test, about 25,000 tokens of the assistant's, in six languages,
@@ -234,7 +231,7 @@ softmax of the logits, the gradient of −log p on the target's logit is
 
 Why dynamic fine-tuning ended above its start, read token by token on
 the same 64 conversations (25,338 tokens of the assistant's), on the
-CPU, at commit de7af23745. Its loss and its gradient match the paper's
+CPU. Its loss and its gradient match the paper's
 formula (the method's tests check both against the formula), and nothing
 in the run scales its steps by the loss: the optimizer is NorMuon for
 the matrices, whose update has a fixed size, and AdamW for the rest. The

@@ -94,6 +94,16 @@ a known axis far past the range measured, found as the research method
 says. To test a list, name the axis each item opens or how far it
 pushes one; if none does, find one before showing the list.
 
+A store or an index read beside the network is not a change of
+architecture. Candidate ideas for a part come from the newest work on it
+first, and an older idea runs only when the model holds nothing newer
+for that part, since newer work may already have removed the cause the
+older one answers. A published idea qualifies on evidence measured at
+100M parameters or more, since a gain seen only on much smaller models
+says nothing of the sizes that ship. An idea whose gain would come from
+how the tests are built is not tried, since it raises the score without
+bettering the model.
+
 ## Trials are research runs, on a ladder of sizes
 
 Trials are research runs (skill `wpt-research-runs`). Each one is a
@@ -135,16 +145,23 @@ cannot be judged.
 
 ## The reference repeats, and it moves
 
-The reference trained again at its seed gives the same weights, bit for
-bit (skill `wpt-research-runs`): in pretraining, that is the method's
-negative control. The dock keeps each step's result under the order, the
-seed and the commit, and gives it back instead of training (its log says
-"reused"), so the repeat runs at a commit with the same files and
-another hash, and its log shows it trained.
+The method's negative control in pretraining is the reference trained
+again at its seed: it must stay inside the spread between seeds on the
+battery. `wpt train --repeat`, the default, gives the same weights bit
+for bit at most orders and not at all of them
+(`docs/knowledge/run-to-run-spread.md`). The dock keeps each step's
+result under the order, the seed and the commit, not under the options
+that change only how a run goes or what it records, and gives it back
+instead of training (its log says "reused"). So a run that must train
+again, such as the repeat or a run that observes or times what an
+earlier one did not, runs at a commit with the same files and another
+hash, and its log shows it trained.
 
 The spread between seeds is measured on the reference
 (`docs/knowledge/run-to-run-spread.md`), and measured again when the
-reference changes in a way that could change it.
+reference changes in a way that could change it. Every run of the
+reference is kept and named in `--seeds`, since a spread taken from few
+runs often lets a run with no effect pass.
 
 A kept trial becomes the new reference. From time to time, the kept
 changes are tested together again, because two gains do not always add
@@ -153,7 +170,9 @@ up.
 ## The record of tracks
 
 The record of the work the method asks for is the record of tracks,
-`docs/hill-climb/tracks.md`, where a track is a hypothesis.
+where a track is a hypothesis. It lives on the branch that does the
+work and leaves it before the merge, once every lesson is in
+`docs/knowledge`.
 
 Each kept trial gets a short report to the person who started the work:
 what changed, the gain with its error on each test of the battery, the

@@ -8,7 +8,8 @@ import json
 import pytest
 
 from wpt_orders import counts
-from wpt.eval.cost_adjusted import (PARAMETER_BYTES, STORAGE_RATE, STORE, combined, of_folder, training_compute,
+from wpt_model import precision
+from wpt.eval.cost_adjusted import (FOOTPRINT_WEIGHT, STORAGE_RATE, STORE, combined, of_folder, training_compute,
                                    usage_footprint)
 
 MODEL = {"vocab_size": 300, "block_size": 16, "window_layers": 1, "sparse_groups": 1, "sparse_layers": 1,
@@ -34,10 +35,10 @@ def with_(**changes):
 def test_the_footprint_counts_every_expert_in_memory_and_only_the_routed_ones_per_token():
     base, more_experts, more_routed = (usage_footprint(one) for one in (
         MODEL, with_(n_experts=8), with_(n_experts=8, top_k=4)))
-    # four more experts: each token computes only the router's d_model more weights for each, in every layer
-    # whose experts are routed rather than hashed
+    # four more experts: each token reads only the router's d_model more weights for each, two bytes each, in
+    # every layer whose experts are routed rather than hashed
     routed_layers = counts.layer_count(MODEL) - counts.HASH_LAYERS
-    assert more_experts["active"] - base["active"] == routed_layers * 4 * 16
+    assert more_experts["active"] - base["active"] == routed_layers * 4 * 16 * 2
     assert more_experts["held"] - base["held"] > 10 * (more_experts["active"] - base["active"])
     assert more_routed["held"] == more_experts["held"] and more_routed["active"] > more_experts["active"]
     # Engram's tables are held, never computed with
@@ -45,7 +46,7 @@ def test_the_footprint_counts_every_expert_in_memory_and_only_the_routed_ones_pe
     assert bigger_tables["held"] > base["held"] and bigger_tables["active"] == base["active"]
     # every token reads the output head, d_model weights a vocabulary entry
     wider = usage_footprint(with_(vocab_size=600))
-    assert wider["active"] - base["active"] == 300 * 16
+    assert wider["active"] - base["active"] == 300 * 16 * 2
     # the geometric mean: doubling both doubles it
     assert base["footprint"] == pytest.approx((base["held"] * base["active"]) ** 0.5)
 
@@ -71,12 +72,16 @@ def test_the_training_compute_counts_the_start_model_s_and_each_update_run_once(
                                      "last_step": 2}], "updates": 2}
     flops, why = training_compute(provenance)
     assert flops is None and "step 1 of its start model pocket" in why
+    # a start model made with no training step, such as by a script, is not free: its cost is not known
+    start["steps"] = []
+    flops, why = training_compute(provenance)
+    assert flops is None and "its start model pocket records no training step" in why
 
 
-def test_a_store_counts_its_bytes_among_the_parameters_held_at_the_storage_rate_and_none_per_token(tmp_path):
-    # a store of 2 MB on disk: held grows by its bytes x STORAGE_RATE / PARAMETER_BYTES, active not at all
+def test_a_store_counts_its_bytes_among_the_bytes_held_at_the_storage_rate_and_none_per_token(tmp_path):
+    # a store of 2 MB on disk: held grows by its bytes x STORAGE_RATE, active not at all
     base, stored = usage_footprint(MODEL), usage_footprint(MODEL, 2_000_000)
-    assert stored["held"] - base["held"] == pytest.approx(2_000_000 * STORAGE_RATE / PARAMETER_BYTES)
+    assert stored["held"] - base["held"] == pytest.approx(2_000_000 * STORAGE_RATE)
     assert stored["active"] == base["active"] and stored["stored"] == 2_000_000
     # of_folder reads the bytes of the folder's store
     folder = tmp_path / "model"
@@ -89,3 +94,39 @@ def test_a_store_counts_its_bytes_among_the_parameters_held_at_the_storage_rate_
     (folder / "evals" / "fixed_written_texts.json").write_text(
         json.dumps({"scores": [{"name": "bits_per_byte", "value": 2.0, "error": 0.01}]}), encoding="utf-8")
     assert of_folder(folder)["footprint"] == usage_footprint(MODEL, 1000)
+
+
+def test_between_models_at_16_bits_the_footprint_term_is_the_one_counted_in_parameters():
+    # two bytes a parameter everywhere: the bytes are the parameters times two, and a store's bytes counted at
+    # STORAGE_RATE are its parameter-equivalents at two bytes each, so every difference stays what it was
+    def in_parameters(model, stored=0):
+        held = counts.parameters(model, model["vocab_size"])[1] + stored * STORAGE_RATE / 2
+        active = counts.active_parameters(model) + model["vocab_size"] * model["d_model"]
+        return (held * active) ** 0.5
+
+    import math
+    pairs = [((MODEL, 0), (with_(n_experts=8), 0)), ((MODEL, 0), (MODEL, 3_000_000)),
+             ((with_(vocab_size=600), 50_000), (with_(d_model=32), 0))]
+    for (one, a), (other, b) in pairs:
+        in_bytes = math.log2(usage_footprint(one, a)["footprint"] / usage_footprint(other, b)["footprint"])
+        assert FOOTPRINT_WEIGHT * in_bytes == pytest.approx(
+            FOOTPRINT_WEIGHT * math.log2(in_parameters(one, a) / in_parameters(other, b)), abs=1e-12)
+
+
+def test_a_body_at_8_bits_holds_half_the_bytes_of_its_body_and_a_folder_s_record_is_read(tmp_path):
+    without, every = counts.parameters(MODEL, MODEL["vocab_size"])
+    full, eight = usage_footprint(MODEL), usage_footprint(MODEL, precision={"body": 8, "tables": 16})
+    assert full["held"] - eight["held"] == pytest.approx(without * 1)  # two bytes a body parameter, then one
+    assert eight["held"] == pytest.approx(without * 1 + (every - without) * 2)
+    assert full["active"] - eight["active"] == pytest.approx(counts.active_parameters(MODEL))
+    four = usage_footprint(MODEL, precision={"body": 4, "tables": 4})
+    assert four["held"] == pytest.approx(full["held"] / 4) and four["active"] == pytest.approx(full["active"] / 4)
+    folder = tmp_path / "model"
+    (folder / "evals").mkdir(parents=True)
+    (folder / "config.json").write_text(json.dumps(MODEL), encoding="utf-8")
+    (folder / "provenance.json").write_text(json.dumps({"steps": [{"flops": 10 ** 12}], "model": MODEL}),
+                                            encoding="utf-8")
+    (folder / "evals" / "fixed_written_texts.json").write_text(
+        json.dumps({"scores": [{"name": "bits_per_byte", "value": 2.0, "error": 0.01}]}), encoding="utf-8")
+    (folder / precision.FILE).write_text(json.dumps({"body": 8}), encoding="utf-8")
+    assert of_folder(folder)["footprint"] == eight

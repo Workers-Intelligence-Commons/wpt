@@ -100,10 +100,10 @@ from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Int
 from wpt_training.launch import REFUSED, STOPPED, launch
 from wpt_training.plugins import part_view
 from wpt_utils import build_tools
-from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32
+from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32, train_repeatably
 from wic_utils.lines import ERROR, WARNING, say
 
-from .compile_cache import FOLDER as CACHE_FOLDER
+from .compile_cache import folder_of as cache_folder_of
 from .compile_cache import Cache
 from .job import LinkDock, call, download, remote, upload
 from .link import RemoteError, addresses, is_private
@@ -160,7 +160,7 @@ def run(spec, link, work: Path) -> int:
                         "which wpt manager resumes from the checkpoint", WARNING)
                     restarts = 0
                 # the processes it starts inherit the cache's folders, filled before they compile anything
-                cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), log,
+                cache = Cache.start(link, cache_folder_of(work.parent), _first_device(), log,
                                     on=options["compile_cache"])
                 try:
                     return launch(options["processes"], ["-m", "wpt_worker.job"], max_restarts=restarts, log=log,
@@ -173,7 +173,7 @@ def run(spec, link, work: Path) -> int:
         with (Telemetry.join(dock, "wpt train", environ, live=False) if main else Telemetry.off()) as telemetry:
             if "LOCAL_RANK" in os.environ:  # a process the launcher started: the launcher holds the cache
                 return _run(spec, link, dock, work, telemetry)
-            cache = Cache.start(link, work.parent / CACHE_FOLDER, _first_device(), telemetry.log,
+            cache = Cache.start(link, cache_folder_of(work.parent), _first_device(), telemetry.log,
                                 on=options["compile_cache"])
             try:
                 return _run(spec, link, dock, work, telemetry)
@@ -368,8 +368,17 @@ def _train(spec, link, dock, work, strategy, telemetry):
     seed = spec["seed"]
     torch.manual_seed(seed)  # the same initial weights in every process
     model = WPT(model_config)
-    model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long))  # Engram's, from the vocabulary
+    model.set_canonical_ids(torch.tensor(spec["canonical"], dtype=torch.long),  # Engram's, from the vocabulary
+                            torch.tensor(spec["word_starts"], dtype=torch.bool) if "word_starts" in spec else None)
+    if "merges" in spec:  # the vocabulary's merges, for rows made from their parts (wpt_model.table_parts)
+        model.set_merges(spec["merges"])
+    if model_config.spelling:  # each token's byte n-grams, from the vocabulary
+        model.set_spelling(torch.tensor(spec["spelling"], dtype=torch.long))
     model.recompute = options["recompute"] is True  # None: each stage chooses (wpt_training.memory)
+    if options.get("repeat", True):
+        train_repeatably()
+        log("repeat: every sum adds in a fixed order, so this training repeats bit for bit on this machine "
+            "(--no-repeat lets the GPU order them, faster)")
     named = options["kernels"]
     if strategy.device.type == "cuda" or named:  # decided once, before training
         try:
@@ -431,6 +440,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
             (work / "reused.safetensors").unlink()
         model.load_state_dict(strategy.broadcast(weights(state) if strategy.is_main else None))
         del state
+        if not model.grown and any(step.method_settings.get("grow_at") for step in steps[:reused]):
+            model.set_grown()  # a step reused grew it (ModelConfig.grow_from)
     elif plan.get("start") is not None:  # the order's start model's weights, checked against their sha256
         state = None
         if strategy.is_main:
@@ -467,7 +478,8 @@ def _train(spec, link, dock, work, strategy, telemetry):
                                                     options["profile_update"], options["recompute_from"],
                                                     automatic=True, micro_batch=options["micro_batch"] or 0,
                                                     recompute_asked=options["recompute"] is not None,
-                                                    points_every=options.get("points_every") or 0),
+                                                    points_every=options.get("points_every") or 0,
+                                                    observe_every=options.get("observe_every") or 0),
                                             checkpoint=checkpoint, resume=resume, identity=mark,
                                             done=marks[:number - 1], log=log, telemetry=telemetry,
                                             save_last=True,  # its result is kept from the checkpoint

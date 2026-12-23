@@ -29,6 +29,7 @@ The dock is named by its URL, and read and written through dock.api.
     discard(dock, key, kept)        the files under a delivery's files/ deleted, but those named kept
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from dock import api
@@ -38,6 +39,7 @@ from .reads import Log
 
 FOLDER = "deliveries"
 NOTE = "delivery.json"
+READERS = 16
 
 
 def folder_of(key: str) -> str:
@@ -46,11 +48,13 @@ def folder_of(key: str) -> str:
 
 
 def notes(dock: str) -> list[dict]:
-    """The note of every delivery on the dock, each checked by the dock, the last made first."""
-    found = []
-    for name in api.folders(dock, f"{FOLDER}/"):
-        if (note := api.get_json(dock, f"{FOLDER}/{name}/{NOTE}")) is not None:
-            found.append(note)
+    """The note of every delivery on the dock, each checked by the dock, the last made first. The notes are read
+    READERS at a time: each is a small read whose time is the dock's latency, so one after the other a dock of a few
+    hundred deliveries took minutes."""
+    names = api.folders(dock, f"{FOLDER}/")
+    with ThreadPoolExecutor(READERS) as pool:
+        found = [note for note in pool.map(lambda name: api.get_json(dock, f"{FOLDER}/{name}/{NOTE}"), names)
+                 if note is not None]
     return sorted(found, key=lambda note: note.get("made_at") or "", reverse=True)
 
 

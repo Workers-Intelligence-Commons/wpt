@@ -21,6 +21,31 @@ u (W -= lr u), an entry decays only where u and W have the same sign,
 W -= lr (u + wd [u W > 0] W). It applies to every role with a weight decay:
 the matrices' NorMuon updates and the vectors' AdamW updates.
 
+MuonGS (arXiv 2610.37647, Eq. 12 and Algorithm 1), radial "remove": the
+part of each matrix's update along the matrix, its radial part, is taken
+out by one Gram-Schmidt step, U <- U - (<W, U>_F / |W|_F^2) W, so the
+update is tangent to the sphere through W; it is not scaled back up, and
+the matrices do not decay (radial_decay false, as the paper), so their norm
+grows at most as the root of the updates while the rate they accumulate,
+the sum of lr / |W|_F, grows as that root too and not as a logarithm, as
+plain Muon's does. The paper writes it for one weight matrix after Muon's
+orthogonalization; here a matrix is each one NorMuon orthogonalizes on its
+own (a head of the query and gate projections, a routed expert), and the
+step comes after the row normalization and the scaling to UPDATE_RMS, last
+before the decay, so the update applied is the one tangent to W: done
+before the row normalization, which scales each row on its own, it would
+not stay tangent. These two placements are WPT's own; the paper has no row
+normalization and no per-head matrices. A matrix at 0 is left as it is.
+radial_decay true keeps the matrices' decay as well, after the step.
+
+accumulate true keeps, for each such matrix, the rate it accumulated,
+C = sum over the updates of |u|_F / |W|_F, with |u|_F = lr UPDATE_RMS
+sqrt(rows columns) the norm of its update before the radial step and the
+decay and W the matrix before the update (the paper's Eq. 6, with the
+shape's constant its footnote 1 names inside the step's size, so that C
+reads alike for every shape: the sum of lr UPDATE_RMS / RMS(W)); a matrix at
+0 adds nothing. It changes no weight; accumulated() reads it.
+
 Open to review: NorMuon's paper gives no Nesterov momentum, no epsilon and an
 RMS of 0.2; this keeps the momentum and the RMS of DeepSeek-V4's Muon, which
 the learning rates were fitted with, and NEURON_EPS is WPT's own. IMU-1
@@ -40,11 +65,16 @@ import torch.nn as nn
 
 from .attention import ExactAttention, SparseAttention, WindowAttention
 from .engram import Engram
+from .key_memory import KeyMemory
+from .layers import Multipliers
+from .spelling import Spelling
+from .window_memory import Scorer
 
 NEWTON_SCHULZ = [(3.4445, -4.7750, 2.0315)] * 8 + [(2.0, -1.5, 0.5)] * 2  # DeepSeek-V4's hybrid steps
 UPDATE_RMS = 0.18  # DeepSeek-V4's gamma: the RMS of a matrix's update
 NEURON_BETA = 0.95  # NorMuon's beta2: the running mean of each row's squares
 NEURON_EPS = 1e-8  # added to that mean's root; open to review (NorMuon gives none)
+RADIAL = ("keep", "remove")  # a matrix update's part along its matrix: kept (Muon), or removed (MuonGS)
 
 
 def orthogonalize(G):
@@ -64,23 +94,37 @@ def orthogonalize(G):
 def roles(module: nn.Module, vectors=()):
     """(name, parameter, role, view) for every parameter of module. Role
     "matrix" (NorMuon): view is the (matrices, rows, columns) shape it is
-    orthogonalized as, one matrix per head for the attention's query and
-    gate projections, one per routed expert, one elsewhere (the one
+    orthogonalized as, one matrix per head for the attention's query, gate
+    and Parallax probe projections, one per routed expert, one elsewhere (the one
     key-value head's projections among them). Role "vector" (AdamW): the
     parameters given in vectors, those of fewer than 2 dimensions (norms,
-    biases, sinks, gating factors, the queries of Attention Residuals) and
-    the convolutions. Role "table": Engram's tables. view is None for the
+    biases, sinks, gating factors, the queries of Attention Residuals), the
+    convolutions, the multipliers of matrices (layers.Multipliers, one
+    per routed expert in a stack), and the window memory's keys per slot
+    and its scorer's embeddings of places and roles. Role "table": Engram's tables. view is None for the
     last two."""
     heads, chosen, tables = {}, {id(p) for p in vectors}, set()
     for part in module.modules():
         if isinstance(part, (WindowAttention, ExactAttention, SparseAttention)):
             heads[id(part.q.weight)] = part.heads
-            if hasattr(part, "gate"):
-                heads[id(part.gate.weight)] = part.heads
+            if getattr(part, "probe", None) is not None:  # Parallax's W_R, grouped by heads as the queries are
+                heads[id(part.probe.weight_r.weight)] = part.heads
+            if hasattr(part, "gate"):  # the heads its output reads: pairs of them in differential attention
+                heads[id(part.gate.weight)] = part.gate.weight.shape[0] // part.head_dim
+            if getattr(part, "slot_keys", None) is not None:  # a window memory's key per slot: a few rows read each
+                chosen.add(id(part.slot_keys))
+        elif isinstance(part, Scorer):  # its embeddings of places and roles: rows added, as a table's
+            chosen.update((id(part.places), id(part.roles)))
         elif isinstance(part, nn.Conv1d):
             chosen.add(id(part.weight))
+        elif isinstance(part, Multipliers):
+            chosen.update(id(p) for p in part.parameters())
         elif isinstance(part, Engram):
             tables.update(id(table.weight) for table in part.tables)
+        elif isinstance(part, Spelling):  # its table, read a few rows per token as Engram's are
+            tables.add(id(part.table.weight))
+        elif isinstance(part, KeyMemory):  # its values, and its half-keys, which each token reads only in part
+            tables.update((id(part.values), id(part.keys)))
     for name, p in module.named_parameters():
         if id(p) in tables:
             yield name, p, "table", None
@@ -95,27 +139,54 @@ def roles(module: nn.Module, vectors=()):
 
 class NorMuonAdamW(torch.optim.Optimizer):
     """NorMuon over the "matrix" parameters of roles, each in its view,
-    AdamW over the "vector" ones, both with cautious weight decay, and Adam
+    AdamW at vector_lr_factor times lr over the "vector" ones, both with cautious weight decay, and Adam
     at table_lr_factor times lr, with no weight decay, over the "table"
     ones; a parameter that does not require a gradient (a locked part, one
     the loss never reaches) is left out, and so is a role with no
     parameter. Each group's "lr" is lr times its "lr_factor": a schedule
-    sets it before each step."""
+    sets it before each step. scales, {id(parameter): (rate, weight decay,
+    epsilon)}, multiplies those three settings parameter by parameter (a
+    parametrization's, transfer.scales): the parameters of one role that
+    share them form a group, in the order the roles first give them.
+    radial "remove": MuonGS's step on every matrix update, the matrices
+    without decay unless radial_decay; accumulate: each matrix keeps the
+    rate it accumulated (the module's docstring)."""
 
-    def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0):
-        found = {"matrix": ([], []), "vector": ([], []), "table": ([], [])}
+    def __init__(self, roles, lr, weight_decay, momentum=0.95, betas=(0.9, 0.95), eps=1e-8, table_lr_factor=1.0,
+                 vector_lr_factor=1.0, neurons=True, cautious=True, scales=None, radial="keep",
+                 radial_decay=False, accumulate=False):
+        if radial not in RADIAL:
+            raise ValueError(f"radial {radial!r}: one of {', '.join(RADIAL)}")
+        if radial_decay and radial != "remove":
+            raise ValueError("radial_decay: only with radial \"remove\", whose matrices otherwise do not decay")
+        found = {"matrix": {}, "vector": {}, "table": {}}  # each role's parameters and views, by their scales
         for _, parameter, role, view in roles:
             if parameter.requires_grad:
-                found[role][0].append(parameter)
-                found[role][1].append(view)
-        groups = [
-            {"params": found["matrix"][0], "views": found["matrix"][1], "muon": True, "lr_factor": 1.0,
-             "weight_decay": weight_decay},
-            {"params": found["vector"][0], "muon": False, "lr_factor": 1.0, "weight_decay": weight_decay},
-            {"params": found["table"][0], "muon": False, "lr_factor": table_lr_factor, "weight_decay": 0.0},
-        ]
-        self.counts = {role: len(params) for role, (params, _) in found.items()}
-        super().__init__([{**g, "lr": lr * g["lr_factor"]} for g in groups if g["params"]],
+                scale = (1.0, 1.0, 1.0) if scales is None else scales[id(parameter)]
+                params, views = found[role].setdefault(scale, ([], []))
+                params.append(parameter)
+                views.append(view)
+        # MuonGS's matrices hold their norm by the radial step alone, without decay (Algorithm 1)
+        matrix_decay = weight_decay if radial == "keep" or radial_decay else 0.0
+        settings = {"matrix": (1.0, matrix_decay), "vector": (vector_lr_factor, weight_decay),
+                    "table": (table_lr_factor, 0.0)}
+        groups = []
+        for role, by_scale in found.items():
+            factor, decay = settings[role]
+            for (rate, decay_scale, eps_scale), (params, views) in by_scale.items():
+                group = {"params": params, "muon": role == "matrix", "lr_factor": factor * rate,
+                         "weight_decay": decay * decay_scale}
+                if role == "matrix":
+                    group["views"] = views
+                else:
+                    group["eps"] = eps * eps_scale
+                groups.append(group)
+        self.counts = {role: sum(len(params) for params, _ in by_scale.values()) for role, by_scale in found.items()}
+        # neurons=False: Muon's update, each matrix to UPDATE_RMS without its rows normalized one by one;
+        # cautious=False: the weight decay everywhere, as AdamW's and Muon's
+        self.neurons, self.cautious = neurons, cautious
+        self.radial, self.accumulate = radial, accumulate
+        super().__init__([{**g, "lr": lr * g["lr_factor"]} for g in groups],
                          {"lr": lr, "momentum": momentum, "betas": betas, "eps": eps})
 
     @torch.no_grad()
@@ -136,6 +207,8 @@ class NorMuonAdamW(torch.optim.Optimizer):
             if "momentum" not in state:
                 state["momentum"] = torch.zeros_like(p, dtype=torch.float32)
                 state["neurons"] = torch.zeros(view[:-1], dtype=torch.float32, device=p.device)  # one per row
+                if self.accumulate:
+                    state["accumulated"] = torch.zeros(view[0], dtype=torch.float32, device=p.device)
         params = [p for p, _ in trained]
         momenta = [self.state[p]["momentum"] for p in params]
         grads = [p.grad.float() for p in params]
@@ -154,15 +227,46 @@ class NorMuonAdamW(torch.optim.Optimizer):
             states = [self.state[params[i]]["neurons"] for i in numbers]
             neurons = torch.cat(states).lerp_(O.square().mean(-1), 1 - NEURON_BETA)
             torch._foreach_copy_(states, list(neurons.split(counts)))
-            O.div_(neurons.sqrt_().add_(NEURON_EPS)[..., None])
+            if self.neurons:
+                O.div_(neurons.sqrt_().add_(NEURON_EPS)[..., None])
             # each matrix's RMS to UPDATE_RMS; a matrix whose gradient is 0 stays 0
             O.mul_(UPDATE_RMS * math.sqrt(rows * columns) / O.norm(dim=(-2, -1), keepdim=True).clamp_min_(1e-30))
+            W = None
+            if wd or self.radial == "remove" or self.accumulate:
+                W = torch.cat([params[i].detach().float().view(view) for i, view in zip(numbers, views)])
+            if self.accumulate:  # C += |u|_F / |W|_F, before the update; a matrix at 0 adds nothing
+                norms = W.norm(dim=(-2, -1))
+                added = torch.where(norms > 0, lr * UPDATE_RMS * math.sqrt(rows * columns) / norms.clamp_min(1e-30),
+                                    0.0)
+                states = [self.state[params[i]]["accumulated"] for i in numbers]
+                torch._foreach_add_(states, list(added.split(counts)))
+            if self.radial == "remove":  # MuonGS: U - (<W, U> / |W|^2) W, each matrix on its own; W = 0 stays
+                square = W.square().sum(dim=(-2, -1), keepdim=True).clamp_min(1e-30)
+                O.sub_((W * O).sum(dim=(-2, -1), keepdim=True) / square * W)
             if wd:
-                cautious([O], [torch.cat([params[i].detach().float().view(view) for i, view in zip(numbers, views)])],
-                         wd)
+                decay([O], [W], wd, self.cautious)
             for i, change in zip(numbers, O.split(counts)):
                 changes[i] = change.view(params[i].shape)
         _add(params, changes, -lr)
+
+    @torch.no_grad()
+    def accumulated(self):
+        """What the matrices accumulated, read on the host (accumulate true, else None): the mean, the least and
+        the most of each matrix's accumulated rate C, and the RMS of every matrix weight together (the norm
+        MuonGS lets grow), or None before the first update."""
+        if not self.accumulate:
+            return None
+        rates = [self.state[p]["accumulated"] for g in self.param_groups if g["muon"] for p in g["params"]
+                 if "accumulated" in self.state[p]]
+        if not rates:
+            return None
+        weights = [p for g in self.param_groups if g["muon"] for p in g["params"]]
+        found = torch.cat(rates)
+        square = sum(p.detach().float().square().sum() for p in weights)
+        size = sum(p.numel() for p in weights)
+        mean, least, most, rms = torch.stack([found.mean(), found.min(), found.max(),
+                                              (square / size).sqrt().to(found.device)]).tolist()
+        return {"mean": mean, "min": least, "max": most, "weight_rms": rms}
 
     def _adamw(self, group):
         lr, wd, eps = group["lr"], group["weight_decay"], group["eps"]
@@ -189,8 +293,17 @@ class NorMuonAdamW(torch.optim.Optimizer):
         changes = torch._foreach_div(means, roots)
         torch._foreach_div_(changes, [1 - beta1 ** s for s in steps])
         if wd:
-            cautious(changes, [p.detach().float() for p in params], wd)
+            decay(changes, [p.detach().float() for p in params], wd, self.cautious)
         _add(params, changes, -lr)
+
+
+def decay(updates, weights, wd, only_agreeing=True):
+    """The weight decay of updates subtracted from the weights, in place: cautious (only where an update and its
+    weight agree in sign) or, only_agreeing=False, everywhere (updates += wd * weights)."""
+    if only_agreeing:
+        cautious(updates, weights, wd)
+    else:
+        torch._foreach_add_(updates, weights, alpha=wd)
 
 
 def cautious(updates, weights, wd):

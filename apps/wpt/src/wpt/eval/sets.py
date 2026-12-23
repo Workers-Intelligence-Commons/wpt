@@ -90,14 +90,23 @@ def _record(folder, name) -> dict | None:
         return None
 
 
+class SeedRecordMissing(Exception):
+    """The reference or a run of another seed (--seeds) has no record of the result being read."""
+
+
 def spreads(context, name: str) -> dict:
     """{score name: its seed spread} measured from the reference and the runs of other seeds (--seeds), for the
-    result name; empty without them."""
+    result name; empty without them. Raises SeedRecordMissing when one of those folders has no record of it."""
     if not context.seeds or context.reference is None:
         return {}
+    folders = [context.reference, *context.seeds]
+    records = {folder: _record(folder, name) for folder in folders}
+    missing = [str(folder) for folder, record in records.items() if record is None]
+    if missing:
+        raise SeedRecordMissing(f"{name}: no record of this result in {', '.join(missing)}; evaluate those folders "
+                                "with the same test first, so the seed spread is measured and not left out")
     values = defaultdict(list)
-    for folder in [context.reference, *context.seeds]:
-        record = _record(folder, name) or {}
+    for record in records.values():
         for one in record.get("scores") or []:
             if one.get("value") is not None:
                 values[one["name"]].append(one["value"])

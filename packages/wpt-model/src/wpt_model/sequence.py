@@ -41,6 +41,10 @@ Four places answer, from that one description:
     Reading  generation (cache.py): B rows, each at its own place, reading
              what the cache keeps and keeping it up to date, with undo
 
+A latent step (latent.Stepped) wraps any of them: its values kept apart
+under the step's number, as a loop's pass's are, and every step so far
+handed to the attention layers.
+
 Training's places are exact: a window trained in segments or split across
 processes gives the loss and gradients of the whole window at once. A
 segment or slice holds a multiple of WPT.PART tokens, the window of the

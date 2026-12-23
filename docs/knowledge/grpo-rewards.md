@@ -45,7 +45,7 @@ should be weighed so that none can be gamed.
   reward gives no gradient that could lead the model back to answering.
   That the collapse then stays is **proved** for the reward's part of the
   update; what the paper finds of the penalty that keeps the model near
-  its start was not read
+  its start is not known here
 - With a reward of `w_correct × correct + w_cal × (1 − (confidence −
   correct)²)`, every right answer earns more than every wrong one only
   when `w_correct > w_cal`: a wrong answer earns at most `w_cal`, with a
@@ -65,17 +65,17 @@ should be weighed so that none can be gamed.
 ## Evidence
 
 - *Abstention as an Action Can Kill Both the Reward Gradient and the KL
-  Anchor* (2026, arXiv 2608.00301). Read through the plan of the project
-  that wrote this file (issues #7 and #40 of
-  https://github.com/Workers-Intelligence-Commons/wpt), not in the paper:
+  Anchor* (2026, arXiv 2608.00301). Its content here comes
+  from issues #7 and #40 of
+  https://github.com/Workers-Intelligence-Commons/wpt, not from the paper:
   an action that declines to answer can make training collapse into
   refusing everything, and group normalization can erase a designed
-  penalty when few answers appear in a group. The sizes, the tasks and
-  the figures were not read.
+  penalty when few answers appear in a group. Its sizes, tasks and
+  figures are not known here.
 - *Beyond Binary Rewards: Training LMs to Reason About Their Uncertainty*
   (RLCR, 2025, arXiv 2507.16806). It rewards correctness plus the Brier
   score of a stated confidence, the reward the statements on the weights
-  above compute with. Read through the plan only.
+  above compute with. Its content here comes from the same issues only.
 - The advantages of rewards of 0 or 1: a group with a share s right has
   mean s, so a right attempt gets 1 − s and a wrong one −s. Their mean
   square is s(1 − s)² + (1 − s)s² = s(1 − s), which is also the group's

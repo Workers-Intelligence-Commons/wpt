@@ -1,5 +1,6 @@
 import contextlib
 import math
+import weakref
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from wpt_telemetry import Telemetry
 from wpt_training import (Data, FolderCheckpoint, Interrupted, Limit, Options, PluginError, Run, Strategy, load_state,
                           load_step, train, weights)
 
-TINY = dict(vocab_size=50, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
+TINY = dict(vocab_size=300, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1, d_model=16,
             attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2, expert_width=8, latent_width=8,
             shared_width=16, engram_layers=[2], engram_order=3, engram_heads=2, engram_dim=4, engram_table_size=31,
             residual_groups=3)
@@ -68,7 +69,7 @@ def test_early_stop_is_off_unless_patience_turns_it_on():
     # a stage after the first starts counting again
     stopping.stage(1, 32)
     assert stopping.evaluated(5, 2.5).best
-    with pytest.raises(PluginError, match=r"schedule 'cosine': one of steps, constant"):
+    with pytest.raises(PluginError, match=r"schedule 'cosine': one of steps, linear, constant"):
         read_text(schedule="cosine")
     with pytest.raises(PluginError, match=r"average_states and patience"):
         read_text(patience=2)
@@ -153,10 +154,10 @@ def test_recompute_from_keeps_every_activation_in_the_shorter_stages_and_trains_
         model.recompute = recompute
         passes, run_pass = [], model._pass
 
-        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass):
+        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass, **more):
             if torch.is_grad_enabled():
                 passes.append((idx.shape[1], model.recompute))
-            return run_pass(first, idx, *args)
+            return run_pass(first, idx, *args, **more)
 
         model._pass = counted
         environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(),
@@ -210,10 +211,13 @@ class FakeMemory:
         return self.numbers
 
 
-def stages_run(dataset, monkeypatch, stages, usable, automatic=True, micro_batch=0, block_size=32):
+def stages_run(dataset, monkeypatch, stages, usable, automatic=True, micro_batch=0, block_size=32, fails=None, rules=None,
+               telemetry=None):
     """Train a read-text step of these stages, each (window length, windows per update) and 2 updates, on a
     device that foresees 4 GiB for each window of a pass, 2 GiB recomputing, with `usable` GiB left: (the
-    weights, the passes with gradients as (windows, tokens, recomputed), the log's lines)."""
+    weights, the passes with gradients as (windows, tokens, recomputed), the log's lines). fails: given the
+    shape of a pass and whether it recomputes, whether that pass of the training (not a probe's) runs out of
+    memory."""
     from wpt_training import memory
 
     dock, record = dataset
@@ -223,21 +227,24 @@ def stages_run(dataset, monkeypatch, stages, usable, automatic=True, micro_batch
                                    "tokens_per_update": per, "prefix_tokens": 2 * per * len(stages)}}, PARTS)
     assert [(stage["steps"], stage["batch_size"]) for stage in step.stages()] == [(2, batch) for _, batch in stages]
     torch.manual_seed(1337)
-    model = WPT(ModelConfig(**{**TINY, "block_size": block_size}))
+    model = WPT(ModelConfig(**{**TINY, "block_size": block_size, **(rules or {})}))
     monkeypatch.setattr(memory, "reader", lambda device: FakeMemory((usable * GIB, 0, 0), model, (4 * GIB, 2 * GIB)))
     passes, run_pass, said = [], model._pass, []
 
-    def counted(first, idx, *args):
+    def counted(first, idx, *args, **more):
         if torch.is_grad_enabled():
             passes.append((*idx.shape, model.recompute))
-        return run_pass(first, idx, *args)
+            if fails is not None and any("foreseen" in line for line in said) and fails(idx.shape, model.recompute):
+                raise torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 512.00 MiB")
+        return run_pass(first, idx, *args, **more)
 
     model._pass = counted
     environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
                                               1337, 1, micro_batch=micro_batch))
     try:
         train(model, CPU, step, step.start_method(), environment, 1337, 1,
-              options=Options(automatic=automatic, micro_batch=micro_batch), log=lambda text, *_: said.append(text))
+              options=Options(automatic=automatic, micro_batch=micro_batch), log=lambda text, *_: said.append(text),
+              **({} if telemetry is None else {"telemetry": telemetry}))
     finally:
         environment.close()
     return {k: v.clone() for k, v in model.state_dict().items()}, passes, said
@@ -265,10 +272,10 @@ def test_a_stage_left_to_the_runner_chooses_from_memory_and_trains_as_chosen_by_
             ((20 if fits else 9) * GIB, 0, 0), model, (4 * GIB, 2 * GIB)))
         passes, run_pass, said = [], model._pass, []
 
-        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass):
+        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass, **more):
             if torch.is_grad_enabled():
                 passes.append((idx.shape[1], model.recompute))
-            return run_pass(first, idx, *args)
+            return run_pass(first, idx, *args, **more)
 
         model._pass = counted
         environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(),
@@ -289,6 +296,80 @@ def test_a_stage_left_to_the_runner_chooses_from_memory_and_trains_as_chosen_by_
     assert "stage 1: " in choices[0] and "a pass of 64 tokens" in choices[0]  # 4 windows of 16
     for name, value in none.items():
         assert torch.equal(value, every[name]) and torch.equal(value, chosen[name]), name
+
+
+def test_a_pass_that_runs_out_of_memory_in_training_gives_way_to_the_next_one_foreseen_smaller(dataset, monkeypatch):
+    # a stage of 4 windows foreseen to fit whole with every activation kept, which then runs out of memory in
+    # its first update (the try fit, as the graphs of a compiled pass add to what it measures): the stage does
+    # not stop, nor does a resume choose the same pass again; it takes the next pass foreseen smaller, the
+    # layers recomputed, says so, and trains as a run that chose it first
+    stages = [(32, 4)]
+    weights, passes, said = stages_run(dataset, monkeypatch, stages, 20,
+                                       fails=lambda shape, recompute: not recompute)
+    assert (4, 32, False) in passes and (4, 32, True) in passes
+    [line] = [line for line in said if "ran out of memory in training" in line]
+    assert "stage 1: update 1: a pass of 128 tokens with every activation kept ran out of memory" in line
+    assert "recompute the layers" in line
+    assert "tried before: a pass of 128 tokens with every activation kept, which ran out of memory" in line
+    reference, _, _ = stages_run(dataset, monkeypatch, stages, 10)  # recomputes from the start
+    for name, value in reference.items():
+        assert torch.equal(value, weights[name]), name
+
+
+def test_the_pass_that_ran_out_of_memory_is_freed_before_the_rule_measures_the_memory_again(dataset, monkeypatch):
+    # the frames of a failed pass hold its tensors as long as the error lives, and a device that holds them
+    # has no memory left for any pass: the stage would stop, though a smaller pass fits
+    held = []
+
+    def fails(shape, recompute):
+        if recompute or held:  # the first pass of the training alone fails
+            return False
+        activations = torch.zeros(8)  # the failed pass's, a local of a frame its traceback holds
+        held.append(weakref.ref(activations))
+        raise torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 512.00 MiB")
+
+    left = FakeMemory.left
+    monkeypatch.setattr(FakeMemory, "left", lambda self: (
+        (0, 0, 0) if any(found() is not None for found in held) else left(self)))
+    _, passes, said = stages_run(dataset, monkeypatch, [(32, 4)], 20, fails=fails)
+    assert len(held) == 1 and (4, 32, True) in passes
+    assert any("ran out of memory in training; the stage goes on smaller" in line for line in said)
+
+
+def test_the_passes_run_before_one_ran_out_of_memory_leave_no_loss_in_the_update_that_runs_them_again(
+        dataset, monkeypatch):
+    # a looping model records each weighed pass's loss over the update: the windows of the passes abandoned
+    # when a later one ran out of memory must not count a second time
+    def first_update(fails):
+        events = []
+
+        class Kept:
+            def event(self, name, /, values=None, **attributes):
+                if name == "training.step":
+                    events.append(values)
+
+            def log(self, *args, **kwargs):
+                pass
+
+            @contextlib.contextmanager
+            def span(self, name, /, **attributes):
+                yield None
+
+        stages_run(dataset, monkeypatch, [(32, 4)], 5, fails=fails, rules={"loops": 1, "loop_losses": [1, 1]},
+                   telemetry=Kept())
+        return events[0]
+
+    tried = []
+
+    def second_pass_fails(shape, recompute):
+        tried.append(shape)
+        return len(tried) == 3  # a pass is two runs here: the first pass is summed, the second runs out of memory
+
+    reference, after = first_update(None), first_update(second_pass_fails)
+    assert len(tried) > 3
+    for number in (1, 2):
+        key = f"train_loss_pass_{number}"
+        assert after[key] == pytest.approx(reference[key], rel=1e-5), key
 
 
 @pytest.mark.parametrize("usable, windows", [(5, (2, 2)), (3, (1, 1))], ids=["two-windows", "one-window"])
@@ -359,10 +440,10 @@ def test_a_stage_of_conversations_takes_fewer_per_pass_foreseen_as_long_as_the_l
                                                                                       (4 * GIB, 2 * GIB)))
         passes, run_pass, said = [], model._pass, []
 
-        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass):
+        def counted(first, idx, *args, model=model, passes=passes, run_pass=run_pass, **more):
             if torch.is_grad_enabled():
                 passes.append((*idx.shape, model.recompute))
-            return run_pass(first, idx, *args)
+            return run_pass(first, idx, *args, **more)
 
         model._pass = counted
         environment = step.start_environment(Data(step.name, None, {}, None, CPU, Telemetry.off(), lambda *_: None,
@@ -406,9 +487,9 @@ def test_every_process_runs_a_stage_as_the_one_with_the_least_memory_left(monkey
                                  0, Options(automatic=True), Two([float(value) for value in other]),
                                  runner._Unbroken(Telemetry.off()))
 
-    recompute, windows, segment, said = chosen(0, -4, -256, 0)  # the other keeps every activation of its 4 windows
+    recompute, windows, segment, said, _ = chosen(0, -4, -256, 0)  # the other keeps every activation of its 4 windows
     assert (recompute, windows, segment) == (True, 0, 0) and "another process" not in said
-    recompute, windows, segment, said = chosen(1, -2, -256, 0)
+    recompute, windows, segment, said, _ = chosen(1, -2, -256, 0)
     assert (recompute, windows, segment) == (True, 2, 0) and "recompute the layers, 2 windows per pass: " in said
     assert said.endswith("another process has less memory left, and every process runs the same way")
     assert chosen(1, -1, -128, 0)[:3] == (True, 1, 128)
@@ -436,7 +517,7 @@ def test_a_way_the_run_asks_for_is_kept_while_the_stage_chooses_its_windows_per_
                                  Options(automatic=True, recompute_asked=True), CPU,
                                  runner._Unbroken(Telemetry.off()), asked)
 
-    recompute, windows, segment, said = chosen(Stage(1, 8, 256))
+    recompute, windows, segment, said, _ = chosen(Stage(1, 8, 256))
     assert (recompute, windows, segment) == (asked, 4 if asked else 2, 0)
     assert said.startswith(f"{'recompute the layers' if asked else 'every activation kept'}, {windows} windows ")
     assert chosen(Stage(1, 8, None))[:3] == (asked, 0, 0)
@@ -546,7 +627,7 @@ def test_the_test_family_s_model_trains_with_a_falling_loss():
     from wpt_orders import Orders
     order = Orders(Path(__file__).parents[3]).model_order("test:128")
     torch.manual_seed(0)
-    model = WPT(ModelConfig(vocab_size=64, **{**order["model"], "block_size": 128})).train()
+    model = WPT(ModelConfig(vocab_size=300, **{**order["model"], "block_size": 128})).train()
     method = by_part(model, steps=20, **{**order["steps"][0]["optimizer"]["settings"], "warmup": 0.1})
     loss_of = read_text().start_method()  # next-token, with its multi-token prediction schedule
     text = torch.arange(129).remainder(13)[None].expand(4, -1)  # a period of 13 tokens
@@ -565,3 +646,65 @@ def test_the_test_family_s_model_trains_with_a_falling_loss():
     assert all(math.isfinite(value) for value in losses)
     assert losses[-1] < 0.5 * losses[0]
 
+
+
+def pinned(model):
+    """Whether each shared expert's gate rows sit at the norm rebalancing pins them at."""
+    gate = model.layers[0].experts.shared[0].gate.weight
+    return torch.allclose(gate.norm(dim=1), torch.full((gate.shape[0],), 1 / math.sqrt(3)), rtol=1e-5)
+
+
+def test_a_model_with_rebalance_is_rebalanced_after_every_rebalance_every_updates():
+    # the period counts the updates; a model without rebalance refuses the settings
+    model = WPT(ModelConfig(**TINY, rebalance=True))
+    method = by_part(model, rebalance_every=2)
+    for update in (1, 2):
+        with torch.no_grad():
+            for p in model.parameters():
+                p.mul_(1.5)  # what an update would do to their norms
+        method.after_update(update, None)
+        assert pinned(model) == (update == 2)
+    with pytest.raises(PluginError, match="rebalance_every and rebalance_rate rebalance a model with rebalance"):
+        by_part(WPT(ModelConfig(**TINY)), rebalance_rate=0.0217)
+    with pytest.raises(PluginError, match="rebalance_every 0"):
+        read_text(rebalance_every=0)
+
+
+def test_a_model_with_rebalance_trains_through_the_runner_its_factors_pinned_after_each_update(dataset):
+    dock, record = dataset
+    step = load_step({"step": "read-text", "optimizer": {"name": "by-part", "settings": {
+        "lr": 0.01, "warmup": 0.34, "average_states": 0, "rebalance_rate": 0.0217}}, "settings": {
+        "stages": [{"block_size": 16, "share": 1}], "tokens_per_update": 32, "prefix_tokens": 96}}, PARTS)
+    torch.manual_seed(1337)
+    model = WPT(ModelConfig(**TINY, rebalance=True))
+    scales = {name: b.clone() for name, b in model.named_buffers() if name.endswith("_scale")}
+    environment = step.start_environment(Data(step.name, dock, record, None, CPU, Telemetry.off(), lambda _: None,
+                                              1337, 1))
+    try:
+        train(model, CPU, step, step.start_method(), environment, 1337, 1, identity=1, log=lambda *_: None)
+    finally:
+        environment.close()
+    assert pinned(model)
+    assert all(not torch.equal(b, scales[name]) for name, b in model.named_buffers() if name in scales)
+
+
+def test_radial_remove_takes_the_matrices_decay_away_and_accumulate_reads_their_rate_at_each_evaluation():
+    # MuonGS: the matrices do not decay unless radial_decay, the vectors keep theirs; accumulate adds the rate the
+    # matrices accumulated and their weights' RMS to each evaluation's note
+    model = WPT(ModelConfig(**TINY))
+    decays = {g["muon"]: g["weight_decay"] for g in by_part(model, radial="remove").optimizer.param_groups
+              if g["weight_decay"] or g["muon"]}
+    assert decays == {True: 0.0, False: 0.1}
+    kept = by_part(model, radial="remove", radial_decay=True).optimizer.param_groups
+    assert {g["weight_decay"] for g in kept if g["muon"]} == {0.1}
+    method = by_part(model, accumulate=True, average_states=0)
+    for p in model.parameters():
+        p.grad = torch.randn_like(p)
+    method.before_update(1)
+    method.optimizer.step()
+    assert " | C mean " in method.evaluated(1, 3.0).note and " | matrix RMS " in method.evaluated(1, 3.0).note
+    assert " | C mean " not in by_part(model, average_states=0).evaluated(1, 3.0).note
+    with pytest.raises(PluginError, match=r"radial 'tangent': one of keep, remove"):
+        read_text(radial="tangent")
+    with pytest.raises(PluginError, match=r"radial_decay: only with radial"):
+        read_text(radial_decay=True)

@@ -19,7 +19,7 @@ billions of tokens on the other.
   tests. **published, agreed**. Doubt: one source on 10M words finds the
   opposite, a student of a plain teacher below the model alone (arXiv
   2411.16487 in the Evidence). What its teacher or its tests do
-  differently was not read; reading its setup beside *Baby Llama*'s would
+  differently is not known here; its setup beside *Baby Llama*'s would
   say whether the sources disagree or measure different things.
 - With billions of tokens, and the teacher's training counted in the cost,
   imitation does not pay: it wins only under a threshold of tokens and when
@@ -60,7 +60,7 @@ billions of tokens on the other.
   whole run lost. **published, one source**, **unchecked**. Doubt: the
   gain is 0.005 in loss, which may lie within the spread between two runs
   of one model ([run-to-run-spread.md](run-to-run-spread.md)); whether
-  the source trained several seeds was not read.
+  the source trained several seeds is not known here.
 - Imitation can harm what the student does with its context, copying
   included. **published, one source**
 
@@ -99,11 +99,11 @@ billions of tokens on the other.
   unseen domains rests on the 1.3B figures of the Evidence; comparing
   them with the paper's own table would say whether both are the average
   of the specialists against one model of equal compute.
-- The working assumption: the form of specialists worth a measure is a
-  common model trained first, then branches by domain, then one average.
+- The working assumption: the form of specialists with a chance to pay is
+  a common model trained first, then branches by domain, then one average.
   When a series of sizes is trained anyway, a larger model already exists
-  beside each small one, and its training is spent whatever the small
-  one does; imitation is then judged without the teacher's cost, the case
+  beside each small one, and its training is spent whatever the small one
+  does; imitation is then judged without the teacher's cost, the case
   where the published sources find it can pay. **hypothesis**
 
 ## Evidence

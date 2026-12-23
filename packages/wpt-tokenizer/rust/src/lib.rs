@@ -11,6 +11,17 @@
 //! ASCII whitespace, or a run of whitespace. The rule looks at bytes only, so
 //! results never depend on a Unicode version.
 //!
+//! A vocabulary learned with the rule `classes` cuts finer, still on bytes
+//! only (classes_chunks): runs of letters, each digit alone, runs of
+//! punctuation (so formatting marks such as `**`, `##`, `->` or `) {` stay
+//! units), runs of line ends, and runs of other whitespace (indentation); a
+//! single space joins the letters or punctuation after it. A non-ASCII
+//! character counts as a letter, except the punctuation and spaces of a fixed
+//! list of UTF-8 sequences (unit): the no-break space, `¡ § « ¶ · » ¿`, the
+//! General Punctuation block U+2000 to U+206F (so `’ “ ” — …` and the wide
+//! spaces) and the CJK punctuation U+3000 to U+303F. Unicode never moves a
+//! code point once assigned, so the list holds in every Unicode version.
+//!
 //! Training is deterministic: the merges are the same on any machine and with any number of threads, and
 //! when two pairs are equally frequent the pair with the smaller (left, right) ids wins. Chunks
 //! are counted in a table of a fixed number of slots (Summary), so the memory
@@ -42,6 +53,98 @@ type Pair = (u32, u32);
 
 fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+/// The rule that cuts text into chunks: `Words` the original one, `Classes` the finer one (module comment).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rule {
+    Words,
+    Classes,
+}
+
+impl Rule {
+    fn parse(name: &str) -> PyResult<Self> {
+        match name {
+            "words" => Ok(Rule::Words),
+            "classes" => Ok(Rule::Classes),
+            other => Err(PyValueError::new_err(format!("unknown chunking rule {other:?}: words or classes"))),
+        }
+    }
+}
+
+fn chunks_by(rule: Rule, data: &[u8]) -> Vec<&[u8]> {
+    match rule {
+        Rule::Words => chunks(data),
+        Rule::Classes => classes_chunks(data),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Letter,
+    Digit,
+    Punct,
+    LineEnd,
+    Space,
+}
+
+fn class(b: u8) -> Class {
+    if b.is_ascii_alphabetic() || b >= 0x80 {
+        Class::Letter
+    } else if b.is_ascii_digit() {
+        Class::Digit
+    } else if b == b'\n' || b == b'\r' {
+        Class::LineEnd
+    } else if is_space(b) {
+        Class::Space
+    } else {
+        Class::Punct
+    }
+}
+
+/// The class of the character that starts at `data[i]`, and its length in bytes (module comment).
+fn unit(data: &[u8], i: usize) -> (Class, usize) {
+    if data[i] < 0x80 {
+        return (class(data[i]), 1);
+    }
+    match &data[i..] {
+        [0xC2, 0xA0, ..] => (Class::Space, 2),                                   // no-break space
+        [0xC2, 0xA1 | 0xA7 | 0xAB | 0xB6 | 0xB7 | 0xBB | 0xBF, ..] => (Class::Punct, 2), // ¡ § « ¶ · » ¿
+        [0xE2, 0x80, 0x80..=0x8A | 0xAF, ..] => (Class::Space, 3),               // U+2000..200A, U+202F
+        [0xE2, 0x80, 0xA8 | 0xA9, ..] => (Class::LineEnd, 3),                    // U+2028, U+2029
+        [0xE2, 0x80, 0x80..=0xBF, ..] | [0xE2, 0x81, 0x80..=0xAF, ..] => (Class::Punct, 3), // U+2000..206F
+        [0xE3, 0x80, 0x80, ..] => (Class::Space, 3),                             // U+3000
+        [0xE3, 0x80, 0x81..=0xBF, ..] => (Class::Punct, 3),                      // U+3001..303F
+        _ => (Class::Letter, 1),
+    }
+}
+
+/// Cut `data` by the rule `classes` (module comment).
+fn classes_chunks(data: &[u8]) -> Vec<&[u8]> {
+    let n = data.len();
+    // a space directly followed by letters or punctuation starts their chunk
+    let joins = |i: usize| data[i] == b' ' && i + 1 < n && matches!(unit(data, i + 1).0, Class::Letter | Class::Punct);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let start = i;
+        if joins(i) {
+            i += 1;
+        }
+        let (kind, len) = unit(data, i);
+        i += len;
+        if kind != Class::Digit {
+            while i < n && !(kind == Class::Space && joins(i)) {
+                let (next, len) = unit(data, i);
+                if next != kind {
+                    break;
+                }
+                i += len;
+            }
+        }
+        out.push(&data[start..i]);
+    }
+    out
 }
 
 /// Cut `data` into chunks (see the module comment).
@@ -197,6 +300,7 @@ impl Summary {
 #[pyclass]
 struct Trainer {
     table: Summary,
+    rule: Rule,
     merged: AtomicUsize, // the merges learned so far, for whoever watches `train` from another thread
 }
 
@@ -205,17 +309,17 @@ impl Trainer {
     /// `slots`: how many distinct chunks are counted at once. With at least as many slots as the documents
     /// have distinct chunks, every count is exact.
     #[new]
-    #[pyo3(signature = (slots = SLOTS))]
-    fn new(slots: usize) -> PyResult<Self> {
+    #[pyo3(signature = (slots = SLOTS, chunking = "words"))]
+    fn new(slots: usize, chunking: &str) -> PyResult<Self> {
         if slots == 0 {
             return Err(PyValueError::new_err("a trainer needs at least 1 slot"));
         }
-        Ok(Trainer { table: Summary::new(slots), merged: AtomicUsize::new(0) })
+        Ok(Trainer { table: Summary::new(slots), rule: Rule::parse(chunking)?, merged: AtomicUsize::new(0) })
     }
 
     /// Count the chunks of one document.
     fn add(&mut self, data: &[u8]) {
-        for chunk in chunks(data) {
+        for chunk in chunks_by(self.rule, data) {
             self.table.count(chunk);
         }
     }
@@ -457,6 +561,7 @@ thread_local! {
 struct Codec {
     ranks: HashMap<Pair, u32>,
     pieces: Vec<Vec<u8>>, // id -> bytes (END and the reserved ids decode to nothing)
+    rule: Rule,
     // each living thread's cache (a thread's end removes its own, see Leaving); the map is locked only to
     // find a thread's own, and that cache's lock is never waited for, since only its thread takes it
     caches: Arc<Caches>,
@@ -544,7 +649,7 @@ impl Codec {
         let own = self.own_cache();
         let mut cache = own.lock().unwrap();
         let mut out = Vec::new();
-        for chunk in chunks(data) {
+        for chunk in chunks_by(self.rule, data) {
             if let Some(ids) = cache.get(chunk) {
                 out.extend_from_slice(ids);
             } else {
@@ -563,7 +668,9 @@ impl Codec {
 #[pymethods]
 impl Codec {
     #[new]
-    fn new(merges: Vec<Pair>) -> PyResult<Self> {
+    #[pyo3(signature = (merges, chunking = "words"))]
+    fn new(merges: Vec<Pair>, chunking: &str) -> PyResult<Self> {
+        let rule = Rule::parse(chunking)?;
         let mut pieces: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
         pieces.extend((END..=LAST_SPECIAL).map(|_| Vec::new())); // END and the reserved ids
         let mut ranks = HashMap::new();
@@ -579,7 +686,7 @@ impl Codec {
             piece.extend_from_slice(&pieces[b as usize]);
             pieces.push(piece);
         }
-        Ok(Codec { ranks, pieces, caches: Arc::default() })
+        Ok(Codec { ranks, pieces, rule, caches: Arc::default() })
     }
 
     fn encode(&self, py: Python<'_>, data: &[u8]) -> Vec<u32> {
@@ -626,6 +733,24 @@ mod tests {
         assert_eq!(chunks(b"a  b"), vec![&b"a"[..], &b" "[..], &b" b"[..]]);
     }
 
+    #[test]
+    fn classes_cut_letters_digits_punctuation_and_whitespace_apart() {
+        let text = "  if (x == 2024) {\n\n    **été** ok;\r\n\t- a->b ".as_bytes();
+        assert_eq!(classes_chunks(text).concat(), text);
+        let shown: Vec<&str> = classes_chunks(text).iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
+        assert_eq!(shown, vec![" ", " if", " (", "x", " ==", " ", "2", "0", "2", "4", ")", " {", "\n\n", "   ",
+                               " **", "été", "**", " ok", ";", "\r\n", "\t", "-", " a", "->", "b", " "]);
+    }
+
+    #[test]
+    fn classes_read_non_ascii_punctuation_and_spaces_as_such() {
+        let text = "l’homme dit\u{a0}: «\u{202f}oui\u{202f}» — “ok”… ¿qué?".as_bytes();
+        assert_eq!(classes_chunks(text).concat(), text);
+        let shown: Vec<&str> = classes_chunks(text).iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
+        assert_eq!(shown, vec!["l", "’", "homme", " dit", "\u{a0}", ":", " «", "\u{202f}", "oui", "\u{202f}", "»",
+                               " —", " “", "ok", "”…", " ¿", "qué", "?"]);
+    }
+
     fn counted(slots: usize, chunks: &[&str]) -> Vec<(String, u64, u64)> {
         let mut table = Summary::new(slots);
         for chunk in chunks {
@@ -658,7 +783,7 @@ mod tests {
 
     #[test]
     fn a_thread_s_cache_leaves_the_codec_when_the_thread_ends() {
-        let codec = Codec::new(vec![(b'a' as u32, b'b' as u32)]).unwrap();
+        let codec = Codec::new(vec![(b'a' as u32, b'b' as u32)], "words").unwrap();
         let ids = thread::scope(|scope| {
             let ids = (0..4).map(|_| scope.spawn(|| codec.encode_bytes(b"ab ab abc"))).collect::<Vec<_>>();
             ids.into_iter().map(|handle| handle.join().unwrap()).collect::<Vec<_>>()
@@ -768,7 +893,7 @@ mod tests {
         ] {
             let merges = recounted(&borrowed(&learned_from), 400);
             assert!(merges.len() > 20, "{name} learns merges");
-            let codec = Codec::new(merges).unwrap();
+            let codec = Codec::new(merges, "words").unwrap();
             for text in &texts {
                 let expected = reference_encode(&codec.ranks, text);
                 assert_eq!(codec.encode_by_scans(text), expected, "{name}: scans on {} bytes", text.len());

@@ -19,6 +19,11 @@ The cache keeps what each layer says it passes on to later tokens
                   its sum of chunk updates: each row its own copy of the
                   changed matrix
     MTP block     its window, like a window layer's, for the pairs it read
+    window memory (ModelConfig.window_memory, window_memory.py): each
+                  window layer its last 128 keys and values instead of
+                  127 and those of its slots' chunks, the scorer its
+                  slots, their chunks' ids and the last 128 ids; a
+                  reading is taken back whole or not at all
 
 Nothing grows with the text but the exact layers' keys and values, one of
 each per token and exact layer, so generation goes on past block_size;

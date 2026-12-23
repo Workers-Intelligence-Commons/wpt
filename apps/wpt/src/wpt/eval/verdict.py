@@ -19,7 +19,10 @@ stays significant after the report's correction over every score
 compared. Over the seeds, the gap is at least SPREADS seed spreads of a
 difference of two runs, where the report knows the spread. A move whose
 seed spread is unknown counts, and the verdict then says that it rests on
-one seed.
+one seed. SPREADS takes the spread as known: estimated from a few runs, it
+is often too small, and a change with no effect passes more often than 3
+known spreads would let it, so a verdict is surer with about 10 runs of the
+reference named.
 
     BETTER      a score gains and none loses
     TRADE_OFF   a score gains and another loses

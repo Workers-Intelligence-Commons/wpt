@@ -96,6 +96,20 @@ def train_in_tf32(device: torch.device):
         torch.set_float32_matmul_precision("high")
 
 
+def train_repeatably():
+    """Every operation takes a form that gives the same bits from run to
+    run: PyTorch's own (torch.use_deterministic_algorithms, which the
+    attention kernels read too, wpt_model.triton_kernels), cuBLAS's with a
+    fixed workspace, and the kernels torch.compile writes, chosen without
+    timing them (Inductor's deterministic mode). An operation that has no
+    such form raises instead of running."""
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # read when cuBLAS starts, at the first product
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    import torch._inductor.config as inductor  # noqa: PLC0415, imported only where it is set
+    inductor.deterministic = True
+
+
 def keep_to_gpu_memory(device: torch.device) -> str | None:
     """On a CUDA device, caps what PyTorch's allocator may hold on it at
     what the device has free now plus what the allocator holds already,

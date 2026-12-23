@@ -74,19 +74,18 @@ one.
   when applied to the outside test sets. Four presentations of 300 files
   of private code change the ranking of the models compared. The source
   gives no spread between seeds for any figure, and the sizes of the
-  three smaller models were not read.
-- A count of our own. One part of 6,753 documents and 15.4M tokens of
-  a pretraining corpus, taken as a stand-in for a held-out part since
-  none was at hand, against 115,969 other documents and 462M tokens of
-  the same corpus, with no document in common: tokens of a vocabulary of
-  16,384, about 3.3 bytes each, so a run of 13 spans less text than the
-  source's and matches more easily. Share of documents at 30% or more of
-  their distinct runs found in the others: 14.3% of all, 15.4% of 6,083
-  encyclopedia entries, 0.5% of 601 research papers, 36.8% of 68
-  government texts; 0.59% of all at 90% or more. The documents at 30% or
-  more hold 4.9% of the tokens. The other documents are about two fifths
-  of the corpus, so the shares are lower bounds. Counted once, at commit
-  9d79fce73d.
+  three smaller models are not known here.
+- A count of our own. One part of 6,753 documents and 15.4M tokens of a
+  pretraining corpus, taken as a stand-in for a held-out part, against
+  115,969 other documents and 462M tokens of the same corpus, with no
+  document in common: tokens of a vocabulary of 16,384, about 3.3 bytes
+  each, so a run of 13 spans less text than the source's and matches more
+  easily. Share of documents at 30% or more of their distinct runs found
+  in the others: 14.3% of all, 15.4% of 6,083 encyclopedia entries, 0.5%
+  of 601 research papers, 36.8% of 68 government texts; 0.59% of all at
+  90% or more. The documents at 30% or more hold 4.9% of the tokens. The
+  other documents are about two fifths of the corpus, so the shares are
+  lower bounds. One count, at commit 9d79fce73d.
 
 ## Open
 

@@ -59,6 +59,17 @@ layers and what width (`d_model`) a language model should have.
   that grow as L. **proved**, by counting. Which of the three gives the
   linear growth is a **hypothesis**: the fixed costs, on a device whose
   matrix products stay above the intensity it sustains.
+- At a width far below what a device's matrix units are built for, the
+  time of a training update is set by fixed costs per update and per
+  kernel, not by the operations: a model of width 32 and 11 layers took
+  the same time per update whether its windows held 128 or 1,024 tokens,
+  for a model compute about a twentieth of what the device sustains, and
+  no kernel took more than about a quarter of the GPU's time; the many
+  small kernels of the layers and the optimizer's step per matrix took
+  most of it. **measured here**, one size, one profiled update and the
+  times of four stages. So at such widths a change that adds operations
+  per token costs little time, and one that adds kernels or matrices
+  costs more than its operations say. **hypothesis**, from that one size.
 - The keys and values a model keeps per token grow as L·d when the width
   of the keys follows the width, so at a fixed N as √L: a model 4 times
   deeper keeps twice the cache per token. **proved**, by counting
@@ -69,6 +80,46 @@ layers and what width (`d_model`) a language model should have.
   that grows with the number of layers. **hypothesis**. It predicts that
   the best learning rate falls as the depth grows, and that scaling each
   layer's output down with the depth makes it carry.
+
+- **Growing a model in depth after the first ninth of training gives
+  neither gain nor loss at 100 tokens per parameter.** Six layers trained
+  for 1/9 of the updates then stacked to eleven (G_stack, *Stacking your
+  transformers*, 2024, arXiv 2405.15319): hand-written texts +0.012,
+  +0.016, -0.045 bits per byte on three seeds, mean -0.006. **measured
+  here**, at about 1M parameters. Growth saves compute early, a speed
+  gain, and at 100 tokens per parameter the run is long enough to wash it
+  out; it should count where a model reads few tokens per parameter.
+  **hypothesis**. The growth here multiplied the parameters outside the
+  vocabulary's tables by about 1.75, under the source's 2 to 4, so it saved
+  only about 1% of the run's compute; a larger factor is not tested.
+- **Removing about half the layers of a small model is a trade-off at 100
+  tokens per parameter.** At about 1M parameters and 11 layers, without
+  the last five layers the loss is 0.034 bits per byte higher and the
+  cost-adjusted score (loss and footprint together) 0.011 lower, which is
+  better; one seed of three is judged worse, on the end-of-text score
+  alone. **measured here**, three seeds
+  ([experts-and-loops.md](experts-and-loops.md)). So those layers are worth
+  about what they weigh.
+- Parallel branches of layers are a third axis of shape, between width and
+  depth: shared first layers, independent branches of full blocks, fused
+  before shared last layers. At 0.8B to 2.1B parameters (mixture of
+  experts), at matched parameters and training compute, 2 branches beat the
+  sequential model, and fitted curves say a sequential one needs up to 1.26
+  times the compute for the same loss. **published, one source**,
+  **unchecked**. Adding branches beside a small model's layers loses (0.07
+  bits per byte at 5 tokens per parameter, 0.063 at 100; **measured here**,
+  one run each, [training-recipe.md](training-recipe.md)), but that is not
+  the published shape: a confound is that it kept all 11 sequential layers
+  and added 2 (18.5% more parameters, 15.5% more compute), while the source
+  spreads the middle layers over the branches, so parameters stay matched
+  and the path gets shallower. The published shape is not tested at small
+  sizes.
+- A wide residual stream with narrower middle layers (the middle at 30% of
+  the width, the narrowest point at 75% of the depth) reaches the same loss
+  with 22% less compute from 200M parameters. **published, one source**,
+  **unchecked**. Below 10M parameters it would keep the rank of the output
+  head, which is the stream's width, while giving back the middle's
+  parameters. **hypothesis**, not tried.
 
 ## Evidence
 
@@ -110,7 +161,7 @@ All figures from published sources in this section are **unchecked**.
   2,000 and windows of 128 tokens.
 - *Attention Residuals* (2026, arXiv 2603.15031). The design prefers more,
   narrower layers, from 194M to 528M active parameters. No shape or figure
-  was read.
+  from it is used here.
 - *PanGu-π Pro* (2024, arXiv 2402.02791). At about 1B parameters: 40 layers
   42.02, 20 layers 41.19, 15 layers 37.57, 9 layers 35.46, on three tasks.
 
@@ -139,6 +190,11 @@ of the comparison:
   times the others', has almost no tables.
 - **The residual design**, as *DepthBench* shows.
 
+### Branches and narrow middles
+
+- *Multi-Branch Transformer* (2026, arXiv 2611.19800), abstract only.
+- *Variable-Width Transformers* (2026, arXiv 2606.18246).
+
 ### Depth costs training time
 
 - *The Impact of Depth*: training time grows about linearly with depth at a
@@ -149,6 +205,15 @@ of the comparison:
   proportional to 1/√L. The norms and additions between layers read and
   write about L·d numbers per token, proportional to √(N·L / k).
   **proved**
+- Measured with WPT (`cobaye:32-t100`, width 32, 11 layers, 1.1M
+  parameters, 131,072 tokens per update, RTX 5080 Laptop GPU): at each of
+  four window lengths, from 128 to 1,024 tokens, the same 12.6M tokens
+  took about 75 s, about
+  1 TFLOP/s of model compute on a device that sustains tens. One
+  profiled update: GPU busy about 80% of it, the forward and backward
+  passes as recorded graphs, the table's ordered gradient about 23% of
+  the GPU's time, the optimizer 15%, the fused head and loss 7%, the
+  rest small kernels of the layers.
 
 ## Open
 
@@ -165,3 +230,40 @@ of the comparison:
 - The best learning rate at 6, 12 and 24 layers, with and without each
   layer's output scaled down with the depth, to test the mechanism above.
 - How the best shape moves with the length of the context.
+- **Depth at a fixed usage footprint under 10M parameters** (footprint: the
+  geometric mean of the parameters held and of those one token computes
+  with). At 2.9M each added layer costs about 70,000 active parameters, so
+  depth is bought by thinning the attention head, the shared experts and
+  the count of routed experts; against 11 layers, 17 compute 25% more per
+  token, 23 compute 54% more and 7 compute 18% less. Predicted at width 64,
+  under Attention Residuals: 17 layers gain 0.01 to 0.05 bits per byte, 23
+  gain less or lose (experts too narrow), 7 lose 0.01 to 0.04. Refuted if
+  17 layers do not gain past the seed spread and 7 do not lose. The
+  extremes, 5 and 23 layers at the footprint of 11, belong to the same
+  sweep. Whatever the result, the sweep gives loss against depth at a fixed
+  footprint. Not measured.
+- **17 layers against 11 at 4.7M of usage footprint**, at the same width
+  (order `cobaye:96h-deep17-lr3.2e-2`): predicted 0.02 bits per byte
+  better, since the later layers take weight at that width, and refuted
+  under 0.005. Not measured. **hypothesis**
+- **Heads or expert width against window layers below 3M parameters.** The
+  byte-level law above puts the best depth near 7 layers at about 2M
+  parameters outside the tables. Trials would trade one window layer on
+  each side of an 11-layer model for four attention heads of 64 instead of
+  fewer, wider ones (predicted 0.005 to 0.02 bits per byte better), or for
+  routed experts 48 wide instead of 32 (predicted within 0.01). **hypothesis**,
+  not measured.
+- **Depth at its floor.** A model of 1 or 2 exact-attention layers, the
+  freed parameters moved to width, at the footprint of an 11-layer one.
+  Published work finds that models under 2 layers fall off at a fixed
+  count; a trial on a small model with 16,384 entries has to show the
+  loss. Not measured.
+- Whether half the depth becomes the better shape of a small model: the
+  cost-adjusted gap of -0.011 would have to move past the spread between
+  seeds, with more seeds or a second size. **hypothesis**
+- Whether growth in depth gains at 10 to 20 tokens per parameter, where
+  speed is not washed out: the same trial there has to show a gain past the
+  seed spread, or growth gives nothing at these sizes. A growth factor of 2
+  to 4 is the other untested axis. **hypothesis**
+- The published branch shape, parameters matched and the path shallower, on
+  a small model.

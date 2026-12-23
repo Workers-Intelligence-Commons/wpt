@@ -131,3 +131,21 @@ def test_a_corpus_without_a_held_out_part_validates_on_training_text(built, deli
     assert "validated on training text" in (tmp_path / "model" / "README.md").read_text()
     run = built.records("wpt train")[-1]
     assert any("validation on windows of the training tokens" in event.get("text", "") for event in run.events)
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["by-the-order", "by-its-id"])
+def test_a_corpus_search_lists_the_dock_s_deliveries_once(built, delivered, tmp_path, monkeypatch, given):
+    # each listing reads every delivery's note, one request each: the vocabulary's key and the corpus share one
+    from freight import api
+    from wpt.train import find_corpus, load_data
+    note = delivered("whole", ["pretrain"])
+    data = load_data("whole:s")
+    listed, real = [], api.deliveries_on
+
+    def counted(**asked):
+        listed.append(asked)
+        return real(**asked)
+
+    monkeypatch.setattr(api, "deliveries_on", counted)
+    assert find_corpus(built.dock, note["id"] if given else None, data)["id"] == note["id"]
+    assert len(listed) == 1

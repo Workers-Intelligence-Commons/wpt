@@ -31,7 +31,7 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   best decay is about 1.07 times that ratio from 0.75 to 3 parameters per
   token (0.8, 1.6, 3.2), and stays at 3.2 at 7. **published, one
   source**. Doubt: whether 3.2 is the largest value of the source's grid
-  was not read; if it is, the relation may go on past 3 parameters per
+  is not known here; if it is, the relation may go on past 3 parameters per
   token and the grid hide it. A model with more parameters per distinct
   token can fit that text in fewer readings, after which a reading adds
   less than it costs, and a stronger decay holds the fit back.
@@ -71,9 +71,9 @@ should be for text read once is in [size-and-tokens.md](size-and-tokens.md).
   is 0.038, 0.077, 0.026 and 0.026 from 150M to 1.4B, where the law
   would hold it fixed if the batch were the same, so that the updates
   follow the passes. Both grids step by a factor of 2, so a factor of 3
-  is one or two steps. **hypothesis**. Doubt: the batch of each run was
-  not read, and the law was fitted on Muon or AdamW over a ladder whose
-  optimizer of the sweeps is not given.
+  is one or two steps. **hypothesis**. Doubt: the batch of each run is
+  not known here, and the law was fitted on Muon or AdamW, over a ladder
+  whose source does not give the optimizer of its sweeps.
 - Each reading in another order is what the sources that gained from
   readings did; one that kept the same order every pass says a new order
   might have done better, and giving a model 16 orders of the same tokens
@@ -260,3 +260,17 @@ it says **unchecked**.
 - **Copying and repetition.** The copying test of `wpt eval` on the runs
   above, since a source finds repetition hurts copying more than loss;
   read against its spread, which needs more than one run of each.
+- **A new segmentation at each reading.** Drawing a different subword
+  segmentation of a text every time it is read (BPE-dropout, 2019, arXiv
+  1804.10959, read from its abstract only, **unchecked**) gives more
+  distinct token sequences from the same bytes, which could stand in for
+  new text where data binds. **hypothesis**. It needs the corpus
+  tokenized as it is read, and it changes the tokens a run reads, so it
+  is compared with a reference reading the same bytes: it would have to
+  give lower bits per byte on unseen text at equal bytes read.
+- **Denoising objectives under repetition.** *Language Denoising
+  Objectives Extend the Value of Limited Data* (arXiv 2612.16107,
+  **unchecked**) says they help when the data repeats. Not measured here:
+  where each token is read once nothing repeats, so a trial there cannot
+  see the effect. It needs a fixed text read several times, the objective
+  against the plain next-token loss at equal bytes read, on unseen text.

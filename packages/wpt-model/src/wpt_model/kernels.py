@@ -30,6 +30,18 @@ A loop KV model's passes after the first give both operations own, each
 query's own key and value at its token (pytorch_kernels.py). The PyTorch and Triton forms compute them; the TileLang form
 does not, so a loop KV model with TileLang is KernelUnavailable too
 (LOOP_KV).
+
+Three changes of the scores and weights reach both operations: probe,
+each query head's probe of a Parallax layer (attention.py); forget, a
+forget gate's sums of its log gates at every row, which adds a bias to
+every pair of query and row (attention.py); softpick, Softpick's weights
+in place of the softmax's (ModelConfig.softpick, softpick.py, whose
+PyTorch form is its reference). The Triton form computes each of them and
+any of them together (its module's PROBE, FORGET and SOFTPICK), but probe
+and softpick never with own. The TileLang form computes none of them. A
+call its kernels do not compute runs the PyTorch form (softpick.py's with
+softpick), and the first on a GPU says so once, so a run there pays for it
+in time and memory.
 """
 
 import argparse
@@ -41,7 +53,9 @@ from pathlib import Path
 
 import torch
 
-from . import pytorch_kernels
+from wic_utils.lines import WARNING, say
+
+from . import pytorch_kernels, softpick as picked
 from .layers import compute_dtype
 
 FORMS = ("tilelang", "triton", "pytorch")  # the forms a run may name
@@ -50,6 +64,7 @@ _NAMES = {"tilelang": "TileLang", "triton": "Triton"}
 _UNDECIDED = object()
 _kernels = _UNDECIDED
 _form = None  # the form decided, one of FORMS, once _kernels is
+_said = set()  # what has said, once per process, that the PyTorch form runs it on a GPU
 
 
 def named_form(text):
@@ -93,6 +108,40 @@ def kernels(device, form=None, loop_kv=False):
     else:
         _refuse_loop_kv(_form, loop_kv)
     return _kernels
+
+
+def _say_once(device, what, text):
+    """Says text once per process for what, on a GPU only."""
+    if device.type == "cuda" and what not in _said:
+        _said.add(what)
+        say(text, WARNING)
+
+
+def reference_only(device):
+    """Says once per process, on a GPU, that a Parallax layer's attention
+    runs in the PyTorch form there: the kernels decided do not compute its
+    probe."""
+    _say_once(device, "parallax", "Parallax: only the Triton kernels compute the probe's correction, so the attention "
+              "of the layers parallax names runs in the PyTorch form on this GPU, slower and with more memory than "
+              "the kernels")
+
+
+def forget_only(device):
+    """Says once per process, on a GPU, that a forget gate's layer runs its
+    attention in the PyTorch form there: the kernels decided take no
+    bias."""
+    _say_once(device, "forget", "Forget gate: only the Triton kernels add its bias to the scores, so the attention "
+              "of the layers forget_gate names runs in the PyTorch form on this GPU, slower and with more memory than "
+              "the kernels")
+
+
+def _softpick_only(device):
+    """Says once per process, on a GPU, that a Softpick model's attention
+    runs in softpick.py's PyTorch form there: the kernels decided do not
+    compute Softpick, or not with a loop KV pass's own column."""
+    _say_once(device, "softpick", "Softpick: only the Triton kernels compute its weights, and not with a loop KV "
+              "pass's own key and value, so the attention runs in its PyTorch form on this GPU (softpick.py), slower "
+              "and with more memory than the kernels")
 
 
 def _refuse_loop_kv(form, loop_kv):
@@ -184,30 +233,81 @@ def _own(own, c, dtype):
     return None if own is None else (own[..., :c].to(dtype), own[..., c:].to(dtype))
 
 
+def _cast(x, dtype):
+    return None if x is None else x.to(dtype)
+
+
+def _computing(device, own, probe, forget, softpick):
+    """The kernels decided (kernels) when they compute this call: probe,
+    forget and softpick each only where their module says it computes it
+    (PROBE, FORGET, SOFTPICK), and neither probe nor softpick with own.
+    Else None, for the PyTorch form, which then says once on a GPU why it
+    runs there."""
+    form = kernels(device, loop_kv=own is not None)
+    if form is None:
+        return None
+    given = (("PROBE", probe is not None), ("FORGET", forget is not None), ("SOFTPICK", softpick))
+    if all(getattr(form, what, False) for what, on in given if on) and (own is None or not (probe is not None
+                                                                                          or softpick)):
+        return form
+    if softpick:
+        _softpick_only(device)
+    elif probe is not None:
+        reference_only(device)
+    else:
+        forget_only(device)
+    return None
+
+
+def _options(probe, forget, softpick, dtype):
+    """probe in dtype, forget's c in FP32 and softpick as keyword arguments,
+    each only when given: kernels are called without them as before they
+    existed."""
+    options = {} if forget is None else {"forget": forget.to(torch.float32)}
+    if probe is not None:
+        options["probe"] = probe.to(dtype)
+    if softpick:
+        options["softpick"] = True
+    return options
+
+
 @torch.compiler.disable
-def exact_attention(q, k, v, positions, scale, top_k, window, own=None):
+def exact_attention(q, k, v, positions, scale, top_k, window, own=None, probe=None, forget=None, softpick=False):
     """q (B, T, H, c); k, v (B, N, c), token p at row p; positions (T,) or
     (B, T). Returns (output (B, T, H, c) in the compute dtype (compute_dtype),
     each query's chosen rows (B, T, K), K = chosen_columns(top_k, window, N),
     -1 for none): the top_k rows it weighs most among those at least window
     tokens before it (pytorch_kernels.py). own: (B, T, 2c), the layer's own
     key and value at each query's token, side by side, which it reads in
-    place of its own row (a loop KV model's pass after the first), or None."""
-    form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
+    place of its own row (a loop KV model's pass after the first), or None.
+    probe: (B, T, H, c), a Parallax layer's probes (attention.py), never
+    with own. forget: (B, N, H), a forget gate's sums of log f at every
+    row (attention.py), never with own. softpick: Softpick's weights in
+    place of the softmax's (softpick.py), forget's bias added to the scores
+    it weighs. The module's docstring says which forms compute each."""
     dtype = compute_dtype(q)
+    form = _computing(q.device, own, probe, forget, softpick)
+    inputs = (q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]), scale, top_k, window,
+              _own(own, q.shape[-1], dtype))
     with torch.autocast(q.device.type, enabled=False):
-        return form.exact_attention(q.to(dtype), k.to(dtype), v.to(dtype), _positions(positions, q.shape[0]), scale,
-                                    top_k, window, _own(own, q.shape[-1], dtype))
+        if form is not None:
+            return form.exact_attention(*inputs, **_options(probe, forget, softpick, dtype))
+        return (picked if softpick else pytorch_kernels).exact_attention(*inputs, _cast(probe, dtype),
+                                                                         _cast(forget, torch.float32))
 
 
 @torch.compiler.disable
-def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None):
+def sparse_attention(q, k, v, sink, idx, positions, scale, window, own=None, probe=None, forget=None, softpick=False):
     """The output (B, T, H, c), in the compute dtype (compute_dtype), of attention
     over each query's rows idx (B, T, K) and its last window tokens, with
-    sink (H,) added to each head's denominator; k, v (B, N, c) and own as
-    exact_attention's."""
-    form = kernels(q.device, loop_kv=own is not None) or pytorch_kernels
+    sink (H,) added to each head's denominator; k, v (B, N, c), own,
+    probe, forget and softpick as exact_attention's."""
     dtype = compute_dtype(q)
+    form = _computing(q.device, own, probe, forget, softpick)
+    inputs = (q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx, _positions(positions, q.shape[0]), scale,
+              window, _own(own, q.shape[-1], dtype))
     with torch.autocast(q.device.type, enabled=False):
-        return form.sparse_attention(q.to(dtype), k.to(dtype), v.to(dtype), sink.float(), idx,
-                                     _positions(positions, q.shape[0]), scale, window, _own(own, q.shape[-1], dtype))
+        if form is not None:
+            return form.sparse_attention(*inputs, **_options(probe, forget, softpick, dtype))
+        return (picked if softpick else pytorch_kernels).sparse_attention(*inputs, _cast(probe, dtype),
+                                                                          _cast(forget, torch.float32))

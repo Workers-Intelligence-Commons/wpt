@@ -35,7 +35,7 @@ The question is open at small sizes.
   first statement. *SCONE* beats a plain model of the same total during
   training, and *Byte Latent Transformer* finds its tables better than 4
   more layers "in their place". Whether either compares at an equal total
-  of parameters stored at inference is not read here; their texts would
+  of parameters stored at inference is not established; their texts would
   settle it.
 - The gain of a table shrinks as the model grows. In the one source that
   measures two sizes, a body about 8 times larger gains 0.016 bits per byte
@@ -53,16 +53,16 @@ The question is open at small sizes.
   parameters, 17% of the model, lowers the validation loss by 0.05, from
   2.85 to 2.79, with the same training tokens. **measured here**, one run
   with the table and one without. The gap is the same at update 8,000 of
-  8,990, and 0.065 at update 5,400. That gap comes from one run of each model with the same seed, so
-  on the same validation windows. Two seeds of a close order without a
+  8,990, and 0.065 at update 5,400. It comes from one run of each model
+  with the same seed, so on the same validation windows. Two seeds of a close order without a
   table differ by 0.001 on common windows
   ([run-to-run-spread.md](run-to-run-spread.md)), far below the gap, but
   one pair of seeds does not measure a spread: it is a gap to confirm,
   not a settled gain. The model with one shared vocabulary table and no
   lookup table in [vocabulary-tables.md](vocabulary-tables.md), 44.8M
-  parameters, rounds to the same two losses: the two runs' logs give
-  2.9172 and 2.7920 for this model with the table, 2.9188 and 2.7932 for
-  that one, two runs within 0.002 of each other, not one figure copied.
+  parameters, rounds to the same two losses: 2.9172 and 2.7920 for the
+  model with the table, 2.9188 and 2.7932 for that one, two distinct runs
+  within 0.002 of each other.
   The two reach that loss by opposite changes to the model without a
   table: one adds 13.0M parameters of lookup table, the other removes
   16.8M by sharing its vocabulary table. **measured here**, one run each
@@ -104,12 +104,135 @@ The question is open at small sizes.
   **hypothesis**. It predicts that the gain falls as the table moves
   deeper, as *Engram* reports, and falls less in a model whose early
   layers are only local attention.
-- The working assumption: a small model that must stay small in bytes
+- A choice that follows: a small model that must stay small in bytes
   keeps small tables, and one that must stay small in compute takes large
   ones, since a table's parameters grow with its rows and its compute
   does not. Loops bring depth and no knowledge, tables bring knowledge and
   no depth ([experts-and-loops.md](experts-and-loops.md)), so the two are
   the natural pair to try together. **hypothesis**
+- A table's gain falls mostly on the tokens inside a word, those whose
+  text does not start with whitespace: 79% of the gain for 59% of the
+  tokens, 0.053 nats each against 0.021 for the tokens that start a word.
+  **measured here**, one run with the table and one without, at a width
+  of 96. This fits a table that holds how words go on, the knowledge a
+  wider model also buys most of (in the same models, a size step from a
+  width of 64 to 96 puts 71% of its gain inside words). Adding to the
+  N-grams one more gram, the tokens since the last that starts a word,
+  raises the gain inside words from 0.053 to 0.064 nats and changes the
+  bits per byte by under 0.01. **measured here**, one run each, a gap
+  within the spread between seeds. The mechanism of that gram: a table
+  keyed by the last N tokens of a subword vocabulary reads a long word
+  through its last pieces only, and across the start of a word it mixes
+  two words; a key made of the tokens since the word began (up to 6)
+  does neither.
+- The same hashed N-gram memory gains the same whether it is added to a
+  layer's input or read by its own rank-32 code into the output's
+  scores: 0.020 bits per byte on hand-written texts at a width of 96,
+  within 0.001 of each other, both mostly inside words. **measured
+  here**, one run each. Where the memory enters matters less than what
+  keys it.
+- A head that reads the memory adds rank to the output and gains nothing
+  from it. With scores W·h + W₂·g(e), where g(e) is a code of r numbers
+  looked up by the gram and W₂ has V × r parameters, the output's rank
+  rises by up to r for no attention or layer compute. Measured with
+  r = 32 at a width of 96, it gains what the same memory at a layer
+  gains. **measured here**, one run. That the rank adds nothing because
+  it does not bind in this regime
+  ([width-and-vocabulary.md](width-and-vocabulary.md)) is the reading,
+  a **hypothesis**.
+- Routed experts chosen by a learned router already act mostly as a
+  memory keyed by the current token in small models: the token's id
+  alone explains 73 to 89% of the entropy of the first chosen expert in
+  most routed layers, from width 64 to 128, without falling as the width
+  grows; one layer in the middle reads 50 to 56% at widths 64 and 96. At
+  a width of 128 that middle layer reads 82%. **measured here**, one
+  model per width. At a width of 96 and 11 layers, over 180 written
+  texts, the token's id explains 93% in the first routed layer, 75 to
+  81% in the later sparse layers and 53% in the second layer with exact
+  attention, and the routers use 3.3 to 4.7 bits of the 5 that 32
+  experts allow; experts paired with shuffled tokens read 11%, the bias
+  of the estimate. **measured here**, one model. That a layer which has
+  just read the whole context routes less by the token is a
+  **hypothesis**. A table reads such a memory for one lookup where an
+  expert computes it with three matrix products, which is why parameters
+  moved from experts to tables might do more. Measured, they do not: at
+  a width of 96, half the routed experts moved into Engram's rows at an
+  equal footprint reads -0.005 bits per byte on the held-out part and
+  +0.007 on hand-written texts, both within the spread between seeds.
+  **measured here**, one run each. A token-keyed expert and a table row
+  are worth about the same per parameter here. In that exchange the
+  tables went from 5,003 to 10,007 rows each and their gain inside words
+  did not rise (0.047 nats against 0.053 with half the rows), a figure
+  confounded with the 16 experts removed. The routing is lexical by what
+  training favours, not by what the router reads: a router fed its input
+  less the token's normalized embedding chooses by the token more (87 to
+  99% of the entropy, against 53 to 93% without the change) and spreads
+  wider over the experts (4.5 to 4.9 bits of 5 against 3.3 to 4.7), and
+  gains nothing. So the hypothesis that routing is lexical because the
+  router's input is mostly the token's embedding is refuted: the state
+  carries the token's identity beyond its embedding. **measured here**,
+  one run, 54 written texts. Doubt: the two readings are not on the same
+  texts (54 with the change, 180 without), and fewer texts raise the
+  estimate (shuffled experts read 20 to 21% on 54 and 11% on 180); on 54
+  texts a model of width 96 without the change read 75 to 89% in most
+  routed layers. The change did not make the routing less lexical; how
+  much more lexical it made it needs both models read on the same texts.
+- Counted at an equal usage footprint, a table is a tweak at about 23
+  tokens per footprint parameter: on a curve of loss against footprint
+  and tokens fitted on the family's references, Engram's raw gain of
+  0.017 bits per byte at a width of 96 is 0.009 below the curve, the
+  word gram's 0.020 also 0.009, the table read by the output 0.003 and
+  half the experts moved into rows 0.002, each under a tenth of a size
+  step from 64 to 96 (0.023). Most of the raw gain is the 17% of
+  footprint the table adds. **measured here**, one run each; the curve
+  passes exactly through its three points, so it carries no error of
+  its own, and the gaps sit within the spread between seeds.
+- Which N-grams key the table matters little once the table holds
+  bigrams and trigrams: N-grams up to 4 tokens (24 tables instead of 16)
+  read the same as the word gram, both within 0.003 bits per byte, at a
+  width of 96 and about 23 tokens per footprint parameter. **measured
+  here**, one run each.
+- A second table read by a later layer (layer 6 of 11, beside one at
+  layer 2) trained worse: its validation loss was 0.150 above the
+  reference's at update 656, where the early stop ended it.
+  **measured here**, one run, stopped before its end; whether the run
+  had a fault of its own is not checked, so this is a doubt against
+  later tables rather than a result.
+- At four times those tokens, about 92 per footprint parameter, the raw
+  gains hold: Engram 0.012 bits per byte on hand-written texts and 0.015
+  on the corpus's held-out part, the word gram 0.017 and 0.023, against
+  the mean of three seeds of the reference (2.2 to 3.9 standard errors),
+  where at 23 tokens per parameter they were 0.017 and 0.020 written.
+  **measured here**, one run of each table against three of the
+  reference, before the footprint they add is charged. A raw gain that
+  does not fade with four times the tokens reads as a lower ceiling
+  rather than faster learning ([size-and-tokens.md](size-and-tokens.md)).
+  **hypothesis**, since the gain at equal footprint is not yet counted
+  at that length.
+- A memory read by meaning, product keys in the design of *Memory Layers
+  at Scale* (4 heads, the 16 best of 10,000 rows of width 96, at layer 6
+  of 11), does not pay at a width of 96 and about 23 tokens per footprint
+  parameter. In place of half the routed experts at an equal footprint
+  it loses 0.011 bits per byte on hand-written texts and 0.013 on the
+  held-out part, on tokens inside words and at word starts alike; beside
+  all the experts (10% more footprint) it gains 0.008 and loses 0.002;
+  at the base learning rate instead of the tables' five times it reads
+  0.002 and 0.008 better than at five times. Each of these is one run,
+  the last two within the spread between seeds. **measured here**, one
+  run each. In place of half the experts it led early in validation
+  loss (0.12 nats at update 192) and lost by the end, as every capacity
+  added in this regime led early and ended level or behind. A memory of about 1M numbers that the text read does not fill is
+  the reading. **hypothesis**; it predicts the memory pays only at a
+  larger ratio of tokens to memory size.
+- At 23 to 46 tokens per parameter, in the cobaye 96, no added memory
+  (N-gram tables, a head that reads them, a memory read by meaning), no
+  other layout of near and far attention layers and no spelled vocabulary
+  table gives a gain that would justify trying it again in that regime.
+  **measured here**, mostly one run each; the raw gains of the tables
+  that hold at 4 times the tokens (above) are the doubt. The added
+  memories, like the layers that keep a state, are worth a new trial only
+  in a model that reads enough tokens for capacity to show; where that
+  threshold lies is a **hypothesis**.
 
 ## Evidence
 
@@ -216,6 +339,41 @@ models differ by their table and, with it, by their number of parameters
 and of tokens per parameter: the comparison says what the table adds to
 this model, not what its parameters would do elsewhere.
 
+- At a width of 96 (cobaye family, the size 96 trained on half its
+  tokens, 107M, about 23 per footprint parameter, seed 195936478, one run
+  each), the bits per byte on the hand-written texts are 2.1910 without a
+  table (the reference `cobaye-0200`), 2.1741 with a table of 16 × 5,003
+  rows of width 16 at layer 2, and 2.1710 with the word gram added. The
+  split by word start reads each text from its start over at most 1,023
+  tokens, 688,490 tokens in nine languages.
+- On the held-out part the reference reads 1.4711. Engram up to 4-grams
+  (row `0212`) reads 2.1721 written and 1.4527 held-out. Product keys in
+  place of 16 of 32 experts (`0221`) read 2.2020 and 1.4838, beside all
+  32 (`0229`) 2.1827 and 1.4733, and beside all 32 at the base rate
+  (`0235`) 2.1811 and 1.4657. Engram at layers 2 and 6 (`0213`) reads
+  3.9065 in validation loss at update 656 against 3.7563.
+- The curve of loss against footprint and tokens passes exactly through
+  size 64 at 107M (`0191`, 2.3054), size 96 at 107M (`0200`) and size 96
+  at 214M (`0197`, 2.0746).
+- At 428M tokens (`96x4`) the reference reads 2.0192, 2.0210 and 2.0121
+  over three seeds (held-out 1.2981, 1.3015, 1.2913); Engram (`0250`)
+  reads 2.0054 and 1.2820, and with the word gram (`0251`) 2.0008 and
+  1.2738, one seed each.
+- The rank head (`96h-memhead32`, one seed) has its own tables of 5,003
+  rows with the word gram, a code of rank 32 and a W₂ of 32 × 16,384
+  starting at zero. It reads 2.1714 bits per byte on the hand-written
+  texts and 1.4458 on the held-out part, against 2.1710 and 1.4476 for
+  the word gram at layer 2; footprint 5.58M against 5.47M, 61.4 MFLOP per
+  token.
+- Routing against the token, our own (cobaye, 32 routed experts of a
+  latent half the width, top 2, layers 4 to 11, models of widths 64, 96
+  and 128, one each): the mutual information between the token id and the
+  first chosen expert over that expert's entropy, on 54 hand-written
+  texts at 64, 96 and 128 and 180 at 96 trained on half its tokens.
+  Pairing the experts with shuffled tokens reads 20 to 21% on 54 texts
+  and 11% on 180, the bias rare tokens give the estimate; every layer
+  reads far above it.
+
 ## Open
 
 - **Tables against layers at an equal number of parameters, under 500M.**
@@ -229,10 +387,16 @@ this model, not what its parameters would do elsewhere.
   which sizes a table is worth its parameters. A measure repeats the
   comparison above at two totals at least, with and without the table at
   an equal total.
-- **The spread between two runs of one order.** The same order trained
-  again with another seed says how far the loss and the copying test move
-  by chance. Without it, a gap of 0.05 in loss rests on its being the same
-  at two updates, and the copying figures cannot be compared at all.
+- **The spread between two runs of these orders.** How far do the loss
+  and the copying test of the width-256 models with and without the table
+  move by chance? The same order trained again with another seed would
+  say. Until then the gap of 0.05 in loss rests on being the same at two
+  updates and on the spread of a close order, and the copying figures of
+  these models have no spread of their own.
+- **Ten times the rows at a width of 96.** Do 50,021 rows per table, 1.8
+  times the footprint, pay for their footprint? Measuring it would give
+  the slope of the logarithmic law at 4.7M of usage footprint. The one
+  doubling measured (5,003 to 10,007) is confounded.
 - **Between 0.8M and 12.8M of tables.** A table of 3.2M, 4 times smaller
   than the large one, gains about 0.035 if the published step of 0.015
   holds down to it, and nothing if the gain needs a number of rows per N-gram.
@@ -241,7 +405,44 @@ this model, not what its parameters would do elsewhere.
   gain appears near a fixed R/D, which a second vocabulary or corpus would
   test.
 - **The layer the table feeds.** Layers 2, 4 and 8 at one size test that
-  the gain falls with depth.
+  the gain falls with depth. Predicted, not measured: layer 1 and layer
+  2 within 0.01 bits per byte at a width of 96.
+- **The rate of the rows.** A hashed table's rows train at 5 times the
+  model's rate, a factor never varied. A row is read by few tokens, so
+  its updates are rare. A trial at 1.6 and 16 shows whether the factor
+  binds: predicted a gain of 0.005 bits per byte or more at 16 and as
+  much lost at 1.6, refuted if both land within 0.005.
+- **The word gram on more seeds.** Its gain on written texts is -0.020
+  bits per byte at 23 tokens per footprint parameter, one seed.
+  Predicted, not measured: -0.015 to -0.025 on each of two more seeds.
+  At 92 tokens per parameter one seed gives -0.017 against the mean of
+  three references.
+- **The tables' gains at equal footprint with 4 times the tokens.** The
+  curve of loss against footprint needs a width of 64 trained on 428M
+  tokens, which is not measured, so whether the raw gains that hold at 4
+  times the tokens lower the ceiling at equal footprint is unknown.
+- **Rows in storage, about 100 times more of them** (**hypothesis**, not
+  measured). A hashed table's rows are known before the model runs,
+  so they can live in storage and count at the storage rate
+  ([counted-ngram-store.md](counted-ngram-store.md)), far past the few
+  million rows measured; the published gain grows with the logarithm of
+  the rows. A trial reads the loss gained against the storage's cost.
+  Predicted: 0.02 to 0.05 bits per byte, with low confidence.
+- **Where a memory read by meaning would pay.** Not measured: at an early
+  layer against a middle one (predicted within 0.005 bits per byte; the published layers
+  sit in the middle); 8 experts and 16,384 rows at the footprint of 16
+  experts and 10,000 rows (0.005 gained if the memory is worth more per
+  parameter than the experts); with an N-gram table holding the word
+  gram (predicted to add, since one keys the last tokens and the other
+  the context's meaning); and, with context routing and the word gram,
+  at a width of 64, where each gain was predicted of the same sign and
+  at least half its size at 96.
+- **Whether a learned router does more than a hash of the token id at
+  small sizes.** A trial trains the same model with every layer routed by
+  a hash of the id, by a learned router, and mixed. Predicted: within
+  0.022 bits per byte of each other. No router worse by 0.03 or more
+  would say that the context's share of the choices carries what the
+  token cannot, and that routing by context pays.
 - Whether the tables' size should follow the model's width.
 - Tables with loops: whether a looped model reads the table at every pass
   to advantage.

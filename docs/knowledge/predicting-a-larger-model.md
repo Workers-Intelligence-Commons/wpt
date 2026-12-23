@@ -10,7 +10,7 @@ model trained with far more, and what the fit can then be used for.
   of one recipe, gave the loss of a fourth trained with 360 times more
   compute within 1%. **published, one source**, **unchecked**. Doubt: one
   model, no spread between seeds, and the form of the fit, its three
-  sizes and whether it holds a floor were not read. The regime: a mixture
+  sizes and whether it holds a floor are not known here. The regime: a mixture
   of experts read at 37 tokens for each parameter, on text from outside
   the corpus.
 - The law predicts only on text the models have not seen. On held-out
@@ -44,6 +44,39 @@ model trained with far more, and what the fit can then be used for.
   source reports one changed recipe as worth 20% to 25% at every size of
   its ladder, which is what a constant multiplier looks like.
   **published, one source**, **unchecked**
+- **A floor fitted on as many points as the law has free numbers says
+  nothing.** The law L = E + B/D^β, in the training tokens D, passes
+  exactly through any three lengths that lie on such a curve, with no
+  error left to judge it by. A fit on three
+  lengths that puts the floor at 1.969 bits per byte is passed below by
+  a fourth length. **measured
+  here**, one model. So a ceiling is fitted only with more points than
+  numbers.
+- **A change that grows the model is compared on a fitted curve.** The
+  loss of reference runs is fitted against their parameters and the
+  tokens they read, and each change is read as its distance below that
+  curve at its own footprint, so that what it gains by being larger is
+  taken off. With as many references as the curve has free numbers, the
+  fit carries no error of its own to judge the distance by. **proved**,
+  by the definition of a fit
+- **A cheap screen predicts the gains that last only if it reads enough
+  tokens.** A screen read far from trained picks what speeds the first
+  updates: at 5 tokens per parameter and 272 updates, changes that gained
+  about 0.4 bits per byte were level with the reference once a model read
+  100 tokens per parameter (multi-gate residuals 2.504 against 2.505,
+  delta layers 0.004 behind). **measured here**, one run per arm. A screen
+  meant to find a lower floor reads models at many tokens per parameter
+  and tries ideas that carry a mechanism for what the model can
+  represent, not for how fast it learns. **hypothesis**. A screen's
+  losses mostly held: of four changes it rejected, three lost as much or
+  more at 100 tokens per parameter and one went from 0.06 behind to
+  level, so a rejection does not close a method whose gain needs long
+  training. **measured here**, one run per arm. Confound: the screen ran
+  at width 128 and the retest at width 32, so width moved with the tokens
+  per parameter. Doubt: the gain of multi-gate residuals at 20 tokens per
+  parameter is 0.32 bits per byte at width 64 and 0.02 at width 128
+  ([layer-changes.md](layer-changes.md)), so its fading at width 32 and
+  100 tokens per parameter may not hold at other widths.
 
 ## Evidence
 
@@ -62,18 +95,31 @@ model trained with far more, and what the fit can then be used for.
   compute at which the reference reaches L. Divided by the compute the
   changed model used, it is m. Replacing L − E by (1 + ε)(L − E)
   multiplies that compute by (1 + ε)^(−1/α).
+- The floor on three lengths: cobaye 96 (width 96, 4.7M parameters of
+  usage footprint) at 107M, 214M and 428M tokens reads 2.1910, 2.0746 and
+  2.0192 bits per byte on written texts, fitted with β ≈ 1.07 and E ≈
+  1.969; at 856M it reads 1.9638. Orders `cobaye:96`, one seed each.
+- The screen: orders `cobaye:128-c5-lr016-*` at width 128 and 5 tokens
+  per parameter against `cobaye:32-t100-*` at width 32 and 100 tokens per
+  parameter; at 100 tokens per
+  parameter the reference reads 2.5047 bits per byte, multi-gate
+  2.5043, superposition 2.794, MuonGS 2.545, branches 2.568 and latent
+  feedback 2.517.
 
 ## Open
 
+- **Which cheap measure predicts which costly one.** A screen and its
+  retest at one width, at two numbers of tokens per parameter, would say
+  which gains and losses keep their sign and size, apart from the width.
 - **Whether a law fitted on the smallest models of a recipe predicts the
   largest one already trained.** A fit with no new training where three
-  sizes or more of one recipe exist: fit on all but the largest, predict
-  the largest, and compare the error with the spread between two runs.
-  It says whether small models can stand for large ones in this recipe,
-  on which every other statement of size here rests.
+  sizes or more of one recipe are trained: fit on all but the largest,
+  predict the largest, and compare the error with the spread between two
+  runs. It says whether small models can stand for large ones in this
+  recipe, on which every other statement of size here rests.
 - **Which axis the law should take.** The source fits against training
   compute, with the tokens for each parameter moving along the ladder in
-  a way that was not read. A law of two variables, the parameters and the
+  a way that is not known here. A law of two variables, the parameters and the
   tokens read, separates what a larger model gives from what more
   reading gives ([size-and-tokens.md](size-and-tokens.md)), and a
   multiplier can then be given in either.

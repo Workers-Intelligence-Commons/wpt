@@ -22,7 +22,8 @@ itself reports, never an estimate:
 Anything else (Apple GPUs, AMD and Intel GPUs on Windows, a counter the
 process may not read) measures nothing, and says why. A meter covers the
 device, not the whole machine: the host's CPU, memory and disks while a
-GPU trains are not in it, nor is the time between a stop and its resume.
+GPU trains are not in it, nor is the time between a stop and its resume. A
+GPU's meter counts every process that uses the GPU, not the training's alone.
 
 A meter that covers more than one process's work (an integrated GPU's
 package, the CPU packages) is read by one process per machine, so that it
