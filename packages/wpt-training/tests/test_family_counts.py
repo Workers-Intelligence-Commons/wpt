@@ -97,7 +97,9 @@ def test_the_counts_are_the_parameters_of_the_model_each_size_builds():
             kv = sum(p.numel() for p in WPT(ModelConfig(vocab_size=32768, block_size=32768, **recalling)).parameters())
         memory = model.get("memory_head", 0) * 32768 + (sum(p.numel() for p in built.memory_head.parameters())
                                                        if built.memory_head is not None else 0)
-        assert kv > everything - memory and counts.parameters(recalling, 32768)[1] == kv, size
+        # Loop KV excludes the Gated DeltaNet layers, so the model it is compared with drops them too
+        without = counts.parameters({**model, "delta_layers": []}, 32768)[1]
+        assert kv > without - memory and counts.parameters(recalling, 32768)[1] == kv, size
         # latent steps: the halting router, a weight and a bias
         thinking = {**model, "latent_steps": 2, "loops": 0, "layer_losses": 0.0, "loop_decay": 1, "loop_layers": None,
                     "loop_from": 0, "loop_own_mix": False, "loop_message": 0, "loop_kv": False}
