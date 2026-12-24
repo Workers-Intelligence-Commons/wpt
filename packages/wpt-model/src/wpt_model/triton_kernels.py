@@ -470,7 +470,7 @@ def _choose(q, k, positions, lse, top, scale, K, window, gates=None, pick=False)
     pick: the weights are Softpick's."""
     B, T, H, c = q.shape
     N = k.shape[1]
-    chosen = torch.empty(B, T, K, dtype=torch.long, device=q.device)
+    chosen = torch.empty(B, T, K, dtype=torch.int32, device=q.device)
     if K == 0:
         return chosen
     shape = _heads(H, c)
@@ -888,10 +888,10 @@ def _exact_choice_kernel(q_ptr, k_ptr, pos_ptr, lse_ptr, top_ptr, chosen_ptr, bi
         marks = sure.to(tl.int32) + in_it.to(tl.int32) * 256
         running = tl.cumsum(marks, 1)
         slot = sure_slot[:, None] + running % 256 - 1
-        tl.store(chosen_base[:, None] + slot, n[None, :].to(tl.int64), mask=sure)
+        tl.store(chosen_base[:, None] + slot, n[None, :].to(tl.int32), mask=sure)
         slot = bin_slot[:, None] + running // 256 - 1
         if any_direct:
-            tl.store(chosen_base[:, None] + above[:, None] + slot, n[None, :].to(tl.int64),
+            tl.store(chosen_base[:, None] + above[:, None] + slot, n[None, :].to(tl.int32),
                      mask=in_it & direct[:, None] & (above[:, None] + slot < wanted[:, None]))
         tl.store(bin_base[:, None] + slot, (key << 32) | (n[None, :].to(tl.int64) ^ 0xFFFFFFFF),
                  mask=in_it & ~direct[:, None])
@@ -917,7 +917,7 @@ def _exact_choice_kernel(q_ptr, k_ptr, pos_ptr, lse_ptr, top_ptr, chosen_ptr, bi
     # -1 past each query's rows
     for c0 in range(tl.min(tl.where(real, wanted, K)) // KEYS * KEYS, K, KEYS):
         col = c0 + tl.arange(0, KEYS)
-        tl.store(chosen_base[:, None] + col[None, :], tl.full([QT, KEYS], -1, tl.int64),
+        tl.store(chosen_base[:, None] + col[None, :], tl.full([QT, KEYS], -1, tl.int32),
                  mask=real[:, None] & (col[None, :] >= wanted[:, None]) & (col[None, :] < K))
 
 

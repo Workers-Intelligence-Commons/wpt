@@ -48,12 +48,13 @@ from .layers import EPS, ShortConv
 from .sequence import WHOLE
 
 CHUNK = 64  # the smallest chunk of the chunkwise form; see chunk_for for a pass's own
-MAX_CHUNK = 256  # the largest chunk: longer chunks cost more within the chunk than the state loop saves
+MAX_CHUNK = 64  # the largest chunk: with the state recurrence in one kernel, longer chunks cost more than they save
 
 
 def chunk_for(length: int) -> int:
-    """The chunk size delta_chunks uses for a pass of `length` tokens: the largest power of two not above MAX_CHUNK
-    and about a quarter of the length, no smaller than CHUNK, that divides the length; CHUNK when none does."""
+    """The chunk size delta_chunks uses for a pass of `length` tokens: CHUNK while MAX_CHUNK is CHUNK, else the
+    largest power of two not above MAX_CHUNK and about a quarter of the length, no smaller than CHUNK, that divides
+    the length, or CHUNK when none does."""
     limit = min(MAX_CHUNK, max(CHUNK, length // 4))
     chunk = 1 << (limit.bit_length() - 1)
     while chunk > CHUNK and length % chunk:

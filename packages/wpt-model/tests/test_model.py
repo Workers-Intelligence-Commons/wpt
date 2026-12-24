@@ -1152,7 +1152,7 @@ def test_table_bands_leave_the_rows_made_from_their_parts_out():
 
 def test_the_gated_deltanet_chunk_is_larger_for_longer_passes():
     from wpt_model.delta import chunk_for
-    assert [chunk_for(t) for t in (150, 256, 512, 1024, 2048, 384, 32768)] == [64, 64, 128, 256, 256, 64, 256]
+    assert [chunk_for(t) for t in (150, 256, 512, 1024, 2048, 384, 32768)] == [64, 64, 64, 64, 64, 64, 64]
 
 
 @pytest.mark.parametrize("T", [150, 1024])

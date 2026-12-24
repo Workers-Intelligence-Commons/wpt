@@ -31,11 +31,12 @@ trains.
   to a bound. **measured here**, one run.
 - **Moving a chunk recurrence into one kernel or tying it to the graph
   removes the launch cost that favours large chunks, so the balance moves
-  to shorter chunks, where the work within each chunk grows less.** On a
-  Gated DeltaNet of width 256 and 26 layers at a 32,768-token window, once
-  the state recurrence ran in one Triton kernel and the pass was compiled,
-  chunks of 256 took about three quarters the time of chunks of 512 per
-  layer. **measured here**, one run.
+  to shorter chunks, where the work within each chunk grows less and its
+  memory grows with the chunk's length.** On a Gated DeltaNet at 8 heads
+  and a 32,768-token window, once the state recurrence ran in one Triton
+  kernel and the pass was compiled, chunks of 64 and 128 were faster than
+  chunks of 256 and needed less peak memory; at 2 heads and 65,536 tokens
+  chunks of 64 and 128 tied. **measured here**, one run.
 - **A change to the attention weights pays or not by where it is
   computed.** A gate, a bias or a probe on each weight, or another
   normalization than softmax, ran about 20 times slower per update at
