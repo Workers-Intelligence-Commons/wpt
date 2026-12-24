@@ -58,11 +58,11 @@ def _placed(spans: list, here: list[int], there: list[int], length: int) -> list
     return found
 
 
-def found(held: Text) -> dict:
-    """{rule name: its passages} of the rules that cut and found any. A patch is history (purity.commits), so no
-    rule but the patch's and the header's reads inside one: each other rule reads the text without its patches,
-    where the lines around a patch stay as they were, since a patch begins at a line's start and ends at its file's
-    end. The measures, which cut nothing, are not read."""
+def found(held: Text, genre: str) -> dict:
+    """{rule name: its passages} of the rules that cut, read the texts of the genre and found any. A patch is history
+    (purity.commits), so no rule but the patch's and the header's reads inside one: each other rule reads the text
+    without its patches, where the lines around a patch stay as they were, since a patch begins at a line's start
+    and ends at its file's end. The measures, which cut nothing, are not read."""
     spans = {}
     for name in WHOLE:
         one = BY_NAME[name].find(held)
@@ -75,6 +75,8 @@ def found(held: Text) -> dict:
     else:
         rest, here = held, None
     for rule in OUTSIDE:
+        if rule.genres is not None and genre not in rule.genres:
+            continue
         one = rule.find(rest)
         if one and here is not None:
             one = _placed(one, here, there, len(rest.text))
@@ -155,7 +157,7 @@ def purified(item: list[tuple[dict, bytes, list | None]], run_words: int) -> tup
     for entry, content, opening in item:
         text = content.decode("utf-8")
         held = Text(text, opening)
-        spans = found(held)
+        spans = found(held, genre(entry["tags"]))
         line = counts(entry, text, spans)
         counted.append(line)
         summary.add(line, pieced=entry["piece"] is not None)

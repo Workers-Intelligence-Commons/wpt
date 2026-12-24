@@ -292,14 +292,32 @@ def test_the_rules_read_without_the_patches_find_what_they_find_on_the_whole_tex
         patches = merged(BY_NAME[PATCH].find(held))
         expected = {}
         for rule in RULES:
-            if not rule.cut:
+            if not rule.cut or rule.genres is not None and "repository" not in rule.genres:
                 continue
             spans = rule.find(Text(text))
             if rule.name not in WHOLE:
                 spans = [(low, high) for start, end in spans for low, high in _outside(start, end, patches)]
             if spans:
                 expected[rule.name] = spans
-        assert found(held) == expected
+        assert found(held, "repository") == expected
+
+
+def test_a_rule_reads_only_the_texts_of_its_genres():
+    """A citation's key goes from a paper; the same mark in an encyclopedia's text, an account's name, stays."""
+    text = WORDS + " as shown before [@B12].\n"
+    held = Snapshot([{"id": "p-1", "kind": "plain", "tags": ["research-paper"], "content": text},
+                     {"id": "w-1", "kind": "plain", "tags": ["encyclopedia"], "content": text}])
+    done = run(jobs.purity_job, held, {})
+    cut = {one["id"]: {name for name, _, _ in one["passages"]} for one in lines(done["files"][PASSAGES])}
+    assert "pmc-citation" in cut["p-1"]
+    assert "pmc-citation" not in cut.get("w-1", set())
+
+
+def test_the_genres_a_rule_names_are_genres():
+    from wpt_corpus.noise.rules import RULES
+    from wpt_corpus.purity.slice import GENRES
+
+    assert {name for rule in RULES for name in rule.genres or ()} <= set(GENRES)
 
 
 def _outside(start: int, end: int, patches: list) -> list:

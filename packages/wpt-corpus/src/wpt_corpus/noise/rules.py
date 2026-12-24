@@ -39,6 +39,9 @@ class Rule:
     find: Callable[[Text], list[tuple[int, int]]]
     noise: bool = True  # False for a measure
     tally: Callable[[Text], tuple[int, int]] | None = None  # (passages, characters) as find gives them, made faster
+    # the genres whose texts it reads (wpt_corpus.purity.slice.GENRES), None for every genre: a mark that is noise in
+    # one genre may be meaning in another, as an arrow that says "increases" in a paper or a key that names an account
+    genres: tuple[str, ...] | None = None
 
 
 def _line_end(text: str, end: int) -> int:
@@ -889,10 +892,10 @@ RULES = (
     Rule("machine-line", True, machine_line),
     Rule("license-file", False, license_file),
     Rule("link-target", True, link_target),
-    Rule("internal-link", True, internal_link),
-    Rule("reference-arrow", True, reference_arrow),
+    Rule("internal-link", True, internal_link, genres=("repository", "research-paper")),
+    Rule("reference-arrow", True, reference_arrow, genres=("repository", "encyclopedia", "other")),
     Rule("url", False, url),
-    Rule("navbox-line", True, navbox_line),
+    Rule("navbox-line", True, navbox_line, genres=("encyclopedia",)),
     Rule("navbox-links", True, navbox_links),
     Rule("template-residue", True, template_residue),
     Rule("wikidata-pencil", True, wikidata_pencil),
@@ -900,9 +903,9 @@ RULES = (
     Rule("invisible-char", True, invisible_char),
     Rule("empty-table-row", True, empty_table_row),
     Rule("maintenance-banner", True, maintenance_banner),
-    Rule("mediawiki-markup", True, mediawiki_markup),
-    Rule("pmc-citation", True, pmc_citation),
-    Rule("pandoc-anchor", True, pandoc_anchor),
+    Rule("mediawiki-markup", True, mediawiki_markup, genres=("encyclopedia",)),
+    Rule("pmc-citation", True, pmc_citation, genres=("research-paper",)),
+    Rule("pandoc-anchor", True, pandoc_anchor, genres=("repository", "research-paper")),
     Rule("pandoc-div", True, pandoc_div),
     Rule("pandoc-subscript", False, pandoc_subscript),
     Rule("editorial-footnote", True, editorial_footnote),
@@ -919,7 +922,7 @@ RULES = (
     Rule("empty-fence", True, empty_fence),
     Rule("transcriber-note", True, transcriber_note),
     Rule("page-marker", True, page_marker),
-    Rule("orphan-footnote-anchor", True, orphan_footnote_anchor),
+    Rule("orphan-footnote-anchor", True, orphan_footnote_anchor, genres=("research-paper", "encyclopedia", "other")),
     Rule("line-end-backslash", True, line_end_backslash),
     Rule("markdown-escape", True, markdown_escape),
     Rule("carriage-return", True, carriage_return),
