@@ -48,7 +48,7 @@ from .layers import EPS, ShortConv
 from .sequence import WHOLE
 
 CHUNK = 64  # the smallest chunk of the chunkwise form; see chunk_for for a pass's own
-MAX_CHUNK = 512  # the largest chunk: longer chunks cut the chunks one after another (delta_chunks), cheaper
+MAX_CHUNK = 256  # the largest chunk: longer chunks cost more within the chunk than the state loop saves
 
 
 def chunk_for(length: int) -> int:
@@ -150,7 +150,6 @@ def delta_chunks(q, k, v, b, g, S):
     return outputs.reshape(B, H, n * C, -1)[:, :, :T], S
 
 
-@torch.compiler.disable
 def _across_chunks(q, k, g, u, w, inner, S):
     """The chunks one after the other, each reading S as the ones before it left it: run as it comes, since
     torch.compile would unroll one step per chunk, which at long windows takes longer to compile than to train.
@@ -165,6 +164,14 @@ def _across_chunks(q, k, g, u, w, inner, S):
     M = decay[..., None, None] * eye - K.transpose(-1, -2) @ w
     N = K.transpose(-1, -2) @ u
     states = []
+    if S.is_cuda and S.dtype == torch.float32 and 16 <= q.shape[-1] <= 128:
+        try:
+            from .delta_kernels import states as _states
+        except ImportError:
+            _states = None
+        if _states is not None:
+            found, S = _states(M, N, S)
+            return P @ found + R, S
     for i in range(q.shape[2]):
         states.append(S)
         S = M[:, :, i] @ S + N[:, :, i]

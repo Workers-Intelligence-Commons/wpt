@@ -55,7 +55,7 @@ KEY_MEMORY_TOP = 16              # the rows each of its heads reads
 TTT_EVERY, TTT_KERNEL = 6, 5     # In-Place TTT in layers 1, 7, 13, ...; its target's convolution
 FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass through each weight
 DELTA_CHUNK = 64                # the smallest chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
-DELTA_MAX_CHUNK = 512           # the largest chunk a pass may use (wpt_model.delta.MAX_CHUNK)
+DELTA_MAX_CHUNK = 256           # the largest chunk a pass may use (wpt_model.delta.MAX_CHUNK)
 LOGLINEAR_LEVELS = 16           # levels of each hierarchy of a log-linear layer (wpt_model.loglinear.LEVELS)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 # whatever the number and width of the query heads, so more of either is compute this count does not see
