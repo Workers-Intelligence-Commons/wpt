@@ -50,6 +50,9 @@ from wic_utils.lines import WARNING
 TRITON, INDUCTOR = "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR"
 QUIET = 30.0  # seconds with no file added after which the files added are sent while the job goes on
 LOOK = 10.0  # seconds between two looks at the folders
+SHUTDOWN = 30.0  # seconds the job waits for a quiet send to finish at its end
+GATHER_FILES = 4096  # the most files gathered into one archive; larger caches grow with their files
+GATHER_BYTES = 128 << 20  # and the most bytes gathered into one archive
 FOLDERS = {"triton": TRITON, "inductor": INDUCTOR}  # an archive's first folder: the setting naming it here
 FOLDER = "compile-cache"  # under the worker's folder
 LASTING = "WPT_COMPILE_CACHE_FOLDER"  # set: the folder itself, which then outlives the worker's (folder_of)
@@ -119,6 +122,16 @@ def _files(folders: dict[str, Path]) -> dict[str, Path]:
                 if _kept(relative):
                     found[relative] = path
     return found
+
+
+def _gatherable(files: dict[str, Path]) -> bool:
+    """Whether files are few and small enough to pack into one whole-cache archive."""
+    if len(files) > GATHER_FILES:
+        return False
+    try:
+        return sum(path.stat().st_size for path in files.values()) <= GATHER_BYTES
+    except OSError:
+        return False
 
 
 def pack(files: dict[str, Path], target: Path):
@@ -255,36 +268,60 @@ class Cache:
                 seen = set()
 
     def send(self):
-        """When the job ends: the watch stopped, then what it has not sent."""
+        """When the job ends: the watch stopped, then what it has not sent.
+        A quiet send still running after SHUTDOWN is not waited for: the
+        files stay on this machine, and the job's end goes on."""
         if self.watching is not None:
             self.stopping.set()
-            self.watching.join()
+            self.watching.join(SHUTDOWN)
+            slow = self.watching.is_alive()
+            if slow:
+                self.log(f"compile cache: a send is still running after {SHUTDOWN:.0f} s; the job ends without "
+                         "waiting for it", WARNING)
+            self._send(wait=0 if slow else SHUTDOWN)
+            return
         self._send()
 
-    def _send(self):
-        """The files added and not sent yet, or every file the first time
-        when the manager asked for the whole cache, to the manager; a
-        failure is a warning, and they are sent again at the next try."""
+    def _send(self, wait=None):
+        """The files added and not sent yet, or every file when the manager
+        asked for the whole cache and it holds at most GATHER_FILES and
+        GATHER_BYTES, to the manager; a failure is a warning, and they are
+        sent again at the next try. wait: seconds to wait for a send already
+        running (None: forever, 0: not at all); False when none was waited
+        for."""
         from .job import call, upload
 
         if self.key is None:
             return
-        with self.sending:
+        if wait is None:
+            self.sending.acquire()
+        elif not self.sending.acquire(timeout=wait):
+            return False
+        try:
             target = self.folder / ".outgoing.tar"
             try:
                 files = _files(self.folders)
                 added = {name: path for name, path in files.items() if name not in self.sent}
                 if not added:
+                    self.whole = False
                     return
-                sent = files if self.whole else added
+                gather = self.whole and _gatherable(files)
+                if self.whole and not gather:
+                    self.log(f"compile cache: {len(files):,} files are too many to gather into one archive; the "
+                             "files added are sent instead")
+                    self.whole = False
+                sent = files if gather else added
                 pack(sent, target)
-                call(self.link, "compile.keep", key=self.key, whole=self.whole, upload=upload(self.link, target))
+                call(self.link, "compile.keep", key=self.key, whole=gather, upload=upload(self.link, target))
                 self.log(f"compile cache: {len(added):,} new files sent to the dock's {self.key}"
-                         + (f", with the {len(sent) - len(added):,} it held, as one archive" if self.whole else ""))
+                         + (f", with the {len(sent) - len(added):,} it held, as one archive" if gather else ""))
                 self.sent |= set(sent)
-                self.whole = False
+                if gather:
+                    self.whole = False
             except Exception as error:
                 self.log(f"compile cache: what this run compiled was not kept yet ({type(error).__name__}: "
                          f"{error})", WARNING)
             finally:
                 target.unlink(missing_ok=True)
+        finally:
+            self.sending.release()

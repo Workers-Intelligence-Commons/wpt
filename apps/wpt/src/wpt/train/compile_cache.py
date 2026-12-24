@@ -28,9 +28,9 @@ from wpt_worker.compile_cache import key as cache_key
 PREFIX = "cache/compile/"
 ABOUT = "about.json"
 SUFFIX = ".tar"
-# archives under one key, then the next run sends its whole cache as one; a run sends one at each quiet moment,
-# about one per stage. The gathering sends the whole cache between the end of the training and its save: with a
-# large cache (about 170,000 files) that took 19 minutes, and it grows with the cache
+# archives under one key, then the next run sends its whole cache as one while the cache is small; a larger
+# cache (the worker's GATHER_FILES and GATHER_BYTES) sends only what it added, since packing 170,000 files took
+# 19 minutes and held the job's end before its save
 MOST = 32
 CAP = 2 << 30  # bytes the archives of one key may take on the dock, then the key starts over
 STALE = 30 * 24 * 3600  # seconds a key may go unread, then it is removed

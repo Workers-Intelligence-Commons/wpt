@@ -252,6 +252,23 @@ def test_the_whole_cache_goes_once_then_what_is_added(dock, tmp_path, monkeypatc
     assert set(held(third.cache)) == {"triton/k0/kernel.cubin", "triton/k1/kernel.cubin", "triton/k2/kernel.cubin"}
 
 
+def test_a_cache_too_large_to_gather_sends_only_what_it_added(dock, tmp_path, monkeypatch):
+    monkeypatch.setattr(manager_side, "MOST", 1)
+    lines = []
+    first = Run(dock, tmp_path / "a", monkeypatch, lines)
+    first.compile({"triton/k0/a": b"zero", "triton/k0/b": b"zero"})
+    first.cache.send()
+    gathering = Run(dock, tmp_path / "b", monkeypatch, lines)
+    assert gathering.cache.whole
+    monkeypatch.setattr(compile_cache, "GATHER_FILES", 2)  # three files with the one added
+    gathering.compile({"triton/k1/c": b"one"})
+    gathering.cache.send()
+    assert not gathering.cache.whole
+    assert len(archives(dock)) == 2 and any("too many to gather" in line for line in lines)
+    after = Run(dock, tmp_path / "c", monkeypatch, lines)
+    assert set(held(after.cache)) == {"triton/k0/a", "triton/k0/b", "triton/k1/c"}
+
+
 def test_wpt_compile_cache_0_reads_and_sends_nothing(dock, tmp_path, monkeypatch):
     from wpt.train import parse_args
 
