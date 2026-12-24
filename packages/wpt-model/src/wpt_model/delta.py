@@ -142,9 +142,9 @@ def delta_chunks(q, k, v, b, g, S):
     kb = k * b[..., None]
     strictly = torch.ones(C, C, dtype=torch.bool, device=q.device).tril(-1)
     lower = (kb @ k.transpose(-1, -2) * decay).masked_fill(~strictly, 0)  # strictly below the diagonal
-    eye = torch.eye(C, device=q.device).expand_as(lower)
-    gather = torch.linalg.solve_triangular(eye + lower, eye, upper=False, unitriangular=True)
-    u, w = gather @ (v * b[..., None]), gather @ (kb * g.exp()[..., None])
+    rhs = torch.cat([v * b[..., None], kb * g.exp()[..., None]], -1)  # (B, H, n, C, 2c)
+    solved = torch.linalg.solve_triangular(lower, rhs, upper=False, unitriangular=True)
+    u, w = solved[..., :q.shape[-1]], solved[..., q.shape[-1]:]
     inner = (q @ k.transpose(-1, -2) * decay).masked_fill(~below, 0)
     outputs, S = _across_chunks(q, k, g, u, w, inner, S)
     return outputs.reshape(B, H, n * C, -1)[:, :, :T], S
@@ -164,11 +164,12 @@ def _across_chunks(q, k, g, u, w, inner, S):
     eye = torch.eye(q.shape[-1], dtype=S.dtype, device=S.device)
     M = decay[..., None, None] * eye - K.transpose(-1, -2) @ w
     N = K.transpose(-1, -2) @ u
-    outputs = []
+    states = []
     for i in range(q.shape[2]):
-        outputs.append(P[:, :, i] @ S + R[:, :, i])
+        states.append(S)
         S = M[:, :, i] @ S + N[:, :, i]
-    return torch.stack(outputs, 2), S
+    outputs = P @ torch.stack(states, 2) + R
+    return outputs, S
 
 
 def delta_steps(q, k, v, b, g, S):
