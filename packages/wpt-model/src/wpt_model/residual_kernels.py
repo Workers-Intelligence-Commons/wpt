@@ -121,9 +121,10 @@ def gradient(index, values, scales, kept):
         return None
     _, M, D, DP, TOKENS = _shape(values)
     out = torch.empty(values.shape[1:], dtype=values.dtype, device=values.device)
+    all_flags = all(kept.ran[first:])
     _gradient_kernel[(triton.cdiv(M, TOKENS),)](values[index], scales[index], kept.us, kept.lses, kept.grads,
                                                  kept.means, kept.flags, out, first, len(kept.counts), M, D=D, DP=DP,
-                                                 TOKENS=TOKENS)
+                                                 TOKENS=TOKENS, ALL_FLAGS=all_flags)
     return out
 
 
@@ -210,7 +211,7 @@ def _unmix_kernel(grad_ptr, values_ptr, scales_ptr, u_ptr, lse_ptr, kept_grad_pt
 @triton.autotune(configs=_CONFIGS, key=["D"], cache_results=True)
 @triton.jit
 def _gradient_kernel(values_ptr, scales_ptr, us_ptr, lses_ptr, grads_ptr, means_ptr, flags_ptr, out_ptr, first, sums,
-                     M, D: tl.constexpr, DP: tl.constexpr, TOKENS: tl.constexpr):
+                     M, D: tl.constexpr, DP: tl.constexpr, TOKENS: tl.constexpr, ALL_FLAGS: tl.constexpr):
     """One tile of tokens of a source's gradient, summed in FP32 over the
     sums first .. sums - 1 whose flag is set, and written once: alpha g +
     along_u u + along_v v for each sum, with its score and weight alpha
@@ -223,7 +224,11 @@ def _gradient_kernel(values_ptr, scales_ptr, us_ptr, lses_ptr, grads_ptr, means_
     acc = tl.zeros([TOKENS, DP], tl.float32)
     along_v = tl.zeros([TOKENS], tl.float32)
     for s in range(first, sums):
-        if tl.load(flags_ptr + s) != 0:
+        if ALL_FLAGS:
+            there_s = True
+        else:
+            there_s = tl.load(flags_ptr + s) != 0
+        if there_s:
             row = s.to(tl.int64) * M + m
             u = tl.load(us_ptr + s * D + d, mask=d < D, other=0.0).to(tl.float32)
             score = _score(v, u, r)

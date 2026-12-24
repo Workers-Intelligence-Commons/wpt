@@ -279,11 +279,19 @@ class Experts(nn.Module):
         bins are centred on the previous quantile -b_j; alpha_i is row i's
         (k+1)-th largest biased score. s, bias: (rows, per), a row per
         token's slice; start: each row's group's first expert."""
+        if self.histogram is None:
+            self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
+        if s.is_cuda:
+            try:
+                from .count_kernel import count as _count_kernel
+            except ImportError:
+                pass
+            else:
+                _count_kernel(s, cutoff, bias, start, self.histogram, BINS, WINDOW)
+                return
         offset = s - cutoff[:, None] + bias  # s_j - alpha_i minus the previous quantile -b_j
         bins = ((offset + WINDOW) * (BINS / (2 * WINDOW))).floor().long().clamp(0, BINS - 1)
         flat = (bins + (start + torch.arange(self.slots, device=s.device)) * BINS).reshape(-1)
-        if self.histogram is None:
-            self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
         # added up in place into the step's histogram (a CUDA graph's replay adds into the one it was recorded
         # with: model.py), with no size for the host to read (as torch.bincount's)
         self.histogram.view(-1).index_add_(0, flat, torch.ones_like(flat))
@@ -386,13 +394,15 @@ class Experts(nn.Module):
                 chosen, dtype=torch.float32))
             tap(self, "choices", picks[:, :self.n])
         z = z.reshape(rows, -1)  # a row per token's slice of the latent
-        order = chosen.reshape(-1).argsort(stable=True)  # the m * k copies, grouped by expert
+        flat_chosen = chosen.reshape(-1)
+        order = flat_chosen.to(torch.int32).argsort(stable=True)  # the m * k copies, grouped by expert
         inverse = torch.empty_like(order)
         inverse[order] = torch.arange(len(order), device=order.device)
         copies = _Rows.apply(z, order // k, inverse, k)  # copy i of token i // k, in the experts' order
         mixes = None if mix is None else _Rows.apply(mix, order // k, inverse, k)  # each copy's, alongside
+        sorted_chosen = flat_chosen[order]
         # where each expert's copies end: no count whose size the host must read (as torch.bincount's)
-        ends = torch.searchsorted(chosen.reshape(-1)[order], torch.arange(self.n, device=order.device), right=True)
+        ends = torch.searchsorted(sorted_chosen, torch.arange(self.n, device=order.device), right=True)
         if copies.is_cuda and copies.dtype == torch.bfloat16:  # grouped matrix multiplications: no wait for the sizes
             out = grouped_experts(copies, ends.to(torch.int32), *self.weights(), mixes)
         else:
@@ -403,7 +413,7 @@ class Experts(nn.Module):
             out = torch.cat([expert_forward(part, w_gate[j], w_up[j], w_down[j], owns[j])
                              for j, part in enumerate(parts[:-1])] + [parts[-1] * 0])
         if self.slots > self.per:  # a null's copies, sorted after every expert's, give nothing
-            out = torch.where((chosen.reshape(-1)[order] < self.n)[:, None], out, 0)
+            out = torch.where((sorted_chosen < self.n)[:, None], out, 0)
         u = (_Rows.apply(out, inverse, order, 1).view(rows, k, -1) * weights[..., None].to(out.dtype)).sum(1)
         return u.view(len(x), -1)
 

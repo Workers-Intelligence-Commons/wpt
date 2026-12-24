@@ -296,18 +296,18 @@ def _fits_shared_memory(kernel, config, arguments, constants):
     return compiled.metadata.shared <= limit
 
 
-_FORWARD = _configs([(64, 32, 4, 3), (128, 64, 8, 2), (128, 32, 4, 2), (64, 64, 4, 2), (256, 32, 8, 2), (128, 128, 8, 3)])
-_CHOICE = _configs([(32, 64, 4, 2), (64, 64, 4, 2), (64, 32, 4, 2), (128, 64, 8, 2), (64, 128, 4, 2)])
+_FORWARD = _configs([(128, 64, 8, 2), (128, 32, 4, 2), (64, 32, 4, 3), (64, 64, 4, 2), (256, 32, 8, 2), (128, 128, 8, 3)])
+_CHOICE = _configs([(64, 64, 4, 2), (32, 64, 4, 2), (64, 32, 4, 2), (128, 64, 8, 2), (64, 128, 4, 2)])
 _SPARSE = [triton.Config({"BLOCK": block}, num_warps=warps, num_stages=stages)
-           for block, warps, stages in [(32, 1, 1), (32, 1, 3), (16, 1, 1), (64, 2, 1), (32, 2, 2), (64, 4, 2),
+           for block, warps, stages in [(32, 1, 3), (32, 1, 1), (16, 1, 1), (64, 2, 1), (32, 2, 2), (64, 4, 2),
                                         (128, 4, 2)]]
 _SPARSE_BACKWARD = [triton.Config({"BLOCK": block}, num_warps=warps, num_stages=stages)
-                    for block, warps, stages in [(16, 4, 2), (16, 1, 1), (16, 1, 2), (32, 2, 2), (32, 4, 1),
+                    for block, warps, stages in [(16, 1, 1), (16, 1, 2), (16, 4, 2), (32, 2, 2), (32, 4, 1),
                                                  (32, 4, 2), (32, 8, 2), (64, 4, 1), (64, 4, 2), (64, 8, 2),
                                                  (128, 8, 1)]]
 _SPARSE_KEYS_BACKWARD = [triton.Config({"E": e}, num_warps=warps, num_stages=1)  # its loop prefetches by itself
-                         for e, warps in [(8, 2), (4, 2), (4, 4), (8, 4), (8, 8), (16, 4), (16, 8), (32, 8)]]
-_BACKWARD = _configs([(64, 64, 8, 2), (64, 64, 4, 2), (32, 64, 4, 2), (32, 128, 8, 2), (64, 128, 8, 2),
+                         for e, warps in [(1, 1), (4, 2), (4, 4), (8, 4), (8, 2), (8, 8), (16, 4), (16, 8), (32, 8)]]
+_BACKWARD = _configs([(64, 128, 8, 2), (32, 128, 8, 2), (64, 64, 8, 2), (64, 64, 4, 2), (32, 64, 4, 2),
                       (128, 64, 8, 2), (16, 64, 4, 2), (32, 64, 4, 3), (128, 128, 8, 2)])
 _WINDOW_KEYS = _configs([(32, 64, 4, 2), (16, 64, 4, 2), (32, 128, 4, 2), (64, 64, 4, 2), (64, 128, 8, 2)])
 # the last config of _WINDOW_QUERIES and _TILE_QUERIES fits an RTX 5080's shared memory with both Parallax's probes
@@ -879,16 +879,14 @@ def _exact_choice_kernel(q_ptr, k_ptr, pos_ptr, lse_ptr, top_ptr, chosen_ptr, bi
     sure_slot = tl.zeros([QT], tl.int32)
     bin_slot = tl.zeros([QT], tl.int32)
     any_direct = tl.max(direct.to(tl.int32)) > 0
-    # running counts along a tile's rows as one product with a triangle of ones, on the matrix units: the rows
-    # above hi count 1 and the bin's 256, exact in FP32
-    triangle = (tl.arange(0, KEYS)[:, None] <= tl.arange(0, KEYS)[None, :]).to(tl.float16)
+    # running counts along a tile's rows: the rows above hi count 1 and the bin's 256, exact in int32
     for n0 in range(0, end, KEYS):
         key, n = _score_keys(q, lse, k_ptr, b, n0, N, last, qk_scale, stride_kb, stride_kn, cq, ck_ptr, h, C, CP, QT,
                              HP, KEYS, H, FORGET, PICK)
         sure = (key > hi[:, None]) & (key != NONE)
         in_it = (key >= lo[:, None]) & (key <= hi[:, None]) & (key != NONE)
         marks = sure.to(tl.int32) + in_it.to(tl.int32) * 256
-        running = tl.dot(marks.to(tl.float16), triangle).to(tl.int32)
+        running = tl.cumsum(marks, 1)
         slot = sure_slot[:, None] + running % 256 - 1
         tl.store(chosen_base[:, None] + slot, n[None, :].to(tl.int64), mask=sure)
         slot = bin_slot[:, None] + running // 256 - 1
@@ -1345,7 +1343,11 @@ def _choosers(idx, N):
         # each list in the order of its queries: the (row, query) pairs sorted stably by row, a pair with no row
         # sorted past every row, each row's list starting at the first pair of a row at least its own; nothing
         # here waits on the host, so a CUDA graph records it
-        rows = torch.where(idx >= 0, idx + N * torch.arange(B, device=idx.device)[:, None, None], B * N).view(-1)
+        if B * N < 2**31:  # 32-bit keys carry every pair, half the traffic of int64
+            batches = torch.arange(B, device=idx.device, dtype=torch.int32)[:, None, None] * N
+            rows = torch.where(idx >= 0, idx.to(torch.int32) + batches, B * N).view(-1)
+        else:
+            rows = torch.where(idx >= 0, idx + N * torch.arange(B, device=idx.device)[:, None, None], B * N).view(-1)
         rows, order = torch.sort(rows, stable=True)
         starts = torch.searchsorted(rows, torch.arange(B * N + 1, device=idx.device))
         return starts, (order // K).to(torch.int32)  # pair b T K + t K + j is query b T + t's
