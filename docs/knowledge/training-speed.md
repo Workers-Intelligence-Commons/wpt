@@ -19,6 +19,16 @@ trains.
   one softmax, took 15 times the reference's wall time on the unfused
   path; on one batch, the same loss fused ran about 15 times faster with
   about 15 times less memory at its peak. **measured here**, one run.
+- **A loop over chunks in Python is bound by its launches while chunks
+  are short.** A recurrent layer that walks a long window chunk by chunk
+  in Python launches a few kernels per chunk; these cost more than the
+  arithmetic until the chunks grow, while the work inside a chunk grows
+  with the square of its length. On a Gated DeltaNet at width 256, 26
+  layers, a window of 32,768 tokens, forward and backward, one run:
+  chunks of 512 were about five times faster than chunks of 64; at 1,024
+  tokens chunks of 256 were fastest and 512 slower, and at 128 tokens 64
+  and 128 were equal. So the best chunk grows with the pass's length up
+  to a bound. **measured here**, one run.
 - **A change to the attention weights pays or not by where it is
   computed.** A gate, a bias or a probe on each weight, or another
   normalization than softmax, ran about 20 times slower per update at

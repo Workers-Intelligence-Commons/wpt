@@ -54,7 +54,8 @@ KEY_MEMORY_HEADS = 4             # a memory of product keys' queries per token (
 KEY_MEMORY_TOP = 16              # the rows each of its heads reads
 TTT_EVERY, TTT_KERNEL = 6, 5     # In-Place TTT in layers 1, 7, 13, ...; its target's convolution
 FLOPS_PER_PARAMETER = 6          # a training token's forward and backward pass through each weight
-DELTA_CHUNK = 64                # tokens per chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
+DELTA_CHUNK = 64                # the smallest chunk of a Gated DeltaNet (wpt_model.delta.CHUNK)
+DELTA_MAX_CHUNK = 512           # the largest chunk a pass may use (wpt_model.delta.MAX_CHUNK)
 LOGLINEAR_LEVELS = 16           # levels of each hierarchy of a log-linear layer (wpt_model.loglinear.LEVELS)
 ATTENTION_FLOPS = 12             # DeepSeek LLM's attention term: 12 x layers x width x window
 # whatever the number and width of the query heads, so more of either is compute this count does not see
@@ -63,6 +64,15 @@ ROPE_DIMS = 64                   # the rotary dimensions of a window layer's que
 MEMORY_CHUNK = 16                # tokens per chunk of a window memory (wpt_model.window_memory.CHUNK)
 MEMORY_WINDOW_CHUNKS = 8         # chunks of a window layer's window of 128 tokens (WINDOW_CHUNKS)
 SCORER_BLOCKS = 2                # the window memory scorer's blocks (SCORER_BLOCKS)
+
+
+def delta_chunk(block_size: int) -> int:
+    """The chunk a Gated DeltaNet pass of block_size tokens uses: the same rule as wpt_model.delta.chunk_for."""
+    limit = min(DELTA_MAX_CHUNK, max(DELTA_CHUNK, block_size // 4))
+    chunk = 1 << (limit.bit_length() - 1)
+    while chunk > DELTA_CHUNK and block_size % chunk:
+        chunk //= 2
+    return chunk if block_size % chunk == 0 else DELTA_CHUNK
 
 
 def layer_kinds(model: dict) -> list[str]:
@@ -457,9 +467,10 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     kinds, probed = layer_kinds(model), set(model.get("parallax", ()))
     H, c = model["attention_heads"], model["attention_head_dim"]
     # a Gated DeltaNet's mixing of tokens, training (3 x forward): per head and token, the chunk's own products
-    # (q k^T, its scores by the values, the gathered keys, values and rewrites: about 10 x DELTA_CHUNK x c) and
+    # (q k^T, its scores by the values, the gathered keys, values and rewrites: about 10 x chunk x c) and
     # three products with the state (6 c^2), in place of attention's term
-    delta = 3 * H * (10 * DELTA_CHUNK * c + 6 * c * c)
+    chunk = delta_chunk(block_size)
+    delta = 3 * H * (10 * chunk * c + 6 * c * c)
     loglinears = set(model.get("loglinear_layers", ()))
     loglinear = 3 * H * loglinear_flops(c, loglinear_levels(block_size), model.get("loglinear_mode") == "bilateral")
 

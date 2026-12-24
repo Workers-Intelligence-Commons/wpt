@@ -16,8 +16,11 @@ the window's bias to what is near. q, k and v first pass through short
 causal convolutions, the output through a norm per head and a SiLU gate,
 as in the paper.
 
-How it runs: by chunks of CHUNK tokens (the paper's chunkwise form, in
-PyTorch). Within a chunk, the rewrites of its tokens are gathered by the
+How it runs: by chunks of C tokens, chosen per pass (chunk_for): the
+largest power of two no bigger than MAX_CHUNK and about a quarter of the
+pass's length (at least CHUNK) that divides the length, or CHUNK when none
+does (the paper's chunkwise form, in PyTorch). Within a chunk, the
+rewrites of its tokens are gathered by the
 inverse of a unit lower-triangular matrix (the WY form), and the chunk's
 outputs are one product with S as the chunks before left it plus one over
 the chunk's own tokens; S then moves to the chunk's end. A pass's length
@@ -44,7 +47,18 @@ from .carry import State
 from .layers import EPS, ShortConv
 from .sequence import WHOLE
 
-CHUNK = 64  # tokens per chunk of the chunkwise form
+CHUNK = 64  # the smallest chunk of the chunkwise form; see chunk_for for a pass's own
+MAX_CHUNK = 512  # the largest chunk: longer chunks cut the chunks one after another (delta_chunks), cheaper
+
+
+def chunk_for(length: int) -> int:
+    """The chunk size delta_chunks uses for a pass of `length` tokens: the largest power of two not above MAX_CHUNK
+    and about a quarter of the length, no smaller than CHUNK, that divides the length; CHUNK when none does."""
+    limit = min(MAX_CHUNK, max(CHUNK, length // 4))
+    chunk = 1 << (limit.bit_length() - 1)
+    while chunk > CHUNK and length % chunk:
+        chunk //= 2
+    return chunk if length % chunk == 0 else CHUNK
 
 
 class GatedDeltaNet(nn.Module):
@@ -115,7 +129,7 @@ def delta_chunks(q, k, v, b, g, S):
     """The gated delta rule by chunks, FP32. q, k, v (B, H, T, c), b and g
     (B, H, T), S (B, H, c, c) the state before the first token ->
     (outputs (B, H, T, c), the state after the last token)."""
-    T, C = q.shape[2], CHUNK
+    T, C = q.shape[2], chunk_for(q.shape[2])
     pad = -T % C
     if pad:  # tokens that change nothing: no key, no value, no decay
         q, k, v = (F.pad(y, (0, 0, 0, pad)) for y in (q, k, v))

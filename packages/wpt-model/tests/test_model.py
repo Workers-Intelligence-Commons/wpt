@@ -1150,12 +1150,18 @@ def test_table_bands_leave_the_rows_made_from_their_parts_out():
         WPT(ModelConfig(**TINY, **BANDS)).tables()
 
 
-def test_gated_deltanet_by_chunks_follows_its_formula_token_by_token():
+def test_the_gated_deltanet_chunk_is_larger_for_longer_passes():
+    from wpt_model.delta import chunk_for
+    assert [chunk_for(t) for t in (150, 256, 512, 1024, 2048, 384, 32768)] == [64, 64, 128, 256, 512, 64, 512]
+
+
+@pytest.mark.parametrize("T", [150, 1024])
+def test_gated_deltanet_by_chunks_follows_its_formula_token_by_token(T):
     # delta.delta_chunks against delta.delta_steps, from a state not zero, on a length that is not whole chunks
     from wpt_model.delta import delta_chunks, delta_steps
 
     torch.manual_seed(0)
-    B, H, T, c = 2, 3, 150, 8
+    B, H, c = 2, 3, 8
     q = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
     k = torch.nn.functional.normalize(torch.randn(B, H, T, c), dim=-1)
     v, S = torch.randn(B, H, T, c), torch.randn(B, H, c, c)
