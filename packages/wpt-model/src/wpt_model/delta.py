@@ -152,17 +152,22 @@ def delta_chunks(q, k, v, b, g, S):
 
 @torch.compiler.disable
 def _across_chunks(q, k, g, u, w, inner, S):
-    """The chunks one after the other, each reading S as the ones before it
-    left it: run as it comes, since torch.compile would unroll one step per
-    chunk, which at long windows takes longer to compile than to train. It costs
-    training time, which a kernel of the whole loop would spare."""
+    """The chunks one after the other, each reading S as the ones before it left it: run as it comes, since
+    torch.compile would unroll one step per chunk, which at long windows takes longer to compile than to train.
+    Each chunk's read and move are precomputed as an affine map on S (P, R, M, N) in one batched pass, so the
+    loop makes two matrix products a chunk; a kernel of the whole loop would still save its launches."""
+    Q = q * g.exp()[..., None]
+    K = k * (g[..., -1:] - g).exp()[..., None]
+    decay = g[..., -1].exp()
+    P = Q - inner @ w
+    R = inner @ u
+    eye = torch.eye(q.shape[-1], dtype=S.dtype, device=S.device)
+    M = decay[..., None, None] * eye - K.transpose(-1, -2) @ w
+    N = K.transpose(-1, -2) @ u
     outputs = []
     for i in range(q.shape[2]):
-        fresh = u[:, :, i] - w[:, :, i] @ S  # the values once what S already stores under the keys is taken off
-        outputs.append((q[:, :, i] * g[:, :, i, :, None].exp()) @ S + inner[:, :, i] @ fresh)
-        end = g[:, :, i, -1]
-        S = S * end.exp()[..., None, None] + (k[:, :, i] * (end[..., None] - g[:, :, i]).exp()[..., None]
-                                             ).transpose(-1, -2) @ fresh
+        outputs.append(P[:, :, i] @ S + R[:, :, i])
+        S = M[:, :, i] @ S + N[:, :, i]
     return torch.stack(outputs, 2), S
 
 
