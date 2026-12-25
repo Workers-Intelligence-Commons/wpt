@@ -2569,3 +2569,10 @@ def test_a_filter_of_tags_matches_only_texts_with_every_tag_whichever_listing_a_
     assert depot.count(Filter(tags=("a", "b")))["statuses"] == {"under review": 1, "admitted": 0, "refused": 0}
     assert column(depot.blocked(Filter(tags=("a",)))["rows"], "id") == [unlicensed]
     assert column(depot.blocked(Filter(tags=("rare",)))["rows"], "id") == [unlicensed_rare]
+
+
+def test_the_writers_page_cache_is_an_eighth_of_the_memory_within_its_bounds():
+    from depot.database import cache_kib
+    assert cache_kib(None) == cache_kib(1 << 30) == 256 << 10
+    assert cache_kib(32 << 30) == 4 << 20
+    assert cache_kib(1 << 40) == 8 << 20

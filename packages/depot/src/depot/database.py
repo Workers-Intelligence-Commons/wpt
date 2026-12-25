@@ -52,7 +52,8 @@ backups record: a depot restored to an earlier moment numbers its changes
 on from there again, and its timeline keeps them apart from the changes
 of the same numbers the depot it came from made.
 
-The writing connection keeps a page cache of CACHE_KIB KiB, and after each
+The writing connection keeps a page cache of an eighth of the machine's
+memory, between 256 MiB and 8 GiB (cache_kib), and after each
 write SQLite truncates the WAL back to JOURNAL_LIMIT bytes once its pages
 are folded into the file, so the WAL does not keep the size of the largest
 write.
@@ -78,6 +79,8 @@ from urllib.parse import quote
 import apsw
 import apsw.ext
 
+from wic_utils.parallel import memory
+
 from . import ids
 from .errors import BadQuery, DepotExists, NotADepot, TimeLimitReached
 from .parts import unpack
@@ -89,11 +92,24 @@ PENDING, FINAL = ".pending", ".changeset"
 FULL_COPY_NEXT = "full-copy-next"  # the marker of a file made whole: its next backup sends a full copy
 TIMELINE = "timeline"  # the file of the waiting folder that holds the id of the file's timeline
 NO_BACKUP = "no-backup"  # the marker of a depot nothing backs up: its writes record no change file
+JOURNAL_LIMIT = 64 << 20
+
+
+def cache_kib(total: int | None) -> int:
+    """The KiB of page cache the writing connection keeps on a machine of
+    total bytes of memory (None when it does not say): an eighth of it,
+    between 256 MiB and 8 GiB. A write of many texts touches the pages of
+    every index it adds to all over a file of terabytes, so a cache as
+    large as the machine allows saves each of them a read: 8 GiB in place
+    of 256 MiB took a change of 350,000 texts to a depot of 1.4 TB from
+    about 520 s to between 360 and 460 s."""
+    return min(max((total or 0) // 8 >> 10, 256 << 10), 8 << 20)
+
+
 # the pragmas of a connection that writes: the WAL file cut back to JOURNAL_LIMIT bytes once a checkpoint has copied
-# it into the file, so it does not keep the size of the largest write, and a page cache of CACHE_KIB KiB
-JOURNAL_LIMIT, CACHE_KIB = 64 << 20, 256 << 10
+# it into the file, so it does not keep the size of the largest write, and its page cache (cache_kib)
 WRITER = ("synchronous = FULL", "secure_delete = ON", "temp_store = FILE", f"journal_size_limit = {JOURNAL_LIMIT}",
-          f"cache_size = -{CACHE_KIB}")
+          f"cache_size = -{cache_kib((memory() or (None, None))[1])}")
 STEPS = 10_000  # SQLite steps between two checks of a person's statement's time limit
 # what a person's statement may do: read rows, call functions, recurse in a common table expression
 READS = {apsw.SQLITE_SELECT, apsw.SQLITE_READ, apsw.SQLITE_FUNCTION, apsw.SQLITE_RECURSIVE}
