@@ -2,9 +2,9 @@
   "note": "Sizes of one shape, to be compared on bits per byte of one held-out part and on texts outside the corpus: 26 layers (five window layers on each side of an exact layer, then three groups of one exact layer and four sparse layers; window layers 2 to 5 and 7 to 10 are Gated DeltaNets), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, Attention Residuals in its full form (two sources per layer), In-Place TTT in every sixth layer, one vocabulary table, parametrization complete at base width 256 and base depth 26 with no depth scale, no loops and no Engram memory, a vocabulary of 65,536 tokens cut by classes and learned on the snapshot from a sample of 10 billion bytes. Every size reads the start of one corpus, 80,000,057,344 tokens of plain text twice, through twelve stages of windows from 128 to 262,144 tokens, each stage an equal share of the compute, in updates of 1,048,576 tokens; the by-part optimizer runs at rate 0.002 with weight decay 0.1, a linear schedule decaying from half and warm-up 4%, and the multi-token prediction's late weight from 0.8 of the updates. The seed is 1337; the drafter is the family's own.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
-    "snapshot": "2026-12-03T20-51-44Z",
-    "change": 32476,
-    "digest": "dd3e075315ffad00b33d819b23762888b515ac38db643daae6818740635893b2",
+    "snapshot": "2026-12-26T03-22-16Z",
+    "change": 32870,
+    "digest": "903f5a61bfa33f7e35a8147127fd8904c6a1d645e08f10ce2bca51e860695c9b",
     "vocabulary": {
       "size": 65536,
       "sample_bytes": 10000000000,
