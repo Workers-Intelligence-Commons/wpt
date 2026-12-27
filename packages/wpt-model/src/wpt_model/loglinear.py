@@ -86,8 +86,8 @@ class LogLinearDeltaNet(GatedDeltaNet):
     """A Gated DeltaNet whose state is a hierarchy of levels (the module's
     docstring); bilateral adds the hierarchy anchored at the text's start."""
 
-    def __init__(self, config):
-        super().__init__(config)
+    def __init__(self, config, looped=False):
+        super().__init__(config, looped=looped)
         D, H = config.d_model, config.attention_heads
         self.bilateral = config.loglinear_mode == BILATERAL
         self.level = nn.Linear(D, H * LEVELS)  # lambda: each level's weight, per head

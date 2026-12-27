@@ -234,10 +234,12 @@ from .loop_reads import LoopGate, LoopRead, Passes, Reader, anchored, draw, join
 from .spelling import Spelled, Spelling
 from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
 from .graphs import WindowGraphs
+from .helix_loop import HelixLocal
 from .layers import EPS, FeedForward, ShortConv, compute_dtype
 from .optimizer import roles
 from .read_graphs import ReadGraphs
 from .multigate import MultiGate
+from .depth_memory import DepthMemory
 from .residuals import Residuals, Sources, group_ends
 from .sequence import WHOLE, Carried, Split
 from .taps import tap, unheard, wanted
@@ -279,8 +281,8 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDIC
             (("experts", "depth"), ROUTERS), (("latent_router",), ROUTERS), (("loop_router",), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
-            (("pass_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
-            (("loop_readers",), RESIDUALS), (("loop_reads",), RESIDUALS),
+            (("pass_residuals",), RESIDUALS), (("group_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
+            (("loop_readers",), RESIDUALS), (("loop_reads",), RESIDUALS), (("loop_transitions",), RESIDUALS),
             (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS), (("feedback",), FEEDBACK))
 
 
@@ -309,7 +311,7 @@ class Layer(nn.Module):
     given, before Engram adds to it; and with Engram, its engram's ratio
     (B, T), the norm of what Engram adds over that input's norm."""
 
-    def __init__(self, config, number, pool=None):
+    def __init__(self, config, number, pool=None, looped=False):
         super().__init__()
         D = config.d_model
         self.kind = config.kinds[number - 1]
@@ -317,16 +319,17 @@ class Layer(nn.Module):
             mixes = config.value_residual and number > 1
             if self.kind == EXACT:  # its choice of tokens is made only for the sparse layers that follow it
                 self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,),
-                                                mixes=mixes, number=number)
+                                                mixes=mixes, number=number, looped=looped)
             elif self.kind == SPARSE:  # it reads the exact layer's values, mixed there
-                self.attention = SparseAttention(config, number=number)
+                self.attention = SparseAttention(config, number=number, looped=looped)
             elif number in config.delta_layers:  # a recurrent layer in the window layer's place
-                self.attention = (LogLinearDeltaNet if number in config.loglinear_layers else GatedDeltaNet)(config)
+                self.attention = (LogLinearDeltaNet if number in config.loglinear_layers else GatedDeltaNet)(
+                    config, looped=looped)
             else:
-                self.attention = WindowAttention(config, mixes=mixes, number=number)
+                self.attention = WindowAttention(config, mixes=mixes, number=number, looped=looped)
         with drawn_as("experts"):
             self.experts = Experts(config, hashed=number <= config.hash_layers, ttt=config.ttt and changes(number),
-                                   pool=pool)
+                                   pool=pool, looped=looped)
         with drawn_as("engram"):
             self.engram = Engram(config) if number in config.engram_layers else None
         with drawn_as("key-memory"):
@@ -346,24 +349,11 @@ class Layer(nn.Module):
         return x if canon is None else x + canon(x, sequence.before(canon, "inputs", x))
 
     def attend(self, h, canonical, sequence=WHOLE, bridge=None, handoff=None, memory=None, first=None, rows=None,
-               retained=None):
+               retained=None, loop=0, delta_prev=None, return_delta=False):
         """The attention sublayer: its input h -> (its output, what an exact
-        layer hands the sparse layers after it, None from another kind).
-        sequence: where these tokens sit in the window. bridge: what a
-        second-half exact layer makes its keys and values from (its own
-        input when None). handoff: what a sparse layer reads, the exact
-        layer's. memory: in a pass after the first of a loop KV model, the
-        pass before's output, which a window or exact layer reads the
-        earlier tokens through (attention.py). first: the first layer's
-        values at these tokens, which a layer that mixes mixes into its own
-        (ModelConfig.value_residual). rows: the tokens' rows of the
-        vocabulary table, which the attention's queries and keys read too
-        when the model matches tokens (ModelConfig.token_matching), else
-        None. retained: the chunks the window memory keeps
-        (window_memory.Retention), which a window layer reads, or None.
-        Engram's Y is added to h
-        before the attention reads it, and is part of the output, as a
-        residual sum would hold it."""
+        layer hands the sparse layers after it, None from another kind); with
+        return_delta=True on a DeltaLoop layer, returns a 3-tuple appending
+        the next-pass cache tensor."""
         tap(self, "hidden", h)
         added = None
         if self.engram is not None:
@@ -372,17 +362,25 @@ class Layer(nn.Module):
                 tap(self.engram, "ratio", added.float().norm(dim=-1) / h.float().norm(dim=-1).clamp(min=1e-12))
             h = h + added
         x = self._canon(self.attention_canon, self.attention_norm(h), sequence)
-        given = None
+        given = next_p = None
         if self.kind == EXACT:
-            out, given = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory,
-                                        first, rows)
+            res = self.attention(x, x if bridge is None else self.attention_norm(bridge), sequence, memory,
+                                 first, rows, loop=loop, delta_prev=delta_prev, return_delta=return_delta)
+            out, given = res[0], res[1]
+            if return_delta:
+                next_p = res[2]
         elif self.kind == SPARSE:
-            out = self.attention(x, handoff, sequence, rows)
+            res = self.attention(x, handoff, sequence, rows, loop=loop, delta_prev=delta_prev,
+                                 return_delta=return_delta)
+            out, next_p = (res[0], res[1]) if return_delta else (res, None)
         elif isinstance(self.attention, WindowAttention):
-            out = self.attention(x, sequence, memory, first, rows, retained)
+            res = self.attention(x, sequence, memory, first, rows, retained, loop=loop, delta_prev=delta_prev,
+                                 return_delta=return_delta)
+            out, next_p = (res[0], res[1]) if return_delta else (res, None)
         else:
-            out = self.attention(x, sequence, memory, first)
-        return (out if added is None else out + added), given
+            out = self.attention(x, sequence, memory, first, loop=loop)
+        final = out if added is None else out + added
+        return (final, given, next_p) if return_delta else (final, given)
 
     def feed(self, h, ids, embedding, sequence=WHOLE, collect=True, record=None, replay=None, loop=0):
         """The experts sublayer: its input h -> its output. embedding: the
@@ -511,6 +509,23 @@ def _chunk_loss(head, hidden, targets, memory=None, code=None, weights=None, sha
         return F.cross_entropy(scores, targets, reduction="sum")
     ce = F.cross_entropy(scores, targets, reduction="none")
     return -torch.logaddexp(torch.log1p(-weights) - ce, torch.log(weights) + torch.log(shares)).sum()
+
+
+def _mixture_chunk_loss(head, targets, memory, code, weights, shares, *hiddens):
+    """Sequential probability mixture NLL (Polyphase Eq. 5, arXiv 2612.39608):
+    -log((1/K) sum_k p_k(y)) summed over valid (non-IGNORED) targets."""
+    mem = None if memory is None else memory.scores(code)
+    neg_ces = []
+    for h in hiddens:
+        scores = head(h).float()
+        if mem is not None:
+            scores = scores + mem
+        neg_ces.append(-F.cross_entropy(scores, targets, reduction="none"))
+    nll = -torch.logsumexp(torch.stack(neg_ces, 0), 0) + math.log(len(hiddens))
+    if weights is not None:
+        nll = -torch.logaddexp(torch.log1p(-weights) - nll, torch.log(weights) + torch.log(shares))
+    valid = targets != IGNORED
+    return (nll * valid).sum()
 
 
 def _join(sources, passes, j, h, out, how, run, opening=1.0):
@@ -716,7 +731,7 @@ class WPT(nn.Module):
         layers = []
         for number in range(1, config.n_layer + 1):
             with drawn_as("layer", number):
-                layers.append(Layer(config, number, pools.get(number)))
+                layers.append(Layer(config, number, pools.get(number), looped=config.is_looped(number)))
         self.layers = nn.ModuleList(layers)
         if config.branches > 1:  # the branches after the first, each its own layers (drawn under names of their own)
             numbers = range(config.branch_from + 1, config.branch_from + config.branch_layers + 1)
@@ -731,10 +746,32 @@ class WPT(nn.Module):
         L, K, P = config.n_layer, config.looped_layers, config.loop_from
         branch = transfer.branch(config)
         with drawn_as("residuals"):
-            if config.residual_streams:  # Multi-Gate Residuals instead, each run of the layers with streams of its own
+            if config.depth_memory != "none":  # Linear Depth Memory instead, under the same names
+                self._depth_memory(config, branch)
+            elif config.residual_streams:  # Multi-Gate Residuals instead, each run of the layers with streams of its own
                 self._multigate(config)
             elif config.branches > 1:
                 self._branch_residuals(config, branch)
+            elif config.loop_groups > 1:
+                ends = group_ends(2 * L, config.residual_groups)
+                S, B = config.loop_groups, K // config.loop_groups
+                group_ends_list = [ends[2 * (P + g * B):2 * (P + (g + 1) * B) - 1] + (True,) for g in range(S)]
+                self.residuals = Residuals(config.d_model, 2 * B, ends=group_ends_list[0], branch=branch)
+                self.group_residuals = nn.ModuleList(
+                    Residuals(config.d_model, 2 * B, ends=e, branch=branch) for e in group_ends_list[1:])
+                if P + K < L:
+                    with drawn_as("coda"):
+                        self.coda_residuals = Residuals(config.d_model, 2 * (L - P - K), ends=ends[2 * (P + K):],
+                                                        branch=branch)
+                if P:
+                    with drawn_as("prelude"):
+                        self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,),
+                                                           branch=branch)
+                if config.loop_own_mix:
+                    with drawn_as("passes"):
+                        self.pass_residuals = nn.ModuleList(
+                            Residuals(config.d_model, 2 * B, ends=group_ends_list[g], branch=branch)
+                            for g in range(S) for _ in range(config.most_passes - 1))
             elif K == L:
                 self.residuals = Residuals(config.d_model, 2 * L, config.residual_groups, branch=branch)
             else:  # the prelude's and the loop's sums end with their output's, the coda's with the head's; the
@@ -746,7 +783,7 @@ class WPT(nn.Module):
                 if P:
                     with drawn_as("prelude"):
                         self.prelude_residuals = Residuals(config.d_model, 2 * P, ends=ends[:2 * P - 1] + (True,), branch=branch)
-            if config.loop_own_mix and not config.residual_streams:  # the sums of the passes after the first, each pass its own
+            if config.loop_own_mix and not config.residual_streams and config.depth_memory == "none" and config.loop_groups == 1:  # the sums of the passes after the first, each pass its own
                 with drawn_as("passes"):
                     self.pass_residuals = nn.ModuleList(
                         Residuals(config.d_model, 2 * K, ends=self.residuals.ends, branch=branch)
@@ -767,6 +804,9 @@ class WPT(nn.Module):
                 self.loop_reads = nn.ModuleList(
                     LoopRead(config.d_model, config.loop_reads, config.loop_blocks, config.loop_normed)
                     for _ in range(2 * K))
+        if config.loop_transition == "local":  # HelixLoop Local pass-exit transition block per pass
+            with drawn_as("loop-transitions"):
+                self.loop_transitions = nn.ModuleList(HelixLocal(config.d_model) for _ in range(config.most_passes))
         if config.loop_draw is not None or config.loop_schedule is not None:  # training's updates so far, whose
             # number gives each one's passes
             self.register_buffer("loop_updates", torch.zeros((), dtype=torch.long))
@@ -824,29 +864,66 @@ class WPT(nn.Module):
         self.merges = None  # the vocabulary's merges, for its rows made from their parts (set_merges, table_parts.py)
         self.tied_rows = None  # table_parts.Parts while the rows from some id on are made from the rows before it
         with drawn_as("feedback"):
-            self.feedback = Feedback(config.d_model) if config.feedback else None
+            self.feedback = Feedback(config.d_model, config.feedback_mode) if config.feedback else None
         transfer.start(self, config, self.optimizer_roles())  # the starts as the parametrization scales them
         if config.rebalance:  # the factors pinned before training, as after every update (rebalance.py)
             rebalance.rebalance(self)
+
+    def _depth_memory(self, config, branch):
+        """Linear Depth Memory (ModelConfig.depth_memory, depth_memory.py) where
+        Attention Residuals would be, under the same attribute names."""
+        def make(sublayers):
+            return DepthMemory(config.d_model, sublayers, config.depth_memory, config.depth_memory_groups,
+                               config.depth_memory_key_dim, config.depth_memory_hidden, config.depth_memory_forget,
+                               config.depth_memory_weight, branch=branch)
+
+        L, K, P, S = config.n_layer, config.looped_layers, config.loop_from, config.loop_groups
+        if config.branches > 1:
+            BP, B = config.branch_from, config.branch_layers
+            self.residuals = make(2 * B)
+            self.branch_residuals = nn.ModuleList(make(2 * B) for _ in range(config.branches - 1))
+            if BP:
+                with drawn_as("prelude"):
+                    self.prelude_residuals = make(2 * BP)
+            if BP + B < L:
+                with drawn_as("coda"):
+                    self.coda_residuals = make(2 * (L - BP - B))
+            return
+        B = K // S
+        self.residuals = make(2 * B)
+        if S > 1:
+            self.group_residuals = nn.ModuleList(make(2 * B) for _ in range(S - 1))
+        if P + K < L:
+            with drawn_as("coda"):
+                self.coda_residuals = make(2 * (L - P - K))
+        if P:
+            with drawn_as("prelude"):
+                self.prelude_residuals = make(2 * P)
+        if config.loop_own_mix:
+            with drawn_as("passes"):
+                self.pass_residuals = nn.ModuleList(make(2 * B) for _ in range(S * (config.most_passes - 1)))
 
     def _multigate(self, config):
         """Multi-Gate Residuals (ModelConfig.residual_streams, multigate.py) where Attention Residuals would be,
         under the same names: the loop's (every layer, without loop_layers), the coda's and the prelude's, and
         with loop_own_mix each later pass's own. With loop_streams, the prelude and the loop hand their streams
         on, and the loop and the coda start from them."""
-        D, n, L, K, P = config.d_model, config.residual_streams, config.n_layer, config.looped_layers, config.loop_from
-        handed = config.loop_streams
-        self.residuals = MultiGate(D, 2 * K, n, given=handed, hands=handed)
-        if K != L:
+        D, n, L, K, P, S = (config.d_model, config.residual_streams, config.n_layer, config.looped_layers,
+                            config.loop_from, config.loop_groups)
+        handed, B = config.loop_streams, K // S
+        self.residuals = MultiGate(D, 2 * B, n, given=handed, hands=handed)
+        if S > 1:
+            self.group_residuals = nn.ModuleList(MultiGate(D, 2 * B, n) for _ in range(S - 1))
+        if P + K < L:
             with drawn_as("coda"):
                 self.coda_residuals = MultiGate(D, 2 * (L - P - K), n, given=handed)
-            if P:
-                with drawn_as("prelude"):
-                    self.prelude_residuals = MultiGate(D, 2 * P, n, hands=handed)
+        if P:
+            with drawn_as("prelude"):
+                self.prelude_residuals = MultiGate(D, 2 * P, n, hands=handed)
         if config.loop_own_mix:
             with drawn_as("passes"):
-                self.pass_residuals = nn.ModuleList(MultiGate(D, 2 * K, n, given=handed, hands=handed)
-                                                    for _ in range(config.most_passes - 1))
+                self.pass_residuals = nn.ModuleList(MultiGate(D, 2 * B, n, given=handed, hands=handed)
+                                                    for _ in range(S * (config.most_passes - 1)))
 
     def _branch_residuals(self, config, branch):
         """The sums of Attention Residuals of a model with branches: the
@@ -907,6 +984,10 @@ class WPT(nn.Module):
                                                                 "loop_anchor")) or self.config.loop_draw is not None \
                 or self.config.loop_schedule is not None
             self.graphs = (None if self.config.window_memory or self.config.parallax or self.config.forget_gate
+                           or self.config.depth_memory != "none" or self.config.loop_groups > 1
+                           or self.config.loop_lora or self.config.delta_loop or self.config.loop_tbptt
+                           or self.config.loop_transition != "none" or self.config.loop_mixture >= 2
+                           or self.config.feedback_mode != "single" or self.config.feedback_loss != "all"
                            or reads else WindowGraphs(self))
 
     def _whole(self, sequence):
@@ -1125,8 +1206,12 @@ class WPT(nn.Module):
                 if head_input and self.store is not None:
                     raise ValueError("head_input: a model with a store scores through its ids too (store.py)")
                 ids = _ids(idx)
-                outputs = [read if head_input else self._stored(self.head(read).float() + self._memory(ids, sequence),
-                                                                 ids, sequence)]
+                if head_input:
+                    outputs = [read]
+                elif self.config.loop_mixture >= 2 and exited is not None and len(exited) >= 2:
+                    outputs = [self._stored(self._mixture_scores(exited, ids, sequence), ids, sequence)]
+                else:
+                    outputs = [self._stored(self.head(read).float() + self._memory(ids, sequence), ids, sequence)]
                 if next_tokens is not None:
                     mtp = self._running(self.mtp, sequence)
                     outputs.append(self.head(mtp(hidden, self._embed(next_tokens), sequence)).float())
@@ -1213,12 +1298,29 @@ class WPT(nn.Module):
                 found[0] = found[0] + self._halting(exited, targets[0])
             if isinstance(exited, Pondering) and (len(targets) > 1 or self.training):  # the training loss alone
                 found[0] = found[0] + penalty(exited.gates, self.config.loop_halt_prior, self.config.loop_halt_weight)
+        elif self.config.loop_mixture >= 2:
+            normed = [self.final_norm(h) for h in exited]
+            found = [self._mixture_summed(normed, targets[0], code, mix)]
+            if by_pass:
+                with torch.no_grad():
+                    each = [self._summed(h, targets[0], code, mix) for h in normed]
+            else:
+                each = []
         else:  # a loop KV model's exits come through the final norm already, as its passes read them (_recalled)
-            each = [self._summed(exit if self.config.loop_kv else self.final_norm(exit),
-                                 targets[0] if pass_targets is None else pass_targets[i], code, mix)
-                    for i, exit in enumerate(exited)]
             weights = self._exit_weights(len(exited))
-            found = [sum(weight * one for weight, one in zip(weights, each))]
+            each = []
+            for i, (weight, exit) in enumerate(zip(weights, exited)):
+                tgt = targets[0] if pass_targets is None else pass_targets[i]
+                inp = exit if self.config.loop_kv else self.final_norm(exit)
+                if weight == 0.0:
+                    if by_pass:
+                        with torch.no_grad():
+                            each.append(self._summed(inp, tgt, code, mix))
+                    else:
+                        each.append(hidden.new_zeros(()))
+                else:
+                    each.append(self._summed(inp, tgt, code, mix))
+            found = [sum(weight * one for weight, one in zip(weights, each) if weight > 0)]
         if states:
             found[0] = found[0] + self.config.layer_losses * sum(
                 self._summed(self.final_norm(state.to(hidden.dtype)), targets[0], code) for state in states)
@@ -1274,10 +1376,47 @@ class WPT(nn.Module):
         """The weight of each of n exits in the next-token cross-entropy:
         those of the passes ModelConfig.pass_weights weighs; with latent
         feedback, 1 for the first pass and 1 / (n - 1) for each later one
-        (the paper's Eq. 12, lambda = 1)."""
+        (or 0 for pass 1 and 1 / (n - 1) for passes k >= 2 under
+        feedback_loss == 'later')."""
         if self.config.feedback:
+            if self.config.feedback_loss == "later" and n > 1:
+                return (0.0,) + (1 / (n - 1),) * (n - 1)
             return (1.0,) + (1 / (n - 1),) * (n - 1)
         return [weight for weight in self.config.pass_weights if weight > 0]
+
+    def _mixture_scores(self, exited, ids, sequence):
+        """Log-probabilities of the uniform probability mixture over exited
+        hidden states (Polyphase Eq. 5, arXiv 2612.39608)."""
+        mem = self._memory(ids, sequence)
+        log_probs = [F.log_softmax(self.head(self.final_norm(h)).float() + mem, -1) for h in exited]
+        return torch.logsumexp(torch.stack(log_probs, 0), 0) - math.log(len(log_probs))
+
+    def _mixture_summed(self, hiddens, targets, code=None, mix=None):
+        """Chunked sequential probability mixture NLL over trailing passes'
+        normed hidden states (Polyphase Eq. 5)."""
+        if targets.dim() == 3:
+            if mix is not None:
+                raise ValueError("mix: a next-token loss of tokens, not of bags")
+            s = targets.shape[-1]
+            return sum(self._mixture_summed(hiddens, targets[..., i], code) for i in range(s)) / s
+        flats = [h.reshape(-1, h.shape[-1]) for h in hiddens]
+        targets = targets.reshape(-1)
+        weights = shares = None
+        if mix is not None:
+            weights, shares = (one.reshape(-1).float() for one in mix)
+        code = None if code is None else code[:, :len(targets) // code.shape[0]].reshape(len(targets), -1)
+        grads, total = torch.is_grad_enabled(), 0
+        for a in range(0, len(targets), MIX_CHUNK):
+            b = a + MIX_CHUNK
+            args = (self.head, targets[a:b],
+                    self.memory_head if code is not None else None,
+                    code[a:b] if code is not None else None,
+                    weights[a:b] if weights is not None else None,
+                    shares[a:b] if shares is not None else None,
+                    *(f[a:b] for f in flats))
+            total = total + (checkpoint(_mixture_chunk_loss, *args, use_reentrant=False) if grads
+                             else _mixture_chunk_loss(*args))
+        return total
 
     def _summed(self, hidden, targets, code=None, mix=None):
         """The cross-entropy of the head's scores for hidden (B, t, d_model)
@@ -1373,9 +1512,11 @@ class WPT(nn.Module):
         retained = self._retain(idx, sequence)
         kept = {} if retained is None else {"retained": retained}  # a model without a window memory: none
         weights = self.config.pass_weights
-        exited = [] if exits and sum(weight > 0 for weight in weights) > 1 else None
-        coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
         first, last, given, before = embedding if source is None else source, self._passes() - 1, None, {}
+        mix_k = min(self.config.loop_mixture, last + 1) if self.config.loop_mixture >= 2 else 0
+        mix_from = last + 1 - mix_k if mix_k else last + 1
+        exited = [] if (mix_k >= 2 or (exits and sum(weight > 0 for weight in weights) > 1)) else None
+        coda = self.config.loop_from + self.config.looped_layers < len(self.layers)
         halting, states, gates = self.config.loop_halt, [], []  # a halting loop's passes' outputs and gates
         made = None  # the prelude's handoff, which every pass starts with
         if self.config.loop_from:  # the prelude, once, whose output is the loop's first source, h0
@@ -1386,45 +1527,114 @@ class WPT(nn.Module):
         start, passes = first, self._reading()
         if passes is not None:
             kept["passes"] = passes
-        for loop in range(last + 1):
-            place = sequence.at(loop)
-            tap(self, "pass_in", first)
-            out, found, bridge, handoff = self._pass(first, idx, canonical, embedding, record, replay, place, loop,
-                                                     features if loop == last else (), given, handoff=made, **kept)
-            tap(self, "pass_out", out)
-            sources = None if passes is None else passes.turn(out)
-            found.update(before)
-            follows = self._decayed(out, start) if loop < last or self.config.decay_last_pass else out
-            hidden = follows if self.config.decay_last_pass else out  # what follows this pass
-            weighed = exited is not None and weights[loop] > 0
-            if halting:  # each token's exit after this pass: the layers after the loop read the passes' mixture
-                states.append(hidden)
-                if loop < last:
-                    gates.append(self.loop_router(out if out.dim() == 3 else out.mean(0)))
-                    tap(self, "pass_halt", gates[-1])
-                else:
-                    hidden = mixture(states, gates)
-            if coda and (loop == last or weighed):  # the layers after the loop, once for each pass the head reads
-                hidden, after, _, _ = self._pass(hidden, idx, canonical, embedding, record, replay, place, loop,
-                                                 features if loop == last else (), bridge, coda=True,
+        tbptt = self.config.loop_tbptt if self.training and torch.is_grad_enabled() else 0
+        grad_from = max(0, last + 1 - tbptt) if tbptt else 0
+
+        def _detach_tree(obj):
+            if torch.is_tensor(obj):
+                return obj.detach()
+            if isinstance(obj, tuple):
+                return tuple(_detach_tree(x) for x in obj)
+            if isinstance(obj, list):
+                return [_detach_tree(x) for x in obj]
+            if isinstance(obj, dict):
+                return {k: _detach_tree(v) for k, v in obj.items()}
+            return obj
+
+        if self.config.loop_groups > 1:
+            found = dict(before)
+            bridge, handoff = given, made
+            for g, numbers in enumerate(self.config.loop_group_ranges):
+                start_g = first
+                delta_cache = {} if self.config.delta_loop else None
+                for loop in range(last + 1):
+                    place = sequence.shared(loop == last) if self.config.loop_last_kv else sequence.at(loop)
+                    res = self._group_residuals(g, loop)
+                    no_grad_pass = loop < grad_from
+                    if loop == grad_from and grad_from > 0:
+                        first, start_g = _detach_tree(first), _detach_tree(start_g)
+                        bridge, handoff = _detach_tree(bridge), _detach_tree(handoff)
+                        delta_cache = _detach_tree(delta_cache)
+                    with torch.set_grad_enabled(not no_grad_pass and torch.is_grad_enabled()):
+                        out, found_g, next_bridge, next_handoff = self._pass(
+                            first, idx, canonical, embedding, record, replay, place, loop,
+                            features if loop == last else (), bridge, handoff=handoff,
+                            part=(res, self._numbered(numbers)), delta_cache=delta_cache, **kept)
+                        follows = self._decayed(out, start_g) if loop < last or self.config.decay_last_pass else out
+                    if loop == last:
+                        found.update(found_g)
+                        bridge, handoff = next_bridge, next_handoff
+                        first = follows if self.config.decay_last_pass else out
+                    else:
+                        first = follows
+            hidden = first
+            if coda:
+                hidden, after, _, _ = self._pass(hidden, idx, canonical, embedding, record, replay,
+                                                 sequence.shared(True) if self.config.loop_last_kv else sequence.at(last),
+                                                 last, features, bridge, coda=True,
                                                  handoff=handoff, **kept)
                 found.update(after)
-                read = hidden
-            elif coda and wanted(self, "pass_read"):  # the coda again, for the tap alone
-                with unheard():
-                    read = self._pass(hidden, idx, canonical, embedding, None, None, place, loop, (), bridge,
-                                      coda=True, handoff=handoff, **kept)[0]
-            else:
-                read = hidden
-            tap(self, "pass_read", read)
-            if weighed:
-                exited.append(hidden)
-            if self.config.loop_message and loop < last:  # each pass after the first from h0 through a gate
-                first = self._message(loop, start, out, sources)
-            elif self.config.loop_anchor:  # the pass before reaches the next through the loop's reads alone
-                first = start
-            else:
-                first = follows
+            if len(self.layers) in features:
+                found[len(self.layers)] = hidden.float()
+            return hidden, torch.cat([found[number] for number in features], -1) if features else None, None
+        delta_cache = {} if self.config.delta_loop else None
+        s_prev = start if self.config.loop_transition == "local" else None
+        for loop in range(last + 1):
+            place = (sequence if not self.config.loops else
+                     (sequence.shared(loop == last) if self.config.loop_last_kv else sequence.at(loop)))
+            no_grad_pass = loop < grad_from
+            if loop == grad_from and grad_from > 0:
+                first, start = _detach_tree(first), _detach_tree(start)
+                given, made = _detach_tree(given), _detach_tree(made)
+                delta_cache = _detach_tree(delta_cache)
+                s_prev = _detach_tree(s_prev)
+                if passes is not None:
+                    passes.before = _detach_tree(passes.before)
+                    passes.earlier = _detach_tree(passes.earlier)
+            tap(self, "pass_in", first)
+            with torch.set_grad_enabled(not no_grad_pass and torch.is_grad_enabled()):
+                out, found, bridge, handoff = self._pass(first, idx, canonical, embedding, record, replay, place, loop,
+                                                         features if loop == last else (), given, handoff=made,
+                                                         delta_cache=delta_cache, **kept)
+                if self.config.loop_transition == "local":
+                    out, g_r, u_r = self.loop_transitions[loop](s_prev, out - s_prev)
+                    s_prev = out
+                    if passes is not None:
+                        passes.revise(g_r, u_r)
+                tap(self, "pass_out", out)
+                sources = None if passes is None else passes.turn(out)
+                found.update(before)
+                follows = self._decayed(out, start) if loop < last or self.config.decay_last_pass else out
+                hidden = follows if self.config.decay_last_pass else out  # what follows this pass
+                weighed = exited is not None and (loop >= mix_from if mix_k >= 2 else weights[loop] > 0)
+                if halting:  # each token's exit after this pass: the layers after the loop read the passes' mixture
+                    states.append(hidden)
+                    if loop < last:
+                        gates.append(self.loop_router(out if out.dim() == 3 else out.mean(0)))
+                        tap(self, "pass_halt", gates[-1])
+                    else:
+                        hidden = mixture(states, gates)
+                if coda and (loop == last or weighed):  # the layers after the loop, once for each pass the head reads
+                    hidden, after, _, _ = self._pass(hidden, idx, canonical, embedding, record, replay, place, loop,
+                                                     features if loop == last else (), bridge, coda=True,
+                                                     handoff=handoff, **kept)
+                    found.update(after)
+                    read = hidden
+                elif coda and wanted(self, "pass_read"):  # the coda again, for the tap alone
+                    with unheard():
+                        read = self._pass(hidden, idx, canonical, embedding, None, None, place, loop, (), bridge,
+                                          coda=True, handoff=handoff, **kept)[0]
+                else:
+                    read = hidden
+                tap(self, "pass_read", read)
+                if weighed:
+                    exited.append(hidden)
+                if self.config.loop_message and loop < last:  # each pass after the first from h0 through a gate
+                    first = self._message(loop, start, out, sources)
+                elif self.config.loop_anchor:  # the pass before reaches the next through the loop's reads alone
+                    first = start
+                else:
+                    first = follows
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
         if halting and exits:
@@ -1487,10 +1697,12 @@ class WPT(nn.Module):
         states and features, and with exits every pass's hidden states in
         order; _hidden itself for one pass."""
         if passes == 1:
-            return self._hidden(idx, record, replay, sequence, features, exits)
+            plain_src = (self.feedback.plain_source(self._embed(idx))
+                         if self.feedback is not None and self.config.feedback_mode == "asymmetric" else None)
+            return self._hidden(idx, record, replay, sequence, features, exits, source=plain_src)
         embedding = self._embed(idx)
         positions = torch.arange(idx.shape[1], device=idx.device)
-        hidden, found, _ = self._hidden(idx, None, None, sequence, ())
+        hidden, found, _ = self._hidden(idx, None, None, sequence, (), source=self.feedback.plain_source(embedding))
         each = [hidden]
         for k in range(1, passes):
             top = self._top(hidden)
@@ -1669,8 +1881,15 @@ class WPT(nn.Module):
         decay = self.config.loop_decay
         return out if decay is None else torch.lerp(start.float(), out.float(), decay).to(out.dtype)
 
+    def _group_residuals(self, group: int, loop: int):
+        """Residuals module for BRT group `group` (0-indexed) on pass `loop`."""
+        if loop and self.config.loop_own_mix:
+            return self.pass_residuals[group * (self.config.most_passes - 1) + loop - 1]
+        return self.residuals if group == 0 else self.group_residuals[group - 1]
+
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
-              coda=False, memory=None, prelude=False, part=None, retained=None, passes=None, handoff=None):
+              coda=False, memory=None, prelude=False, part=None, retained=None, passes=None, handoff=None,
+              delta_cache=None):
         """One pass through the layers the loop runs (every layer, without
         loop_layers), with prelude through the loop_from layers before them,
         or with coda through the layers after them, from its
@@ -1731,10 +1950,23 @@ class WPT(nn.Module):
                     args = (h, canonical, sequence, bridge, handoff, memory, None if number == 1 else first,
                             embedding)
                 kept = {} if retained is None or layer.kind in (EXACT, SPARSE) else {"retained": retained}
+                uses_delta = delta_cache is not None and getattr(layer.attention, "delta_loop", None) is not None
+                if uses_delta:
+                    kept["loop"] = loop
+                    kept["delta_prev"] = delta_cache.get(number)
+                    kept["return_delta"] = True
+                elif self.config.loop_lora and not coda and not prelude:
+                    kept["loop"] = loop
                 if recompute and layer.kind not in (EXACT, SPARSE):
-                    out, given = checkpoint(attend, *args, use_reentrant=False, **kept)
+                    res = checkpoint(attend, *args, use_reentrant=False, **kept)
                 else:  # an exact or sparse layer's kernels keep little for their backward pass: it runs once
-                    out, given = attend(*args, **kept)
+                    res = attend(*args, **kept)
+                if uses_delta:
+                    out, given, next_p = res
+                    if not run or opening == 1.0:
+                        delta_cache[number] = next_p
+                else:
+                    out, given = res
                 if given is not None and (not run or opening == 1.0):  # a partial second run keeps the first's
                     handoff = given
                 _join(sources, passes, j, h, out, how, run, opening)
@@ -1821,7 +2053,8 @@ class WPT(nn.Module):
         return self._shallow_residuals
 
     @torch.no_grad()
-    def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False, feedback=None):
+    def extend(self, ids, cache, counts=None, undoable=False, features=(), every_pass=False, feedback=None,
+               feedback_passes=2):
         """Reads ids (B, n), the next tokens of the cache's B rows: the
         first counts[b] of row b (all n by default), the rest padding.
         Returns (B, n, vocab_size) next-token scores, the same as forward's
@@ -1859,7 +2092,9 @@ class WPT(nn.Module):
                 return self._read_one_by_one(ids, cache, counts, undoable, tuple(features), self._fed_token)
             if feedback == "prompt":
                 return self._read_prompt_fed(ids, cache, counts, undoable, tuple(features))
-            raise ValueError(f"extend's feedback {feedback!r}: None, \"token\" or \"prompt\"")
+            if feedback == "parallel":
+                return self._read_parallel_fed(ids, cache, counts, undoable, tuple(features), feedback_passes)
+            raise ValueError(f"extend's feedback {feedback!r}: None, \"token\", \"prompt\" or \"parallel\"")
         if every_pass:
             return self._read_every_pass(ids, cache, counts, features)
         if self.config.loop_kv:
@@ -1872,12 +2107,44 @@ class WPT(nn.Module):
         reading.finish()
         return found
 
+    def _read_parallel_fed(self, ids, cache, counts, undoable, features, passes):
+        """extend's feedback 'parallel' (Recurloop, arXiv 2612.03907): keeps K
+        independent KV cache streams under reading.at(0..K-1) so chunked or
+        token-by-token extend matches forward(ids, feedback_passes=K)."""
+        if passes < 2:
+            raise ValueError(f"extend feedback='parallel' needs feedback_passes >= 2, not {passes}")
+        n = ids.shape[1]
+        reading = cache.text.reading(counts, undoable)
+        with reading_precision(ids):
+            embedding = self._embed(ids)
+            plain = reading.positions(n, ids.device) == 0
+            place0 = reading.at(0)
+            hidden, found, _ = self._hidden(ids, None, None, place0, (),
+                                            source=self.feedback.plain_source(embedding))
+            table = place0.joined(self.feedback, "top", self._top(hidden))
+            for k in range(1, passes):
+                before = Tail(1).whole(table, n)[:, :n]
+                place_k = reading.at(k)
+                hidden, found, _ = self._hidden(ids, None, None, place_k, features if k == passes - 1 else (),
+                                                source=self.feedback(before, embedding, plain))
+                table = place_k.joined(self.feedback, "top", self._top(hidden))
+            scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading.at(passes - 1)),
+                                  ids, reading.at(passes - 1))
+        reading.finish()
+        return (scores, hidden, found) if features else (scores, hidden)
+
     def _read(self, ids, reading, record, features):
         """extend's pass through reading (cache.Reading), before it records
         the tokens read."""
         with reading_precision(ids):
-            hidden, found, _ = self._hidden(ids, record, None, reading, features)
-            scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading), ids, reading)
+            plain_src = (self.feedback.plain_source(self._embed(ids))
+                         if self.feedback is not None and self.config.feedback_mode == "asymmetric" else None)
+            hidden, found, exited = self._hidden(ids, record, None, reading, features, source=plain_src)
+            if self.config.loop_mixture >= 2 and exited is not None and len(exited) >= 2:
+                scores = self._stored(self._mixture_scores(exited, ids, reading), ids, reading)
+            else:
+                scores = self._stored(self.head(self.final_norm(hidden)).float() + self._memory(ids, reading),
+                                      ids, reading)
             if self.feedback is not None:  # the top state of each token, which the next token's feedback reads
                 reading.joined(self.feedback, "top", self._top(hidden))
         return (scores, hidden, found) if features else (scores, hidden)

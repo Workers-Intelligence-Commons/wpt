@@ -208,6 +208,13 @@ class Passes:
             else:
                 self.done[-1] = self.done[-1] + out
 
+    def revise(self, g, u):
+        """HelixLoop Local (arXiv 2612.24497, Eq. 2a): retroactively scales
+        each block sum written in this pass by g and adds u to the last one."""
+        if self.blocks and self.done:
+            self.done = [b * g.to(b.dtype) for b in self.done]
+            self.done[-1] = self.done[-1] + u.to(self.done[-1].dtype)
+
     def turn(self, out):
         """The pass whose output is out ends: it becomes the pass before.
         Returns what the next pass reads (n, B, T, D): its sources, or with

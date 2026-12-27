@@ -64,9 +64,13 @@ import torch
 import torch.nn as nn
 
 from .attention import ExactAttention, SparseAttention, WindowAttention
+from .delta_loop import DeltaLoop
+from .depth_memory import DepthMemory
 from .engram import Engram
+from .helix_loop import HelixLocal
 from .key_memory import KeyMemory
 from .layers import Multipliers
+from .loop_lora import LoopLoRA
 from .spelling import Spelling
 from .window_memory import Scorer
 
@@ -74,7 +78,7 @@ NEWTON_SCHULZ = [(3.4445, -4.7750, 2.0315)] * 8 + [(2.0, -1.5, 0.5)] * 2  # Deep
 UPDATE_RMS = 0.18  # DeepSeek-V4's gamma: the RMS of a matrix's update
 NEURON_BETA = 0.95  # NorMuon's beta2: the running mean of each row's squares
 NEURON_EPS = 1e-8  # added to that mean's root; open to review (NorMuon gives none)
-RADIAL = ("keep", "remove")  # a matrix update's part along its matrix: kept (Muon), or removed (MuonGS)
+RADIAL = ("keep", "remove", "sphere")  # a matrix update's part along its matrix: kept (Muon), removed (MuonGS), or projected onto the initial Frobenius sphere (MuonH)
 
 
 def orthogonalize(G):
@@ -119,6 +123,12 @@ def roles(module: nn.Module, vectors=()):
             chosen.add(id(part.weight))
         elif isinstance(part, Multipliers):
             chosen.update(id(p) for p in part.parameters())
+        elif isinstance(part, DepthMemory):  # skinny addressing projections and per-group gains/logits: AdamW
+            chosen.update(id(p) for p in part.parameters())
+        elif isinstance(part, (DeltaLoop, LoopLoRA)):  # low-rank write controllers and loop LoRA adapters: AdamW
+            chosen.update(id(p) for p in part.parameters())
+        elif isinstance(part, HelixLocal):  # skinny 64-dim / rank-68 transition projections: AdamW; full-width: NorMuon
+            chosen.update(id(p) for p in part.skinny_parameters())
         elif isinstance(part, Engram):
             tables.update(id(table.weight) for table in part.tables)
         elif isinstance(part, Spelling):  # its table, read a few rows per token as Engram's are
@@ -157,8 +167,8 @@ class NorMuonAdamW(torch.optim.Optimizer):
                  radial_decay=False, accumulate=False):
         if radial not in RADIAL:
             raise ValueError(f"radial {radial!r}: one of {', '.join(RADIAL)}")
-        if radial_decay and radial != "remove":
-            raise ValueError("radial_decay: only with radial \"remove\", whose matrices otherwise do not decay")
+        if radial_decay and radial == "keep":
+            raise ValueError("radial_decay: only with radial \"remove\" or \"sphere\", whose matrices otherwise do not decay")
         found = {"matrix": {}, "vector": {}, "table": {}}  # each role's parameters and views, by their scales
         for _, parameter, role, view in roles:
             if parameter.requires_grad:
@@ -207,6 +217,8 @@ class NorMuonAdamW(torch.optim.Optimizer):
             if "momentum" not in state:
                 state["momentum"] = torch.zeros_like(p, dtype=torch.float32)
                 state["neurons"] = torch.zeros(view[:-1], dtype=torch.float32, device=p.device)  # one per row
+                if self.radial == "sphere":
+                    state["radius"] = p.detach().float().view(view).norm(dim=(-2, -1), keepdim=True).clone()
                 if self.accumulate:
                     state["accumulated"] = torch.zeros(view[0], dtype=torch.float32, device=p.device)
         params = [p for p, _ in trained]
@@ -218,6 +230,7 @@ class NorMuonAdamW(torch.optim.Optimizer):
         for number, (_, view) in enumerate(trained):
             shapes.setdefault(view[-2:], []).append(number)
         changes = [None] * len(params)
+        projected = [None] * len(params) if self.radial == "sphere" else None
         for (rows, columns), numbers in shapes.items():
             views = [trained[i][1] for i in numbers]
             counts = [view[0] for view in views]
@@ -230,10 +243,32 @@ class NorMuonAdamW(torch.optim.Optimizer):
             if self.neurons:
                 O.div_(neurons.sqrt_().add_(NEURON_EPS)[..., None])
             # each matrix's RMS to UPDATE_RMS; a matrix whose gradient is 0 stays 0
-            O.mul_(UPDATE_RMS * math.sqrt(rows * columns) / O.norm(dim=(-2, -1), keepdim=True).clamp_min_(1e-30))
+            O_norm = O.norm(dim=(-2, -1), keepdim=True)
+            O_std = O * (UPDATE_RMS * math.sqrt(rows * columns) / O_norm.clamp_min(1e-30))
             W = None
-            if wd or self.radial == "remove" or self.accumulate:
+            if wd or self.radial != "keep" or self.accumulate:
                 W = torch.cat([params[i].detach().float().view(view) for i, view in zip(numbers, views)])
+            if self.radial == "sphere":  # MuonH (arXiv 2603.28743, Eq. 2): W+ = c_W (W - lr G_hat) / ||W - lr G_hat||_F
+                radii = torch.cat([self.state[params[i]]["radius"] for i in numbers])
+                nonzero = radii > 0
+                G_hat = torch.where(nonzero, radii * O / O_norm.clamp_min(1e-30), O_std)
+                if self.accumulate:
+                    norms = W.norm(dim=(-2, -1))
+                    step_norms = torch.where(nonzero.squeeze(-1).squeeze(-1),
+                                             torch.where(O_norm.squeeze(-1).squeeze(-1) > 0, lr * radii.squeeze(-1).squeeze(-1), 0.0),
+                                             lr * UPDATE_RMS * math.sqrt(rows * columns))
+                    added = torch.where(norms > 0, step_norms / norms.clamp_min(1e-30), 0.0)
+                    states = [self.state[params[i]]["accumulated"] for i in numbers]
+                    torch._foreach_add_(states, list(added.split(counts)))
+                if wd:
+                    decay([G_hat], [W], wd, self.cautious)
+                W_tilde = W - lr * G_hat
+                W_next = torch.where(nonzero, radii * W_tilde / W_tilde.norm(dim=(-2, -1), keepdim=True).clamp_min(1e-30),
+                                     W_tilde)
+                for i, value in zip(numbers, W_next.split(counts)):
+                    projected[i] = value.view(params[i].shape)
+                continue
+            O = O_std
             if self.accumulate:  # C += |u|_F / |W|_F, before the update; a matrix at 0 adds nothing
                 norms = W.norm(dim=(-2, -1))
                 added = torch.where(norms > 0, lr * UPDATE_RMS * math.sqrt(rows * columns) / norms.clamp_min(1e-30),
@@ -247,7 +282,12 @@ class NorMuonAdamW(torch.optim.Optimizer):
                 decay([O], [W], wd, self.cautious)
             for i, change in zip(numbers, O.split(counts)):
                 changes[i] = change.view(params[i].shape)
-        _add(params, changes, -lr)
+        if projected is not None:
+            if any(p.dtype != torch.float32 for p in params):
+                projected = [v.to(p.dtype) for p, v in zip(params, projected)]
+            torch._foreach_copy_(params, projected)
+        else:
+            _add(params, changes, -lr)
 
     @torch.no_grad()
     def accumulated(self):

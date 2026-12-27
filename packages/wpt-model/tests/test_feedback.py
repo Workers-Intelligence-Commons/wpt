@@ -111,3 +111,36 @@ def test_feedback_refuses_what_it_cannot_read():
         fed(x[:, 8:], feedback_passes=2, sequence=fed.carried(8, {}))  # a later segment
     with pytest.raises(ValueError, match="no routes"):
         fed.extend(x, fed.new_cache(2, routes=True), feedback="token")
+
+
+def test_asymmetric_feedback_later_loss_and_parallel_kv_cache():
+    # Recurloop horizontal (arXiv 2612.03907): two initial Attention Residuals sources [e_t, e_t + 0.3 a_t],
+    # loss on passes k >= 2 only, and parallel KV cache extend matching forward(ids, feedback_passes=K)
+    torch.manual_seed(0)
+    fed = model(feedback=True, feedback_mode="asymmetric", feedback_loss="later").train()
+    assert fed.config.numbers()["feedback_mode"] == "asymmetric"
+    assert fed.config.numbers()["feedback_loss"] == "later"
+    x, y = text(), text(length=12).roll(1)
+    nxt, each = fed(x, targets=(y,), by_pass=True, feedback_passes=3)
+    assert each.shape == (3,)
+    # Pass 1 is excluded from the loss: nxt == (each[1] + each[2]) / 2
+    torch.testing.assert_close(nxt.detach(), (each[1] + each[2]) / 2, atol=1e-4, rtol=1e-4)
+    nxt.backward()
+    assert fed.feedback.up.weight.grad.abs().sum() > 0 and fed.feedback.gate.weight.grad.abs().sum() > 0
+    # Evaluation and parallel KV cache generation: chunked extend matches forward(x, feedback_passes=K)
+    fed.eval()
+    with torch.no_grad():
+        for K in (2, 3):
+            expected = fed(x, feedback_passes=K)
+            cache = fed.new_cache(2)
+            p1, _ = fed.extend(x[:, :5], cache, feedback="parallel", feedback_passes=K)
+            p2, _ = fed.extend(x[:, 5:9], cache, feedback="parallel", feedback_passes=K)
+            p3, _ = fed.extend(x[:, 9:], cache, feedback="parallel", feedback_passes=K)
+            torch.testing.assert_close(torch.cat([p1, p2, p3], 1), expected, atol=1e-4, rtol=1e-4)
+        # Undo works on parallel feedback extend
+        cache = fed.new_cache(2)
+        fed.extend(x[:, :5], cache, feedback="parallel", feedback_passes=2)
+        kept, _ = fed.extend(x[:, 5:9], cache, undoable=True, feedback="parallel", feedback_passes=2)
+        fed.undo(cache, [2, 2])
+        again, _ = fed.extend(x[:, 7:9], cache, feedback="parallel", feedback_passes=2)
+        torch.testing.assert_close(again, kept[:, 2:], atol=1e-4, rtol=1e-4)

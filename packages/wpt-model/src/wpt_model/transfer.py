@@ -95,8 +95,11 @@ from dataclasses import dataclass
 import torch
 
 from .attention import Forget, WindowAttention
+from .delta_loop import DeltaLoop
+from .depth_memory import ReadCell, WriteCell
 from .experts import Experts
 from .layers import Multipliers
+from .loop_lora import LoopLoRA
 from .loop_reads import Reader
 from .multigate import Gate, Pool
 from .latent import Router
@@ -159,7 +162,7 @@ def rule(config, role, kind, shape):
     m = width_ratio(config)
     if kind == "multiplier":  # under "standard" too: its own rate and decay (ModelConfig.multiplier_rate)
         return Rule(rate=config.multiplier_rate, decay=config.multiplier_decay, eps=1 / m)
-    if kind == "rotary bias":  # no weight decay, as arXiv 2612.12933 trains them
+    if kind in ("rotary bias", "no decay"):  # no weight decay, under either parametrization
         return Rule(decay=0.0, eps=1.0 if config.parametrization == STANDARD else 1 / width_ratio(config))
     if config.parametrization == STANDARD:
         return Rule()
@@ -197,8 +200,22 @@ def kinds(model):
     for module in model.modules():
         if isinstance(module, Multipliers):
             found.update((id(p), "multiplier") for p in module.parameters())
+        elif isinstance(module, DeltaLoop):
+            found[id(module.scale)] = "no decay"
+        elif isinstance(module, LoopLoRA):
+            found[id(module.mix)] = "no decay"
         elif isinstance(module, Mix):
             found[id(module.query)] = "mix"
+        elif isinstance(module, ReadCell):
+            found[id(module.down.weight)] = "router"
+            found[id(module.gain)] = "no decay"
+            found[id(module.gate.bias)] = "no decay"
+        elif isinstance(module, WriteCell):
+            found[id(module.down.weight)] = "router"
+            if module.weight_gate is not None:
+                found[id(module.weight_gate.bias)] = "no decay"
+            if module.forget_logit is not None:
+                found[id(module.forget_logit)] = "no decay"
         elif isinstance(module, (Pool, Gate)):
             found[id(module.query if isinstance(module, Pool) else module.weight)] = "gate"
         elif isinstance(module, Reader) and module.query is not None:  # its score is divided by sqrt(d_model)
@@ -245,6 +262,7 @@ def scales(model, config, roles):
     """{id(parameter): (rate, decay, eps)} for NorMuonAdamW, or None under
     "standard" without multipliers, where every parameter keeps the order's
     but the rotary query-key biases' weight decay."""
-    if config.parametrization == STANDARD and config.multipliers == "none" and config.attention_start != "poisson":
+    if (config.parametrization == STANDARD and config.multipliers == "none" and config.attention_start != "poisson"
+            and config.depth_memory == "none" and config.delta_loop == 0 and config.loop_lora == 0):
         return None
     return {key: (r.rate, r.decay, r.eps) for key, r in rules(model, config, roles).items()}

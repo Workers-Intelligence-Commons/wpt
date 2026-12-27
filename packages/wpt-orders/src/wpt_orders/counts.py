@@ -180,8 +180,11 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     D = model["d_model"]
     H, c = model["attention_heads"], model["attention_head_dim"]
     streams = model.get("residual_streams", 0)
-    # a sum of Attention Residuals: its query and its norm's weight; with Multi-Gate Residuals, a pool: its query
-    norm, mix = D, D if streams else 2 * D
+    dm_mode = model.get("depth_memory", "none")
+    dm_step = depth_memory_step(model) if dm_mode != "none" else 0
+    # a sum of Attention Residuals: its query and its norm's weight; with Multi-Gate Residuals, a pool: its query;
+    # with Linear Depth Memory, one write and one read cell per sublayer (plus step 0 per instance in rest)
+    norm, mix = D, dm_step if dm_step else (D if streams else 2 * D)
     stream_gate = D + streams + 1  # a gate of Multi-Gate Residuals: its vector, its streams' biases and its forget slot's
     queries, keys = D * H * c + c, D * c + c  # each with its norm, per head or for the one key-value head
     read = H // 2 if model.get("differential") else H  # the heads the output reads: pairs when differential
@@ -264,6 +267,23 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         if model.get("loop_reads") and _looped(model, number):  # its two sublayers' reads of the pass before: each a
             # gate (two norms, P 2D -> b, F and G b -> D) and with loop_blocks its reader's query (wpt_model.loop_reads)
             count += 2 * (2 * D + 4 * D * model["loop_reads"] + (D if model.get("loop_blocks") else 0))
+        if model.get("delta_loop") and _looped(model, number) and number not in model.get("delta_layers", ()):
+            # DeltaLoop pre-W_O controller: erase (2 H_r x H_r), down ((d + 2 H_r) x r_g), up (r_g x d), scale (1)
+            r_g, d_r = model["delta_loop"], read * c
+            count += 2 * read * read + (2 * d_r + 2 * read) * r_g + 1
+        if model.get("loop_lora") and _looped(model, number):
+            # Loop Matrix LoRA on looped layer's attention and shared FFN projections
+            L_p, q = _most_passes(model), model["loop_lora"]
+            attn_kind = "delta" if number in model.get("delta_layers", ()) else kind
+            attn_shapes = {
+                "window": ((D, H * c), (D, c), (D, c), (D, read * c), (read * c, D)),
+                "exact": ((D, H * c), (D, c), (D, c), (read * c, D)),
+                "sparse": ((D, H * c), (D, read * c), (read * c, D)),
+                "delta": ((D, H * c), (D, H * c), (D, H * c), (D, H * c), (H * c, D)),
+            }[attn_kind]
+            sw = model["shared_width"]
+            ffn_shapes = ((D, sw), (D, sw), (sw, D)) * SHARED_EXPERTS
+            count += sum(L_p * q * (i + o) + L_p * L_p for i, o in attn_shapes + ffn_shapes)
         count += engram() if number in model["engram_layers"] else 0
         count += key_memory() if number in model.get("key_memory_layers", ()) else 0
         count += ttt if model.get("ttt", True) and _changes(number) else 0
@@ -294,8 +314,53 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     # memory head (its tables held only), the loop's gates, the latent steps' router, the fusion of the branches, latent feedback's fusion
     # the window memory's scorer, which a token does not run: it runs once per chunk (compute_per_token)
     scorer = 0 if active else scorer_parameters(model)
+    dm_extra = depth_memory_instances(model) * dm_step if dm_step else 0
+    transitions = helix_transition_parameters(model)
     return layers, (norm + multi_token + summary + facets + memory_head + spelling + gates + router + fusion(model)
-            + feedback_parameters(model) + scorer + band_projections(model))
+            + feedback_parameters(model) + scorer + band_projections(model) + dm_extra + transitions)
+
+
+def helix_transition_parameters(model: dict) -> int:
+    """Parameters of HelixLoop Local pass-exit transition blocks (wpt_model.helix_loop)."""
+    if model.get("loop_transition", "none") != "local":
+        return 0
+    D = model["d_model"]
+    heads = max(1, D // 64)
+    if D % heads != 0:
+        heads = 1
+    per_pass = 4 * D * D + 456 * D + 64 * heads
+    return _most_passes(model) * per_pass
+
+
+def depth_memory_step(model: dict) -> int:
+    """Parameters of one Linear Depth Memory step (WriteCell + ReadCell)."""
+    D = model["d_model"]
+    G = model.get("depth_memory_groups", 8)
+    Dk = model.get("depth_memory_key_dim", 8)
+    H = model.get("depth_memory_hidden", 32)
+    write = D + (D * H + H) + (H * G * Dk + G * Dk)
+    if model.get("depth_memory_weight"):
+        write += H * G + G
+    if model.get("depth_memory_forget"):
+        write += G
+    read = D + (D * H + H) + (H * G * Dk + G * Dk) + (H * G + G) + G
+    return write + read
+
+
+def depth_memory_instances(model: dict) -> int:
+    """How many DepthMemory modules WPT builds (each holds one extra step 0
+    for the embedding write and final read)."""
+    L = layer_count(model)
+    if model.get("branches", 1) > 1:
+        BP, B = model.get("branch_from", 0), model.get("branch_layers", 0)
+        return model["branches"] + (1 if BP else 0) + (1 if BP + B < L else 0)
+    P = model.get("loop_from", 0)
+    K = model.get("loop_layers") or (L - P)
+    S = model.get("loop_groups", 1) if model.get("loops") else 1
+    n = S + (1 if P + K < L else 0) + (1 if P else 0)
+    if model.get("loop_own_mix"):
+        n += S * (_most_passes(model) - 1)
+    return n
 
 
 def multipliers(model: dict, matrices: str, *shapes: tuple) -> int:
@@ -322,9 +387,16 @@ def _gated(model: dict, number: int) -> int:
     if model.get("loop_streams") and model.get("loops") and number > model.get("loop_from", 0):
         return 2
     start = 0  # the first layer of number's run, from 0
-    if model.get("loops") and model.get("loop_layers"):
-        before, looped = model.get("loop_from", 0), model["loop_layers"]
-        start = 0 if number <= before else before if number <= before + looped else before + looped
+    if model.get("loops") and (model.get("loop_layers") or model.get("loop_groups", 1) > 1):
+        before = model.get("loop_from", 0)
+        looped = model.get("loop_layers") or (layer_count(model) - before)
+        if number <= before:
+            start = 0
+        elif number <= before + looped:
+            B = looped // model.get("loop_groups", 1)
+            start = before + ((number - 1 - before) // B) * B
+        else:
+            start = before + looped
     first = 2 * (number - 1 - start)
     return sum(first + j >= n - 1 for j in (0, 1))
 
@@ -407,7 +479,11 @@ def _changes(number: int) -> bool:
 
 def weighed_passes(model: dict) -> int:
     """The passes of the loop the next-token loss reads through the output
-    head: those loop_losses weighs above 0, else the last alone."""
+    head: those loop_losses weighs above 0, or loop_mixture's trailing
+    passes, else the last alone."""
+    mix = model.get("loop_mixture", 0)
+    if mix >= 2:
+        return min(mix, model.get("loops", 0) + 1)
     weights = model.get("loop_losses")
     return 1 if weights is None else sum(1 for weight in weights if weight > 0)
 
@@ -498,12 +574,19 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
         return ((model["loops"] + 1) * work(every, sum(layers) - memories)
                 + model["loops"] * FLOPS_PER_PARAMETER * memories)
     extra = _trained_loops(model)
+    tbptt = model.get("loop_tbptt", 0)
+    if tbptt and extra > 0:  # passes before the last loop_tbptt run forward-only (1/3 of full forward+backward)
+        total_passes = extra + 1
+        grad_passes = min(total_passes, tbptt)
+        eff_passes = grad_passes + (total_passes - grad_passes) / 3
+    else:
+        eff_passes = extra + 1
     if looped is None:
-        return round((extra + 1) * work(every, sum(layers)))
+        return round(eff_passes * work(every, sum(layers)))
     start = model.get("loop_from", 0)
     end = start + looped
     coda = range(end + 1, len(layers) + 1)
-    return (work(every, sum(layers)) + round(extra * work(range(start + 1, end + 1), sum(layers[start:end])))
+    return (work(every, sum(layers)) + round((eff_passes - 1) * work(range(start + 1, end + 1), sum(layers[start:end])))
             + (weighed_passes(model) - 1) * work(coda, sum(layers[end:])))
 
 

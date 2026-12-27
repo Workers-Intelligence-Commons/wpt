@@ -100,7 +100,8 @@ SETTINGS = {
     "average_states": 10, "average_every": 0.02, "average_beta": 0.8,
     "patience": 0, "min_improve": 0.01, "smoothing": 3, "chinchilla": 20,
     "neurons": True, "cautious": True,
-    "rebalance_every": 1, "rebalance_rate": 0.0, "radial": "keep", "radial_decay": False, "accumulate": False,
+    "rebalance_every": 1, "rebalance_rate": 0.0, "radial": "keep", "radial_decay": False,
+    "sphere_delta_gates": False, "accumulate": False,
 }
 SCHEDULES = ("steps", "linear", "constant")
 
@@ -122,8 +123,10 @@ def check(settings):
             raise ValueError(f"{key} {settings[key]}: a share of the updates, above 0 and at most 1")
     if settings["radial"] not in RADIAL:
         raise ValueError(f"radial {settings['radial']!r}: one of {', '.join(RADIAL)}")
-    if settings["radial_decay"] and settings["radial"] != "remove":
-        raise ValueError("radial_decay: only with radial \"remove\", whose matrices otherwise do not decay")
+    if settings["radial_decay"] and settings["radial"] == "keep":
+        raise ValueError("radial_decay: only with radial \"remove\" or \"sphere\", whose matrices otherwise do not decay")
+    if settings["sphere_delta_gates"] and settings["radial"] != "sphere":
+        raise ValueError("sphere_delta_gates: only with radial \"sphere\"")
     if settings["average_states"] < 0:
         raise ValueError(f"average_states {settings['average_states']}: 0 or more states")
     if not 0 <= settings["average_beta"] < 1:
@@ -155,7 +158,16 @@ class ByPart(Optimizer):
             scales = model.optimizer_scales(settings["rebalance_rate"], settings["lr"])
         else:
             scales = model.optimizer_scales() if hasattr(model, "optimizer_scales") else None
-        self.optimizer = NorMuonAdamW(model.optimizer_roles(), settings["lr"], self.weight_decay,
+        roles = list(model.optimizer_roles())
+        if settings["radial"] == "sphere" and not settings["sphere_delta_gates"]:
+            # keep GatedDeltaNet's a/b gate projections in AdamW so Frobenius sphere does not cap decay sharpness
+            from wpt_model.delta import GatedDeltaNet
+            delta_gates = {id(p) for m in model.modules() if isinstance(m, GatedDeltaNet)
+                           for p in (m.a.weight, m.b.weight)}
+            if delta_gates:
+                roles = [(n, p, "vector" if id(p) in delta_gates else r, None if id(p) in delta_gates else v)
+                         for n, p, r, v in roles]
+        self.optimizer = NorMuonAdamW(roles, settings["lr"], self.weight_decay,
                                       settings["momentum"], (settings["beta1"], settings["beta2"]), settings["eps"],
                                       settings["table_lr_factor"], settings["vector_lr_factor"],
                                       bool(settings["neurons"]), bool(settings["cautious"]), scales,
@@ -170,9 +182,9 @@ class ByPart(Optimizer):
                 + (f"; rebalances every {settings['rebalance_every']} updates"
                    + (f", factors at the rate of C {settings['rebalance_rate']:g}" if settings["rebalance_rate"] else "")
                    if self.rebalancing else "")
-                + (f"; radial step on the matrices (MuonGS), "
+                + (f"; radial step on the matrices ({'MuonH sphere' if settings['radial'] == 'sphere' else 'MuonGS'}), "
                    + ("their decay kept" if settings["radial_decay"] else "no decay on them")
-                   if settings["radial"] == "remove" else ""))
+                   if settings["radial"] != "keep" else ""))
         self.oldest = None  # the update of the average's oldest state
         if settings["average_states"]:
             every = self.every

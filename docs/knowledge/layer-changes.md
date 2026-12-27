@@ -443,6 +443,19 @@ working assumption below: the noise is too large to rank them.
   lower the loss by 0.013 and a gate after the attention, which changes
   what the layer computes, by 0.002. **published, one source**,
   **unchecked**
+- **Linear Depth Memory (LDM) replaces the growing depth cache of
+  Attention Residuals with a fixed-size associative matrix along depth.**
+  Maintaining a residual stream $x_l$ alongside a grouped linear memory
+  $M_l \in \mathbb{R}^{G \times D_v \times D_k}$ updated sequentially
+  from sublayer outputs $v_l = \delta_l$ via either the online delta rule
+  (`LDM-Delta`, retaining 91-93% of the gain with no covariance matrix)
+  or exact Sherman-Morrison recursive least squares (`LDM-RLS`, $\alpha=1$)
+  keeps per-layer depth state constant in depth and matches or beats both
+  Full and Block Attention Residuals at 400M (50B tokens) and 1.5B (100B
+  tokens, ~1.09x token efficiency over Block AttnRes and ~1.22x over
+  PreLN). Fixed forgetting ($\lambda=1$) and fixed write weight ($\omega=1$)
+  match or beat learned gates in ablation (*Depth Memory*, 2026, arXiv
+  2610.18809). **published, one source**.
 
 ## Evidence
 
@@ -623,6 +636,13 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
   about 0.011, from three seeds of the reference. The four points that
   ended at width 128 (against one reference seed):
   from 0.03 below to 0.11 above it.
+- *Depth Memory: Linear Associative Memory along Depth* (2026, arXiv
+  2610.18809, directly audited): 400M on 50B FineWeb-Edu tokens ($H=32$,
+  $G=16$, $D_k=8$, $\alpha=1$) reaches 20.70 Lambada PPL and 50.46 avg
+  acc vs Block AttnRes 20.86 / 50.61 and Full AttnRes 21.46 / 49.98;
+  1.5B on 100B tokens ($H=64$) saves ~9% tokens over Block AttnRes and
+  ~22% over PreLN; `LDM-Delta` (no $P_l$) keeps 91-93% of `LDM-RLS`'s
+  gain.
 
 ## Open
 

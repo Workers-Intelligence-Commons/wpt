@@ -35,7 +35,8 @@ def models():
 # options a row may turn on (the screen of 13/12), each at its value when off
 OPTIONS = {"rebalance": False, "multipliers": "none", "residual_streams": 0, "future_summary": 0, "latent_steps": 0,
            "attention_start": "plain", "branches": 1, "feedback": False, "parallax": [], "window_memory": 0,
-           "loglinear_layers": []}
+           "loglinear_layers": [], "depth_memory": "none", "loop_groups": 1, "loop_lora": 0, "delta_loop": 0,
+           "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0, "loop_draw": []}
 
 
 OWN = ("forget_gate", "softpick", "parallax", "mixed_activations")  # options a size may hold that refuse or repeat

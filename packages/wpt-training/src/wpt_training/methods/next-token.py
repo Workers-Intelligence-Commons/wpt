@@ -120,7 +120,8 @@ READS = WINDOWS
 SETTINGS = {"mtp_weight": 0.3, "mtp_late_weight": 0.1, "mtp_switch": 0.676, "through_store": 0,
             "through_store_min_count": 2, "through_store_split": False, "parts_start": False, "parts_rows": 0, "parts_free": 0.3,
             "grow_at": 0.0, "superposition_bag": 0, "superposition_share": 0.0,
-            "feedback_passes": [1], "feedback_jitter": 0.02, "feedback_mixin": True, "memory_soft": 0.0}
+            "feedback_passes": [1], "feedback_schedule": "golden", "feedback_jitter": 0.02, "feedback_mixin": True,
+            "memory_soft": 0.0}
 GOLDEN = (math.sqrt(5) - 1) / 2  # the golden ratio's inverse: u times it, modulo 1, spreads the updates evenly
 
 
@@ -157,9 +158,16 @@ def check(settings):
     if bag > 1 and settings["through_store"]:
         raise ValueError("superposition_bag with through_store: the store mixes the next token's probability, which "
                          "a place scored against a bag of tokens has not")
+    schedule = settings["feedback_schedule"]
+    if schedule not in ("golden", "periodic"):
+        raise ValueError(f"feedback_schedule {schedule!r}: golden or periodic")
     shares = settings["feedback_passes"]
-    if (not isinstance(shares, list) or not shares
-            or any(type(share) not in (int, float) or share < 0 for share in shares) or abs(sum(shares) - 1) > 1e-9):
+    if schedule == "periodic":
+        if not isinstance(shares, list) or not shares or any(type(p) is not int or p < 1 for p in shares):
+            raise ValueError(f"feedback_passes {shares!r}: with feedback_schedule 'periodic', a non-empty list of "
+                             "whole pass counts >= 1")
+    elif (not isinstance(shares, list) or not shares
+          or any(type(share) not in (int, float) or share < 0 for share in shares) or abs(sum(shares) - 1) > 1e-9):
         raise ValueError(f"feedback_passes {shares!r}: the shares of the updates that run 1, 2, 3, ... passes, at "
                          "least 0 each and summing to 1")
     if type(settings["feedback_jitter"]) not in (int, float) or settings["feedback_jitter"] < 0:
@@ -168,10 +176,12 @@ def check(settings):
         raise ValueError(f"feedback_mixin {settings['feedback_mixin']!r}: true or false")
 
 
-def feedback_passes(shares, update):
-    """The passes update u runs (from 1): those whose span of the shares,
-    laid end to end from 0 to 1, holds the fractional part of u times
-    GOLDEN; the last with a share when rounding leaves it past them."""
+def feedback_passes(shares, update, schedule="golden"):
+    """The passes update u runs (from 1): under 'golden', those whose span of
+    the shares holds the fractional part of u times GOLDEN; under 'periodic',
+    a deterministic cycle shares[(update - 1) % len(shares)]."""
+    if schedule == "periodic":
+        return shares[(update - 1) % len(shares)]
     point, end = math.fmod(update * GOLDEN, 1.0), 0.0
     for passes, share in enumerate(shares, 1):
         end += share
@@ -186,7 +196,10 @@ class NextToken(TextMethod):
         self.store, self.pass_mix, self.strategy = None, None, None
         self.model, self._started, self.run = None, False, None
         shares = settings["feedback_passes"]
-        self.deepest = max(passes for passes, share in enumerate(shares, 1) if share)  # the most passes an update runs
+        if settings.get("feedback_schedule", "golden") == "periodic":
+            self.deepest = max(shares)
+        else:
+            self.deepest = max(passes for passes, share in enumerate(shares, 1) if share)  # the most passes an update runs
         self.fed = 1  # the passes of the update being made
         self._weigh_mtp()
 
@@ -266,7 +279,8 @@ class NextToken(TextMethod):
             self._start(model)
         if self._bag():
             examples = bags(*examples, self._bag())
-        self.fed = feedback_passes(self.settings["feedback_passes"], self.next_step)
+        self.fed = feedback_passes(self.settings["feedback_passes"], self.next_step,
+                                   self.settings.get("feedback_schedule", "golden"))
         if self.store is None:
             return super().learn(model, wrapped, examples, passes, strategy, segment, quiet)
         x, y = examples
@@ -344,13 +358,14 @@ class NextToken(TextMethod):
 
     def validation_loss(self, model, x, y):
         """With feedback passes, every pass of the deepest update's, each
-        pass's loss recorded, and the first pass's compared (the module's
-        docstring)."""
+        pass's loss recorded; compares pass 1 under feedback_loss 'all', or
+        the last pass under feedback_loss 'later' (where pass 1 is unsupervised)."""
         if self.deepest == 1:
             return super().validation_loss(model, x, y)
         _, each = model(x, targets=(y,), by_pass=True, feedback_passes=self.deepest)
         self._add("validation", each, y.numel())
-        return each[0] / y.numel()
+        idx = -1 if getattr(getattr(model, "config", None), "feedback_loss", "all") == "later" else 0
+        return each[idx] / y.numel()
 
     def drop_passes(self):
         super().drop_passes()

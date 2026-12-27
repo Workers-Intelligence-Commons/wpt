@@ -671,6 +671,93 @@ question; training on this task jumps from chance to exact.
   the plateau, read against the rate of the model without loop.
   **measured here**, one pair of runs for the draw.
 
+### Audited loop and horizontal-feedback mechanisms (14-PDF review)
+
+- **Under weight sharing with Attention Residuals, unconstrained attention
+  write norms destabilize depth routing.** Because Attention Residuals
+  normalizes keys while summing raw values $v_i$, the routing logit
+  gradient scales with $\alpha_{l \to i} \|v_i\|_2$; physical layers emit
+  near-orthogonal pre-$W_O$ contexts ($\cos \approx 0.00$), whereas a
+  looped block runs $R$ passes with aligned adjacent contexts
+  ($\cos \approx 0.63\text{--}0.70$), inflating shared attention write RMS
+  by 5.3x to 12.6x and collapsing $W_O$ rank by over half. **proved** for
+  the gradient scaling, **published, one source** (*DeltaLoop*, 2026,
+  arXiv 2612.22671). Controlling pre-$W_O$ writes by global unit-RMS
+  normalization, soft per-head directional erasure
+  $\beta \in (-1, 1)$ against the prior pass, and a bounded channel gate
+  $g \in (0, 2)^d$ keeps write RMS strictly bounded ($< 4|s_\ell|$),
+  restores Block Attention Residuals in looped models, and yields 1.51x
+  iso-FLOP compute efficiency from 58M to 1.1B parameters. Hard
+  orthogonalization ($\beta \equiv 1$, *OLT*, 2026, arXiv 2612.24410) is
+  strictly dominated because early looped blocks need reinforcement
+  ($\beta < 0$) and unbounded projections still destabilize depth routing.
+  **published, one source**.
+- **Recurrent linear attention inside a looped core degrades exact
+  associative recall.** Placing Gated DeltaNet layers inside a shared
+  looped core drops 2k Passkey retrieval from 100% to 36-61%, whereas
+  keeping attention blocks inside the looped core preserves recall.
+  Token-local pass-exit transition blocks (*HelixLoop Local*, 2026, arXiv
+  2612.24497) retroactively rescale each pass's residual blocks and match
+  stateful recurrent transitions on deeper (8-layer) cores with zero
+  sequence state. **published, one source**.
+- **Most of a looped MoE's iso-parameter and iso-FLOP gain comes from
+  capacity rebalancing, not iteration-conditioned norms.** Reinvesting
+  parameters saved by looping into more experts or wider latents accounts
+  for roughly 80% of *LoopMoE*'s gain at 3B, while iteration-conditioned
+  AdaLN (`IterAdaLN`) adds only +0.16 points for +7 to +9 ms/tok decode
+  latency (*LoopMoE*, 2026, arXiv 2606.04438). **published, one source**.
+- **Stochastic pass counts break fixed-pass limit cycles and enable
+  constant-memory KV caching across loops.** Training a looped encoder
+  with fixed pass counts forms a limit cycle (+0.0317 BPB penalty);
+  drawing pass counts per update lets representations converge across
+  rounds so caching only the final round's KV at inference keeps KV
+  memory constant across loops within 0.001 BPB of per-round KV, while
+  truncating BPTT to the last $k$ passes bounds backward compute
+  (*Looped CED*, 2026, arXiv 2611.13378). **published, one source**.
+- **Block-contiguous looping (BRT) and pass-specific low-rank adapters
+  (Loop Matrix LoRA).** Standalone block-contiguous looping underperforms
+  at iso-FLOPs when undertrained (NLL 3.33 vs 3.24, MMLU near chance;
+  *BRT*, 2026, arXiv 2610.24998). Adding zero-initialized pass-mixed
+  low-rank adapters $W^{(\ell)} = W + \sum_j M_{\ell j} B_j A_j$ (rank
+  $\le 8$) lets shared weights specialize per pass from step 0 without
+  breaking identity initialization (*Scaling Laws for Looped LMs*, 2026,
+  arXiv 2610.40325; its shifted PLT variant clashes with recurrent layers
+  and degrades past 4 loops). **published, one source** each.
+- **Horizontal cross-token feedback fails under single-stream
+  multiplicative gating and 75% K=1 schedules, and recovers under
+  asymmetric two-stream injection with a 7:1 periodic schedule.**
+  Replacing the sole residual stream on pass 2+ with a multiplicatively
+  gated feedback vector erases current-token identity, and running 75% of
+  updates at $K=1$ starves the feedback matrices. Keeping an unperturbed
+  token stream alongside an augmented stream $[e_t, e_t + 0.3 a_t]$ with
+  stopgrad-RMS rescaling, computing loss only on passes $k \ge 2$, and
+  training on a deterministic 7:1 periodic schedule (`[2x7, 3]`) removes
+  both confounds and matches a looped baseline's terminal cross-entropy
+  at 0.418x FLOPs (400M, 84B tokens), requiring $K$ parallel KV cache
+  streams at inference so decoding matches training (*Recurloop*, 2026,
+  arXiv 2612.03907). **published, one source**.
+- **Sequential probability mixture loss beats parallel hypothesis
+  branching without extra FLOPs or KV cache.** Training a looped model on
+  $-\log(\frac{1}{K}\sum_k p(y \mid h_k))$ over the last $K$ sequential
+  passes (no parallel branches) beats parallel *Polyphase* (2.5532 vs
+  2.5676 validation CE; BBH 15.88 vs 12.18). *Polyphase*'s headline claim
+  of iso-FLOP superiority over Parcae is confounded: parallel branching
+  uses ~1.30x forward layers, 4x LM head evaluations, ~1.77x training
+  FLOPs (full BPTT vs TBPTT=4), and 1.30x KV cache (*Polyphase*, 2026,
+  arXiv 2612.39608). **published, one source**; compute mismatch
+  **proved** by counting.
+- **Wrong turns refuted on direct PDF audit (no code added).**
+  *Final-Loop Mixtures* (2026, arXiv 2612.04683): equal-FLOP in-distribution
+  gain shrinks to -0.01% at 500M / 15L, $K \ge 3$ worsens ID (+0.62%,
+  +1.21%), QA/reasoning drops -0.22 pts at 500M, and the equal-FLOP
+  baseline ran at floor LR. *Offline Recurrence / Sleep* (2026, arXiv
+  2605.26099): zero general LM pretraining results and zero iso-FLOP
+  comparisons (only Rule 110, Depo, and synthetic GSM-Infinite with
+  question before context), at 1/N training speed plus -41% chunking
+  overhead at $L=1\text{K}$. *ARLoop sliding window* (2026, arXiv
+  2611.05234): breaks without Value Residuals and adds +3.13 PPL on
+  non-looped backbones. **published, one source** each.
+
 ## Evidence
 
 ### Counted from the model
@@ -1294,6 +1381,47 @@ The late loop's passes move their states (step from pass 1 to 2 of 0.5 to
 nothing. In one late run a per-feature read gate had the same value at
 every token at pass 3 (kept 1.75, taken 0.406, from a start of 1 and 0),
 so it trained and its input did not vary.
+
+### Directly audited loop and feedback PDFs (14-PDF review)
+
+- *DeltaLoop: Controlling Residual Writes in Looped Transformers* (2026,
+  arXiv 2612.22671): 58M to 1.1B unique parameters, $R=4$, FineWeb-Edu,
+  $10^{18}$ to $10^{20}$ FLOPs; Full AttnRes without write control
+  inflates shared attention write RMS 5.3x (636M) to 12.6x (1.1B) and
+  cuts $W_O$ rank from 34.6%/31.4% to 13.7%/9.7%; DeltaLoop ($r_g=16$)
+  adds 0.05-0.12% params and ~0.2% FLOPs for 1.51x compute efficiency.
+- *Orthogonal Looped Transformers (OLT)* (2026, arXiv 2612.24410): hard
+  $\beta=1$ projection adds 6-8% decode latency for -0.005 nat at 330M,
+  hurts non-looped baselines, and breaks early-block reinforcement.
+- *HelixLoop: Scaling Looped Transformers with Loop Transition Blocks*
+  (2026, arXiv 2612.24497): 140M and 370M cores; Gated DeltaNet inside
+  the looped core drops 2k Passkey from 100% to 36-61%; doubling core
+  depth from 4 to 8 layers narrows Recurrent over Local transition from
+  0.0089 to 0.0010 nats.
+- *LoopMoE* (2026, arXiv 2606.04438): 3B ablation attributes ~80% of
+  looped MoE gain to capacity rebalancing and +0.16 pt to `IterAdaLN` at
+  +7-9 ms/tok latency.
+- *Looped CED* (2026, arXiv 2611.13378): fixed pass count degrades by
+  +0.0317 BPB vs stochastic draw; final-round shared KV stays within
+  0.001 BPB of per-round KV with constant cache memory.
+- *BRT* (2026, arXiv 2610.24998): iso-FLOP NLL 3.33 vs 3.24 when
+  undertrained, MMLU near 25%. *Scaling Laws for Looped LMs* (2026,
+  arXiv 2610.40325): 100M and 500M on DCLM, TPP 10 to 160; Loop Matrix
+  LoRA rank $\le 8$.
+- *Recurloop* (2026, arXiv 2612.03907): 113M four-axis ablations (Val
+  CE 2.080, QA BPB 1.328 for gated RMS-rescaled asymmetric augmented
+  streams at $\alpha=0.3$ and 7:1 periodic schedule); 400M on 84B tokens
+  matches looped baseline at 0.418x FLOPs.
+- *Polyphase Looped Language Models* (2026, arXiv 2612.39608): sequential
+  Eq. 5 mixture ablation achieves 2.5532 CE and 15.88 BBH vs parallel
+  Polyphase 2.5676 CE and 12.18 BBH; parallel Polyphase spends ~1.30x
+  forward layers, 4x heads, and ~1.77x training FLOPs vs Parcae TBPTT=4.
+- *Final-Loop Mixtures* (2026, arXiv 2612.04683): 500M / 15L equal-FLOP
+  ID delta -0.01%, QA/reasoning -0.22 pts, $K \ge 3$ loses +0.62% to
+  +1.21% ID. *Offline Recurrence / Sleep* (2026, arXiv 2605.26099):
+  synthetic tasks only, -41% chunking overhead at $L=1\text{K}$.
+  *ARLoop* (2026, arXiv 2611.05234): sliding window adds +3.13 PPL on
+  non-looped backbones and requires Value Residuals.
 
 ## Open
 

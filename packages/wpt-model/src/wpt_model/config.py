@@ -21,7 +21,8 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
               "loop_kv": False, "loop_from": 0, "loop_own_mix": False, "loop_message": 0, "loop_reads": 0,
               "loop_blocks": False, "loop_normed": False, "loop_draw": None, "loop_anchor": False,
               "loop_streams": False, "loop_history": False, "loop_halt": False, "loop_halt_weight": 0.01,
-              "loop_halt_prior": 0.3, "loop_schedule": None}
+              "loop_halt_prior": 0.3, "loop_schedule": None, "loop_groups": 1, "loop_lora": 0, "delta_loop": 0,
+              "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0}
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
@@ -35,12 +36,15 @@ LATENT = {"latent_steps": 0, "latent_weight": 0.4, "latent_power": 10.0}
 # the branches of a Multi-Branch Transformer (model.Fusion), each setting with its value when it is off: one stream
 BRANCHES = {"branches": 1, "branch_from": 0, "branch_layers": 0, "branch_fusion": "concat"}
 FUSIONS = ("concat", "sum")  # how the branches' outputs become one (model.Fusion)
-# latent feedback (feedback.py), with its value when it is off
-FEEDBACK = {"feedback": False}
+# latent feedback (feedback.py), with its values when off
+FEEDBACK = {"feedback": False, "feedback_mode": "single", "feedback_loss": "all"}
 # the log-linear Gated DeltaNet's settings (loglinear.py), each with its value when it is off
 LOGLINEAR = {"loglinear_layers": (), "loglinear_mode": "forward"}
 # the narrower rows of the rarer tokens of the one vocabulary table (bands.py), each with its value when it is off
 TABLE_BANDS = {"table_bands": (), "table_factor": 4}
+# Linear Depth Memory (depth_memory.py, arXiv 2610.18809), each setting with its value when it is off
+DEPTH_MEMORY = {"depth_memory": "none", "depth_memory_groups": 8, "depth_memory_key_dim": 8,
+                "depth_memory_hidden": 32, "depth_memory_forget": False, "depth_memory_weight": False}
 
 
 def layer_kinds(window_layers, sparse_groups, sparse_layers):
@@ -187,6 +191,21 @@ class ModelConfig:
                              # PonderNet, Mixture-of-Recursions; loop_halt.py)
     loop_halt_weight: float = 0.01  # the weight of PonderNet's KL to the prior in the training loss
     loop_halt_prior: float = 0.3  # the prior's probability of stopping after each pass (geometric, truncated)
+    loop_groups: int = 1  # BRT (arXiv 2610.24998): splits looped_layers into this many contiguous blocks, each
+                          # repeated loops + 1 times sequentially before the next block; 1: one looped block
+    loop_lora: int = 0  # Loop Matrix LoRA (arXiv 2610.40325): rank q of per-pass mixed low-rank adapters on looped
+                        # attention and shared feed-forward projections; 0: none
+    delta_loop: int = 0  # DeltaLoop (arXiv 2612.22671): bottleneck rank r_g of the pre-W_O write controller in
+                         # looped attention blocks (soft directional erasure + bounded gate); 0: none
+    loop_tbptt: int = 0  # Looped CED (arXiv 2611.13378): backpropagate only through the last loop_tbptt passes
+                         # of the loop (earlier passes run under no_grad and detach at the boundary); 0: full BPTT
+    loop_last_kv: bool = False  # Looped CED (arXiv 2611.13378): during generation (extend), looped layers read
+                                # past tokens from one shared KV slot and commit only on the final pass, keeping
+                                # KV cache memory constant across loops
+    loop_transition: str = "none"  # HelixLoop Local (arXiv 2612.24497): "local" adds a pass-exit token-local
+                                   # boundary transition block revising pass blocks and trajectory summary; "none": off
+    loop_mixture: int = 0  # Sequential probability mixture loss (Polyphase Eq. 5, arXiv 2612.39608): >= 2 decodes
+                           # the last K passes through the output head and trains on -log((1/K) sum_k p_k(y)); 0: off
     sentinels: int = 0  # rows the embedding reads beyond the vocabulary, ids vocab_size to vocab_size + sentinels
                         # - 1, which no score predicts: the sentinels of denoised windows (text-windows'
                         # denoising); 0: none, the embedding is the vocabulary's alone
@@ -235,10 +254,20 @@ class ModelConfig:
                                    # summed over sqrt(branches), with no projection (its projection-free control)
     feedback: bool = False  # latent feedback (Full-bandwidth transformer, arXiv 2608.08888; feedback.py): a pass may
                             # read, at each token, the top state of the token before, gated by the token's embedding
+    feedback_mode: str = "single"  # "single": multiplicative single-stream; "asymmetric": Recurloop (arXiv 2612.03907)
+                                   # two-stream [e_t, e_t + 0.3 a_t] fed as two initial Attention Residuals sources
+    feedback_loss: str = "all"  # "all": pass 1 + mean of later passes; "later": Recurloop Eq. 5, passes k >= 2 only
     # the rarer tokens' rows of the one vocabulary table made narrower (bands.py); each off at its value in TABLE_BANDS
     table_bands: tuple = ()  # the edges of the bands of ids, each a share of the vocabulary, rising: band k, from
                              # edge k on, has rows of d_model / table_factor^k projected to d_model; (): one band
     table_factor: int = 4  # how many times narrower each band's rows are than the band's before
+    # Linear Depth Memory (depth_memory.py, arXiv 2610.18809); each off at its value in DEPTH_MEMORY
+    depth_memory: str = "none"  # "none": Attention Residuals; "delta": depth delta rule; "rls": exact Sherman-Morrison
+    depth_memory_groups: int = 8  # G: memory groups (D_v = d_model / G)
+    depth_memory_key_dim: int = 8  # D_k: key/query dimension per group
+    depth_memory_hidden: int = 32  # H: shared SiLU addressing bottleneck width
+    depth_memory_forget: bool = False  # True: learnable per-group forgetting factor lambda; False: fixed 1
+    depth_memory_weight: bool = False  # True: learnable per-group write weight omega; False: fixed 1
 
     def __post_init__(self):
         object.__setattr__(self, "engram_layers", tuple(self.engram_layers))
@@ -251,7 +280,7 @@ class ModelConfig:
         if self.loop_losses is not None:
             object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
         if self.loop_draw is not None:
-            object.__setattr__(self, "loop_draw", tuple(self.loop_draw))
+            object.__setattr__(self, "loop_draw", tuple(self.loop_draw) or None)
         if self.loop_schedule is not None:
             object.__setattr__(self, "loop_schedule", tuple(tuple(pair) for pair in self.loop_schedule))
         if self.multiplied is not None:
@@ -264,7 +293,7 @@ class ModelConfig:
             #                                       None, where a family's table cannot write None
             object.__setattr__(self, "grow_from", tuple(sorted(self.grow_from.items())) or None)
         problems = [f"{f.name} must be at least 1" for f in fields(self)
-                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "softpick", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "forget_gate", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR, *TABLE_BANDS)
+                    if f.name not in ("engram_layers", "loops", "tied_tables", "value_residual", "canon_layers", "logit_cap", "sigsoftmax", "softpick", "null_experts", "differential", "attention_start", "shared_capacity", "engram_word", "head_facets", "memory_head", "context_routing", "hash_layers", "token_matching", "layer_losses", "ttt", "store_orders", "store_contexts", "store_entries", "key_memory_layers", "key_memory_rows", "spelling", "spelling_buckets", "delta_layers", "parallax", "forget_gate", "grow_from", "rebalance", "residual_streams", "sentinels", "window_memory", *LOOP_RULES, *TRANSFER, *MULTIPLIERS, *FUTURE_SUMMARY, *LATENT, *BRANCHES, *FEEDBACK, *LOGLINEAR, *TABLE_BANDS, *DEPTH_MEMORY)
                     and getattr(self, f.name) < 1]
         if self.loops < 0:
             problems.append("loops must be at least 0")
@@ -364,8 +393,31 @@ class ModelConfig:
         problems += self._grow_problems()
         problems += self._feedback_problems()
         problems += self._band_problems()
+        problems += self._depth_memory_problems()
         if problems:
             raise ValueError("model config: " + "; ".join(problems))
+
+    def _depth_memory_problems(self):
+        """Why depth_memory (DEPTH_MEMORY, depth_memory.py) cannot go with the rest of the config."""
+        if self.depth_memory not in ("none", "delta", "rls"):
+            return [f"depth_memory {self.depth_memory!r}: none, delta or rls"]
+        if self.depth_memory == "none":
+            return [f"{key} is read only with depth_memory delta or rls" for key, off in DEPTH_MEMORY.items()
+                    if key != "depth_memory" and getattr(self, key) != off]
+        problems = []
+        if self.depth_memory_groups < 1 or self.d_model % self.depth_memory_groups:
+            problems.append(f"depth_memory_groups {self.depth_memory_groups} must be at least 1 and divide "
+                            f"d_model {self.d_model}")
+        if self.depth_memory_key_dim < 1 or self.depth_memory_hidden < 1:
+            problems.append("depth_memory_key_dim and depth_memory_hidden must be at least 1")
+        if type(self.depth_memory_forget) is not bool or type(self.depth_memory_weight) is not bool:
+            problems.append("depth_memory_forget and depth_memory_weight must be true or false")
+        if self.residual_streams:
+            problems.append("depth_memory and residual_streams both replace Attention Residuals: leave one out")
+        if self.grow_from is not None:
+            problems.append("grow_from copies the sums of Attention Residuals into the grown layers: leave "
+                            "depth_memory out")
+        return problems
 
     def _future_summary_problems(self):
         """What is wrong in Future Summary Prediction's settings."""
@@ -519,11 +571,16 @@ class ModelConfig:
     @property
     def residual_parts(self) -> tuple:
         """The sublayers of each run of the layers that has sums or streams of its own: every sublayer, or with
-        loop_layers the prelude's (with loop_from), the loop's and the coda's."""
-        L, K, P = self.n_layer, self.looped_layers, self.loop_from
-        if not self.loops or K == L:
+        loop_layers / loop_groups the prelude's (with loop_from), each loop group's and the coda's."""
+        L, K, P, S = self.n_layer, self.looped_layers, self.loop_from, self.loop_groups
+        if not self.loops or (K == L and S == 1):
             return (2 * L,)
-        return tuple(2 * part for part in (P, K, L - P - K) if part)
+        B = K // S
+        parts = [P] if P else []
+        parts += [B] * S
+        if P + K < L:
+            parts.append(L - P - K)
+        return tuple(2 * part for part in parts)
 
     def _latent_problems(self):
         """Why the latent steps (LATENT) cannot go with the rest of the config, one sentence each."""
@@ -661,9 +718,69 @@ class ModelConfig:
                                 "their own pass of the earlier tokens, not Mixture-of-Loops' decoder")
         if self.loops:
             problems += self._reading_problems()
+            problems += self._group_and_adapter_problems()
         problems += self._halt_problems()
         if self.loop_streams and self.loops:
             problems += self._handover_problems()
+        return problems
+
+    def _group_and_adapter_problems(self):
+        """Validation for loop_groups (BRT), loop_lora (Loop Matrix LoRA), and delta_loop (DeltaLoop)."""
+        problems = []
+        if type(self.loop_groups) is not int or self.loop_groups < 1:
+            problems.append("loop_groups must be a whole number at least 1")
+        elif self.loop_groups > 1:
+            K, P, S = self.looped_layers, self.loop_from, self.loop_groups
+            if K % S != 0:
+                problems.append(f"loop_groups {S} must divide the {K} looped layers evenly")
+            else:
+                B = K // S
+                for g in range(S - 1):
+                    end = P + (g + 1) * B
+                    if self.kinds[end] == SPARSE and EXACT in self.kinds[P + g * B:end]:
+                        problems.append(f"loop_groups {S} cuts before sparse layer {end + 1}, whose exact layer "
+                                        f"runs inside group {g + 1}: align group boundaries before window or exact")
+            for name in ("loop_kv", "loop_message", "loop_reads", "loop_halt", "loop_losses", "loop_streams"):
+                if getattr(self, name) != LOOP_RULES[name]:
+                    problems.append(f"loop_groups > 1 cannot be combined with {name}: leave one out")
+        if type(self.loop_lora) is not int or self.loop_lora < 0:
+            problems.append("loop_lora must be 0 (off) or a rank above 0")
+        elif self.loop_lora > 0 and self.loop_kv:
+            problems.append("loop_lora adapts each loop pass, and loop_kv decodes one pass per token: leave one out")
+        if type(self.delta_loop) is not int or self.delta_loop < 0:
+            problems.append("delta_loop must be 0 (off) or a bottleneck rank above 0")
+        elif self.delta_loop > 0 and self.loop_kv:
+            problems.append("delta_loop caches the previous pass pre-W_O state, incompatible with loop_kv: leave one out")
+        if type(self.loop_tbptt) is not int or self.loop_tbptt < 0:
+            problems.append("loop_tbptt must be 0 (full BPTT) or the number of trailing passes with gradients")
+        elif self.loop_tbptt > 0 and self.loop_kv:
+            problems.append("loop_tbptt truncates standard loop passes, incompatible with loop_kv: leave one out")
+        if type(self.loop_last_kv) is not bool:
+            problems.append("loop_last_kv must be true or false")
+        elif self.loop_last_kv and self.loop_kv:
+            problems.append("loop_last_kv shares the final-pass KV cache across standard loop passes, incompatible "
+                            "with loop_kv: leave one out")
+        if self.loop_transition not in ("none", "local"):
+            problems.append(f"loop_transition {self.loop_transition!r}: none or local")
+        elif self.loop_transition == "local":
+            if self.residual_streams or self.depth_memory != "none":
+                problems.append("loop_transition local revises Attention Residuals pass boundaries: leave "
+                                "residual_streams and depth_memory out")
+            for name in ("loop_kv", "loop_streams"):
+                if getattr(self, name):
+                    problems.append(f"loop_transition local cannot be combined with {name}: leave one out")
+            if self.loop_groups > 1:
+                problems.append("loop_transition local applies to one shared loop core: leave loop_groups at 1")
+        if type(self.loop_mixture) is not int or self.loop_mixture < 0 or self.loop_mixture == 1:
+            problems.append("loop_mixture must be 0 (off) or at least 2 (number of trailing passes mixed)")
+        elif self.loop_mixture >= 2:
+            if self.loop_mixture > self.most_passes:
+                problems.append(f"loop_mixture {self.loop_mixture} exceeds the {self.most_passes} passes of the loop")
+            if self.loop_losses is not None:
+                problems.append("loop_mixture mixes trailing passes' probabilities, and loop_losses averages their "
+                                "cross-entropies: leave one out")
+            if self.loop_halt or self.loop_kv or self.loop_groups > 1:
+                problems.append("loop_mixture cannot be combined with loop_halt, loop_kv or loop_groups > 1")
         return problems
 
     def _halt_problems(self):
@@ -760,10 +877,25 @@ class ModelConfig:
     def _feedback_problems(self):
         """Why latent feedback cannot go with the rest of the config, one sentence each."""
         if not self.feedback:
-            return []
+            return [f"{key} is read only with feedback true" for key, off in FEEDBACK.items()
+                    if key != "feedback" and getattr(self, key) != off]
         problems = []
         if type(self.feedback) is not bool:
             problems.append("feedback is true or false")
+        if self.feedback_mode not in ("single", "asymmetric"):
+            problems.append(f"feedback_mode {self.feedback_mode!r}: single or asymmetric")
+        if self.feedback_loss not in ("all", "later"):
+            problems.append(f"feedback_loss {self.feedback_loss!r}: all or later")
+        if self.feedback_mode == "asymmetric":
+            if self.residual_streams:
+                problems.append("feedback_mode asymmetric feeds two initial sources into Attention Residuals: "
+                                "leave residual_streams out")
+            if self.depth_memory != "none":
+                problems.append("feedback_mode asymmetric feeds two initial sources into Attention Residuals: "
+                                "leave depth_memory out")
+            if self.grow_from is not None:
+                problems.append("feedback_mode asymmetric feeds two initial sources into Attention Residuals: "
+                                "leave grow_from out")
         if self.loops or self.loop_kv:
             problems.append("feedback runs the whole stack again for each feedback pass, and a loop's passes would "
                             "run inside each of them: leave loops out")
@@ -878,6 +1010,17 @@ class ModelConfig:
         draws more (loop_draw, loop_schedule)."""
         return max(self.loops + 1, len(self.loop_draw or ()), *(pair[0] for pair in self.loop_schedule or ()))
 
+    def is_looped(self, number: int) -> bool:
+        """Whether layer `number` (from 1) runs inside the loop."""
+        return self.loops > 0 and self.loop_from < number <= self.loop_from + self.looped_layers
+
+    @property
+    def loop_group_ranges(self) -> tuple:
+        """Tuple of 1-indexed range objects for each contiguous loop group (length loop_groups)."""
+        P, K, S = self.loop_from, self.looped_layers, self.loop_groups
+        B = K // S
+        return tuple(range(P + g * B + 1, P + (g + 1) * B + 1) for g in range(S))
+
     @property
     def loop_ends(self) -> tuple:
         """For each sublayer of the loop (the looped layers'), whether it ends
@@ -909,7 +1052,7 @@ class ModelConfig:
         so a model that uses none of them is described as before they
         existed."""
         off = {**LOOP_RULES, **TRANSFER, **MULTIPLIERS, **FUTURE_SUMMARY, **LATENT, **BRANCHES, **FEEDBACK, **LOGLINEAR,
-               **TABLE_BANDS}
+               **TABLE_BANDS, **DEPTH_MEMORY}
         found = {key: value for key, value in asdict(self).items()
                  if (key not in off or value != off[key]) and not (key == "grow_from" and value is None)
                  and not (key == "rebalance" and not value) and not (key == "residual_streams" and value == 0)

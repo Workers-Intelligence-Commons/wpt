@@ -105,12 +105,19 @@ class Reading(Place):
     tokens read. With undoable, it keeps what Rows.undo needs."""
 
     collect = True  # a cache made with routes records them (balancing counts only in training mode)
+    commits = True  # when False (early pass of loop_last_kv), reads prior KV from slot 0 without mutating the cache
 
     def __init__(self, rows, counts, undoable):
         self.rows, self.counts = rows, counts
         self.start = rows.lengths
         self.saved = {} if undoable else None
         self.began = {}  # what each pass's tail or fold held when the reading began
+
+    def shared(self, write: bool):
+        """Returns a Reading sharing pass slot 0: commits to cache only when write is True (loop_last_kv)."""
+        place = self.at(0)
+        place.commits = write
+        return place
 
     def began_with(self, key, item, x):
         """What the tail or fold under key held when the reading began: a
@@ -128,9 +135,10 @@ class Reading(Place):
         if isinstance(item, Tail):  # every step of the tail, those before the text filled
             return item.whole(self.joined(module, name, x), x.shape[1])[:, :item.steps]
         earlier = self.began_with(key, item, x)
-        self.rows.values[key] = item.undo(earlier, x, self.counts)  # the fold after each row's own tokens' changes
-        if self.saved is not None:
-            self.saved[key] = (item, earlier, x)
+        if self.commits:
+            self.rows.values[key] = item.undo(earlier, x, self.counts)  # the fold after each row's own tokens' changes
+            if self.saved is not None:
+                self.saved[key] = (item, earlier, x)
         return earlier
 
     def joined(self, module, name, x):
@@ -141,9 +149,10 @@ class Reading(Place):
         key, item = self.key(module, name), described(module, name)
         earlier = self.began_with(key, item, x).to(x.dtype)  # a tail in the pass's dtype
         table = torch.cat([earlier, x], 1)
-        self.rows.values[key] = item.left(table, earlier.shape[1], self.counts)
-        if self.saved is not None:
-            self.saved[key] = (item, earlier, x)
+        if self.commits:
+            self.rows.values[key] = item.left(table, earlier.shape[1], self.counts)
+            if self.saved is not None:
+                self.saved[key] = (item, earlier, x)
         return table
 
     def everything(self, module, name, new):
@@ -157,6 +166,13 @@ class Reading(Place):
         held = self.rows.values.get(key)
         if held is None:
             held = new.new_zeros(len(first), 0, *new.shape[2:])
+        if not self.commits:
+            out = held[:, :min(need, held.shape[1])].to(new.dtype).clone()
+            if need > out.shape[1]:
+                out = torch.cat([out, new.new_zeros(len(first), need - out.shape[1], *new.shape[2:])], 1)
+            row, j = (torch.arange(new.shape[1], device=new.device)[None] < made[:, None]).nonzero(as_tuple=True)
+            out[row, first[row] + j] = new[row, j]
+            return out
         if need > held.shape[1]:  # room for more: twice as many entries while few, else ROOM more
             grown = max(need, held.shape[1] + min(held.shape[1], ROOM))
             held = torch.cat([held, held.new_zeros(len(first), grown - held.shape[1], *held.shape[2:])], 1)

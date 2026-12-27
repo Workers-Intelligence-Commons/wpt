@@ -75,6 +75,11 @@ class Place:
         place.loop = loop
         return place
 
+    def shared(self, write: bool):
+        """Place sharing slot 0 across passes (loop_last_kv in cache.Reading);
+        outside a generation cache, behaves as the place itself."""
+        return self
+
     def key(self, module, name):
         return id(module), name, self.loop
 

@@ -153,6 +153,22 @@ that way, and which must be set by a rule of their own.
   √(fan_out/fan_in)) then shrinks it as the width grows, where the
   spectral rule assumes both sides grow); and a late drift of some
   experts (−0.07 on average, −0.16 in the last layer), of unknown cause.
+- **Frobenius-sphere projection (MuonH) eliminates hidden-matrix weight
+  decay to first order, but still requires depth scaling and data-scaling
+  LR decay.** Projecting each hidden matrix back onto its initial
+  Frobenius sphere $c_W = \|W_0\|_F$ after normalizing its orthogonalized
+  update to $c_W$ gives $W^+ - W = -\eta \Pi_T(G) + O(\eta^2)$, making
+  weight decay a first-order no-op (**proved**, *Scaling Hypersphere
+  Optimization / HyperP*, 2026, arXiv 2603.28743). Contrary to earlier
+  claims, MuonH is not automatically depth-transferable: without
+  Depth-µP/CompleteP depth scaling, $\eta^*$ drifts from 0.016 at $d=8$
+  to 0.008 at $d=24$. Optimal LR under MuonH obeys the same
+  data-scaling power law $\eta^* \propto D^{-0.32}$ observed for AdamW,
+  and delivers 1.58x compute efficiency with bounded instability metrics
+  up to 13.3B MoE models. `AdamH` on the output head breaks tied
+  input/output vocabulary tables, so tied tables stay in AdamW; `SqrtGate`
+  gives negligible gain (-0.0001 nat at `top_k=4`) when routed outputs
+  are already RMS-normalized. **published, one source**.
 
 ## Evidence
 
@@ -243,6 +259,14 @@ that way, and which must be set by a rule of their own.
   η and 10% on b at a held-out 1.7B model. The two published signs are
   therefore not directly comparable unless the batch rule is held fixed.
   **published, one source**
+- *Scaling Hypersphere Optimization / HyperP* (2026, arXiv 2603.28743,
+  directly audited): MuonH ($\lambda=0$, $\eta^*=0.0155$, val loss 2.475)
+  matches tuned Muon ($\lambda=10^{-3}$, $\eta^*=0.0222$, val loss 2.479);
+  depth sweep $d \in \{8, 12, 16, 20, 24\}$ at 10.4B tokens shows stable
+  $\eta^* \approx 0.014\text{--}0.016$ with Depth-µP vs drift to 0.008
+  without; batch scaling $\eta^* \propto B^{0.558}$; data scaling
+  $\eta^* \propto D^{-0.32}$; 913M to 13.3B MoE models show bounded
+  Z-values and activation outliers.
 
 ## Open
 

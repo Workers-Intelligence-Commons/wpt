@@ -127,8 +127,10 @@ import torch.nn.functional as F
 
 from .attention_taps import NAMES as WEIGHTS, weigh
 from .carry import Entries, State, Tail
+from .delta_loop import DeltaLoop
 from .kernels import exact_attention, forget_only, kernels, sparse_attention
 from .layers import EPS, linear, rescaled, scaled
+from .loop_lora import lora_apply, make_adapters
 from .sequence import WHOLE
 from .taps import tap, wanted
 from . import softpick as picked
@@ -513,7 +515,7 @@ def _plus(made, matching, rows, part):
 class WindowAttention(nn.Module):
     """A window layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, memory=True, mixes=False, number=1, matches=True, retains=True):
+    def __init__(self, config, memory=True, mixes=False, number=1, matches=True, retains=True, looped=False):
         """memory: whether it has a Memory in a loop KV model (the
         multi-token prediction block's has none). retains: whether it reads
         the chunks the model keeps when it has a window memory
@@ -552,6 +554,10 @@ class WindowAttention(nn.Module):
         # g: a learned key per slot of the window memory, starting at zero; None without the memory
         M = getattr(config, "window_memory", 0) if retains else 0
         self.slot_keys = nn.Parameter(torch.zeros(M, c)) if M else None
+        self.delta_loop = DeltaLoop(read, c, config.delta_loop) if looped and getattr(config, "delta_loop", 0) else None
+        self.loop_lora = make_adapters(
+            {"q": (D, H * c), "k": (D, c), "v": (D, c), "gate": (D, read * c), "out": (read * c, D)},
+            config.most_passes, getattr(config, "loop_lora", 0) if looped else 0)
 
     def passes_on(self):
         """The keys and values of its last WINDOW - 1 tokens, side by side;
@@ -563,28 +569,39 @@ class WindowAttention(nn.Module):
         return {"window": Tail(WINDOW - 1), **({} if self.memory is None else {"memory": Tail(WINDOW - 1)}),
                 **({} if self.forget is None else {"forget": Tail(WINDOW - 1)})}
 
-    def queries(self, x, positions, rows=None):
+    def queries(self, x, positions, rows=None, loop=0):
         """rows: the tokens' rows of the vocabulary table (B, T, D), which a
         layer that matches tokens reads too, or None."""
         B, T, _ = x.shape
-        q = _plus(self.q(x), self.matching, rows, "queries")
+        q = _plus(lora_apply(self, "q", x, loop), self.matching, rows, "queries")
         return rotate(self.q_norm(q.view(B, T, self.heads, self.head_dim)), positions, self.q_bias)
 
-    def entries(self, x, positions, first=None, rows=None):
+    def entries(self, x, positions, first=None, rows=None, loop=0):
         """Each token's key and value, side by side (B, T, 2c). first: the
         first layer's values at these tokens, which a layer that mixes
         mixes in. rows: as queries'."""
-        k = _plus(self.k(x), self.matching, rows, "keys")
-        return torch.cat([rotate(self.k_norm(k), positions, self.k_bias), _mixed(self.mix, self.v(x), first)], -1)
+        k = _plus(lora_apply(self, "k", x, loop), self.matching, rows, "keys")
+        return torch.cat([rotate(self.k_norm(k), positions, self.k_bias),
+                          _mixed(self.mix, lora_apply(self, "v", x, loop), first)], -1)
 
-    def output(self, o, x):
+    def output(self, o, x, loop=0, delta_prev=None, return_delta=False):
         """The gated heads o (B, T, H, c), paired when differential,
-        projected back to the width."""
+        projected back to the width (with optional DeltaLoop write control)."""
         if self.differential is not None:
             o = self.differential(o)
-        return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
+        gated = o * torch.sigmoid(lora_apply(self, "gate", x, loop)).view(o.shape)
+        next_p = None
+        if self.delta_loop is not None:
+            flat, next_p = self.delta_loop(gated, delta_prev)
+        else:
+            flat = gated.flatten(2)
+        y = _project(self, flat)
+        if self.loop_lora is not None:
+            y = y + self.loop_lora["out"].delta(flat, loop)
+        return (y, next_p) if return_delta else y
 
-    def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None, retained=None):
+    def forward(self, x, sequence=WHOLE, memory=None, first=None, rows=None, retained=None,
+                loop=0, delta_prev=None, return_delta=False):
         """(B, T, D) -> (B, T, D). retained: the model's decisions of which
         chunks its window memory keeps (window_memory.Retention), which a
         layer with slot keys reads. first: the first layer's values at these
@@ -596,17 +613,18 @@ class WindowAttention(nn.Module):
         1 tokens before, and its own key and value, made of x, in place of its
         own row."""
         positions = sequence.positions(x.shape[1], x.device)
-        entries = self.entries(x, positions, first, rows)
+        entries = self.entries(x, positions, first, rows, loop)
         if memory is None:
             name, made, own = "window", entries, None
         else:  # Loop KV: the Memory's keys and values before, its own at the token
             name, made, own = "memory", self.memory(memory, positions, self.k_bias), entries
         c = self.head_dim
-        q = self.queries(x, positions, rows)
+        q = self.queries(x, positions, rows, loop)
         if getattr(sequence, "steps", 0):  # a latent step (latent.py)
-            return self.output(self._stepped(q, entries, sequence, positions), x)
+            return self.output(self._stepped(q, entries, sequence, positions), x, loop, delta_prev, return_delta)
         if self.slot_keys is not None:
-            return self.output(self._remembered(q, entries, positions, sequence, retained), x)
+            return self.output(self._remembered(q, entries, positions, sequence, retained), x, loop, delta_prev,
+                               return_delta)
         start = sequence.start
         probe = None if self.probe is None else rotate(self.probe(x), positions)  # turned as the queries are
         if (isinstance(start, int) and (start == 0 or start >= WINDOW - 1) and x.is_cuda
@@ -638,7 +656,7 @@ class WindowAttention(nn.Module):
             weigh(self, q, table[..., :c], table.shape[1] - T + torch.arange(T, device=x.device), positions,
                   c ** -0.5, self.sink, WINDOW, own_k=None if own is None else own[..., :c], forget=forget,
                   probe=probe, **self.picking)
-        return self.output(o, x)
+        return self.output(o, x, loop, delta_prev, return_delta)
 
     def _stepped(self, q, entries, sequence, positions):
         """The heads' output at a latent step (latent.py): each query reads
@@ -685,7 +703,7 @@ class WindowAttention(nn.Module):
 class ExactAttention(nn.Module):
     """An exact layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, chooses=True, mixes=False, number=1):
+    def __init__(self, config, chooses=True, mixes=False, number=1, looped=False):
         """chooses: whether sparse layers follow it and read its choice of
         tokens. mixes: whether its values mix in the first layer's
         (ModelConfig.value_residual). number: its layer's."""
@@ -708,6 +726,10 @@ class ExactAttention(nn.Module):
         self.probe = _probe(config, "exact", D, H, c)
         self.picking = _picking(getattr(config, "softpick", False))
         self.forget = _forget(config, "exact", D, H)
+        self.delta_loop = DeltaLoop(read, c, config.delta_loop) if looped and getattr(config, "delta_loop", 0) else None
+        self.loop_lora = make_adapters(
+            {"q": (D, H * c), "k": (D, c), "v": (D, c), "out": (read * c, D)},
+            config.most_passes, getattr(config, "loop_lora", 0) if looped else 0)
 
     def passes_on(self):
         """The key and value of every token, side by side; in a loop KV
@@ -715,7 +737,8 @@ class ExactAttention(nn.Module):
         return {"entries": Entries(), **({} if self.memory is None else {"memory": Entries()}),
                 **({} if self.forget is None else {"forget": Entries()})}
 
-    def forward(self, x, source, sequence=WHOLE, memory=None, first=None, rows=None):
+    def forward(self, x, source, sequence=WHOLE, memory=None, first=None, rows=None,
+                loop=0, delta_prev=None, return_delta=False):
         """x (B, T, D), the queries' input, and source (B, T, D), the keys'
         and values' (first: the first layer's values at these tokens, which
         it mixes in when it mixes) -> (output (B, T, D), (keys, values, chosen)): every
@@ -732,9 +755,9 @@ class ExactAttention(nn.Module):
         B, T, _ = x.shape
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
-        q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
-        k = _plus(self.k(source), self.matching, rows, "keys")
-        new = torch.cat([self.k_norm(k), _mixed(self.mix, self.v(source), first)], -1)
+        q = self.q_norm(_plus(lora_apply(self, "q", x, loop), self.matching, rows, "queries").view(B, T, H, c))
+        k = _plus(lora_apply(self, "k", source, loop), self.matching, rows, "keys")
+        new = torch.cat([self.k_norm(k), _mixed(self.mix, lora_apply(self, "v", source, loop), first)], -1)
         probe = None if self.probe is None else self.probe(x)
         gates = None if self.forget is None else self.forget(x)
         if memory is not None:
@@ -745,7 +768,15 @@ class ExactAttention(nn.Module):
             o, handoff = sequence.outside(self._attend, q, new, positions, None, probe, gates)
         if self.differential is not None:
             o = self.differential(o)
-        return _project(self, o.flatten(2)), handoff
+        next_p = None
+        if self.delta_loop is not None:
+            flat, next_p = self.delta_loop(o, delta_prev)
+        else:
+            flat = o.flatten(2)
+        y = _project(self, flat)
+        if self.loop_lora is not None:
+            y = y + self.loop_lora["out"].delta(flat, loop)
+        return (y, handoff, next_p) if return_delta else (y, handoff)
 
     def _attend(self, sequence, q, new, positions, own=None, probe=None, gates=None):
         """(the attention's output, what the sparse layers read): the work
@@ -780,7 +811,7 @@ class ExactAttention(nn.Module):
 class SparseAttention(nn.Module):
     """A sparse layer's attention (see the module's docstring)."""
 
-    def __init__(self, config, number=1):
+    def __init__(self, config, number=1, looped=False):
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
@@ -796,12 +827,16 @@ class SparseAttention(nn.Module):
         self.probe = _probe(config, "sparse", D, H, c)
         self.picking = _picking(getattr(config, "softpick", False))
         self.forget = _forget(config, "sparse", D, H)
+        self.delta_loop = DeltaLoop(read, c, config.delta_loop) if looped and getattr(config, "delta_loop", 0) else None
+        self.loop_lora = make_adapters(
+            {"q": (D, H * c), "gate": (D, read * c), "out": (read * c, D)},
+            config.most_passes, getattr(config, "loop_lora", 0) if looped else 0)
 
     def passes_on(self):
         """Nothing, or with the forget gate its log f at every token."""
         return {} if self.forget is None else {"forget": Entries()}
 
-    def forward(self, x, handoff, sequence=WHOLE, rows=None):
+    def forward(self, x, handoff, sequence=WHOLE, rows=None, loop=0, delta_prev=None, return_delta=False):
         """x (B, T, D), handoff: what the exact layer before it gave
         (ExactAttention.forward) -> (B, T, D). rows: the tokens' rows of the
         vocabulary table, which its queries read too when the model matches
@@ -809,7 +844,7 @@ class SparseAttention(nn.Module):
         B, T, _ = x.shape
         H, c = self.heads, self.head_dim
         positions = sequence.positions(T, x.device)
-        q = self.q_norm(_plus(self.q(x), self.matching, rows, "queries").view(B, T, H, c))
+        q = self.q_norm(_plus(lora_apply(self, "q", x, loop), self.matching, rows, "queries").view(B, T, H, c))
         probe = None if self.probe is None else self.probe(x)
         gates = None if self.forget is None else self.forget(x)
         if probe is None and gates is None:
@@ -818,7 +853,16 @@ class SparseAttention(nn.Module):
             o, _ = sequence.outside(self._attend, q, handoff, positions, probe, gates)
         if self.differential is not None:
             o = self.differential(o)
-        return _project(self, (o * torch.sigmoid(self.gate(x)).view(o.shape)).flatten(2))
+        gated = o * torch.sigmoid(lora_apply(self, "gate", x, loop)).view(o.shape)
+        next_p = None
+        if self.delta_loop is not None:
+            flat, next_p = self.delta_loop(gated, delta_prev)
+        else:
+            flat = gated.flatten(2)
+        y = _project(self, flat)
+        if self.loop_lora is not None:
+            y = y + self.loop_lora["out"].delta(flat, loop)
+        return (y, next_p) if return_delta else y
 
     def _attend(self, sequence, q, handoff, positions, probe=None, gates=None):
         """(the attention's output, nothing): the work whose shapes follow

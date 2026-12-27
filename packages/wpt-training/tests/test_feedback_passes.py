@@ -106,3 +106,16 @@ def test_feedback_passes_train_whole_windows():
     method = load_step({"step": "read-text", "settings": stages}, PARTS).start_method()
     with pytest.raises(PluginError, match="train whole"):
         parts.check(WPT(ModelConfig(**TINY, feedback=True)), method, [SimpleNamespace(block_size=16)], 8, CPU)
+
+
+def test_periodic_feedback_schedule_and_later_loss_validation(dataset, on_the_cpu):
+    stages = {"stages": [{"block_size": 16, "share": 1}], "tokens_per_update": 32, "prefix_tokens": 96}
+    method = load_step({"step": "read-text", "settings": stages}, PARTS).method.module
+    cycle = [2, 2, 2, 2, 2, 2, 2, 3]
+    assert [method.feedback_passes(cycle, u, "periodic") for u in range(1, 17)] == cycle * 2
+    before, after, events = run(dataset, {"feedback_passes": [2, 3], "feedback_schedule": "periodic"},
+                                feedback=True, feedback_mode="asymmetric", feedback_loss="later")
+    assert not torch.equal(before["feedback.up.weight"], after["feedback.up.weight"])
+    [evaluation] = [values for name, values in events if name == "training.evaluation"]
+    # With feedback_loss="later", validation compares the last supervised pass rather than unsupervised pass 1
+    assert evaluation["val_loss"] == evaluation["val_loss_pass_3"]

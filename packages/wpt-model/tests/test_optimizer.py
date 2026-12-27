@@ -222,9 +222,51 @@ def test_each_matrix_accumulates_the_rate_over_its_norm_and_its_weights_do_not_c
     assert found["weight_rms"] == pytest.approx(p.detach().square().mean().sqrt().item(), rel=1e-5)
 
 
-def test_radial_takes_keep_or_remove_and_its_decay_only_with_remove():
+def test_muonh_keeps_each_matrix_on_its_initial_frobenius_sphere_and_resumes():
+    # MuonH (arXiv 2603.28743, Eq. 2): W+ = c_W (W - lr G_hat) / ||W - lr G_hat||_F with G_hat = c_W O / ||O||_F,
+    # preserving c_W = ||W_0||_F across steps and across state_dict checkpoint resume; zero matrices stay unfrozen
+    torch.manual_seed(0)
+    view = (3, 6, 4)
+    p = torch.nn.Parameter(torch.randn(18, 4))
+    with torch.no_grad():
+        p[12:] = 0  # third head starts at 0: must still move, not freeze
+    init_radii = p.detach().view(view).norm(dim=(1, 2))
+    lr, wd, mu = 0.05, 0.1, 0.95
+    rule = NorMuonAdamW([("w", p, "matrix", view)], lr, wd, mu, radial="sphere")
+    assert rule.param_groups[0]["weight_decay"] == 0.0  # no decay by default on the sphere
+    # Match exact Eq. 2 for 2 steps, then resume into a fresh optimizer for step 3
+    weight = p.detach().clone().view(view)
+    momentum, rows = torch.zeros(view), torch.zeros(view[:2])
+    grads = [torch.randn_like(p) for _ in range(3)]
+    for step, g in enumerate(grads):
+        p.grad = g.clone()
+        grad = g.view(view)
+        momentum = mu * momentum + grad
+        for j in range(view[0]):
+            O = orthogonalize((grad[j] + mu * momentum[j])[None])[0]
+            rows[j] = 0.95 * rows[j] + 0.05 * (O * O).mean(dim=1)
+            O = O / (rows[j].sqrt() + 1e-8)[:, None]
+            if init_radii[j] > 0:
+                g_hat = init_radii[j] * O / O.norm()
+                tilde = weight[j] - lr * g_hat
+                weight[j] = init_radii[j] * tilde / tilde.norm()
+            else:
+                u = 0.18 * math.sqrt(O.numel()) * O / O.norm()
+                weight[j] = weight[j] - lr * u
+        rule.step()
+        if step == 1:
+            saved = rule.state_dict()
+            rule = NorMuonAdamW([("w", p, "matrix", view)], lr, wd, mu, radial="sphere")
+            rule.load_state_dict(saved)
+    torch.testing.assert_close(p.detach(), weight.view(p.shape), atol=1e-5, rtol=1e-5)
+    final_radii = p.detach().view(view).norm(dim=(1, 2))
+    torch.testing.assert_close(final_radii[:2], init_radii[:2], atol=1e-5, rtol=1e-5)
+    assert final_radii[2] > 0  # zero-init matrix moved
+
+
+def test_radial_takes_keep_remove_or_sphere_and_its_decay_not_with_keep():
     p = torch.nn.Parameter(torch.randn(4, 4))
-    with pytest.raises(ValueError, match=r"radial 'tangent': one of keep, remove"):
+    with pytest.raises(ValueError, match=r"radial 'tangent': one of keep, remove, sphere"):
         NorMuonAdamW([("w", p, "matrix", (1, 4, 4))], 0.1, 0.1, radial="tangent")
-    with pytest.raises(ValueError, match=r"radial_decay: only with radial \"remove\""):
+    with pytest.raises(ValueError, match=r"radial_decay: only with radial \"remove\" or \"sphere\""):
         NorMuonAdamW([("w", p, "matrix", (1, 4, 4))], 0.1, 0.1, radial_decay=True)

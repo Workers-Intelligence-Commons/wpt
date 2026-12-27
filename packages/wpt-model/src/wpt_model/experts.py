@@ -184,7 +184,7 @@ class Experts(nn.Module):
     read (ttt.py). pool: an ExpertPool whose experts this layer routes
     among, held by the model, instead of experts of its own."""
 
-    def __init__(self, config, hashed, ttt=False, pool=None):
+    def __init__(self, config, hashed, ttt=False, pool=None, looped=False):
         super().__init__()
         D, L, E, n = config.d_model, config.latent_width, config.expert_width, config.n_experts
         n = pool.n if pool is not None else n
@@ -195,8 +195,10 @@ class Experts(nn.Module):
         self.n = G * n  # every group's experts, group g's from g * per on
         self.slots = n if hashed else n + config.null_experts  # a group's choices: its experts, then its nulls
         S = L // G  # the width of a group's slice of the latent
+        lora = config.loop_lora if looped else 0
         with drawn_as("shared"):
-            self.shared = nn.ModuleList(FeedForward(D, config.shared_width, config.multiplier("shared"), config.rebalance)
+            self.shared = nn.ModuleList(FeedForward(D, config.shared_width, config.multiplier("shared"), config.rebalance,
+                                                    lora, config.most_passes)
                                         for _ in range(SHARED_EXPERTS))
         with drawn_as("ttt"):
             self.ttt = InPlaceTTT(D) if ttt else None
@@ -361,12 +363,16 @@ class Experts(nn.Module):
             mixes, routed_mix = mix.unbind(1)[:SHARED_EXPERTS], mix[:, SHARED_EXPERTS:].reshape(-1, self.mixed)
         if self.ttt is None:
             first, *others = self.shared
-            y = first(flat, mixes[0])
+            y = first(flat, mixes[0], loop=loop)
             for expert, own in zip(others, mixes[1:]):
-                y = y + expert(flat, own)
+                y = y + expert(flat, own, loop=loop)
         else:  # the two down projections as one matrix, which In-Place TTT changes
-            z = torch.cat([expert.hidden(flat, own) for expert, own in zip(self.shared, mixes)], -1)
+            hiddens = [expert.hidden(flat, own, loop=loop) for expert, own in zip(self.shared, mixes)]
+            z = torch.cat(hiddens, -1)
             y = F.linear(z, torch.cat([scaled(expert.down) for expert in self.shared], 1))
+            for expert, h in zip(self.shared, hiddens):
+                if expert.loop_lora is not None:
+                    y = y + expert.loop_lora["down"].delta(h, loop)
             change, _ = sequence.outside(self._changed, z.view(B, T, -1), embedding, ids)
             y = y + change.reshape(-1, D).to(y.dtype)
         if self.capacity < 1:

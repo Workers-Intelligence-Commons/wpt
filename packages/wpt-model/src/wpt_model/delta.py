@@ -45,6 +45,7 @@ import torch.nn.functional as F
 
 from .carry import State
 from .layers import EPS, ShortConv
+from .loop_lora import lora_apply, make_adapters
 from .sequence import WHOLE
 
 CHUNK = 64  # the smallest chunk of the chunkwise form; see chunk_for for a pass's own
@@ -63,7 +64,7 @@ def chunk_for(length: int) -> int:
 
 
 class GatedDeltaNet(nn.Module):
-    def __init__(self, config):
+    def __init__(self, config, looped=False):
         super().__init__()
         D, H, c = config.d_model, config.attention_heads, config.attention_head_dim
         self.heads, self.head_dim = H, c
@@ -76,11 +77,15 @@ class GatedDeltaNet(nn.Module):
         self.norm = nn.RMSNorm(c, eps=EPS)
         self.gate = nn.Linear(D, H * c, bias=False)
         self.out = nn.Linear(H * c, D, bias=False)
+        self.delta_loop = None  # DeltaLoop applies to softmax/attention blocks, not GatedDeltaNet
+        self.loop_lora = make_adapters(
+            {"q": (D, H * c), "k": (D, H * c), "v": (D, H * c), "gate": (D, H * c), "out": (H * c, D)},
+            config.most_passes, config.loop_lora if looped else 0)
 
     def passes_on(self):
         return {"state": State()}
 
-    def forward(self, x, sequence=WHOLE, memory=None, first=None):
+    def forward(self, x, sequence=WHOLE, memory=None, first=None, loop=0):
         """(B, T, D) -> (B, T, D). sequence: where these tokens sit
         (sequence.py). memory and first, a window layer's, are not taken."""
         if memory is not None or first is not None:
@@ -94,9 +99,9 @@ class GatedDeltaNet(nn.Module):
         def heads(y):
             return y.view(B, T, H, c).transpose(1, 2).float()  # (B, H, T, c)
 
-        q = F.normalize(heads(conv(self.q_conv, self.q(x))), dim=-1) * c ** -0.5
-        k = F.normalize(heads(conv(self.k_conv, self.k(x))), dim=-1)
-        v = heads(conv(self.v_conv, self.v(x)))
+        q = F.normalize(heads(conv(self.q_conv, lora_apply(self, "q", x, loop))), dim=-1) * c ** -0.5
+        k = F.normalize(heads(conv(self.k_conv, lora_apply(self, "k", x, loop))), dim=-1)
+        v = heads(conv(self.v_conv, lora_apply(self, "v", x, loop)))
         b = torch.sigmoid(self.b(x).float()).transpose(1, 2)  # (B, H, T)
         g = (-self.a_log.float().exp() * F.softplus(self.a(x).float() + self.a_bias.float())).transpose(1, 2)
         counts = getattr(sequence, "counts", None)  # a cache's reading: row b's first counts[b] tokens are its own
@@ -111,7 +116,7 @@ class GatedDeltaNet(nn.Module):
         o, last = self.mix(x, q, k, v, b, g, state.float(), sequence, counts)
         sequence.before(self, "state", torch.cat([last.reshape(B, 1, -1), count], -1))  # what it leaves
         o = self.norm(o.transpose(1, 2).to(x.dtype))  # (B, T, H, c)
-        return self.out((o * F.silu(self.gate(x)).view(B, T, H, c)).flatten(2))
+        return lora_apply(self, "out", (o * F.silu(lora_apply(self, "gate", x, loop)).view(B, T, H, c)).flatten(2), loop)
 
     def state_size(self):
         """The numbers of the state one row passes on: S, H matrices c x c."""

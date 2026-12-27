@@ -5,6 +5,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .carry import Tail
+from .loop_lora import lora_apply, make_adapters
 
 EPS = 1e-6
 CONV_KERNEL = 4
@@ -179,24 +180,30 @@ class FeedForward(nn.Module):
     their own (gate_scale, up_scale), which only rebalancing changes
     (rebalance.py)."""
 
-    def __init__(self, width, hidden, multipliers=None, rebalance=False):
+    def __init__(self, width, hidden, multipliers=None, rebalance=False, loop_lora=0, loop_passes=1):
         super().__init__()
         self.gate = linear(width, hidden, multipliers)
         self.up = linear(width, hidden, multipliers)
         self.down = linear(hidden, width, multipliers)
+        self.loop_lora = make_adapters({"gate": (width, hidden), "up": (width, hidden), "down": (hidden, width)},
+                                       loop_passes, loop_lora)
         for name in ("gate_scale", "up_scale"):
             self.register_buffer(name, torch.ones(hidden) if rebalance else None)
 
-    def hidden(self, x, mix=None):
+    def hidden(self, x, mix=None, loop=0):
         """The hidden units' outputs, before the down projection. mix: each
         token's weights of the activations it mixes (glu), or None."""
         if self.gate_scale is None:
-            return glu(self.gate(x), self.up(x), mix)
-        return glu(F.linear(x, rescaled(scaled(self.gate), self.gate_scale, 0)),
-                   F.linear(x, rescaled(scaled(self.up), self.up_scale, 0)), mix)
+            return glu(lora_apply(self, "gate", x, loop), lora_apply(self, "up", x, loop), mix)
+        g = F.linear(x, rescaled(scaled(self.gate), self.gate_scale, 0))
+        u = F.linear(x, rescaled(scaled(self.up), self.up_scale, 0))
+        if self.loop_lora is not None:
+            g = g + self.loop_lora["gate"].delta(x, loop)
+            u = u + self.loop_lora["up"].delta(x, loop)
+        return glu(g, u, mix)
 
-    def forward(self, x, mix=None):
-        return self.down(self.hidden(x, mix))
+    def forward(self, x, mix=None, loop=0):
+        return lora_apply(self, "down", self.hidden(x, mix, loop), loop)
 
 
 def expert_forward(x, w_gate, w_up, w_down, mix=None):

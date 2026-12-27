@@ -110,17 +110,22 @@ class Sources:
 
     def __init__(self, residuals, embedding, compiled=False):
         self.compiled = compiled
-        self.dtype = compute_dtype(embedding)
+        initial = embedding if isinstance(embedding, (tuple, list)) else (embedding,)
+        first = initial[0]
+        self.dtype = compute_dtype(first)
         self.residuals = residuals
-        self.values = embedding.new_empty((residuals.groups + 1, *embedding.shape), dtype=self.dtype)
-        self.scales = embedding.new_empty((residuals.groups + 1, *embedding.shape[:-1]), dtype=torch.float32)
+        self.initial_count = len(initial)
+        self.values = first.new_empty((residuals.groups + len(initial), *first.shape), dtype=self.dtype)
+        self.scales = first.new_empty((residuals.groups + len(initial), *first.shape[:-1]), dtype=torch.float32)
         self.added = []    # a stand-in for each complete source, which carries its gradient (_Add)
-        counts = [1 + sum(residuals.ends[:j]) for j in range(1, len(residuals.ends) + 1)]  # each sum's sources
+        counts = [len(initial) + sum(residuals.ends[:j]) for j in range(1, len(residuals.ends) + 1)]  # each sum's sources
         self.gradients = _Gradients(self.values, self.scales, counts)
         self.partial = None  # the sum of the current group's outputs so far
         self.edited = False  # whether a sublayer was skipped or run again (edits.py): its sums run as written
-        self.embedding = embedding.to(self.dtype)
-        self.add(self.embedding)
+        cast = [s.to(self.dtype) for s in initial]
+        self.embedding = cast[0] if len(cast) == 1 else sum(cast) / len(cast)
+        for s in cast:
+            self.add(s)
 
     def add(self, value):
         """value (B, T, D) becomes the next complete source."""
@@ -173,6 +178,21 @@ class Sources:
             last = self.values[len(self.added) - 1]
             last.add_(out)
             self.scales[len(self.added) - 1] = _inverse_rms(last)
+
+    def revise(self, g, u):
+        """HelixLoop Local (arXiv 2612.24497, Eq. 2a): retroactively updates
+        non-initial complete sources written during this pass as
+        B'_j = g * B_j + 1[j=last] * u and refreshes their inverse RMS scales."""
+        start, end = self.initial_count, len(self.added)
+        if end <= start:
+            return
+        g_cast, u_cast = g.to(self.dtype), u.to(self.dtype)
+        for idx in range(start, end):
+            updated = self.values[idx] * g_cast
+            if idx == end - 1:
+                updated = updated + u_cast
+            self.values[idx].copy_(updated)
+            self.scales[idx] = _inverse_rms(self.values[idx])
 
     def end(self):
         """The output head's input, over every group."""
