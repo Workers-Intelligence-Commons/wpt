@@ -112,6 +112,43 @@ A change belongs to one of two kinds, and each kind has its own proof.
   fit the hypothesis without testing it. **measured here**, one run of
   each (cobaye 96 on 107M tokens, `cobaye-0216` and `0220`).
 
+- **Recomputing can cost more speed than the memory it saves when the
+  stage would otherwise keep every activation in shorter passes and record
+  CUDA graphs.** At width 1024, 26 layers, 32 routed experts top 4, a
+  262,144-token batch per process, a window of 128 tokens: the automatic
+  memory rule recomputes with 16 windows per pass (16 passes), taking 8.16 s
+  per update; keeping every activation with 8 windows per pass (32 passes)
+  took 6.58 s, and letting the GPU order sums (`--no-repeat`) took 5.90 s.
+  At 8,192 tokens the automatic rule kept every activation with 16,384-token
+  passes (16 passes, CUDA graphs active); `--no-repeat` took 7.10 s against
+  7.69 s. **measured here**, one run of each on one H100 80GB. Ratio: keeping
+  activations in nicer-sized passes beat recomputing by 19 %, and unordered
+  sums added 8–10 %; the stages that recompute lose the recorded CUDA graphs
+  and therefore pay launch overhead on every kernel. Regime: window short
+  against the width uses recompute only because the whole batch is too big
+  for one pass, not because the memory is forced.
+- **The pass memory a segment needs grows with the whole window, not only
+  with the segment's tokens.** At width 1024, 26 layers, 262,144-token batch
+  per process and segment length 32,768 tokens, a window of 65,536 tokens
+  reached 66.4 GiB allocated / 70.2 GiB reserved and a window of 262,144
+  tokens 73.8 / 77.7 GiB, against the ~50 GiB the probe foresaw for the
+  segment. The probe measures a segment as a pass of its own tokens and does
+  not include what consecutive segments hand on, which grows with the full
+  window. At 262,144 tokens the automatic rule therefore proposed segments
+  of ~52,000 tokens that ran out of memory and stepped down by 128 tokens
+  per trial. **measured here**, one run of each; force a smaller segment
+  when a window is many times the segment.
+- **At long windows, exact attention's choice and kernels, copies/fills,
+  and kernel-launch overhead dominate.** At window 262,144 tokens with
+  segments of 32,768, one update (35 s) spent on the GPU about 57 % on the
+  exact-attention choice/forward/backward kernels, 11 % on sparse backward,
+  13 % on copies/fills, and the CPU spent 28 s in `Command Buffer Full`
+  across 270,636 kernel launches because a recomputing stage does not record
+  its CUDA graphs. At 65,536 tokens with the same segment, the split was
+  sparse backward 17 %, copies 12 %, exact attention 10 %, fills 8 %, exact
+  choice 8 %. **measured here**, one run each, width 1024, 26 layers, 15k
+  vocabulary; ratios are what carry, durations belong to that H100.
+
 ## Evidence
 
 - The mixture head (cobaye 96, width 96, 16,384 entries, 4 facets, orders
@@ -146,6 +183,23 @@ A change belongs to one of two kinds, and each kind has its own proof.
 - One order of 2.9M parameters, trained twice with one seed, one code and
   one GPU, saved models whose tensors are all equal bit for bit
   ([run-to-run-spread.md](run-to-run-spread.md)).
+
+- H100 80GB SXM profile of the width-1024 26-layer `pocket` shape (old
+  16,384 vocabulary, old corpus, 262,144 tokens per process = one rank of 4
+  DDP, one update, torch profiler): window 128 recompute 16,384-token passes
+  8.16 s clean (12.45 s profiled; peak 31.2/35.5 GiB), `--no-recompute`
+  6.58 s, `--no-recompute --no-repeat` 5.90 s; window 8,192 all-kept
+  16,384-token passes 7.69 s (peak 47.2/70.5 GiB), `--no-repeat` 7.10 s,
+  `--recompute --recompute-from 16384 --no-repeat` 7.14 s; window 65,536
+  segment 32,768 recompute 20.55 s (peak 66.4/70.2 GiB, 4 learn passes
+  ~4.95 s); window 262,144 segment 32,768 recompute 35.03 s (peak
+  73.8/77.7 GiB, CPU `Command Buffer Full` 28.4 s, 270,636 launches);
+  automatic segment choice at 262,144 proposed ~52k tokens, OOMs and
+  descends 128 tokens at a time (11 trials in ~4 min). Files in
+  `runs/h100-prof/`; VPU/CPU profile, machine H100 80GB HBM3, torch
+  2.14.1+cu130, triton 3.8.0, Triton kernels, compile on. One run each, one
+  seed; final 65,536-token vocabulary raises the head and MTP work by about
+  21 % relative to the 16,384 test vocabulary.
 
 ## Open
 
