@@ -32,7 +32,8 @@ Sherman-Morrison (Eqs. 7 and 8):
     P_l = (P_{l-1} - kappa_l k_bar^T P_{l-1}) / lambda_l
 
 All memory recurrence math runs in FP32 for numerical stability; the residual
-stream and sublayer inputs stay in the pass's compute dtype.
+stream and sublayer inputs stay in the pass's compute dtype. In a compiled
+pass the memory updates and reads run through torch.compile.
 """
 
 import math
@@ -42,6 +43,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .layers import EPS, compute_dtype
+from .residuals import _through_compile
 
 MODES = ("none", "delta", "rls")
 FORGET_INIT = math.log(0.99 / 0.01)  # sigmoid(logit) = 0.99 at initialization
@@ -132,16 +134,18 @@ class DepthMemory(nn.Module):
 
     def start(self, embedding, compiled=False):
         """Starts one pass from embedding (B, T, D), writing v_0 = embedding
-        into M_-1 = 0 (and P_-1 = I in rls mode)."""
-        return MemorySources(self, embedding)
+        into M_-1 = 0 (and P_-1 = I in rls mode). compiled: the memory updates
+        and reads run through torch.compile."""
+        return MemorySources(self, embedding, compiled)
 
 
 class MemorySources:
     """The state of one pass through DepthMemory, matching residuals.Sources:
     input(j), output(j, out), skip(j, h), again(j, out, opening), end()."""
 
-    def __init__(self, memory: DepthMemory, embedding: torch.Tensor):
+    def __init__(self, memory: DepthMemory, embedding: torch.Tensor, compiled: bool = False):
         self.memory = memory
+        self.compiled = compiled
         self.dtype = compute_dtype(embedding)
         self.x = embedding.to(self.dtype)
         B, T, _ = embedding.shape
@@ -154,41 +158,25 @@ class MemorySources:
             self.P = None
         self._write(0, self.x)
 
+    def _run(self, function):
+        return _through_compile(function) if self.compiled else function
+
     def _write(self, step: int, value: torch.Tensor):
         G, Dv = self.memory.groups, self.memory.value_dim
         with torch.autocast(self.x.device.type, enabled=False):
             k, omega, lam = self.memory.writes[step](self.x.to(self.memory.writes[step].down.weight.dtype))
             v = value.float().unflatten(-1, (G, Dv))
             if self.memory.mode == "delta":
-                pred = torch.einsum("btgvk,btgk->btgv", self.M, k)
-                err = v - pred
-                if omega is not None:
-                    err = err * omega.unsqueeze(-1)
-                M_prev = self.M if lam is None else self.M * lam.view(1, 1, G, 1, 1)
-                self.M = M_prev + err.unsqueeze(-1) * k.unsqueeze(-2)
+                self.M = self._run(_delta_update)(self.M, v, k, omega, lam)
             else:
-                if omega is not None:
-                    root = omega.clamp_min(1e-12).sqrt()
-                    k_bar = k * root.unsqueeze(-1)
-                    v_bar = v * root.unsqueeze(-1)
-                else:
-                    k_bar, v_bar = k, v
-                p = torch.einsum("btgij,btgj->btgi", self.P, k_bar)
-                lam_v = 1.0 if lam is None else lam.view(1, 1, G)
-                denom = (lam_v + (k_bar * p).sum(-1)).clamp_min(1e-6)
-                kappa = p / denom.unsqueeze(-1)
-                u = v_bar - torch.einsum("btgvk,btgk->btgv", self.M, k_bar)
-                self.M = self.M + u.unsqueeze(-1) * kappa.unsqueeze(-2)
-                P_next = self.P - kappa.unsqueeze(-1) * p.unsqueeze(-2)
-                self.P = P_next if lam is None else P_next / lam.view(1, 1, G, 1, 1)
+                self.M, self.P = self._run(_rls_update)(self.M, self.P, v, k, omega, lam)
 
     def input(self, j: int) -> torch.Tensor:
         """Read for sublayer j (or the output head when j == sublayers)."""
         cell = self.memory.reads[j]
         with torch.autocast(self.x.device.type, enabled=False):
             q_tilde = cell(self.x.to(cell.down.weight.dtype))
-            read = torch.einsum("btgvk,btgk->btgv", self.M, q_tilde).flatten(-2)
-            return (self.x.float() + read).to(self.dtype)
+            return self._run(_memory_read)(self.x, self.M, q_tilde)
 
     def output(self, j: int, out: torch.Tensor):
         """Updates the residual stream with sublayer j's output and writes it
@@ -218,3 +206,38 @@ class MemorySources:
     def end(self) -> torch.Tensor:
         """The output head's input, after the final read."""
         return self.input(self.memory.sublayers)
+
+
+def _delta_update(M, v, k, omega, lam):
+    """Mode "delta" memory update in FP32: M_l = lam M_{l-1} + omega (v - M_{l-1} k) k^T."""
+    pred = torch.einsum("btgvk,btgk->btgv", M, k)
+    err = v - pred
+    if omega is not None:
+        err = err * omega.unsqueeze(-1)
+    M_prev = M if lam is None else M * lam.view(1, 1, -1, 1, 1)
+    return M_prev + err.unsqueeze(-1) * k.unsqueeze(-2)
+
+
+def _rls_update(M, P, v, k, omega, lam):
+    """Mode "rls" Sherman-Morrison update in FP32 (Eqs. 7 and 8)."""
+    if omega is not None:
+        root = omega.clamp_min(1e-12).sqrt()
+        k_bar = k * root.unsqueeze(-1)
+        v_bar = v * root.unsqueeze(-1)
+    else:
+        k_bar, v_bar = k, v
+    p = torch.einsum("btgij,btgj->btgi", P, k_bar)
+    lam_v = 1.0 if lam is None else lam.view(1, 1, -1)
+    denom = (lam_v + (k_bar * p).sum(-1)).clamp_min(1e-6)
+    kappa = p / denom.unsqueeze(-1)
+    u = v_bar - torch.einsum("btgvk,btgk->btgv", M, k_bar)
+    M_next = M + u.unsqueeze(-1) * kappa.unsqueeze(-2)
+    P_next = P - kappa.unsqueeze(-1) * p.unsqueeze(-2)
+    P_next = P_next if lam is None else P_next / lam.view(1, 1, -1, 1, 1)
+    return M_next, P_next
+
+
+def _memory_read(x, M, q_tilde):
+    """x + M q_tilde in FP32, returned in x's compute dtype."""
+    read = torch.einsum("btgvk,btgk->btgv", M, q_tilde).flatten(-2)
+    return (x.float() + read).to(x.dtype)
