@@ -1071,3 +1071,23 @@ print(" Lambda  gpu_8x_h100  208     1800      H100:8   47.60")
     (bin_folder / "sky").write_text(f"#!{sys.executable}\nprint('no plan')\n")
     with pytest.raises(RentalError, match="gave no price"):
         SkyPilot(settings, tmp_path).price(False)
+
+
+def test_skypilot_streams_rent_and_stop_output_to_stdout(tmp_path, capsys):
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    (bin_folder / "sky").write_text(f"""#!{sys.executable}
+import sys
+cmd = sys.argv[1]
+print(f"sky {{cmd}} line 1")
+print(f"sky {{cmd}} line 2", file=sys.stderr)
+""", encoding="utf-8")
+    (bin_folder / "sky").chmod(0o755)
+    settings = {**os.environ, "PATH": f"{bin_folder}{os.pathsep}{os.environ['PATH']}", "WPT_RENTAL_GPUS": "L40S:1"}
+    sky = SkyPilot(settings, tmp_path)
+    sky.rent("wpt-test", "secret-token", False)
+    sky.stop("wpt-test")
+    out = capsys.readouterr().out
+    assert "sky launch line 1" in out and "sky launch line 2" in out
+    assert "sky down line 1" in out and "sky down line 2" in out
+    assert "secret-token" not in out

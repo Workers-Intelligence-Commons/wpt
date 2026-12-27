@@ -38,6 +38,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -98,14 +99,27 @@ class SkyPilot(Provider):
     POLL = 10.0  # seconds between two looks at a rented worker that does not listen yet
     cluster = True
 
-    def _sky(self, *arguments, extra=None) -> subprocess.CompletedProcess:
+    def _sky(self, *arguments, extra=None, stream=False) -> subprocess.CompletedProcess:
         sky = shutil.which("sky", path=self.settings.get("PATH"))
         if sky is None:
             raise RentalError("sky is not installed (or not on the search path): SkyPilot rents the gpu workers "
                               "(WPT_RENTAL_PROVIDER=skypilot); the manager's image installs it")
         runpod_config(self.settings)
-        return subprocess.run([sky, *arguments], cwd=self.root, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=environment(self.settings, extra))
+        cmd = [sky, *arguments]
+        env = environment(self.settings, extra)
+        if not stream:
+            return subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", env=env)
+        lines = []
+        with subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace", bufsize=1, env=env) as process:
+            assert process.stdout is not None
+            for line in process.stdout:
+                lines.append(line)
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            code = process.wait()
+        return subprocess.CompletedProcess(cmd, code, "".join(lines), "")
 
     def _gpus(self) -> str:
         gpus = self.settings.get("WPT_RENTAL_GPUS")
@@ -129,7 +143,7 @@ class SkyPilot(Provider):
         cluster = ["--num-nodes", str(count), "--env", f"WPT_WORKER_PLACE={name}"] if count > 1 else []
         done = self._sky("launch", "-c", name, "-y", "-d", "--down", "--gpus", gpus, *cluster,
                          *(["--use-spot"] if interruptible else []), "--env", "WPT_WORKER_TOKEN", *passed, str(TASK),
-                         extra={"WPT_WORKER_TOKEN": token})
+                         extra={"WPT_WORKER_TOKEN": token}, stream=True)
         if done.returncode:
             raise RentalError(f"sky launch {name} failed (exit code {done.returncode}): {_last(done)}")
 
@@ -140,7 +154,7 @@ class SkyPilot(Provider):
         return self._until(name, lambda: self._cluster(name, count), watch)
 
     def stop(self, name):
-        done = self._sky("down", "-y", name)
+        done = self._sky("down", "-y", name, stream=True)
         if done.returncode and not GONE.search(done.stdout + done.stderr):
             raise RentalError(f"sky down {name} failed (exit code {done.returncode}): {_last(done)}")
 

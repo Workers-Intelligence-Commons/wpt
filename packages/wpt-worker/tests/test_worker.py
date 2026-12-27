@@ -456,3 +456,21 @@ def test_every_built_in_training_part_loads_where_the_tokenizer_cannot_be_import
     monkeypatch.setattr(sys, "meta_path", [NoTokenizer(), *sys.meta_path])
     for name in plugins.built_in(kind):
         plugins._load(kind, name, needs=())
+
+
+def test_session_run_streamed_relays_lines_to_manager_and_console(capsys):
+    from types import SimpleNamespace
+    from wpt_worker.server import Session
+
+    sent = []
+    session = Session.__new__(Session)
+    session.server = SimpleNamespace(settings=SimpleNamespace(local=False))
+    session._send = lambda header, body=b"": sent.append(header)
+
+    session._run_streamed([sys.executable, "-c", "import sys; print('step 1'); print('warn 2', file=sys.stderr)"])
+    assert "step 1\n" in capsys.readouterr().out
+    relayed = "".join(item["text"] for item in sent if item.get("kind") == "print")
+    assert "step 1" in relayed and "warn 2" in relayed
+
+    with pytest.raises(subprocess.CalledProcessError):
+        session._run_streamed([sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"])

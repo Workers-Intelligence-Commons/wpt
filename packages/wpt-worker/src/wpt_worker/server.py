@@ -359,6 +359,7 @@ class Session:
         python = self._environment(checkout) if self.server.settings.install else sys.executable
         paths = [str(src) for root in SOURCES for src in sorted((checkout / root).glob("*/src"))]
         environ = {**os.environ, "PYTHONPATH": python_path(paths), "PYTHONSAFEPATH": "1",
+                   "PYTHONUNBUFFERED": "1",
                    "WPT_WORKER_JOB": f"127.0.0.1:{self.jobs.getsockname()[1]}", "WPT_WORKER_JOB_KEY": self.job_key,
                    "WPT_WORKER_SPEC": str(work / "spec.json"), "WPT_WORKER_WORK": str(work),
                    # a local worker's output is a pipe the manager does not read past the key line
@@ -372,6 +373,27 @@ class Session:
     def _job_stop(self, header, body):
         self._stop_job(wait=False)
 
+    def _run_streamed(self, command, **kwargs) -> None:
+        """Run command, streaming every output line to the manager and, when
+        this worker is not local, to this worker's own console as well."""
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace", bufsize=1, **kwargs) as process:
+            assert process.stdout is not None
+            for line in process.stdout:
+                if not self.server.settings.local:
+                    try:
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
+                    except Exception:
+                        pass
+                try:
+                    self._send({"kind": "print", "stream": "out", "text": line})
+                except OSError:
+                    pass
+            code = process.wait()
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
     def _environment(self, checkout) -> str:
         """The Python of the folder's own environment, with the libraries
         the checkout's uv.lock names for the job and the PyTorch build of
@@ -383,7 +405,7 @@ class Session:
         venv = self.server.folder / "venv"
         python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if not python.exists():
-            subprocess.run([uv, "venv", "--python", "3.14", str(venv)], check=True)
+            self._run_streamed([uv, "venv", "--python", "3.14", str(venv)])
         requirements = self.server.folder / "requirements.txt"
         # the job's libraries, then the PyTorch build with the indexes it comes from
         exported = [subprocess.run([uv, "export", "--frozen", "--no-emit-workspace", "--no-hashes", "--no-header",
@@ -392,8 +414,8 @@ class Session:
                                       ["--only-group", self.server.settings.torch, "--emit-index-url"])]
         requirements.write_text("\n".join(exported), encoding="utf-8")
         # a build such as torch==2.14.1+cu130 is on its own index only: every index is searched for it
-        subprocess.run([uv, "pip", "install", "--python", str(python), "--index-strategy", "unsafe-best-match",
-                        "-r", str(requirements)], check=True)
+        self._run_streamed([uv, "pip", "install", "--python", str(python), "--index-strategy", "unsafe-best-match",
+                            "-r", str(requirements)])
         return str(python)
 
     def _stop_job(self, wait):
