@@ -1,5 +1,5 @@
 {
-  "note": "Sizes of one shape, to be compared on bits per byte of one held-out part and on texts outside the corpus: 26 layers (five window layers on each side of an exact layer, then three groups of one exact layer and four sparse layers; window layers 2 to 5 and 7 to 10 are Gated DeltaNets), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, Attention Residuals in its full form (two sources per layer), In-Place TTT in every sixth layer, one vocabulary table, parametrization complete at base width 256 and base depth 26 with no depth scale, no loops and no Engram memory, a vocabulary of 65,536 tokens cut by classes and learned on the snapshot from a sample of 10 billion bytes. Every size reads the start of one corpus, 80,000,057,344 tokens of plain text twice, through twelve stages of windows from 128 to 262,144 tokens, each stage an equal share of the compute, in updates of 1,048,576 tokens; the by-part optimizer runs at rate 0.002 with weight decay 0.1, a linear schedule decaying from half and warm-up 4%, and the multi-token prediction's late weight from 0.8 of the updates. The seed is 1337; the drafter is the family's own.",
+  "note": "Sizes of one shape, to be compared on bits per byte of one held-out part and on texts outside the corpus: 26 layers (five window layers on each side of an exact layer, then three groups of one exact layer and four sparse layers; window layers 2 to 5 and 7 to 10 are Gated DeltaNets), heads of 128, 32 routed experts with top 4, the expert and latent widths half the width and the shared width the width, Attention Residuals in its full form (two sources per layer), In-Place TTT in every sixth layer, one vocabulary table, parametrization complete at base width 256 and base depth 26 with no depth scale, no loops and no Engram memory, a vocabulary of 65,536 tokens cut by classes and learned on the snapshot from a sample of 10 billion bytes. Every size reads the start of one corpus, 80,000,057,344 tokens of plain text twice, through twelve stages of windows from 128 to 262,144 tokens, each stage an equal share of the compute, in updates of 1,048,576 tokens; the by-part optimizer runs at each size's rate (0.00154 at 704, 0.00196 at 1024) with weight decay 0.1, a linear schedule decaying from half and warm-up 4%, and the multi-token prediction's late weight from 0.8 of the updates. The seed is 1337; the drafter is the family's own.",
   "data": {
     "depot": "https://depot.workers-intelligence-commons.org",
     "snapshot": "2026-12-26T03-22-16Z",
@@ -48,7 +48,6 @@
       "optimizer": {
         "name": "by-part",
         "settings": {
-          "lr": 0.002,
           "weight_decay": 0.1,
           "schedule": "linear",
           "decay_from": 0.5,
@@ -132,7 +131,8 @@
       "model.expert_width",
       "model.latent_width",
       "model.shared_width",
-      "data.total_tokens"
+      "data.total_tokens",
+      "steps.1.optimizer.settings.lr"
     ],
     "rows": [
       [
@@ -142,7 +142,8 @@
         352,
         352,
         704,
-        80000057344
+        80000057344,
+        0.00154
       ],
       [
         "1024",
@@ -151,7 +152,8 @@
         512,
         512,
         1024,
-        80000057344
+        80000057344,
+        0.00196
       ]
     ]
   }

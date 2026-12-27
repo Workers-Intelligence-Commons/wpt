@@ -306,11 +306,14 @@ def test_the_families_of_the_repository_pass_the_check_and_name_their_sizes_as_t
     assert repo.names("family") == ["cobaye", "coherent", "pocket", "test"]
     pocket = repo.family("pocket")
     assert family.sizes(pocket) == ["704", "1024"]
-    for size in family.sizes(pocket):
+    for size, rate in (("704", 0.00154), ("1024", 0.00196)):
         order = repo.model_order(f"pocket:{size}")
         assert order["model"]["d_model"] == int(size) and order["data"]["total_tokens"] == 80000057344
-    assert json.dumps(repo.model_order("pocket:1024")["steps"]) == json.dumps(
-        [{**pocket["steps"][0], "settings": {**pocket["steps"][0]["settings"], "prefix_tokens": 80000057344}}])
+        assert order["steps"][0]["optimizer"]["settings"]["lr"] == rate
+        common = {**pocket["steps"][0], "optimizer": {**pocket["steps"][0]["optimizer"],
+                  "settings": {**pocket["steps"][0]["optimizer"]["settings"], "lr": rate}}}
+        assert json.dumps(order["steps"]) == json.dumps(
+            [{**common, "settings": {**common["settings"], "prefix_tokens": 80000057344}}])
 
 
 def test_a_family_s_sizes_may_each_start_from_a_model_of_their_own(orders):

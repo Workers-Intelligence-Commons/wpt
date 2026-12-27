@@ -52,6 +52,22 @@ that way, and which must be set by a rule of their own.
   it. **published, agreed**, two sources (arXiv 2508.09752, 2601.20205).
   A shared expert is in neither; as a dense hidden layer it should
   follow the hidden rule. **hypothesis**
+- **Under CompleteP with Kimi-scaled Muon, the width rule decides
+  transfer at short horizons.** Tarlton (arXiv 2612.32809, 2026): with
+  the Muon-paper hidden rate `1/m`, the optimum drifts +0.03 octaves per
+  width doubling at 1k steps (widths 128-1024), while the spectral
+  `1/sqrt(m)` rule drifts -0.35; from 8k-11k steps the spectral rule
+  catches up and is slightly ahead within seed noise. CompleteP's
+  `alpha=1` with no depth factor on Muon's rate transfers from depth 4
+  to 32; a 2-layer proxy sits about half an octave low. The optimal rate
+  falls about 0.86 octaves per doubling of steps early on and more
+  slowly later, fitted by `log2(lr*) = a + b t + q t^2 + (d + s t) log2 m`
+  with `t = log2(steps/1000)`, `m = width/128` and coefficients
+  `(b,q,d,s) = (-1.02, 0.049, 0.05, 0.015)` for the `1/m` rule and
+  `(-1.13, 0.071, -0.35, 0.096)` for the spectral rule. This is 1,242
+  GPT-style models of 1.5M-59M parameters on FineWeb-edu; the law's
+  out-of-domain test on credit-card transactions held in 3 of 8
+  registered predictions. **published, one source**.
 - **What no parametrization carries.** The best rate falls with the
   tokens read: about D^(−0.32) at a fixed size from 760M, more steeply
   at small sizes (D^(−0.70) at 50M), and µP does not remove it.
@@ -188,6 +204,22 @@ that way, and which must be set by a rule of their own.
 - *MiniCPM* (2024, arXiv 2404.06395). Tuned at 9M on 10 tokens per
   parameter; the best rate stayed near 0.01 from 40M to 0.5B and held at
   2.1B. **unchecked**: its depth multiplier's form.
+- Ajroldi et al., "Deriving Scaling Laws for OpenEuroLLM Models: Learning
+  Rate, Batch Size and Loss" (2026, arXiv 2608.28308): 47.6M-1.71B dense
+  GPT-style models, Nemotron-CC, AdamW with WSD, up to 300B tokens. It
+  distinguishes jointly optimal LR/batch (η rises with D, as Step Law)
+  from optimal LR at fixed batch (η falls with D, as Bjorck et al.),
+  fitting both and validating at a held-out 1.7B model.
+- Tarlton, "Hyperparameter Transfer for Muon under CompleteP: Width,
+  Depth, and Training Length at Small Scale" (2026, arXiv 2612.32809):
+  1,242 runs, 1.5M-59M parameters, width 128-1024, depth 2-32, 1k-11k
+  steps, FineWeb-edu, Kimi-scaled Muon plus AdamW under CompleteP. The
+  optimal log2 base rate at width 128 falls from -5.35 at 1k steps to
+  -7.29 at 4k, -7.93 at 8k and -8.37 at 11k; width drift +0.03 octaves
+  per doubling for the `1/m` rule at 1k and -0.35 for the spectral rule,
+  the latter rising to -0.11 at 4k. Depth 4 to 32 transfers under
+  `alpha=1` with no depth factor. Tuned NorMuon beats Muon by about 0.01
+  nats at depths 8-16 but not 4.
 - The coordinate checks (`scripts/coordinate_check.py`,
   processor): the cobaye shape (NorMuon on matrices,
   AdamW on vectors, rate 0.032, 32 routed experts with 4 per token,
@@ -199,6 +231,18 @@ that way, and which must be set by a rule of their own.
   they have not been compared with the papers' text. Two sources that bear
   on this question are not read for it: Essential AI's µP with Muon (arXiv
   2505.02222) and the Attention Residuals paper (arXiv 2603.15031).
+
+- **Whether the optimal rate rises or falls with tokens depends on whether
+  the batch is tuned with it.** OpenEuroLLM (Ajroldi et al., 2026,
+  arXiv 2608.28308) fits dense AdamW models of 47.6M-1.71B parameters on
+  Nemotron-CC with WSD: jointly optimal `η* = 0.371396 N^-0.417 D^0.0862`
+  and `b* = 9.9e-5 N^0.145 D^0.460` (positive exponent on D, like Step
+  Law), but at a fixed batch size,
+  `log η* = -6.60 + 0.80 log b - 0.53 log N - 0.24 log D - 0.06 log N log D + 0.08 log D log b`
+  (negative exponent on D, like Bjorck et al.); they report MAPE 28% on
+  η and 10% on b at a held-out 1.7B model. The two published signs are
+  therefore not directly comparable unless the batch rule is held fixed.
+  **published, one source**
 
 ## Open
 

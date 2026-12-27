@@ -38,6 +38,31 @@ larger models use, and how it moves with the size.
   ([settings-that-transfer.md](settings-that-transfer.md)). At 20 tokens
   per parameter the transfer across width is not measured. How the best
   rate moves with the width without such a parametrization is open.
+- **A transfer law for Muon under CompleteP across width and training
+  length.** Tarlton (arXiv 2612.32809, 2026) fits, on 1,242 GPT-style
+  models of 1.5M-59M parameters on FineWeb-edu over 1k-11k steps,
+  `log2(lr*) = a + b t + q t^2 + (d + s t) log2 m` with `t = log2(steps/1000)`
+  and `m = width/128`. For a Kimi-scaled Muon/AdamW hybrid under
+  CompleteP, the Muon-paper `1/m` width rule transfers across width at
+  1k steps (drift +0.03 octaves per doubling; the spectral `1/sqrt(m)`
+  rule drifts -0.35 there), while at 8k-11k steps the spectral rule
+  catches up and is slightly ahead within noise. Depth transfers with
+  CompleteP's `alpha=1` and no depth factor on Muon's rate. The optimal
+  rate falls about 0.86 octaves per doubling of steps early on, slowing
+  at longer runs; fitted coefficients are `(-1.02, 0.049, 0.05, 0.015)`
+  for the `1/m` rule and `(-1.13, 0.071, -0.35, 0.096)` for the spectral
+  rule. The law is calibrated on small GPT-style text models; on an
+  out-of-domain tabular test, 3 of 8 predictions held. **published, one
+  source**, **unchecked** for WPT's shape and optimizer.
+- **The published joint laws disagree on the token horizon.** Bjorck et
+  al. (arXiv 2409.19913) fit `lr* = C N^-0.23 D^-0.32` on 760M-2.7B
+  GPT-3-style AdamW models, with the rate falling as tokens grow; Shen
+  et al. (Step Law, arXiv 2503.04715) fit `eta = 1.79 N^-0.713 D^0.307`
+  on dense and MoE AdamW models to 1B parameters and 100B tokens, with
+  the rate rising as tokens grow. The two cannot both be the general
+  law; ours at width 128 falls by half from 5 to 20 tokens per
+  parameter (below), favouring the negative exponent. **published, one
+  source** each.
 - **The best rate falls as the tokens read grow.** At width 128 (11
   layers, 7.1M parameters outside the tables) the best nominal rate is
   0.016 at 5 tokens per parameter and 0.008 at 20, with 0.004 worse on
@@ -164,6 +189,23 @@ the updates and to 10% at 90%, an average of the last ten states, weight
 decay 0.1 (RTX
 5080 Laptop GPU, one process).
 
+- Tarlton, "Hyperparameter Transfer for Muon under CompleteP: Width,
+  Depth, and Training Length at Small Scale" (2026, arXiv 2612.32809):
+  1,242 runs of 1.5M-59M GPT-style models on FineWeb-edu; width
+  128-1024, depth 4-32, 1k-11k steps, fp32 T4; the `1/m` rule drifts
+  +0.03 octaves per width doubling at 1k steps and -0.06 to +0.12 at
+  4k-8k, the spectral rule from -0.35 at 1k to -0.11 at 4k; at width
+  128 the optimal log2 base rate falls from -5.35 at 1k to -7.29 at 4k,
+  -7.93 at 8k and -8.37 at 11k; out-of-domain tests on synthetic
+  credit-card transactions held in 3 of 8 registered predictions.
+- Shen et al., "Predictable Scale: Part I, Step Law -- Optimal
+  Hyperparameter Scaling Law in Large Language Model Pretraining"
+  (2025, arXiv 2503.04715): over 3,700 runs to 100T tokens on dense and
+  MoE AdamW models, `eta(N,D) = 1.79 N^-0.713 D^0.307` and
+  `B(D) = 0.58 D^0.571`, N and D in raw counts; the predicted optima
+  lie within 0.094% of the exhaustive-search loss on the held-out 1B,
+  100B point. **unchecked**, and the positive D exponent conflicts with
+  the study above.
 - The bowl and its bottom: at the family's seed, rates 0.004, 0.008, 0.016, 0.032 and 0.064 give
   2.3746, 2.3414, 2.3219, 2.3151 and 2.3427 bits per byte on the
   hand-written texts.

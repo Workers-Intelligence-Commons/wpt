@@ -71,6 +71,16 @@ tokens and C the compute of a training.
   smallest read its tokens in updates 3 times larger. **measured here**,
   one run of each model
 
+- **The size and data terms interact.** In a dense GPT-style ladder from
+  47.6M to 1.71B parameters on Nemotron-CC (vocabulary 50,304, AdamW,
+  WSD over the last 20% of training, up to 300B tokens), the separable
+  `L = E + A/N^α + B/D^β` misses the held-out 1.7B model (RMSE 0.0174),
+  while `L = E + (A/N^α + B/D^β)^k` reaches RMSE 0.0056 with fitted
+  `k = 0.4105`. The floor E and constants belong to one corpus, tokenizer
+  and validation set; they do not give the loss scale of another recipe.
+  **published, one source**. The compute-optimal curve of that recipe is
+  `L*(C) = 1.030 + 60.894 C^-0.084`. **published, one source**
+
 ### How far past the best ratio
 
 - The best ratio of about 20 tokens per parameter is the ratio that gives
@@ -228,6 +238,16 @@ compared with the sources' own text.
 
 ### Parameters for a token budget
 
+- Ajroldi et al., "Deriving Scaling Laws for OpenEuroLLM Models: Learning
+  Rate, Batch Size and Loss" (2026, arXiv 2608.28308), on dense GPT-style
+  models of 47.6M-1.71B parameters, Nemotron-CC, vocabulary 50,304, AdamW
+  with WSD annealing over the last 20%, up to 300B tokens:
+  Chinchilla `L=E+A/N^α+B/D^β` with `E=1.418, A=208.5, α=0.2807, B=528.7,
+  β=0.2534` has held-out 1.7B RMSE 0.0174, while Skaling
+  `L=E+(A/N^α+B/D^β)^k` with `E=1.03, A=23,430, α=0.491, B=4,630,
+  β=0.3496, k=0.4105` has RMSE 0.0056; compute-optimal
+  `L*(C)=1.030+60.894 C^-0.084` with C in FLOPs. Fit constants belong to
+  their data, tokenizer and validation set.
 - *Training Compute-Optimal Large Language Models* (2022, arXiv 2203.15556).
   More than 400 runs, 70M to 16B parameters, 5B to more than 400B tokens.
   The best size grows as compute to the power 0.46 to 0.50, about 20 tokens
