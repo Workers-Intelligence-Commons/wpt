@@ -1,4 +1,4 @@
-# The freight's api
+# The freight
 
 The freight runs a program on a snapshot of a depot and keeps what the
 program writes on the dock. A caller sends a request that holds the
@@ -15,35 +15,58 @@ The freight knows nothing of what the code does. It has no notion of a
 corpus, a part, a weight or a conversation. What to read, what to keep
 and what to write are the code's choices.
 
-`freight.api` is what code outside the freight asks of it, and the only
-module of the package `freight` that code outside it imports. The command
-`freight` (`apps/freight`) is a controller over the same functions. The
-freight reads the depot only through `depot.api` ([api.md](../../packages/depot/docs/api.md))
-and the dock only through `dock.api` ([dock.md](dock.md)). A change to
-the module or to the exchange changes this document in the same commit.
+The freight is a service. `freight serve` answers its callers over HTTP and
+runs its queue. The routes, their arguments, their answers and their
+refusals are described in
+[openapi.yaml](../../packages/freight/openapi.yaml), and this document
+holds what that description leaves out. The other subcommands of `freight`,
+but `sandbox`, call the service.
+
+The freight reads one depot and delivers on one dock, both over HTTP, as
+the description each gives of itself says. The package keeps a copy of the
+two descriptions beside the clients generated from them, in
+`packages/freight/src/freight/peers/`. To follow a new version of one,
+replace its copy, then run `uv run scripts/clients.py` in
+`packages/freight`.
+
+The Python module `freight.api` works out a request's delivery key with no
+service at hand. It is the only module code outside the freight imports.
 
 ## Settings
 
-Each function takes the settings it needs as keyword arguments. One not
-given is read from the environment, else from the `.env` file of the
+Each setting is read from the environment, else from the `.env` file of the
 working folder.
+
+What a caller sets:
 
 | Setting | What it names |
 | --- | --- |
-| `FREIGHT_HOME` (`home`) | the freight's own folder: its queue and the work of its jobs, which nothing backs up |
-| `DEPOT` (`depot`) | the depot it reads, by its address on this machine |
-| `DOCK` (`dock`) | the dock it delivers on, by its URL |
+| `FREIGHT` | the service, by its `http://` or `https://` address |
+| `FREIGHT_TOKEN` | the caller's token |
+
+What the service needs:
+
+| Setting | What it names |
+| --- | --- |
+| `FREIGHT_HOME` | the freight's own folder: its queue and the work of its jobs, which nothing backs up |
+| `FREIGHT_TOKENS` | the file of its callers' tokens ([Who may send a request](#who-may-send-a-request)) |
+| `DEPOT` | the depot it reads, by its `http://` or `https://` address |
+| `DOCK` | the dock it delivers on, by its `http://` or `https://` address |
+| `DOCK_TOKEN` | the token the dock knows the freight by |
+
+What the service has a default for:
+
+| Setting | What it names |
+| --- | --- |
+| `DEPOT_URL` | the depot's public address, when requests name it by another one than `DEPOT` |
+| `FREIGHT_RETRY_SECONDS` | how long a job tries again for a depot or a dock that stopped answering ([The queue](#the-queue)); 600 by default |
+| `FREIGHT_READERS` | how many reads the program asks ahead run side by side ([Reading the snapshot](#reading-the-snapshot)); 4 by default |
 | `FREIGHT_SANDBOX` | the sandbox the code runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
 | `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds the program may take; three quarters of the machine's memory and no limit by default |
-| `FREIGHT_READERS` | how many processes read the content the program asks ahead ([Reading the snapshot](#reading-the-snapshot)); 4 by default |
 
-## Rules of every call
-
-Every argument and every answer is a value JSON can carry, or bytes. No
-call takes a function, and none hands out a connection, a row object or a
-path into the freight's own files. So each call can become a route
-without its callers changing. The same holds for every message between
-the freight and the program it runs.
+The service listens on 127.0.0.1, port 8002, unless `--host` and `--port`
+say otherwise. It speaks plain HTTP: put a freight reached from another
+machine behind a proxy that adds TLS.
 
 ## A request
 
@@ -53,25 +76,26 @@ A request is a JSON object:
 {
   "depot": "<the depot's public address>",
   "snapshot": {"name": "<name>", "owner": "<depot>", "change": 32118, "digest": "<sha256>"},
-  "code": {"files": {"wpt_corpus/build.py": "..."}, "entry": "wpt_corpus.build:corpus"},
+  "code": {"files": {"wpt_corpus/build.py": "..."}, "entry": "wpt_corpus.build:corpus",
+           "packages": [{"key": "<the wheel's key on the dock>", "sha256": "<sha256>"}]},
   "settings": {"bytes": 4718592000},
   "inputs": {"vocabulary": "<delivery key>"},
   "origin": {"repository_commit": "<the sender's commit>", "repository_dirty": false}
 }
 ```
 
-- `depot`: the public address of the depot the setting `DEPOT` names. The
-  freight reads the depot `DEPOT` names, and writes `depot` into the
-  delivery note and the read log as the depot's name.
+- `depot`: the depot to read, by its public address, the address `DEPOT`
+  gives or its name. The freight refuses a request for another depot than
+  the one it reads. It writes `depot` as the request says it into the
+  delivery note and the read log.
 - `snapshot`: the snapshot the code reads, in one of three forms.
   - `{name, owner, change, digest}`: its `change` and `digest` are
-    checked against the `at_change` and `digest` that
-    `depot.api.snapshot` gives for it.
-  - `{name, owner}`, by its name alone: the freight reads its `change`
-    and `digest` from `depot.api.snapshot`.
-  - absent or `null`: the freight takes the snapshot the depot made last,
-    as `depot.api.snapshot` gives it. The freight never makes a snapshot,
-    so a depot without one refuses the request.
+    checked against those the depot gives for it.
+  - `{name, owner}`, by its name alone: the freight asks the depot for its
+    `change` and `digest`.
+  - absent or `null`: the freight takes the snapshot the depot made last.
+    The freight never makes a snapshot, so a depot without one refuses the
+    request.
 
   `owner` is the depot that made the snapshot, for a snapshot of the
   upstream; by default, the depot asked. A request resolved by the
@@ -81,8 +105,9 @@ A request is a JSON object:
 - `code`: the program, as Python files and the function it runs. Each
   path is relative and made of plain names. The files hold at most 8 MiB
   in all. `entry` is `module:function`, a function that takes no
-  argument. The code imports any module of the freight's own Python
-  environment, and the files it sends come first.
+  argument.
+- `code.packages`: the packages the code imports ([The
+  packages](#the-packages)). None by default.
 - `settings`: a JSON object the code reads. The freight never reads it.
 - `inputs`: earlier deliveries on the dock, each under a name the code
   uses, by its key. None by default.
@@ -97,7 +122,10 @@ what decides the result. That is the code's SHA-256,
 the settings, the snapshot's change and digest, the inputs' keys by name,
 and the version of what the freight makes of what the code does
 (`FORMAT`). A code's SHA-256 covers its entry and every file, path and
-text, so any change to the code is another delivery.
+text, so any change to the code is another delivery. It covers the SHA-256
+of each package when the request names some, never where a package lies on
+the dock nor the order the request names them in. A request without
+packages has the key it had before requests could name any.
 
 The key never covers the depot's address, the snapshot's name, the
 request's `origin` or the machine. So the same request lands under the
@@ -106,14 +134,33 @@ no freight at hand once the request gives its snapshot's `change` and
 `digest`. A request that names its snapshot by its name alone, or not at
 all, has a key only once resolved against the depot.
 
-`key(request)` gives the delivery key of a request, and refuses
+`freight.api.key(request)` gives the delivery key of a request, and refuses
 (`Refused`) one whose snapshot gives no `change` and `digest`.
-`canonical(request)` gives the request in the form the key covers, its
-code checked. `resolve(request, depot=)` gives the request as sent, its
-snapshot `{name, owner, change, digest}` read from the depot. A caller
-that sends several requests meant to read the same snapshot resolves it
-once and sends every request with that `change` and `digest`, so a
-snapshot made meanwhile cannot mix in.
+`freight.api.canonical(request)` gives the request in the form the key
+covers, its code checked. The route `/v1/resolve` gives the key and the
+snapshot of any request. A caller that sends several requests meant to read
+the same snapshot resolves it once and sends every request with that
+`change` and `digest`, so a snapshot made meanwhile cannot mix in.
+
+## The packages
+
+Beside the files the request sends, the program finds Python's own library
+and the packages the request names. Nothing the freight's own environment
+holds is among them.
+
+Each package is a wheel its caller put on the dock, named by its key there
+and its SHA-256. The freight fetches it, checks it, and lays out its
+modules in a folder the program reads and cannot write. Installing only
+unpacks: no code of a wheel runs, neither a script nor a `.pth` file, and
+the scripts and data files of a wheel are left out. The files the request
+sends come first on the program's import path, then Python's own library,
+then the packages.
+
+The freight installs no dependency of a wheel and asks no package index for
+anything. So a request names every wheel its code needs, each made for the
+Python and the machine of the freight. A request is refused when the dock
+lacks a wheel or holds another file under its key, when a file is no wheel,
+or when two wheels hold different files at one path.
 
 ## The exchange with the code
 
@@ -151,17 +198,17 @@ freight's readers past the first.
 ### Reading the snapshot
 
 The program reads the snapshot with `{"type": "depot", "call": C, "args":
-{...}}`. `call` is one of the read calls of `depot.api`, and `args` are
-its arguments, by their names there, except the depot and the snapshot,
-which the freight fills in. The answer is `{"type": "depot", "answer":
-...}`, followed by bytes for a call that gives content.
+{...}}`. The freight fills in the depot and the snapshot. The answer is
+`{"type": "depot", "answer": ...}`, followed by bytes for a call that gives
+content.
 
 | Call | Its args | What the code gets in `answer` |
 | --- | --- | --- |
 | `listing` | `after`, `limit` | `{entries, after}`: the next entries of the snapshot's listing after `after`, at most `limit` (4,096 by default, 65,536 at most), and the place to ask after, `null` once the listing ended |
-| `listing_size` | none | what `depot.api` gives for the snapshot |
-| `sampled` | `points` | the same |
-| `texts`, `holds` | `texts` | the same |
+| `listing_size` | none | how much the listing holds |
+| `sampled` | `points` | at most that many whole texts spread over the snapshot, as entries of the listing |
+| `texts` | `texts` | the revision, kind, tags and bytes of each text the snapshot reads, by its id |
+| `holds` | `texts` | the ids of those the snapshot was made with |
 | `content` | `text`, `revision`, `piece`, `span` | `null`, the content in the bytes |
 | `contents` | `asked` | the length of each entry's content, in order, the contents joined in the bytes; at most 4,096 entries a call |
 | `matched` | `text`, `revision`, `selectors`, `pieced` | where quote selectors match in a text of the snapshot |
@@ -174,20 +221,19 @@ is not the one the snapshot reads. So no other state of the depot reaches
 a delivery. The code never reads the depot's tables. A call the freight
 refuses, or that the depot refuses, fails the job.
 
-The freight reads the content calls (`content`, `contents`, `matched`,
-`quoted`) the program asks ahead on readers, processes of its own that
-each read the depot, as many as the setting `FREIGHT_READERS` says (4 by
-default, never more than the three quarters of the cores `threads` counts
-from). While a read goes on it takes up the program's next questions, at
-most four for each reader, and hands each content call among them to a
-reader at once, even behind a question of another kind; it answers each
-question once those before it are answered. The program's answers, the
-read log and a resumed job's journal are the same whatever the readers,
-and with one reader the freight takes up one question at a time and reads
-each call itself when its turn comes.
-The answers the freight sent wait in the pipe, and in the freight's memory,
-until the program reads them, so a program bounds that memory by how many
-questions it sends ahead. A program that asks one question at a time gets
+The freight makes the reads of the content calls (`content`, `contents`,
+`matched`, `quoted`) the program asks ahead side by side, as many at once as
+the setting `FREIGHT_READERS` says, never more than the three quarters of
+the cores `threads` counts from. While a read goes on it takes up the
+program's next questions, at most four for each reader, and begins the read
+of each content call among them at once, even behind a question of another
+kind; it answers each question once those before it are answered. The
+program's answers, the read log and a resumed job's journal are the same
+whatever the readers, and with one reader the freight takes up one question
+at a time.
+The answers the freight sent wait in the pipe, and in the freight's memory
+or, past 32 MiB each, in a file of its home, until the program reads them.
+So a program bounds what waits by how many questions it sends ahead. A program that asks one question at a time gets
 no read in parallel.
 
 ### Reading an input
@@ -243,8 +289,8 @@ line that is no message, fails the job.
 
 ### Resuming
 
-A job stopped at any point resumes, up to the number of restarts [The queue](#the-queue) allows. The freight runs the program again
-from the start, and each call gets back the answer it got before, without
+A job stopped at any point resumes, as [The queue](#the-queue) says. The freight runs the
+program again from the start, and each call gets back the answer it got before, without
 the work being done twice. Once the program has made every call the
 stopped run made, the job goes on as if it had never stopped.
 
@@ -301,9 +347,10 @@ The program runs in the sandbox the setting `FREIGHT_SANDBOX` names:
 
 - `bwrap`, the default: bubblewrap, in new namespaces of every kind, so
   with no network at all. Its environment is empty and every capability
-  dropped. It sees the machine's system folders and the freight's own
-  Python environment read only, its code read only, a private `/tmp`, and
-  nothing else of the machine. It dies with the freight.
+  dropped. It sees the machine's system folders and Python's own library read
+  only, without the packages installed among them, its code and its packages
+  read only, a private `/tmp`, and nothing else of the machine. It dies with
+  the freight.
 - `none`: the program runs as the freight's user with no confinement, its
   environment emptied but for the search path. It runs only when the
   setting names it, and is meant for a machine without bubblewrap.
@@ -311,7 +358,9 @@ The program runs in the sandbox the setting `FREIGHT_SANDBOX` names:
 Either way the program's address space and processor time are bounded
 (`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`), each file it writes in the
 sandbox holds at most 64 GiB, and it holds at most 4,096 files open at
-once. A job whose sandbox cannot run fails.
+once. The freight refuses a request (`unavailable`) while its sandbox cannot
+run a program or does not confine it. `freight sandbox` checks the sandbox of
+the machine it runs on.
 
 On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor
 profile `bwrap-userns-restrict` lets it make the user namespaces Ubuntu
@@ -319,82 +368,42 @@ restricts for unprivileged programs.
 
 ## Who may send a request
 
-A request makes the freight run its code, so only the freight's own user
-sends one. The freight answers no route, so a request reaches it only
-through `freight.api` or the command, run as its user. The freight's home
-is readable and writable by its user alone, and the freight refuses
-(`Unsafe`) a home or a queue another user owns or may write. A route that
-takes requests from elsewhere needs its own authentication before it
-queues anything.
+A request makes the freight run its code, so sending one, and asking what
+becomes of it, takes a token. Anyone who reaches the service may read the
+deliveries and their read logs.
 
-## The calls
+`FREIGHT_TOKENS` names the file of the tokens the freight knows: one a
+line, the name of its caller, then the SHA-256 of the token. Blank lines
+and lines that start with `#` count for nothing. The freight reads the file
+at each request, so a token added or taken away counts at once. It never
+prints a token. It refuses a file that another user, root aside, owns or
+may write.
 
-`request(request, home=, depot=, dock=)` queues a request and gives its
-job's state. It first looks for the erasures carried out since the last
-check ([Erasures](#erasures)). It then checks the request, checks or
-resolves its snapshot against the depot, and checks that the dock holds
-its inputs. The job keeps the request resolved. A
-request whose delivery the dock holds is a job done at once, its answer
-that delivery's note. It refuses a request that cannot be met
-(`Refused`), which includes a request when an erasure reached its
-delivery or one of its inputs. It refuses a request when a job of the
-same key is queued or running (`Busy`), and a home or a queue as [Who may
-send a request](#who-may-send-a-request) says (`Unsafe`).
-
-`wait(job, home=, seconds=)` gives the job's state once it ended, or after
-`seconds`. While no other process runs the queue, this one runs it, the
-jobs queued before first.
-
-`work(home=, seconds=)` runs the queue until the process is stopped, or
-for `seconds`. A job running when `work` stops resumes when the queue
-runs again. It gives `False` when another process runs the queue.
-
-`job(job)` gives a job's state, `jobs(limit=)` every job queued or running
-followed by the latest that ended, and `cancel(job)` cancels one. A job's
-state is `{id, key, request, state, answer, problem, created, started,
-ended, restarts}`, its request with the code named by its SHA-256.
-
-`delivery(key, dock=)` gives the note of the delivery of that key, `null`
-when the dock holds none. `deliveries_on(dock=)` gives every note, the
-last made first.
-
-`reads(key, dock=)` gives the read log of a delivery as a stream of
-entries `{depot, id, revision, flags, credited}`, `flags` the names of the
-flags set and `credited` whether one of them is a content read, which
-credits the text. It refuses (`Refused`) a delivery that has no read log.
-
-`check(home=, depot=, dock=)` looks for the erasures carried out since
-the last check and gives `{mark, erasures, reached}`: the depot's mark
-now, the erasures' ids, and the keys of the deliveries they reached.
-
-`sandbox()`, or `freight sandbox`, runs a probe in the configured sandbox
-and gives what the probe said when the sandbox confines it: no network,
-and no file of the machine it was not handed. It refuses with `SandboxUnavailable` when the sandbox
-cannot run a program or does not confine it.
-
-`settings_home(home)`, `settings_depot(depot)` and `settings_dock(dock)`
-give the freight's home, the depot's address and the dock's URL, each the
-one given, else `FREIGHT_HOME`, `DEPOT` or `DOCK`
-from the settings.
-
-The module names what its calls refuse: `Refused`, `Busy`, `Unsafe`,
-`SandboxUnavailable`, `SettingMissing` for a setting named nowhere,
-`NoJob` for a job the queue does not hold (`job`, `wait`, `cancel`), and
-`QueueError` for cancelling a job that ended. `Busy`, `Unsafe` and `NoJob`
-are kinds of `QueueError`.
+The freight's home is readable and writable by its user alone, and the
+service does not start on a home or a queue another user owns or may write.
 
 ## The queue
 
-The queue lives in the freight's home. One process at a time runs it,
-one job at a time, in the order the requests came, each job in a process
-of its own that has the whole machine.
+The queue lives in the freight's home and the service runs it, one job at a
+time, in the order the requests came, each job in a process of its own that
+has the whole machine. A second service on the same home answers its callers
+and runs the queue only once the first is gone.
 
-A job's state is `queued`,
-`running`, `done` (its answer is the delivery note), `refused` (the
-request cannot be met as it is), `failed` or `cancelled`. Each delivery
-key has at most one job queued or running. A job cut short resumes when
-the queue runs again, at most three times. A cancelled job never runs,
-and a running one's process is stopped.
+A request whose delivery the dock holds is a job done at once. A job's state
+is `queued`, `running`, `done` (its answer is the delivery note), `refused`
+(the request cannot be met as it is), `failed` or `cancelled`. Each delivery
+key has at most one job queued or running. A cancelled job never runs, and a
+running one's process is stopped.
+
+A job the service was stopped under resumes when the service starts again, at
+most three times.
+
+A depot or a dock that stops answering fails no job. The job asks again, for
+as long as `FREIGHT_RETRY_SECONDS` says. Then it goes back to its place in
+the queue, and no job runs until both services answer again. It resumes where
+it was, as many times as it takes. An answer cut short is asked again and
+never read as whole. A job's `restarts` counts every time it was resumed,
+whatever the cause.
 
 ## A delivery on the dock
 
@@ -409,7 +418,8 @@ deliveries/<delivery key>/
 ```
 
 A job that ends without a delivery (refused, failed or cancelled) leaves
-no delivery note, and the freight deletes the files it wrote. A delivery
+no delivery note, and the freight deletes the files it wrote before it runs
+another job. A delivery
 keeps under `files/` only the files its note names. A delivery stays on
 the dock, and the freight deletes only the files of one an erasure reached
 ([Erasures](#erasures)).
@@ -442,14 +452,14 @@ The delivery note holds:
 ## Erasures
 
 The freight finds which deliveries an erasure reached, since the depot
-marks no delivery. It asks the depot (`depot.api.erasures`) which
-erasures the depot carried out since the last mark the freight saw,
+marks no delivery. It asks the depot which erasures the depot carried out since the last mark the freight saw,
 which its home keeps. An erasure reaches a delivery when the
 delivery's read log says the code read the content of a text the erasure
 removed or cut ([The read log](#the-read-log)); a text the code only
 listed, or whose metadata alone it read, does not. The freight
 writes each erasure into the note of every delivery it reached. It asks
-before every job, before it answers a request, and whenever `check` runs,
+before every job, before it queues a request, and whenever a caller asks
+for a check,
 so a delivery is known to be reached only once the freight has asked. Once
 a job wrote its note, it also asks which erasures the depot carried out
 while the job ran.
