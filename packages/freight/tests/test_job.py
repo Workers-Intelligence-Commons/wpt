@@ -184,8 +184,9 @@ def test_an_inputs_read_log_joins_the_deliverys_once_a_file_of_it_is_read(freigh
 def test_a_delivery_without_a_read_log_is_never_an_input_and_its_note_is_still_given(freight):
     note = freight.deliver(freight.request())
     old = "0" * 64
-    kept = {name: value for name, value in note.items() if name not in ("reads", "erasures", "origin")}
-    freight.dock.files[f"deliveries/{old}/delivery.json"] = json.dumps({**kept, "key": old, "made_at": "2000"}).encode()
+    kept = {name: note[name] for name in ("id", "depot", "snapshot", "files", "check")}
+    freight.dock.files[f"deliveries/{old}/delivery.json"] = json.dumps(
+        {**kept, "key": old, "made_at": "2000", "request": {"depot": note["depot"]}}).encode()
     for key, said in ((old, "no read log"), ("1" * 64, "does not hold")):
         with pytest.raises(Refusal, match=said) as refused:
             freight.ask("POST", "/v1/jobs", freight.request(inputs={"old": key}))

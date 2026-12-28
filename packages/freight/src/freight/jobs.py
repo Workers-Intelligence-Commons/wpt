@@ -52,13 +52,14 @@ KEPT = 1000  # jobs that ended the queue keeps; the older ones go
 OPEN = ("queued", "running")
 ENDED = ("done", "refused", "failed", "cancelled")
 READ_LOG = 2  # the layout of the queue file, its user_version, since the freight keeps a read log
-SCHEMA_VERSION = 3  # its layout now
+GIVEN_UP = 3  # its layout since a job may give up on the depot or the dock
+SCHEMA_VERSION = 4  # its layout now
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, number INTEGER NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, depot TEXT NOT NULL,
     dock TEXT NOT NULL, state TEXT NOT NULL, answer TEXT, problem TEXT, created REAL NOT NULL, started REAL,
     ended REAL, restarts INTEGER NOT NULL DEFAULT 0, given_up INTEGER NOT NULL DEFAULT 0,
-    leftover INTEGER NOT NULL DEFAULT 0);
+    leftover INTEGER NOT NULL DEFAULT 0, delivering INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS jobs_open ON jobs (state, number);
 CREATE TABLE IF NOT EXISTS marks (depot TEXT PRIMARY KEY, mark INTEGER NOT NULL);
 """
@@ -77,7 +78,7 @@ class Busy(QueueError):
 
 
 class Ended(QueueError):
-    """The job ended already: it cannot be cancelled."""
+    """The job ended already, or is writing its delivery note: it cannot be cancelled."""
 
 
 class NoJob(QueueError):
@@ -143,9 +144,12 @@ def _upgrade(con):
         if version < READ_LOG:
             con.execute("DROP TABLE IF EXISTS jobs")
             con.execute("DROP TABLE IF EXISTS checkpoints")
-        elif version < SCHEMA_VERSION:
-            con.execute("ALTER TABLE jobs ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0")
-            con.execute("ALTER TABLE jobs ADD COLUMN leftover INTEGER NOT NULL DEFAULT 0")
+        else:
+            if version < GIVEN_UP:
+                con.execute("ALTER TABLE jobs ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0")
+                con.execute("ALTER TABLE jobs ADD COLUMN leftover INTEGER NOT NULL DEFAULT 0")
+            if version < SCHEMA_VERSION:
+                con.execute("ALTER TABLE jobs ADD COLUMN delivering INTEGER NOT NULL DEFAULT 0")
         for statement in filter(str.strip, SCHEMA.split(";")):
             con.execute(statement)
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -237,13 +241,15 @@ class Queue:
 
     def cancel(self, job: str) -> dict:
         """Cancel a queued or running job: its state now. NoJob for a job the queue does not hold; Ended for one that
-        ended. The runner stops a running one, and removes what either left."""
+        ended or that writes its delivery note (delivering). The runner stops a running one, and removes what either left."""
         with connected(self.home, write=True) as con:
             row = con.execute("SELECT * FROM jobs WHERE id = ?", (job,)).fetchone()
             if row is None:
                 raise NoJob(f"no job {job}")
             if row["state"] not in OPEN:
                 raise Ended(f"the job {job} ended already ({row['state']})")
+            if row["delivering"]:
+                raise Ended(f"the job {job} is done and writes its delivery")
             con.execute("UPDATE jobs SET state = 'cancelled', problem = 'cancelled', ended = ?, leftover = 1 "
                         "WHERE id = ?", (time.time(), job))
         return self.state(job)
@@ -283,6 +289,13 @@ class Queue:
                                  state != "done", job)).rowcount
         self._forget()
         return bool(ended)
+
+    def delivering(self, job: str) -> bool:
+        """The running job is about to write its delivery note, and can no longer be cancelled, even once resumed:
+        whether it may. False for a job cancelled meanwhile."""
+        with connected(self.home, write=True) as con:
+            return bool(con.execute("UPDATE jobs SET delivering = 1 WHERE id = ? AND state = 'running'",
+                                    (job,)).rowcount)
 
     def give_up(self, job: str):
         """The running job is queued again, in its place: the depot or the dock did not answer it."""

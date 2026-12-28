@@ -32,7 +32,7 @@ from multiprocessing.connection import wait
 from . import deliveries, erasures, lock
 from .depot import Depot
 from .dock import Dock
-from .job import Job
+from .job import Cancelled, Job
 from .jobs import Queue
 from .lines import ERROR, say
 from .program import ProgramFailed
@@ -140,12 +140,15 @@ def _work(settings: Settings, job: str):
     dock = Dock(settings.dock, settings.dock_token, settings.retry)
     try:
         mark = erasures.check(queue, depot, dock)["mark"]
-        found = Job(queue.request(job), depot, dock, work, resume=state["restarts"] > 0, since=mark).run()
+        found = Job(queue.request(job), depot, dock, work, resume=state["restarts"] > 0, since=mark,
+                    may_deliver=lambda: queue.delivering(job)).run()
         if found["key"] != key:
             queue.end(job, "failed", problem=f"the request was queued for the delivery {key} and made "
                                              f"{found['key']}: the freight's FORMAT changed meanwhile")
         elif queue.end(job, "done", answer=found):
             shutil.rmtree(work, ignore_errors=True)
+    except Cancelled:
+        pass  # the queue says so already, and the runner removes what the job left
     except Unavailable as error:
         say(f"job {job} waits, and will resume where it is: {error}", ERROR)
         queue.give_up(job)

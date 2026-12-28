@@ -186,6 +186,16 @@ def test_a_job_cancelled_never_runs_or_is_stopped_and_leaves_nothing(freight):
     assert freight.ask("GET", f"/v1/jobs/{waiting['id']}")["started"] is None
 
 
+def test_a_job_that_writes_its_delivery_note_is_no_longer_cancelled(freight):
+    held = freight.dock.hold("putRecord")
+    job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
+    assert held.reached.wait(LONGEST)
+    with pytest.raises(Refusal) as late:
+        freight.ask("POST", f"/v1/jobs/{job}/cancel")
+    held.release.set()
+    assert late.value.code == "ended" and freight.ended(job)["state"] == "done"
+
+
 def test_a_caller_that_waits_gets_the_job_once_it_ends(freight):
     held = freight.depot.hold("findCredits")
     job = freight.ask("POST", "/v1/jobs", freight.request())["id"]

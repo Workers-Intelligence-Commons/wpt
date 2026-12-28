@@ -212,18 +212,24 @@ def resolve(request: dict, depot: Depot) -> dict:
     return {**request, "snapshot": _said(snapshot_row(canonical(request), depot))}
 
 
+class Cancelled(Exception):
+    """The job was cancelled before its delivery note was written: it wrote none."""
+
+
 class Job:
     """One request run, as the module says. depot: the depot the job reads; dock: the dock it delivers on; work: its
     local folder; resume: whether a former run of the same job may have left its journal there; since: the erasure
     mark of the depot the queue saw before the job (None: none looked for after); box: the sandbox the code runs in
     (None: the one the settings name, freight.sandbox.configured); readers: how many threads read the content the
-    code asks ahead (None: as the settings say, freight.readers.count)."""
+    code asks ahead (None: as the settings say, freight.readers.count);
+    may_deliver: asked once, right before the delivery note is written, whether the job may write it: Cancelled when
+    it may not."""
 
     def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, *, resume: bool = False,
-                 since: int | None = None, log=say, box=None, readers: int | None = None):
+                 since: int | None = None, log=say, box=None, readers: int | None = None, may_deliver=lambda: True):
         self.given, self.depot, self.dock, self.work = request, depot, dock, Path(work)
         self.resume, self.since, self.say, self.box = resume, since, log, box
-        self.reading = readers
+        self.reading, self.may_deliver = readers, may_deliver
         self.request = canonical(request)
 
     def plan(self) -> str:
@@ -497,6 +503,8 @@ class Job:
                       "revisions": self.log.revisions(), "credited": self.log.credited()},
             "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
         }
+        if not self.may_deliver():
+            raise Cancelled(f"the job of the delivery {self.key} was cancelled")
         note = self._erased_while_made(self.dock.put_record(f"{self.folder}/{deliveries.NOTE}", note))
         self.say(f"delivery {self.key} of snapshot {self.row['name']}: {len(files)} files, "
                  f"{note['reads']['revisions']:,} text revisions read, id {note['id']}")

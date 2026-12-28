@@ -393,7 +393,8 @@ A request whose delivery the dock holds is a job done at once. A job's state
 is `queued`, `running`, `done` (its answer is the delivery note), `refused`
 (the request cannot be met as it is), `failed` or `cancelled`. Each delivery
 key has at most one job queued or running. A cancelled job never runs, and a
-running one's process is stopped.
+running one's process is stopped. A job that has begun to write its delivery
+note can no longer be cancelled, so a cancelled job never delivers.
 
 A job the service was stopped under resumes when the service starts again, at
 most three times.
