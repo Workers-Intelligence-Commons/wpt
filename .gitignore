@@ -4,7 +4,7 @@ __pycache__/
 # machine-specific settings (see .env.example)
 .env
 # trained models: weights stay out of the repository
-runs/
+/runs/
 # the run name the wpt manager made (`wpt manager`)
 wpt-run.txt
 *.pt

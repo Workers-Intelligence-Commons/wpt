@@ -1,0 +1,351 @@
+openapi: 3.1.0
+info:
+  title: wic-dock
+  version: "1"
+  license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
+  description: |
+    The dock keeps what machines made: files, JSON records, results that can be made again, and the logs of runs. It
+    knows nothing of what a file is for. Where it keeps them, on a disk or in a bucket, never shows here.
+
+    Anyone may read what it holds. Writing and deleting need a token.
+
+    A caller checks what it reads against the sha256 it knows the file by. The dock checks what it receives against
+    the sha256 the caller gives.
+
+    The dock compresses an answer with zstd when the request's `Accept-Encoding` allows it, except a range.
+servers:
+  - url: "{address}"
+    description: the dock's address
+    variables: {address: {default: "http://127.0.0.1:8001"}}
+security:
+  - token: []
+tags:
+  - {name: dock, description: The dock itself}
+  - {name: files, description: Files under a name their writer chose}
+  - {name: contents, description: Files named by their content alone}
+  - {name: records, description: JSON records}
+  - {name: results, description: Results that can be made again}
+  - {name: runs, description: The logs of runs}
+paths:
+  /v1/health:
+    get:
+      tags: [dock]
+      operationId: getHealth
+      summary: Whether the dock can answer
+      security: []
+      responses:
+        "204": {description: "The dock answers, and so does what it keeps its files on"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/files:
+    get:
+      tags: [files]
+      operationId: listFiles
+      summary: The files whose key starts with a prefix
+      security: []
+      parameters:
+        - {name: prefix, in: query, required: true, schema: {type: string}}
+        - {name: after, in: query, description: The last key of the page before, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}}
+      responses:
+        "200":
+          description: The files, in the order of their keys
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, after]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, stored_bytes]
+                      properties:
+                        key: {$ref: "#/components/schemas/Key"}
+                        stored_bytes: {type: integer, description: "What it takes on the dock, compressed when the dock keeps it so"}
+                  after: {type: [string, "null"], description: What the next page asks after. Null on the last one.}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/folders:
+    get:
+      tags: [files]
+      operationId: listFolders
+      summary: The names of the folders right under a prefix
+      security: []
+      parameters:
+        - {name: prefix, in: query, required: true, description: A key that ends with a slash, schema: {type: string, pattern: "/$"}}
+      responses:
+        "200":
+          description: The names, sorted
+          content: {application/json: {schema: {type: array, items: {type: string}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/file:
+    parameters: [{$ref: "#/components/parameters/Key"}]
+    head:
+      tags: [files]
+      operationId: headFile
+      summary: Whether the dock holds a file, and its length
+      security: []
+      responses:
+        "200":
+          description: The dock holds it
+          headers: {Content-Length: {description: Its length in bytes, schema: {type: integer}}}
+        "404": {description: The dock does not hold it}
+    get:
+      tags: [files]
+      operationId: getFile
+      summary: A file, whole or in part
+      security: []
+      parameters: [{$ref: "#/components/parameters/Range"}]
+      responses:
+        "200":
+          description: The file
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        "206":
+          description: The range asked, never compressed
+          headers: {Content-Range: {schema: {type: string}}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [files]
+      operationId: putFile
+      summary: Store a file, in place of any earlier one
+      description: |
+        The file takes its place whole once the dock received all of it. One cut short, or that does not match
+        `sha256`, changes nothing, and the caller sends it again.
+      parameters: [{$ref: "#/components/parameters/Sha256"}]
+      requestBody: {$ref: "#/components/requestBodies/Bytes"}
+      responses:
+        "200": {$ref: "#/components/responses/Stored"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Remove a file or a record
+      responses:
+        "204": {description: The dock does not hold it any more}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/contents/{sha256}:
+    parameters:
+      - {name: sha256, in: path, required: true, schema: {$ref: "#/components/schemas/Sha256"}}
+    head:
+      tags: [contents]
+      operationId: headContent
+      summary: Whether the dock holds this content
+      description: A caller asks before it sends a large file, and sends only what is missing.
+      security: []
+      responses:
+        "200":
+          description: The dock holds it
+          headers: {Content-Length: {description: Its length in bytes, schema: {type: integer}}}
+        "404": {description: The dock does not hold it}
+    get:
+      tags: [contents]
+      operationId: getContent
+      summary: A content, whole or in part
+      security: []
+      parameters: [{$ref: "#/components/parameters/Range"}]
+      responses:
+        "200":
+          description: The content
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        "206":
+          description: The range asked, never compressed
+          headers: {Content-Range: {schema: {type: string}}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [contents]
+      operationId: putContent
+      summary: Store a content under its own sha256
+      requestBody: {$ref: "#/components/requestBodies/Bytes"}
+      responses:
+        "200": {$ref: "#/components/responses/Stored"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/record:
+    parameters: [{$ref: "#/components/parameters/Key"}]
+    get:
+      tags: [records]
+      operationId: getRecord
+      summary: A JSON record
+      description: The dock checks it against its own `check` before it gives it.
+      security: []
+      responses:
+        "200":
+          description: The record as stored
+          content: {application/json: {schema: {$ref: "#/components/schemas/Record"}}}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [records]
+      operationId: putRecord
+      summary: Store a JSON record, in place of any earlier one
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: true}}}
+      responses:
+        "200":
+          description: The record as stored, with its `check`
+          content: {application/json: {schema: {$ref: "#/components/schemas/Record"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/results/{stage}/{fingerprint}:
+    parameters:
+      - {name: stage, in: path, required: true, description: The kind of work, schema: {$ref: "#/components/schemas/Name"}}
+      - {name: fingerprint, in: path, required: true, description: The hash of everything that decides the result, schema: {$ref: "#/components/schemas/Name"}}
+    get:
+      tags: [results]
+      operationId: getResult
+      summary: A result kept from an earlier run
+      security: []
+      responses:
+        "200":
+          description: The result, checked by the dock
+          headers:
+            Made-By: {description: What made it. Absent when it was not said., schema: {type: string}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [results]
+      operationId: putResult
+      summary: Keep a result, in place of any earlier one
+      parameters:
+        - {name: made_by, in: query, description: "One word, what made it", schema: {type: string, pattern: "^\\S+$"}}
+      requestBody: {$ref: "#/components/requestBodies/Bytes"}
+      responses:
+        "200": {$ref: "#/components/responses/Stored"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: The names of the runs, the oldest first
+      security: []
+      responses:
+        "200":
+          description: The names
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Name"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{run}/files:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    get:
+      tags: [runs]
+      operationId: listRunFiles
+      summary: The names of a run's files
+      security: []
+      responses:
+        "200":
+          description: The names, sorted. An empty list for a run the dock does not know.
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Name"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{run}/files/{name}:
+    parameters: [{$ref: "#/components/parameters/Run"}, {$ref: "#/components/parameters/RunFile"}]
+    get:
+      tags: [runs]
+      operationId: readRunFile
+      summary: A run's file, from its start or since the last read
+      security: []
+      parameters:
+        - name: cursor
+          in: query
+          description: What `Next-Cursor` gave at the last read, to get only what was added since
+          schema: {type: string}
+      responses:
+        "200":
+          description: The bytes, every line in the order it was added
+          headers:
+            Next-Cursor: {description: The cursor of the next read, required: true, schema: {type: string}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [runs]
+      operationId: writeRunFile
+      summary: Write a run's file whole
+      description: Refused with `mixed_record` for a file that lines were added to.
+      requestBody: {$ref: "#/components/requestBodies/Bytes"}
+      responses:
+        "204": {description: The file is on the dock}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{run}/files/{name}/lines:
+    parameters: [{$ref: "#/components/parameters/Run"}, {$ref: "#/components/parameters/RunFile"}]
+    post:
+      tags: [runs]
+      operationId: appendRunLines
+      summary: Add lines at the end of a run's file
+      description: |
+        The lines are on the dock when it answers. A caller gathers lines and sends them together, since each request
+        costs a round trip. Several writers may add to one file at once, and their lines never mix.
+
+        Each writer numbers its requests. The dock adds a request it already added nothing more for, so a caller that
+        got no answer sends the same request again.
+
+        Refused with `mixed_record` for a file written whole.
+      parameters:
+        - {name: writer, in: query, required: true, description: "A name the writer draws at random when it starts", schema: {$ref: "#/components/schemas/Name"}}
+        - {name: sequence, in: query, required: true, description: "The number of this request, 1 for the writer's first on this file, then one more each time", schema: {type: integer, minimum: 1}}
+      requestBody: {$ref: "#/components/requestBodies/Bytes"}
+      responses:
+        "204": {description: The lines are on the dock}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{run}/end:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      tags: [runs]
+      operationId: endRun
+      summary: Say that a run added its last line
+      description: The dock then keeps the run's files in their final form. Ending a run twice changes nothing.
+      responses:
+        "204": {description: The run is ended}
+        default: {$ref: "#/components/responses/Problem"}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer, description: A token the dock's administrator gives to each service that writes}
+  parameters:
+    Key: {name: key, in: query, required: true, schema: {$ref: "#/components/schemas/Key"}}
+    Sha256: {name: sha256, in: query, description: "What the bytes sent must match", schema: {$ref: "#/components/schemas/Sha256"}}
+    Range:
+      name: Range
+      in: header
+      description: "One range of the file's own bytes, as `bytes=0-1023`"
+      schema: {type: string, pattern: "^bytes=(\\d+-\\d*|-\\d+)$"}
+    Run: {name: run, in: path, required: true, schema: {$ref: "#/components/schemas/Name"}}
+    RunFile: {name: name, in: path, required: true, schema: {$ref: "#/components/schemas/Name"}}
+  requestBodies:
+    Bytes:
+      required: true
+      content: {application/octet-stream: {schema: {type: string, format: binary}}}
+  responses:
+    Stored:
+      description: It is stored
+      content: {application/json: {schema: {$ref: "#/components/schemas/Stored"}}}
+    Problem:
+      description: |
+        The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
+        `mixed_record` and `out_of_sequence` 409, `range_not_satisfiable` 416, `digest_mismatch` 422, `corrupt` and
+        `internal` 500, `unavailable` 503. `corrupt` is a stored file that no longer matches what was stored.
+      content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+  schemas:
+    Problem:
+      type: object
+      required: [status, code, detail]
+      properties:
+        status: {type: integer}
+        code:
+          type: string
+          description: What a program tells failures apart by
+          enum: [invalid, unauthorized, not_found, mixed_record, out_of_sequence, range_not_satisfiable, digest_mismatch, corrupt, internal, unavailable]
+        detail: {type: string, description: What a person reads}
+    Name: {type: string, pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*$"}
+    Key: {type: string, description: "Names joined by slashes", pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$", examples: [models/pocket/model.safetensors]}
+    Sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+    Stored:
+      type: object
+      description: What another record names the file by
+      required: [key, sha256, bytes]
+      properties:
+        key: {$ref: "#/components/schemas/Key"}
+        sha256: {$ref: "#/components/schemas/Sha256"}
+        bytes: {type: integer}
+    Record:
+      type: object
+      required: [check]
+      additionalProperties: true
+      properties:
+        check: {$ref: "#/components/schemas/Sha256"}
