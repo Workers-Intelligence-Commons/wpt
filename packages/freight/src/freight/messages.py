@@ -10,6 +10,8 @@ bytes follow the line.
 
 import json
 
+from .remote import Spooled, pieces
+
 
 class BadMessage(Exception):
     """A line that is no message, or bytes cut short."""
@@ -39,10 +41,13 @@ def read(stream) -> tuple[dict, bytes | None] | None:
     return message, content
 
 
-def write(stream, message: dict, content: bytes | None = None):
-    """Write message, and its bytes after it with their length in `bytes`."""
+def write(stream, message: dict, content: bytes | Spooled | None = None):
+    """Write message, and its bytes after it with their length in `bytes`. Spooled bytes are closed once written."""
     if content is not None:
-        message = {**message, "bytes": len(content)}
+        message = {**message, "bytes": content.size if isinstance(content, Spooled) else len(content)}
     stream.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
     if content is not None:
-        stream.write(content)
+        for piece in pieces(content):
+            stream.write(piece)
+    if isinstance(content, Spooled):
+        content.close()

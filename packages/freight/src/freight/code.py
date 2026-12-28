@@ -1,19 +1,21 @@
 """The code a request sends the freight to run (docs/api/freight.md, "A
 request").
 
-Code is {"files": {path: text}, "entry": "module:function"}: Python files
-by their path under the folder they are written into, and the function
-the program starts with, in a module of those files. The freight writes the
-files into a folder of their own, puts it first on the program's import
-path, imports the module and calls the function, with no argument, inside
-its sandbox (freight.sandbox); the function speaks to the freight on its
-standard input and output.
+Code is {"files": {path: text}, "entry": "module:function", "packages":
+[{key, sha256}]}: Python files by their path under the folder they are
+written into, the function the program starts with, in a module of those
+files, and the wheels of the packages it imports, none when absent. The
+freight writes the files into a folder of their own, installs the wheels
+into another (freight.packages), puts the first at the start of the
+program's import path and the second at its end, imports the module and
+calls the function, with no argument, inside its sandbox (freight.sandbox);
+the function speaks to the freight on its standard input and output.
 
     canonical(code)       the code in the form its digest covers; Refused for code that cannot run
     plain_path(path)      whether a path is relative and made of plain names, as a file of code or of a delivery is
     digest(code)          the sha256 of the canonical code, which the delivery key covers
     write(code, folder)   the files written under folder
-    BOOT                  the Python the program starts with: the folder on the path, then the entry called
+    BOOT                  the Python the program starts with: the folders on the path, then the entry called
 """
 
 import hashlib
@@ -24,9 +26,11 @@ from pathlib import Path, PurePosixPath
 MOST_BYTES = 8 << 20  # the bytes the files of one piece of code hold at most
 ENTRY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*")
 PART = re.compile(r"[A-Za-z0-9_.-]+")  # what a part of a file's path is made of
-# argv: [python, -I, -B, -c, BOOT, folder, entry]; isolated, so no environment variable and no user folder adds
-# to the path
-BOOT = ("import importlib, sys; sys.argv = sys.argv[1:]; sys.path.insert(0, sys.argv[0]); "
+SHA256 = re.compile(r"[0-9a-f]{64}")
+KEY = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*")  # a file's key on the dock
+# argv: [python, -I, -S, -B, -c, BOOT, folder, entry, the packages' folder when there are some]; isolated and without
+# site, so no environment variable, no user folder and no installed package adds to the path
+BOOT = ("import importlib, sys; sys.path += sys.argv[3:]; sys.argv = sys.argv[1:3]; sys.path.insert(0, sys.argv[0]); "
         "module, _, function = sys.argv[1].partition(':'); getattr(importlib.import_module(module), function)()")
 
 
@@ -35,11 +39,13 @@ class Refused(ValueError):
 
 
 def canonical(code) -> dict:
-    """The code in the form its digest covers, {files (sorted by path), entry}. Refused for code that is not
-    {files, entry}, a path that is not relative or climbs out of its folder, a file that is not text, an entry
-    that is not module:function, or files of more than MOST_BYTES bytes in all."""
-    if not isinstance(code, dict) or set(code) != {"files", "entry"}:
-        raise Refused(f"code is {{files: {{path: text}}, entry: \"module:function\"}}: {_short(code)}")
+    """The code checked, {files (sorted by path), entry}, and packages ({key, sha256} each, sorted by sha256, each
+    wheel once) when it names some. Refused for code of any other field, a path that is not relative or climbs out
+    of its folder, a file that is not text, an entry that is not module:function, files of more than MOST_BYTES
+    bytes in all, or a package without the key and the sha256 of its wheel."""
+    if not isinstance(code, dict) or set(code) - {"packages"} != {"files", "entry"}:
+        raise Refused(f"code is {{files: {{path: text}}, entry: \"module:function\", packages: [{{key, sha256}}]}}: "
+                      f"{_short(code)}")
     files, entry = code["files"], code["entry"]
     if not isinstance(files, dict) or not files:
         raise Refused("code's files are {path: text}, at least one")
@@ -54,7 +60,22 @@ def canonical(code) -> dict:
         raise Refused(f"code's files hold {total:,} bytes, more than {MOST_BYTES:,}")
     if not isinstance(entry, str) or not ENTRY.fullmatch(entry):
         raise Refused(f"code's entry is module:function: {entry!r}")
-    return {"files": dict(sorted(files.items())), "entry": entry}
+    found = {"files": dict(sorted(files.items())), "entry": entry}
+    packages = _packages(code.get("packages"))
+    return {**found, "packages": packages} if packages else found
+
+
+def _packages(given) -> list[dict]:
+    given = [] if given is None else given
+    if not isinstance(given, list):
+        raise Refused(f"code's packages are wheels of the dock, [{{key, sha256}}]: {_short(given)}")
+    found = {}
+    for one in given:
+        if not isinstance(one, dict) or not isinstance(one.get("key"), str) or not KEY.fullmatch(one["key"]) \
+                or not isinstance(one.get("sha256"), str) or not SHA256.fullmatch(one["sha256"]):
+            raise Refused(f"a package is the key and the sha256 of its wheel on the dock: {_short(one)}")
+        found.setdefault(one["sha256"], {"key": one["key"], "sha256": one["sha256"]})
+    return [found[sha256] for sha256 in sorted(found)]
 
 
 def plain_path(path) -> bool:
@@ -66,8 +87,12 @@ def plain_path(path) -> bool:
 
 
 def digest(code: dict) -> str:
-    """The sha256 of the canonical JSON of the code (canonical)."""
-    return hashlib.sha256(json.dumps(canonical(code), sort_keys=True, ensure_ascii=False,
+    """The sha256 of the canonical JSON of the code (canonical), its packages named by their sha256 alone: where a
+    wheel lies on the dock changes nothing. Code without packages has the digest it had before there were any."""
+    code = canonical(code)
+    if "packages" in code:
+        code["packages"] = [one["sha256"] for one in code["packages"]]
+    return hashlib.sha256(json.dumps(code, sort_keys=True, ensure_ascii=False,
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
 
 

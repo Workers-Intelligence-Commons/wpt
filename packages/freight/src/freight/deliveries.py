@@ -18,10 +18,11 @@ it stays as it is, and is never an input. A job that ends without a note
 leaves no file under files/, and a delivery keeps there only the files its
 note names (discard): no erasure could reach a file no note names.
 
-The dock is named by its URL, and read and written through dock.api.
+Every function takes the dock as a freight.dock.Dock.
 
     folder_of(key)                  the dock's folder of a delivery
     notes(dock)                     every delivery note on the dock, the last made first
+    Pages(dock).page(after, limit)  the same, a page at a time
     of_key(dock, key)               the note of a delivery key, None without one
     log(dock, note)                 a delivery's read log
     usable(dock, key, name)         the note of a delivery that may be an input; Refused otherwise
@@ -32,9 +33,8 @@ The dock is named by its URL, and read and written through dock.api.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from dock import api
-
 from .code import Refused
+from .dock import Dock
 from .reads import Log
 
 FOLDER = "deliveries"
@@ -47,30 +47,61 @@ def folder_of(key: str) -> str:
     return f"{FOLDER}/{key}"
 
 
-def notes(dock: str) -> list[dict]:
-    """The note of every delivery on the dock, each checked by the dock, the last made first. The notes are read
-    READERS at a time: each is a small read whose time is the dock's latency, so one after the other a dock of a few
-    hundred deliveries took minutes."""
-    names = api.folders(dock, f"{FOLDER}/")
+def _read(dock: Dock, keys: list[str]) -> list[dict]:
+    """The notes of those deliveries, without those that have none (a job still makes them). They are read READERS at
+    a time: each is a small read whose time is the dock's latency, so one after the other a dock of a few hundred
+    deliveries took minutes."""
     with ThreadPoolExecutor(READERS) as pool:
-        found = [note for note in pool.map(lambda name: api.get_json(dock, f"{FOLDER}/{name}/{NOTE}"), names)
-                 if note is not None]
-    return sorted(found, key=lambda note: note.get("made_at") or "", reverse=True)
+        return [note for note in pool.map(lambda key: of_key(dock, key), keys) if note is not None]
 
 
-def of_key(dock: str, key: str) -> dict | None:
+def notes(dock: Dock) -> list[dict]:
+    """The note of every delivery on the dock, each checked by the dock, the last made first."""
+    return sorted(_read(dock, dock.folders(f"{FOLDER}/")), key=_when, reverse=True)
+
+
+def _when(note: dict) -> tuple[str, str]:
+    return note.get("made_at") or "", note["key"]
+
+
+class Pages:
+    """The notes of the dock's deliveries by pages. It remembers when each delivery was made, which its note never
+    changes, so a page reads the notes it gives and those made since, not every note of the dock."""
+
+    def __init__(self, dock: Dock):
+        self.dock, self._made = dock, {}  # {key: _when}
+
+    def page(self, after: str | None, limit: int) -> tuple[list[dict], str | None]:
+        """At most limit notes, the last made first, from the one after the place after (None: the first), and the
+        place the next page goes on from, None on the last one. ValueError for a text that is no place."""
+        if after is not None:
+            made_at, space, key = after.rpartition(" ")
+            if not space:
+                raise ValueError(f"not a place a page gave: {after!r}")
+        held = self.dock.folders(f"{FOLDER}/")
+        new = {note["key"]: _when(note) for note in _read(self.dock, [one for one in held if one not in self._made])}
+        self._made = {key: when for key, when in {**self._made, **new}.items() if key in set(held)}
+        places = sorted(self._made.values(), reverse=True)
+        if after is not None:
+            places = [one for one in places if one < (made_at, key)]
+        page = places[:limit]
+        found = _read(self.dock, [key for _, key in page])
+        return found, " ".join(page[-1]) if len(places) > limit else None
+
+
+def of_key(dock: Dock, key: str) -> dict | None:
     """The note of the delivery of that key, None when the dock holds none."""
-    return api.get_json(dock, f"{folder_of(key)}/{NOTE}")
+    return dock.record(f"{folder_of(key)}/{NOTE}")
 
 
-def log(dock: str, note: dict) -> Log:
+def log(dock: Dock, note: dict) -> Log:
     """The read log of the delivery, checked by the dock. Refused for a delivery that has none."""
     if not isinstance(note.get("reads"), dict):
         raise Refused(f"the delivery {note.get('key')} has no read log: it was made before the freight kept one")
-    return Log.from_bytes(api.fetch(dock, note["reads"]["key"], note["reads"]["sha256"]))
+    return Log.from_bytes(dock.fetch(note["reads"]["key"], note["reads"]["sha256"]))
 
 
-def usable(dock: str, key: str, name: str) -> dict:
+def usable(dock: Dock, key: str, name: str) -> dict:
     """The note of the delivery of that key, which the input called name names. Refused when the dock holds no such
     delivery, when it has no read log (nothing says what its code read), or when an erasure reached it."""
     note = of_key(dock, key)
@@ -85,7 +116,7 @@ def usable(dock: str, key: str, name: str) -> dict:
     return note
 
 
-def reached(dock: str, note: dict, erasures: list[str]) -> dict:
+def reached(dock: Dock, note: dict, erasures: list[str]) -> dict:
     """The delivery once the erasures (ids) reached it: each written into its note's `erasures` with when the
     freight found it, in UTC, those already there kept, and the files under files/ deleted. The note as stored.
     The files go first: a stop in between leaves a note that says nothing yet, and the erasures are asked for again
@@ -96,14 +127,14 @@ def reached(dock: str, note: dict, erasures: list[str]) -> dict:
     if not new:
         return note
     at = datetime.now(UTC).isoformat()
-    return api.put_json(dock, f"{folder_of(note['key'])}/{NOTE}",
-                        {**note, "erasures": [*(note.get("erasures") or []),
-                                              *({"id": one, "found_at": at} for one in new)]})
+    return dock.put_record(f"{folder_of(note['key'])}/{NOTE}",
+                           {**note, "erasures": [*(note.get("erasures") or []),
+                                                 *({"id": one, "found_at": at} for one in new)]})
 
 
-def discard(dock: str, key: str, kept: set[str] = frozenset()):
+def discard(dock: Dock, key: str, kept: set[str] = frozenset()):
     """Delete every file under files/ of the delivery of that key whose dock key is not in kept: the files of a job
     that ended without a note, or those a former run wrote that the note does not name."""
-    for one in api.find(dock, f"{folder_of(key)}/files/"):
-        if one["key"] not in kept:
-            api.delete(dock, one["key"])
+    for one in dock.keys(f"{folder_of(key)}/files/"):
+        if one not in kept:
+            dock.delete(one)

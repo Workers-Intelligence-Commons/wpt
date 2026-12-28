@@ -8,6 +8,7 @@ alone, or not at all for the depot's latest: it has a key once the freight
 resolved it against the depot (freight.job.resolve).
 
     canonical(request)      the request checked, its code in canonical form (freight.code)
+    check_sent(request)     the same check, as strict as the API's description
     resolved_snapshot(request)  whether the request says its snapshot's change and digest, which its key covers
     origin(request)         the checkout the request was sent from, which the key leaves out
     shown(request)          the request with its code named by its SHA-256, as a note and a job keep it
@@ -26,8 +27,8 @@ from .code import Refused
 FORMAT = 2
 ORIGIN = ("repository_commit", "repository_dirty")  # what a request's origin says
 FIELDS = {"depot", "snapshot", "code", "settings", "inputs", "origin"}
-__all__ = ["FORMAT", "ORIGIN", "Refused", "canonical", "delivery_key", "fingerprint", "origin", "resolved_snapshot",
-           "shown"]
+__all__ = ["FORMAT", "ORIGIN", "Refused", "canonical", "check_sent", "delivery_key", "fingerprint", "origin",
+           "resolved_snapshot", "shown"]
 
 
 def canonical(request: dict) -> dict:
@@ -72,6 +73,27 @@ def canonical(request: dict) -> dict:
             "code": codes.canonical(request.get("code")), "settings": settings, "inputs": dict(sorted(inputs.items()))}
 
 
+def check_sent(request):
+    """Refused for a request the API does not take (openapi.yaml, Request): one canonical refuses, and one that says
+    null where the API has the field left out, gives a snapshot no name, or names a digest or an input by anything
+    but a sha256, which no snapshot and no delivery answers to. UnicodeEncodeError for text no UTF-8 can say."""
+    canonical(request)
+    json.dumps(request, ensure_ascii=False).encode("utf-8")  # its settings are else first encoded for the key
+    snapshot = request.get("snapshot")
+    nulls = [name for name in ("settings", "inputs", "origin") if name in request and request[name] is None] \
+        + [f"snapshot.{name}" for name, value in (snapshot or {}).items() if value is None] \
+        + ["code.packages"] * ("packages" in request["code"] and request["code"]["packages"] is None)
+    if nulls:
+        raise Refused(f"{', '.join(nulls)}: left out when there is none, never null")
+    if snapshot == {}:
+        raise Refused("a snapshot is named by its name at least; without one, the depot's latest is read")
+    digests = {"snapshot.digest": (snapshot or {}).get("digest"),
+               **{f"inputs.{name}": key for name, key in request.get("inputs", {}).items()}}
+    wrong = [name for name, value in digests.items() if value is not None and not codes.SHA256.fullmatch(value)]
+    if wrong:
+        raise Refused(f"{', '.join(wrong)}: 64 lowercase hexadecimal digits")
+
+
 def resolved_snapshot(request: dict) -> bool:
     """Whether the request (canonical) says its snapshot's change and digest, which its key covers."""
     return request["snapshot"]["change"] is not None
@@ -104,7 +126,7 @@ def delivery_key(request: dict) -> str:
     the snapshot's change and digest, the inputs' keys by name and FORMAT. Never the depot's address, the
     snapshot's name, the request's origin or the machine, so the same request lands under the same key wherever it
     runs, and a caller works it out with no depot and no freight at hand. Refused for a request that does not say
-    its snapshot's change and digest: the freight resolves it first (freight.api.resolve)."""
+    its snapshot's change and digest: the freight resolves it first (freight.job.resolve)."""
     request = canonical(request)
     if not resolved_snapshot(request):
         raise Refused("a request that names its snapshot by its name alone, or not at all, has a key once the "
