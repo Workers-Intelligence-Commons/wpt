@@ -4,7 +4,7 @@
 // follow, with no page: the blocks each role holds, the role a new message takes,
 // a message changed to another role, the three forms of a tool call, the tools
 // known at a message, how a turn ended, and what the depot would refuse. Run its
-// tests with `bun test` in apps/depot/ui.
+// tests with `bun test` in packages/depot/ui.
 
 import type { Selector } from "./passage-picker";
 

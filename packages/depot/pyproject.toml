@@ -1,14 +1,28 @@
 [project]
-name = "depot"
+name = "wic-depot"
 version = "0.1.0"
-description = "The depot: texts, items, decisions, erasures and snapshots in one SQLite file, what people gave and decided"
+description = "The depot: texts, items, decisions, erasures and snapshots in one SQLite file, served over HTTP with its web app"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.14"
-# apsw: the SQLite file, with the sessions that record each change (database.py); jsonschema: the content of an item against
-# its kind; numpy: the arrays of a snapshot's digest; pyroaring: the sets of text numbers a snapshot holds
-# (snapshots.py); wic-utils: printed lines, parallel work, the .env file
-dependencies = ["apsw>=3.54", "jsonschema>=4.23", "numpy>=2.5", "pyroaring>=1.2",
-                "wic-utils"]
+# apsw: the SQLite file, with the sessions that record each change (depot.database); attrs and httpx2: the generated
+# client of the dock (depot_app.dock_client); jsonschema: the content of an item against its kind, and every request of
+# the web app against its route's schema; numpy: the arrays of a snapshot's digest and order; pyroaring: the sets of
+# text numbers a snapshot holds (depot.snapshots)
+dependencies = ["apsw>=3.54", "attrs>=22.2", "httpx2>=2.13.1,<3", "jsonschema>=4.23", "numpy>=2.5", "pyroaring>=1.2"]
+
+[project.scripts]
+depot = "depot_app:entry"
+
+[dependency-groups]
+# pyyaml: the tests read the OpenAPI descriptions, which the service itself does not
+dev = ["pytest>=8", "pytest-xdist>=3.8", "pyyaml>=6"]
+
+[tool.uv.build-backend]
+module-name = ["depot", "depot_app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]

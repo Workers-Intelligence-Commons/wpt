@@ -1,5 +1,5 @@
 // The rules the chat editor follows (conversation.ts), as the kind's schema
-// says them: run with `bun test` in apps/depot/ui.
+// says them: run with `bun test` in packages/depot/ui.
 
 import { expect, test } from "bun:test";
 import { formOf, harnessOf, problemsOf, recast, reform, toolsAt, toolsProblem, withField, type Block, type Conversation, type Turn } from "./conversation";

@@ -1,5 +1,5 @@
 // The choices the review panel offers for a score, from the values the depot
-// holds (GET /api/scores/NAME/values): run with `bun test` in apps/depot/ui.
+// holds (GET /api/scores/NAME/values): run with `bun test` in packages/depot/ui.
 
 import { expect, test } from "bun:test";
 import { isGraded, scaleOf, tagButtons, type Values } from "./choices";

@@ -1,0 +1,3 @@
+# the web interface's packages, and its build, which `depot serve` makes when its sources are newer
+ui/node_modules/
+src/depot_app/web/interface/

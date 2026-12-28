@@ -1,5 +1,5 @@
 // The saves of the open text's edit (text-panel.tsx), apart from React so they are tested alone
-// (edit-saving.test.ts, `bun test` in apps/depot/ui). It knows what the depot holds of the text as far as this
+// (edit-saving.test.ts, `bun test` in packages/depot/ui). It knows what the depot holds of the text as far as this
 // editor knows (held), so the edit is dirty whenever the editor's content is not that. A save sends the editor's
 // content until the depot holds it: words typed while a save was on its way go in one more request before the save
 // answers, so a decision that follows (Admit & next) takes them. An answer of "nothing to save" means the depot

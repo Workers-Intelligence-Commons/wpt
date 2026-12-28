@@ -13,7 +13,7 @@ import { snapshots } from "./snapshots";
 import { tags } from "./tags";
 import { texts } from "./texts";
 
-// One entry per page; each calls the routes of apps/depot/src/depot_app/web/routes.py.
+// One entry per page; each calls the routes of packages/depot/src/depot_app/web/routes.py.
 // group: where the navigation lists it, the data apart from the setup, and
 // the help last (null: not listed: "Add a text" is a button, the views of one
 // decision or one tag are reached from the lists that name them). under: for

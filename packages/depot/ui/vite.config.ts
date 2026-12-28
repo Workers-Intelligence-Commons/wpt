@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { defineConfig } from "vite";
 
 // The translation engine and the language detector each run in a classic Web Worker that loads its other files by
-// name, beside its own address, so their files are copied as they are: the engine's to dist/bergamot/
-// (src/translation/engine.ts), the detector's to dist/cld2/ (src/translation/detect.ts, vendor/cld2/).
+// name, beside its own address, so their files are copied as they are into the build: the engine's to
+// bergamot/ (src/translation/engine.ts), the detector's to cld2/ (src/translation/detect.ts, vendor/cld2/).
 const ENGINE = join(dirname(createRequire(import.meta.url).resolve("@browsermt/bergamot-translator/package.json")), "worker");
 const COPIED = [
   ...["translator-worker.js", "bergamot-translator-worker.js", "bergamot-translator-worker.wasm"]
@@ -15,7 +15,7 @@ const COPIED = [
 
 // Vite turns TSX into JavaScript itself, following tsconfig.json's "jsx".
 export default defineConfig({
-  build: { outDir: "dist", emptyOutDir: true },
+  build: { outDir: "../src/depot_app/web/interface", emptyOutDir: true },
   plugins: [{
     name: "translation-workers",
     generateBundle() {
