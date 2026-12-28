@@ -65,7 +65,7 @@ uv run scripts/setup.py      # once per machine: installs the right PyTorch buil
 uv run ci/all.py             # the checks your change touches, before you push
 uv run ci/all.py --all       # every check, whatever changed
 uv run ci/all.py --cpu       # with the software conditions of CI: every GPU hidden, Triton blocked
-uv run ci/tests.py           # one part: lock, tests, service_tests, rust, data or commits
+uv run ci/tests.py           # one part: lock, tests, rust, data or commits
 ```
 
 `ci/all.py` is what CI runs too: the tests, the Rust tests, the orders'

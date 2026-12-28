@@ -23,7 +23,7 @@ section says, and a vocabulary of another sha256 or size (check).
 
 A build reads the depot only over HTTP (depots.py), by the depot's address: the snapshot's row,
 its listing, each text's content and credits, where a quote matches, the
-licenses and notices, and the erasures carried out (packages/depot/openapi.yaml).
+licenses and notices, and the erasures carried out (wic-depot's openapi.yaml).
 
 The build is a stream. It walks the snapshot's listing, its texts in the
 order of their export keys (depots.listing: every

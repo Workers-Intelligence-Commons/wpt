@@ -1,6 +1,6 @@
 """A depot as the tests fill and read it: what the depot's web app does for a
 person (its /api/ routes) and what the depot answers other services (its /v1/
-routes, packages/depot/openapi.yaml), both over HTTP.
+routes, wic-depot's openapi.yaml), both over HTTP.
 
     Depot.new(file, name)      a new depot, served (services.py)
     Depot.open(file)           the depot of a file, served

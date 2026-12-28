@@ -11,8 +11,9 @@ pytest-testmon keeps a record of the source lines each test ran and runs a test
 again only when one of them changed since, or when it failed;
 ci/startup/ adds what the programs a test starts load. Coverage sees only
 Python, and neither ci/startup/ itself nor the services the tests run (the
-depot, the dock and the freight, whose own tests are service_tests.py's), so a
-change to any other file under packages/ or apps/, to a service's code, to any file of ci/startup/, to pyproject.toml or to uv.lock runs every test, and so does a missing record: the
+depot, the dock and the freight, whose versions uv.lock names), so a
+change to any other file under packages/ or apps/, to any file of ci/startup/, to
+pyproject.toml or to uv.lock runs every test, and so does a missing record: the
 hashes of those files stay beside the record, written by a run that passed.
 
 The record stays outside the checkout: inside, its changes would change the
@@ -49,7 +50,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from common import ENVIRON, ROOT, SERVICES, UV, Part, always, base_of, changed_paths, execute, main
+from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
 from wpt_utils.lines import ERROR, INFO, line, say
 from wpt_utils.parallel import SHARE, Machine, limit
 
@@ -100,7 +101,7 @@ def others() -> dict[str, str]:
                             "pyproject.toml", "uv.lock", STARTUP_FOLDER], cwd=ROOT, capture_output=True, text=True, check=True)
     return {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             for path in sorted(set(found.stdout.splitlines()))
-            if (not path.endswith(".py") or path.startswith((f"{STARTUP_FOLDER}/", *(f"{one}/src/" for one in SERVICES))))
+            if (not path.endswith(".py") or path.startswith(f"{STARTUP_FOLDER}/"))
             and (ROOT / path).is_file()}
 
 

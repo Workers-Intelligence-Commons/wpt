@@ -19,9 +19,6 @@ conflicts = [[
 
 [manifest]
 members = [
-    "wic-depot",
-    "wic-dock",
-    "wic-freight",
     "wpt",
     "wpt-agent",
     "wpt-corpus",
@@ -2308,7 +2305,7 @@ wheels = [
 [[package]]
 name = "wic-depot"
 version = "0.1.0"
-source = { editable = "packages/depot" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0#e425fba395a44c64e5115e3ddb8985f4253f099b" }
 dependencies = [
     { name = "apsw" },
     { name = "attrs" },
@@ -2318,34 +2315,10 @@ dependencies = [
     { name = "pyroaring" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-xdist" },
-    { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "apsw", specifier = ">=3.54" },
-    { name = "attrs", specifier = ">=22.2" },
-    { name = "httpx2", specifier = ">=2.13.1,<3" },
-    { name = "jsonschema", specifier = ">=4.23" },
-    { name = "numpy", specifier = ">=2.5" },
-    { name = "pyroaring", specifier = ">=1.2" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-xdist", specifier = ">=3.8" },
-    { name = "pyyaml", specifier = ">=6" },
-]
-
 [[package]]
 name = "wic-dock"
 version = "0.1.0"
-source = { editable = "packages/dock" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0#8d549b66b7971f8ee723763fc12497e4d4d2c5af" }
 dependencies = [
     { name = "boto3" },
     { name = "httptools" },
@@ -2354,62 +2327,14 @@ dependencies = [
     { name = "uvicorn" },
 ]
 
-[package.dev-dependencies]
-test = [
-    { name = "jsonschema" },
-    { name = "moto", extra = ["s3"] },
-    { name = "pytest" },
-    { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "boto3", specifier = ">=1.40" },
-    { name = "httptools", specifier = ">=0.8" },
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "starlette", specifier = ">=1.0" },
-    { name = "uvicorn", specifier = ">=0.40" },
-]
-
-[package.metadata.requires-dev]
-test = [
-    { name = "jsonschema", specifier = ">=4.23" },
-    { name = "moto", extras = ["s3"], specifier = ">=5" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pyyaml", specifier = ">=6" },
-]
-
 [[package]]
 name = "wic-freight"
 version = "0.1.0"
-source = { editable = "packages/freight" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0#305386190ed537b3b4430db263ef8ef11ae02006" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
     { name = "numpy" },
-]
-
-[package.dev-dependencies]
-test = [
-    { name = "jsonschema" },
-    { name = "pytest" },
-    { name = "pytest-xdist" },
-    { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "attrs", specifier = ">=26.1" },
-    { name = "httpx2", specifier = ">=2.18" },
-    { name = "numpy", specifier = ">=2.5" },
-]
-
-[package.metadata.requires-dev]
-test = [
-    { name = "jsonschema", specifier = ">=4.26" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-xdist", specifier = ">=3.8" },
-    { name = "pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]
@@ -2708,6 +2633,11 @@ rocm = [
     { name = "torch", version = "2.14.1+rocm7.2", source = { registry = "https://download.pytorch.org/whl/rocm7.2" }, marker = "sys_platform == 'linux'" },
     { name = "triton-rocm", marker = "sys_platform == 'linux'" },
 ]
+services = [
+    { name = "wic-depot" },
+    { name = "wic-dock" },
+    { name = "wic-freight" },
+]
 xpu = [
     { name = "torch", version = "2.14.1+xpu", source = { registry = "https://download.pytorch.org/whl/xpu" } },
     { name = "triton-xpu" },
@@ -2729,14 +2659,19 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-testmon", specifier = "==2.3.0" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
-    { name = "wic-depot", editable = "packages/depot" },
-    { name = "wic-dock", editable = "packages/dock" },
-    { name = "wic-freight", editable = "packages/freight" },
+    { name = "wic-depot", git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0" },
+    { name = "wic-dock", git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0" },
+    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0" },
     { name = "wpt", editable = "apps/wpt" },
 ]
 rocm = [
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.14", index = "https://download.pytorch.org/whl/rocm7.2", conflict = { package = "wpt-workspace", group = "rocm" } },
     { name = "triton-rocm", marker = "sys_platform == 'linux'", index = "https://download.pytorch.org/whl/rocm7.2", conflict = { package = "wpt-workspace", group = "rocm" } },
+]
+services = [
+    { name = "wic-depot", git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0" },
+    { name = "wic-dock", git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0" },
+    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0" },
 ]
 xpu = [
     { name = "torch", specifier = ">=2.14", index = "https://download.pytorch.org/whl/xpu", conflict = { package = "wpt-workspace", group = "xpu" } },

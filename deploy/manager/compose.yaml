@@ -89,7 +89,7 @@ services:
         umask 077
         [ -s /dock/token ] || python -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > /dock/token
         echo "manager $$(sha256sum < /dock/token | cut -d ' ' -f 1)" > /dock/tokens
-        uv sync --frozen --no-default-groups --package wic-dock
+        uv sync --frozen --only-group services
         exec "$$UV_PROJECT_ENVIRONMENT/bin/dock" serve --host 0.0.0.0
     environment:
       DOCK_STORE: ${DOCK_STORE:-file:///store}

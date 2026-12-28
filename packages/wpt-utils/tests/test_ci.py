@@ -24,7 +24,7 @@ def ci(monkeypatch):
     afterwards: {name: module}."""
     monkeypatch.syspath_prepend(str(CI))
     monkeypatch.syspath_prepend(str(STARTUP))
-    names = ("common", "lock", "tests", "service_tests", "rust", "data", "commits", "all", "last_green", "child_files")
+    names = ("common", "lock", "tests", "rust", "data", "commits", "all", "last_green", "child_files")
     for name in names:
         monkeypatch.delitem(sys.modules, name, raising=False)
     yield SimpleNamespace(**{name: importlib.import_module(name) for name in names})
@@ -69,9 +69,7 @@ def test_a_change_is_what_differs_from_the_base_committed_or_not(ci, clone, monk
     ("packages/wpt-tokenizer/rust/src/lib.rs", {"rust"}),
     ("packages/wpt-tokenizer/rust-toolchain.toml", {"rust"}),
     ("packages/wpt-model/pyproject.toml", {"lock"}),
-    ("uv.lock", {"lock", "data", "service_tests"}),
-    ("packages/dock/openapi.yaml", {"service_tests"}),
-    ("packages/freight/tests/conftest.py", {"service_tests"}),
+    ("uv.lock", {"lock", "data"}),
     ("data/orders/one.json", {"data"}),
     ("data/images/agent/Dockerfile", {"data"}),
     ("packages/wpt-orders/src/wpt_orders/orders.py", {"data"}),
@@ -79,7 +77,7 @@ def test_a_change_is_what_differs_from_the_base_committed_or_not(ci, clone, monk
     ("apps/wpt/src/wpt/__init__.py", set()),
     ("packages/wpt-model/src/wpt_model/attention.py", set()),
     ("docs/tokenizer.md", set()),
-    ("ci/common.py", {"lock", "rust", "data", "service_tests"}),
+    ("ci/common.py", {"lock", "rust", "data"}),
     ("ci/rust.py", {"rust"}),
 ])
 def test_a_changed_path_runs_the_parts_it_touches_and_tests_and_commits_always_run(ci, path, parts):
@@ -203,12 +201,8 @@ def test_what_coverage_cannot_see_is_every_other_file_of_the_code_and_the_projec
     (code / "a.py").write_text("x = 1\n")
     (code / "schema.json").write_text("{}\n")
     (code / "ignored.txt").write_text("ignored\n")
-    service = root / "packages" / "dock"  # a program the tests run, whose lines coverage does not follow
-    for folder in ("src", "tests"):
-        (service / folder).mkdir(parents=True)
-        (service / folder / "b.py").write_text("x = 1\n")
     found = ci.tests.others()
-    assert sorted(found) == ["packages/a/src/schema.json", "packages/dock/src/b.py", "pyproject.toml", "uv.lock"]
+    assert sorted(found) == ["packages/a/src/schema.json", "pyproject.toml", "uv.lock"]
     (code / "schema.json").write_text("[]\n")
     assert ci.tests.others()["packages/a/src/schema.json"] != found["packages/a/src/schema.json"]
 

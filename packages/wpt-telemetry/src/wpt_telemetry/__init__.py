@@ -3,7 +3,7 @@ wrote, so that afterwards one can know exactly what happened.
 
 wpt train, wpt eval and wpt manager each open one Telemetry per run. Its
 record is its own folder on the dock named by DOCK, runs/<run>/
-(docs/api/dock.md, "Run records"), written through wpt_services.dock on the
+(wic-dock's openapi.yaml, "Run records"), written through wpt_services.dock on the
 dock's address (DockRecords), or through the link to the manager on a gpu worker,
 named
 <UTC start>-<command>-<main id>-<8 random hex digits>, where the command is

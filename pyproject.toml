@@ -1,5 +1,5 @@
-# Workspace root: holds no code. WPT's libraries live in packages/wpt-*, and its command in apps/wpt. The three
-# services WPT works with, packages/depot, packages/dock and packages/freight, share no code with it.
+# Workspace root: holds no code. WPT's libraries live in packages/, and its command in apps/wpt. The three services
+# WPT works with, wic-depot, wic-dock and wic-freight, are repositories of their own and share no code with it.
 # Never built itself; it exists to carry the groups below.
 [project]
 name = "wpt-workspace"
@@ -22,7 +22,9 @@ exclude = ["packages/__pycache__", "apps/__pycache__"]  # the pattern above matc
 # tests run them, and a machine that runs WPT alone uses the same commands.
 # pytest-testmon and pytest-xdist are pinned exactly: ci/startup/child_files.py and heavy_lanes.py extend one of
 # their internals each.
-dev = ["wpt", "wic-depot", "wic-freight", "wic-dock", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
+# the three services, at the versions WPT is checked with
+services = ["wic-depot", "wic-dock", "wic-freight"]
+dev = ["wpt", {include-group = "services"}, "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
        "jinja2>=3.1.6"]  # jinja2: wpt-formats' checks render the exported chat template as a server would
 cpu = ["torch>=2.14"]
 # NVIDIA, CUDA 13.0: needs driver 580 or newer. The attention kernels: TileLang under Linux (DeepSeek's
@@ -38,11 +40,11 @@ xpu = ["torch>=2.14", "triton-xpu"]
 [tool.uv.sources]
 wpt-tokenizer = { workspace = true }
 wpt-formats = { workspace = true }
-wic-dock = { workspace = true }
+wic-dock = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock", tag = "v0.1.0" }
 wpt-corpus = { workspace = true }
-wic-freight = { workspace = true }
+wic-freight = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight", tag = "v0.1.0" }
 wpt-telemetry = { workspace = true }
-wic-depot = { workspace = true }
+wic-depot = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot", tag = "v0.1.0" }
 wpt-orders = { workspace = true }
 wpt-model = { workspace = true }
 wpt-observe = { workspace = true }
@@ -83,7 +85,7 @@ url = "https://download.pytorch.org/whl/xpu"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["packages/wpt-*", "apps"]  # each service has its own suite and settings: ci/service_tests.py
+testpaths = ["packages", "apps"]
 # test files in different members may share a name
 addopts = "--import-mode=importlib"
 # test code several files share: the corpus build of before the freight, which the tests build their corpora under

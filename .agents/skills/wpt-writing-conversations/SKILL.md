@@ -7,8 +7,8 @@ description: Use when writing or editing a conversation for the WPT depot, decid
 
 A conversation of the depot stages a user and an assistant inside a given
 harness, and teaches by example how a model should behave. Its format is
-[docs/chat-format.md](../../../docs/chat-format.md), checked by the schema
-[conversation.schema.json](../../../packages/depot/src/depot/kinds/conversation.schema.json).
+[wic-depot's docs/chat-format.md](https://github.com/Workers-Intelligence-Commons/wic-depot/blob/main/docs/chat-format.md), checked by the schema
+[conversation.schema.json](https://github.com/Workers-Intelligence-Commons/wic-depot/blob/main/src/depot/kinds/conversation.schema.json).
 
 ## Who writes
 
@@ -59,9 +59,9 @@ For Japanese and Korean, pick the politeness level the situation calls for, and 
 Every file must pass validation, from the repository's root:
 
 ```
-uv run python -c "import json, sys, jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open('packages/depot/src/depot/kinds/conversation.schema.json')))" FILE
+uv run python -c "import importlib.resources, json, sys, jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.loads((importlib.resources.files('depot') / 'kinds/conversation.schema.json').read_text()))" FILE
 ```
 
 Schema points not to miss: `tool_call {type, id, name, arguments}` blocks (or `raw` when the arguments could not be parsed), results in `role: "tool"` messages as `tool_result {call, content, error?}`, `end: "tool_calls"` on assistant turns holding calls, `end: "stop"` on the others, `harness {name, version?}` at the top, `tools` at the top when tools are defined from the start, a `tools` block mid-conversation when a tool is introduced along the way, `error: true` on error results, call ids unique per file.
 
-**The tool forms stay free**: text tags, arguments as a JSON string, raw HTML from curl, summarized or raw-excerpt results. The file's `harness` documents the form, not the schema ([docs/chat-format.md](../../../docs/chat-format.md), "Recorded from a harness").
+**The tool forms stay free**: text tags, arguments as a JSON string, raw HTML from curl, summarized or raw-excerpt results. The file's `harness` documents the form, not the schema ([wic-depot's docs/chat-format.md](https://github.com/Workers-Intelligence-Commons/wic-depot/blob/main/docs/chat-format.md), "Recorded from a harness").

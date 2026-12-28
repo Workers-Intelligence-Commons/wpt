@@ -15,5 +15,4 @@ target/
 *.pyd
 # the web interface's packages and build (`depot web` builds them when it starts)
 node_modules/
-packages/depot/ui/dist/
 .testmondata

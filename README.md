@@ -65,7 +65,7 @@ cp .env.example .env                       # then set its paths, and a token of 
 mkdir -p "$HOME/dock"                      # the folder DOCK_STORE names
 echo "me $(printf %s "$TOKEN" | sha256sum | cut -d ' ' -f 1)" | tee "$HOME/dock-tokens" > "$HOME/freight-tokens"
 uv run dock serve                          # keeps deliveries, models and runs; in a terminal of its own
-uv run depot serve                         # the texts, and their web pages; in another
+uv run depot serve                         # the texts; in another. Its web pages come with a clone of wic-depot
 DEPOT=http://127.0.0.1:8000 uv run freight serve  # prepares vocabularies and corpora; in another
 uv run wpt doctor                          # what this machine still lacks, and how to fix it
 
@@ -121,8 +121,7 @@ the checks your change touches before you push; see
 - [Knowledge](docs/knowledge/): what sizes a model, the evidence and what is open
 - [Output notice and attribution](docs/output-notice.md)
 - [Publishing models](docs/publishing.md)
-- The APIs of the [depot](packages/depot/docs/api.md), the [freight](docs/api/freight.md) and the [dock](docs/api/dock.md)
-- [The public depot's web app](docs/depot-web.md)
+- The services WPT works with: [wic-depot](https://github.com/Workers-Intelligence-Commons/wic-depot), [wic-freight](https://github.com/Workers-Intelligence-Commons/wic-freight) and [wic-dock](https://github.com/Workers-Intelligence-Commons/wic-dock)
 
 ## License
 

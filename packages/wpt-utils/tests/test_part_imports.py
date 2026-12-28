@@ -1,9 +1,8 @@
-"""WPT and the services it asks share no code:
+"""WPT and the services it asks, the depot, the dock and the freight, share no code:
 
 - nothing of WPT imports the depot, the dock or the freight, its tests
   included, and no package of WPT depends on theirs: WPT asks the services
   over HTTP (wpt_services), and its tests start them by their commands;
-- nothing of a service imports WPT;
 - WPT reaches texts only through the freight's deliveries on the dock, so no
   module of WPT imports a library that opens an SQLite file, a depot's.
 
@@ -16,11 +15,11 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SERVICES = {"depot", "dock", "freight"}  # each one's folder under packages/, and its library
+SERVICES = {"depot", "dock", "freight"}
 MODULES = SERVICES | {f"{one}_app" for one in SERVICES}
 DEPOT_FILES = {"sqlite3", "apsw"}
 OURS = [path for folder in ("packages", "apps") for path in (ROOT / folder).iterdir()
-        if path.name not in SERVICES and (path / "pyproject.toml").is_file()]
+        if (path / "pyproject.toml").is_file()]
 
 
 def files(*folders: Path) -> list[Path]:
@@ -47,12 +46,6 @@ def test_nothing_of_wpt_imports_a_service():
     ours = files(*OURS, ROOT / "scripts", ROOT / "ci") + [ROOT / "conftest.py"]
     assert len(ours) > 100
     assert importing(ours, MODULES.__contains__) == []
-
-
-def test_nothing_of_a_service_imports_wpt():
-    theirs = files(*(ROOT / "packages" / one for one in SERVICES))
-    assert len(theirs) > 50
-    assert importing(theirs, lambda name: name == "wpt" or name.startswith("wpt_")) == []
 
 
 def test_no_package_of_wpt_depends_on_a_service():
