@@ -8,7 +8,7 @@ The dock is a service, which `packages/dock/README.md` presents and
 `packages/dock/openapi.yaml` describes. This document is about `dock.api`,
 the same dock inside the caller's own process, over the same files. It is
 the only module of the package `dock` that code outside it imports
-(`packages/wic-utils/tests/test_part_imports.py` checks it). A change to the
+(`packages/wpt-utils/tests/test_part_imports.py` checks it). A change to the
 module changes this document in the same commit.
 
 While a service runs on a dock, only the service writes the logs of runs

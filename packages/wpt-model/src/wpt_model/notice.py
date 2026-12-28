@@ -43,7 +43,7 @@ import json
 from importlib.resources import files
 from pathlib import Path
 
-from wic_utils.programs import code_name
+from wpt_utils.programs import code_name
 
 from .config import layer_kinds
 from .provenance import corpus_id, corpus_label, deliveries, lineage, on_snapshot, order_name
@@ -153,7 +153,7 @@ def card(config, provenance, evals, drafter=None) -> str:
 
 
 def _eval_code(result) -> str:
-    """The code a result was measured with: code() of wic_utils.programs
+    """The code a result was measured with: code() of wpt_utils.programs
     in a result that names its code, wpt eval's package version in an
     older one that names it."""
     return f"code {code_name(result['code'])}" if "code" in result else f"wpt eval {result['wpt_eval']}"

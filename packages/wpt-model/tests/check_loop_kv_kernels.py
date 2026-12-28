@@ -151,7 +151,7 @@ def main():
     if args.child:
         child(args.child, args.windows, args.tokens, args.updates, args.out)
         return 0
-    from wic_utils.lines import say
+    from wpt_utils.lines import say
 
     failed = []
     for window in args.windows:

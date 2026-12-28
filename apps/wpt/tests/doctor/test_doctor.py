@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from wpt.doctor import main
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 
 GIT = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org"]
 

@@ -26,9 +26,9 @@ import sys
 
 from wpt_orders import OrderError, Orders
 from dock import api as dock_api
-from wic_utils.env import read_env_file
-from wic_utils.lines import ERROR, INFO, say
-from wic_utils.programs import MissingTool, program
+from wpt_utils.env import read_env_file
+from wpt_utils.lines import ERROR, INFO, say
+from wpt_utils.programs import MissingTool, program
 
 MISSING, REFUSED = 1, 2
 SETUP = "run `uv run scripts/setup.py`, which installs the build for this machine's GPU"

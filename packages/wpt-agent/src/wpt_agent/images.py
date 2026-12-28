@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wpt_orders import OrderError, Orders
-from wic_utils.lines import say
+from wpt_utils.lines import say
 
 from . import docker
 from .docker import DockerFailed

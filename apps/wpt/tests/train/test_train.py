@@ -26,7 +26,7 @@ from wpt.eval import open_context
 from wpt.train import InputError, DockCheckpoint, check_record, main
 from wpt.train.notice import model_notice
 from wpt_training import load_state
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 import corpus_marks as corpora
 from wpt_corpus import corpora as readers
 from wpt_corpus.shards import shard_file

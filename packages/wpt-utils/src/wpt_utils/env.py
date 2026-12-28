@@ -1,4 +1,4 @@
-"""The settings file every part reads beside its environment: a `.env`
+"""The settings file WPT reads beside its environment: a `.env`
 file of KEY=VALUE lines."""
 
 from pathlib import Path

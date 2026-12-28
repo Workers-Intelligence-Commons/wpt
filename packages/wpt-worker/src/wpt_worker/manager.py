@@ -51,9 +51,9 @@ import threading
 from compression import zstd
 from pathlib import Path
 
-from wic_utils.lines import bare, say
+from wpt_utils.lines import bare, say
 import wpt_worker
-from wic_utils.programs import MissingTool, program
+from wpt_utils.programs import MissingTool, program
 
 from .link import PART, Connection, Key, LinkError, dial, is_loopback, is_private
 from .training import LINK, NCCL, ONE_MACHINE, STOPPED
@@ -243,7 +243,7 @@ class Files:
         path = Path(path)
         self.offered[number] = path
         if sha256 is None:
-            from wic_utils.files import sha256_file
+            from wpt_utils.files import sha256_file
             sha256 = sha256_file(path)
         return {"file": number, "size": path.stat().st_size, "sha256": sha256}
 

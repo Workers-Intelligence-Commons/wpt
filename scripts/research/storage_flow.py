@@ -157,7 +157,7 @@ from pathlib import Path
 
 import torch
 
-from wic_utils.lines import say
+from wpt_utils.lines import say
 from wpt_model import PARTS, WPT, ModelConfig
 from wpt_model.config import LOOP_RULES, layer_kinds
 from wpt_model.loop_halt import exits

@@ -87,12 +87,12 @@ from wpt_model.notice import EVALS_NAME
 from wpt_model.provenance import corpus_id
 from dock import api as dock_api
 from dock.api import DockError
-from wic_utils.env import read_env_file
+from wpt_utils.env import read_env_file
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry, short
 from wpt_tokenizer import Tokenizer
-from wic_utils.files import sha256_file
-from wic_utils.lines import ERROR, say
-from wic_utils.programs import code
+from wpt_utils.files import sha256_file
+from wpt_utils.lines import ERROR, say
+from wpt_utils.programs import code
 from wpt_worker.link import LinkError
 
 from .remote import Remote, WorkerError

@@ -47,7 +47,7 @@ from wpt_orders import Orders
 from wpt_model import ModelConfig, weight_files
 from wpt_model.checkpoint import CONFIG_NAME
 from wpt_model import precision
-from wic_utils.lines import say
+from wpt_utils.lines import say
 from wpt_worker.link import LinkError
 from wpt_worker.evaluation import MEASURES
 from wpt_worker.manager import WORKERS, Files, NoCheckout, code_root, keys, start_workers

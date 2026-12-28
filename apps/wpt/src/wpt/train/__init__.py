@@ -136,7 +136,7 @@ After each step, the dock keeps its result (cache/steps/<fingerprint>): the
 weights and the optimizer's state, under a fingerprint of the step before
 it, the step itself (method, optimizer, environment, settings, locked
 parts), the fingerprint of the part of the corpus it reads, the seed and
-the code (wic_utils.programs.code: its commit and a hash of its
+the code (wpt_utils.programs.code: its commit and a hash of its
 uncommitted changes, so any commit makes every kept result unknown); no
 option is part of it. A run whose first steps
 have a kept result starts from the result of the last of them and runs the
@@ -282,7 +282,7 @@ from wpt_orders import family as families
 from dock.api import NAME as DOCK_NAME
 from dock import api as dock_api
 from dock.api import DockError, DockSettingError
-from wic_utils.env import read_env_file
+from wpt_utils.env import read_env_file
 from wpt.models import checkpoint_key, state_key
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry, file_hashes, set_result, short
 from wpt_formats import TURN_END
@@ -292,9 +292,9 @@ from wpt_training import (WINDOWS, Checkpoint, FolderCheckpoint, PluginError, ch
                           load_step, save_state, strategy_plugin, weights)
 from wpt_training.launch import REFUSED, STOPPED
 from wpt_training.plugins import part_view
-from wic_utils.files import sha256_file
-from wic_utils.lines import ERROR, INFO, WARNING, say
-from wic_utils.programs import code, fingerprint, repository
+from wpt_utils.files import sha256_file
+from wpt_utils.lines import ERROR, INFO, WARNING, say
+from wpt_utils.programs import code, fingerprint, repository
 from wpt_worker.link import LinkError
 from wpt_worker.manager import Files, NoCheckout, code_root, keys, machines, run_jobs, start_workers
 from wpt_worker.training import CHECKPOINTS, STEP_ENDS
@@ -860,7 +860,7 @@ def fingerprints(steps, model_config, record, seed, code, start=None) -> list[st
     of what the corpus holds of each kind of texts it reads, in the order
     it names them (the record's `fingerprints`; InputError for a kind it
     does not record), the order's seed
-    and the code (code, wic_utils.programs.code()). The step's position in the list, which its draws
+    and the code (code, wpt_utils.programs.code()). The step's position in the list, which its draws
     mix into the seed, is the length of the chain before it. No option is
     part of it."""
     if start is not None:
@@ -1001,7 +1001,7 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
         "parameters": n_params,
         **repository(),  # repository_commit, repository_dirty
         "device": worker["device"] + (f", {processes} processes" if processes > 1 else ""),
-        # the code (wic_utils.programs.code), the gpu worker's Python and libraries, which trained it; the
+        # the code (wpt_utils.programs.code), the gpu worker's Python and libraries, which trained it; the
         # tokenizer's compiler is the manager's
         "tools": {"code": code(), **worker["tools"], "rustc": RUSTC_VERSION},
     }

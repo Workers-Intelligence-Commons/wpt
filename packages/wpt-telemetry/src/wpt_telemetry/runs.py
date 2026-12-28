@@ -10,7 +10,7 @@
 
 dock is the dock's URL, read through dock.api.
 
-Each line read back for people is its text and the level of wic_utils.lines
+Each line read back for people is its text and the level of wpt_utils.lines
 it prints at (described).
 
 A record written before the current names holds older ones: the events
@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 from dock import api
 from dock.api import MissingFile
-from wic_utils.lines import ERROR, INFO
+from wpt_utils.lines import ERROR, INFO
 
 from . import END, EVENTS, START
 

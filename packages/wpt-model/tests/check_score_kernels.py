@@ -40,7 +40,7 @@ import triton.runtime.autotuner as autotuner
 _pruned = autotuner.Autotuner.prune_configs
 autotuner.Autotuner.prune_configs = lambda self, *args, **kwargs: _pruned(self, *args, **kwargs)[:1]
 
-from wic_utils.lines import say  # noqa: E402
+from wpt_utils.lines import say  # noqa: E402
 from wpt_model import pytorch_kernels, softpick, triton_kernels  # noqa: E402
 
 TOLERANCE = 1e-5

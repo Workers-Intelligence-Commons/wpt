@@ -27,7 +27,7 @@ import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, wait
 
-from wic_utils.parallel import POLL, SETTLE, Sizing, process_pool
+from wpt_utils.parallel import POLL, SETTLE, Sizing, process_pool
 
 PLAIN = "plain"
 BATCH_TEXTS = 4096  # the most entries one batch reads, which is the most one contents call names

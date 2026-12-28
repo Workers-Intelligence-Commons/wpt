@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from wic_utils import parallel
-from wic_utils.parallel import (SAMPLE, Done, Machine, Processes, Sizing, Threads, each, in_order, limit,
+from wpt_utils import parallel
+from wpt_utils.parallel import (SAMPLE, Done, Machine, Processes, Sizing, Threads, each, in_order, limit,
                                 process_pool)
 
 GB = 1e9

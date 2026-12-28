@@ -47,7 +47,7 @@ import sys
 
 from dock import api as dock_api
 from freight import api
-from wic_utils.lines import ERROR, say
+from wpt_utils.lines import ERROR, say
 from wpt_corpus import jobs
 from wpt_corpus.code import code
 from wpt_corpus.duplicates.paragraphs import RUN_WORDS

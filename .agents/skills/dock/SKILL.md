@@ -10,7 +10,7 @@ description: Use before changing the dock's code or adding a kind of dock, and b
 The dock runs as a service, and `packages/dock/openapi.yaml` is all it
 shares with the programs that ask it. The service answers that description
 exactly: change the description first, with its callers in mind, then the
-code. The dock imports no code of WPT, of `wic_utils` or of another part, its
+code. The dock imports no code of WPT, of `wpt_utils` or of another part, its
 tests included. `packages/dock/README.md` says how to run it and how its code
 is cut.
 

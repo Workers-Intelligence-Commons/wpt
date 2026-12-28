@@ -7,19 +7,20 @@ description: Use before writing or changing code anywhere in the repository, and
 
 ## Shared helpers
 
-`wic_utils` holds only generic helpers that every part needs, the depot,
-the freight and the dock included: it imports none of them and knows
-nothing of models or training. Logic shared inside WPT, such as between
-the model and training, stays in WPT's own packages.
+`wpt_utils` holds only generic helpers that several of WPT's packages
+need: it imports none of them and knows nothing of models or training.
+Logic they share about those, such as between the model and training,
+stays in the package it belongs to. The depot, the dock and the freight
+never import it: each has its own tools.
 
 Use its helpers instead of writing your own:
 
 - a line for people goes through `telemetry.log` in a recorded run, else
-  `wic_utils.lines.say`, never `print`: every line carries its time and
+  `wpt_utils.lines.say`, never `print`: every line carries its time and
   level;
-- an outside program starts through `wic_utils.programs.program`, which
+- an outside program starts through `wpt_utils.programs.program`, which
   says clearly when it is missing;
-- parallel work sizes itself with `wic_utils.parallel.Sizing`, which
+- parallel work sizes itself with `wpt_utils.parallel.Sizing`, which
   measures memory as it runs: never write a memory figure per item.
 
 ## The same bytes on every system

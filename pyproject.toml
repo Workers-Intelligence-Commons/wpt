@@ -48,7 +48,6 @@ wpt-observe = { workspace = true }
 wpt-inference = { workspace = true }
 wpt-training = { workspace = true }
 wpt-utils = { workspace = true }
-wic-utils = { workspace = true }
 wpt-agent = { workspace = true }
 wpt-worker = { workspace = true }
 wpt = { workspace = true }

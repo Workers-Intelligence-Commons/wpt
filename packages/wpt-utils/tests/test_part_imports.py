@@ -5,8 +5,7 @@
 - the freight imports the depot's and the dock's api modules, nothing else
   of them, and nothing of WPT;
 - WPT imports the freight's and the dock's api modules, and nothing of the
-  depot;
-- wic_utils, which every part may import, imports none of them.
+  depot.
 
 A part is its library and its controllers: the depot is `depot` and
 `depot_app`, the dock `dock` and `dock_app`, the freight `freight` and
@@ -36,16 +35,15 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-DEPOT, DOCK, FREIGHT, WPT, SHARED = "depot", "dock", "freight", "WPT", "wic_utils"
+DEPOT, DOCK, FREIGHT, WPT = "depot", "dock", "freight", "WPT"
 PARTS = {"depot": DEPOT, "depot_app": DEPOT, "dock": DOCK, "dock_app": DOCK, "freight": FREIGHT,
-         "freight_app": FREIGHT, "wic_utils": SHARED}
+         "freight_app": FREIGHT}
 # what each part may import of each other part: None for nothing, else the modules allowed
 ALLOWED = {
     DEPOT: {DOCK: None, FREIGHT: None, WPT: None},
     DOCK: {DEPOT: None, FREIGHT: None, WPT: None},
     FREIGHT: {DEPOT: {"depot.api"}, DOCK: {"dock.api"}, WPT: None},
     WPT: {DEPOT: None, DOCK: {"dock.api"}, FREIGHT: {"freight.api"}},
-    SHARED: {DEPOT: None, DOCK: None, FREIGHT: None, WPT: None},
 }
 # the libraries that open an SQLite file, a depot's: no module of WPT imports them
 DEPOT_FILES = ("sqlite3", "apsw")
@@ -104,7 +102,7 @@ def imported(module: str, path: Path) -> list[tuple[int, str]]:
 
 def refused(importer: str, name: str) -> bool:
     mine, theirs = part_of(importer), part_of(name)
-    if theirs is None or theirs == mine or theirs == SHARED:
+    if theirs is None or theirs == mine:
         return False
     allowed = ALLOWED[mine][theirs]
     return allowed is None or not any(name == one or name.startswith(one + ".") for one in allowed)
@@ -217,10 +215,9 @@ def test_the_rule_refuses_each_import_it_names():
     assert refused("wpt.train", "freight.deliveries")
     assert refused("depot.backup", "dock.api")
     assert refused("dock", "wpt_utils.device")
-    assert refused("wic_utils.lines", "depot.Depot")
     assert refused("wpt.docked", "depot")
     assert not refused("depot_app.web", "depot.errors")
-    assert not refused("wpt.train", "wic_utils.lines")
+    assert not refused("wpt.train", "wpt_utils.lines")
     assert not refused("wpt.train", "json")
     assert dock_values("fetch") and dock_values("MissingFile") and dock_values("NAME")
     assert not dock_values("Dock") and not dock_values("File") and not dock_values("open_dock")

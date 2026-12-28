@@ -19,7 +19,7 @@ import time
 
 import torch
 
-from wic_utils.lines import say
+from wpt_utils.lines import say
 from wpt_utils.device import keep_to_gpu_memory
 
 BLOCK = 256 * 2 ** 20

@@ -14,7 +14,7 @@
 #     compose.yaml  and the file of the GPU kind (below)   from deploy/gpu-worker/
 #     start.sh                                             from deploy/gpu-worker/
 #     wpt_worker/                                          from packages/wpt-worker/src/
-#     wic_utils/                                           from packages/wic-utils/src/
+#     wpt_utils/                                           from packages/wpt-utils/src/
 #
 # This file asks for no GPU: it starts anywhere, with the CPU build of
 # PyTorch. A GPU kind adds a small file of its own, by the command or by a
@@ -63,7 +63,7 @@ services:
     volumes:
       - ./start.sh:/start/start.sh:ro
       - ./wpt_worker:/start/wpt_worker:ro
-      - ./wic_utils:/start/wic_utils:ro
+      - ./wpt_utils:/start/wpt_utils:ro
       - wpt-worker:/worker
     shm_size: 8gb  # the processes of a job share tensors through /dev/shm
     restart: on-failure

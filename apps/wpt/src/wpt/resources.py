@@ -90,8 +90,8 @@ from wpt_corpus import vocabulary as learning
 from wpt_corpus.code import code
 from wpt_tokenizer import Tokenizer
 from wpt_orders import Orders
-from wic_utils.lines import ERROR, say
-from wic_utils.programs import repository
+from wpt_utils.lines import ERROR, say
+from wpt_utils.programs import repository
 
 
 class Unanswered(Exception):
@@ -392,7 +392,7 @@ def asked(request: dict, key: str, what: str) -> dict:
     run to its end. A job of that key already queued or running, such as
     one a stopped run of this command left, is the one waited for. The
     request goes with its origin, the commit of this checkout and whether
-    it has uncommitted changes (wic_utils.programs.repository), which the
+    it has uncommitted changes (wpt_utils.programs.repository), which the
     note of a delivery it makes records and the key leaves out. Unanswered
     when the job did not end done."""
     request = {**request, "origin": repository()}

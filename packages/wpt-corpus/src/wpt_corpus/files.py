@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from dock import api
-from wic_utils.files import sha256_file
+from wpt_utils.files import sha256_file
 
 
 def cache_folder(environ=None) -> Path:

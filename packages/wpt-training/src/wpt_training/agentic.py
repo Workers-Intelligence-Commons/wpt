@@ -39,7 +39,7 @@ import random
 from dataclasses import dataclass
 
 from wpt_telemetry import Telemetry
-from wic_utils.lines import WARNING
+from wpt_utils.lines import WARNING
 
 CORRECT = "correct"  # the check's part for the task's own judgement (wpt_agent.check)
 

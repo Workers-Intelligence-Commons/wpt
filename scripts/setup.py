@@ -27,8 +27,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "wic-utils" / "src"))  # no library here
-from wic_utils.lines import WARNING, say
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "wpt-utils" / "src"))  # no library here
+from wpt_utils.lines import WARNING, say
 
 ROOT = Path(__file__).resolve().parent.parent
 # PCI vendor ids, in order of preference when a machine has several GPUs

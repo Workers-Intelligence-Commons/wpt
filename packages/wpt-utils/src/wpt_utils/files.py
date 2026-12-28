@@ -1,7 +1,7 @@
 """Files: the sha256 of a file, the one way WPT hashes a file's bytes, so
-the dock, the model folders and the run records name the same file alike;
-and a lock the operating system holds on a file for one process, which the
-service layer and a local dock share."""
+the model folders, the run records and what WPT sends to the dock name the
+same file alike; and a lock the operating system holds on a file for one
+process."""
 
 import errno
 import hashlib

@@ -36,7 +36,7 @@ from wpt_corpus.parts.shares import LEFT_OUT
 from wpt_training.plugins import part_view
 from wpt_orders import orders
 from wpt_tokenizer import Tokenizer
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 import dock_files
 import freight_stand_in
 

@@ -152,7 +152,7 @@ from wpt_orders import OrderError, Orders
 from dock.api import NAME as DOCK_NAME
 from dock import api as dock_api
 from dock.api import MissingFile, DockError
-from wic_utils.env import read_env_file
+from wpt_utils.env import read_env_file
 from wpt.eval import BATTERIES
 from wpt.models import has_model, keep_model, put_model
 from dock.api import as_record_name
@@ -160,7 +160,7 @@ from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry
 from wpt.train import CRASHED, LOST, InputError, find_corpus, step_updates
 from wpt_training import PluginError
 from wpt_training.launch import STOPPED, ask_to_stop
-from wic_utils.lines import ERROR, WARNING, say
+from wpt_utils.lines import ERROR, WARNING, say
 from wpt_worker.manager import WORKERS
 
 from . import machines, rental

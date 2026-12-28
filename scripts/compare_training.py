@@ -81,10 +81,10 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "packages" / "wic-utils" / "src"))  # no library here
-from wic_utils.lines import ERROR, INFO, WARNING, say  # noqa: E402
+sys.path.insert(0, str(ROOT / "packages" / "wpt-utils" / "src"))  # no library here
+from wpt_utils.lines import ERROR, INFO, WARNING, say  # noqa: E402
 SOURCES = ["apps/wpt/src", *[f"packages/{name}/src" for name in (
-    "wpt-model", "wpt-observe", "wpt-training", "wpt-utils", "wic-utils", "dock", "wpt-telemetry", "wpt-orders", "wpt-tokenizer",
+    "wpt-model", "wpt-observe", "wpt-training", "wpt-utils", "dock", "wpt-telemetry", "wpt-orders", "wpt-tokenizer",
     "wpt-inference", "depot", "wpt-worker", "wpt-agent")]]
 CHECKS = ["packages/wpt-model/tests/test_kernels.py", "packages/wpt-model/tests/test_triton_kernels.py",
           "packages/wpt-model/tests/test_tilelang_kernels.py",
@@ -470,8 +470,7 @@ class Battery:
         if not hasattr(self, "_gpu"):
             probe = ("import sys; sys.path[:0] = sys.argv[1:]; from wpt_utils.device import select_device; "
                      "print(select_device().type)")
-            found = subprocess.run([sys.executable, "-c", probe, str(ROOT / "packages/wpt-utils/src"),
-                                    str(ROOT / "packages/wic-utils/src")],
+            found = subprocess.run([sys.executable, "-c", probe, str(ROOT / "packages/wpt-utils/src")],
                                    capture_output=True, text=True)
             self._gpu = found.stdout.strip() == "cuda"
         return self._gpu

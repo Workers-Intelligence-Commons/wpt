@@ -28,7 +28,7 @@ import sys
 from wpt_orders import OrderError, Orders
 
 from wpt_agent import images
-from wic_utils.lines import say
+from wpt_utils.lines import say
 
 
 def main(argv=None):

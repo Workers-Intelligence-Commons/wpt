@@ -7,7 +7,7 @@ answers are the same for every worker, and only the run's main process
 
     ready             the job's device, processes, libraries' versions and pass-time setup; answered
                       with the plan: each step's fingerprint (on this side's code,
-                      wic_utils.programs.code: the checkout the worker runs), the steps reused, the state the
+                      wpt_utils.programs.code: the checkout the worker runs), the steps reused, the state the
                       run starts from (the last reused step's), or with none reused the weights of the
                       order's start model, the scheduler's pass times to replay
     file.offer        a file of the run's corpus or of a state it starts from; a shard's offer
@@ -42,7 +42,7 @@ from pathlib import Path
 from wpt_inference import replayed_costs
 from dock import api as dock_api
 from wpt_training import Context, load_state
-from wic_utils.programs import code
+from wpt_utils.programs import code
 from wpt_worker.writing import RemoteWriter
 
 from .compile_cache import CompileCaches

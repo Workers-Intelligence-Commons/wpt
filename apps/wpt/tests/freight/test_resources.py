@@ -19,8 +19,8 @@ from wpt.resources import main as build_resources
 from wpt.train import main as train
 from wpt_corpus import jobs
 from wpt_model import load_tokenizer
-from wic_utils.lines import bare
-from wic_utils.programs import repository
+from wpt_utils.lines import bare
+from wpt_utils.programs import repository
 import freight_stand_in
 from before_contract import as_texts
 

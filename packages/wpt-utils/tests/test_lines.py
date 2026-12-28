@@ -2,7 +2,7 @@ import re
 import sys
 from datetime import UTC, datetime
 
-from wic_utils.lines import ERROR, INFO, WARNING, bare, line, say
+from wpt_utils.lines import ERROR, INFO, WARNING, bare, line, say
 
 START = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"
 

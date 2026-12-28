@@ -128,11 +128,11 @@ from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCod
 from dock import api as dock_api
 from dock.api import MissingFile, MixedRecord, as_record_name, check_record_name
 
-from wic_utils.env import read_env_file
-from wic_utils.files import sha256_file
-from wic_utils.lines import ERROR, INFO, WARNING, say
-from wic_utils.parallel import memory
-from wic_utils.programs import code, code_name, repository
+from wpt_utils.env import read_env_file
+from wpt_utils.files import sha256_file
+from wpt_utils.lines import ERROR, INFO, WARNING, say
+from wpt_utils.parallel import memory
+from wpt_utils.programs import code, code_name, repository
 
 RECORD_FAILED = 3  # the exit code of a command whose record could not be written; never restarted
 ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -366,7 +366,7 @@ class Telemetry:
     @classmethod
     def off(cls, echo=None):
         """Records nothing; log() still prints, through echo (default:
-        wic_utils.lines.say). For a process whose events the main
+        wpt_utils.lines.say). For a process whose events the main
         one records, and for code run outside a command."""
         return cls(None, None, "", None, echo or say, owner=False)
 
@@ -389,8 +389,8 @@ class Telemetry:
     # the names before / are positional only, so any attribute name is free
 
     def log(self, text, level=INFO, /, **attributes):
-        """Record a printed line at a level of wic_utils.lines, then print
-        it (wic_utils.lines.say, or echo(text, level) when given): the
+        """Record a printed line at a level of wpt_utils.lines, then print
+        it (wpt_utils.lines.say, or echo(text, level) when given): the
         time and level the line prints with stay out of the record, whose
         line has its own."""
         self._check_open()
@@ -1100,7 +1100,7 @@ def _ending(error) -> tuple[str, int, str | None]:
 
 
 def _where() -> dict:
-    """The tools, the code (wic_utils.programs.code) and the repository
+    """The tools, the code (wpt_utils.programs.code) and the repository
     commit; no machine name."""
     versions = {"python": platform.python_version(), "platform": platform.platform()}
     for package in PACKAGES:

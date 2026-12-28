@@ -1,9 +1,9 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["wic-utils"]
+# dependencies = ["wpt-utils"]
 #
 # [tool.uv.sources]
-# wic-utils = { path = "../packages/wic-utils", editable = true }
+# wpt-utils = { path = "../packages/wpt-utils", editable = true }
 # ///
 """The tests of every package, chosen by what changed. Options: common.py.
 
@@ -49,8 +49,8 @@ import tempfile
 from pathlib import Path
 
 from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
-from wic_utils.lines import ERROR, INFO, line, say
-from wic_utils.parallel import SHARE, Machine, limit
+from wpt_utils.lines import ERROR, INFO, line, say
+from wpt_utils.parallel import SHARE, Machine, limit
 
 SAMPLE_EVERY = 40  # every this many-th test never measured is in the sample measured before the others run
 SLOWEST = 20  # how many of the slowest tests a run lists
@@ -199,7 +199,7 @@ def read_peaks(folder) -> dict[str, int]:
 def plan(test_ids, recorded, machine) -> tuple[int, dict[str, str], str]:
     """(how many test processes, {test id: lane} for the heavy tests, the
     line that says why), from recorded ({test id: peak bytes}) and machine
-    (a wic_utils.parallel.Machine). A heavy test held more than HEAVY. The
+    (a wpt_utils.parallel.Machine). A heavy test held more than HEAVY. The
     heavy tests share as many lanes as 75% of the available memory holds at
     the most one of them held, never more than there are heavy tests or 75%
     of the cores, and each lane runs one of them at a time. The other

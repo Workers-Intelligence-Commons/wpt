@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 
 ROOT = Path(__file__).resolve().parents[3]
 CI = ROOT / "ci"
@@ -241,7 +241,7 @@ def test_the_sample_is_every_nth_test_in_collection_order(ci):
 
 
 def machine(cores=16, available=18.5e9):
-    """A machine of that many cores and bytes of available memory, as wic_utils.parallel.Machine says them."""
+    """A machine of that many cores and bytes of available memory, as wpt_utils.parallel.Machine says them."""
     return SimpleNamespace(cores=cores, memory=lambda: (available, 32e9))
 
 

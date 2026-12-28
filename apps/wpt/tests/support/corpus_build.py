@@ -30,7 +30,7 @@ order of their export keys (depot.api.listing, depot.order: every
 text of the snapshot, a long plain text as its pieces, choosing nothing by
 score), each under the data section's shares and kinds (walk, Entry),
 reading only the texts it reaches, tokenizes them in worker processes
-(wic_utils.parallel), and takes their results in that order. With
+(wpt_utils.parallel), and takes their results in that order. With
 total_tokens, a first pass walks the order before it to count the tokens
 of each tag set of the shares whose texts carry several (below), reading
 and tokenizing only those texts. A token file (wpt_corpus.shards) is uploaded to
@@ -256,8 +256,8 @@ import corpus_marks as corpora
 import corpus_room
 from wpt_corpus.corpora import RULES as CORPUS_RULES
 from wpt_corpus.corpora import fresh
-from wic_utils.lines import say
-from wic_utils.parallel import Sizing, in_order, process_pool
+from wpt_utils.lines import say
+from wpt_utils.parallel import Sizing, in_order, process_pool
 from wpt_corpus.shards import write_shard
 from wpt_formats import render, show
 from wpt_tokenizer import END, Tokenizer

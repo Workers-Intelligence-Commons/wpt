@@ -4,7 +4,7 @@ import re
 
 import pytest
 from wpt_telemetry import Telemetry
-from wic_utils.lines import ERROR
+from wpt_utils.lines import ERROR
 
 from wpt.docked import main
 

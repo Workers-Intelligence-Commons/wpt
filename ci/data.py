@@ -1,9 +1,9 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["wic-utils"]
+# dependencies = ["wpt-utils"]
 #
 # [tool.uv.sources]
-# wic-utils = { path = "../packages/wic-utils", editable = true }
+# wpt-utils = { path = "../packages/wpt-utils", editable = true }
 # ///
 """The rules on every order, tokenizer lock and image of data/
 (wpt_orders.Orders.check), read through the service layer. Options:

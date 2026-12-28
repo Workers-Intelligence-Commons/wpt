@@ -73,7 +73,7 @@ def memory():
             fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
             return int(fields["MemAvailable"].split()[0]) * 1024, int(fields["MemTotal"].split()[0]) * 1024
         if sys.platform == "darwin":
-            from wic_utils.programs import MissingTool, program
+            from wpt_utils.programs import MissingTool, program
             try:
                 lines = subprocess.run([program("vm_stat")], capture_output=True, text=True,
                                        check=True).stdout.splitlines()
@@ -117,7 +117,7 @@ def _processes() -> dict[int, tuple[int, int]] | None:
                     continue  # it ended meanwhile
             return found
         if sys.platform == "darwin":
-            from wic_utils.programs import MissingTool, program
+            from wpt_utils.programs import MissingTool, program
             try:
                 lines = subprocess.run([program("ps"), "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True,
                                        check=True).stdout.splitlines()

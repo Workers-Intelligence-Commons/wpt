@@ -24,7 +24,7 @@ from pathlib import Path
 from wpt_model import ModelConfig
 from wpt_model.checkpoint import CONFIG_NAME, INDEX_NAME, OLD_TOKENIZER_NAME, SINGLE_NAME, TOKENIZER_NAME
 from wpt_model.notice import CREDITS_NAME
-from wic_utils.files import sha256_file
+from wpt_utils.files import sha256_file
 
 from ..models import model_files
 from dock import api as dock_api

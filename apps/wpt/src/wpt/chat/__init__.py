@@ -52,7 +52,7 @@ from dock.api import DockError
 from wpt_formats import DEFAULT_EFFORT, level, read, show
 from wpt_tokenizer import Tokenizer
 from wpt_utils.device import describe, select_device
-from wic_utils.lines import say
+from wpt_utils.lines import say
 
 MAX_NEW_TOKENS = 200
 

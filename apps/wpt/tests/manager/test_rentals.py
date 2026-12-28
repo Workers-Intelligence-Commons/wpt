@@ -24,7 +24,7 @@ from wpt.manager.machines import Workers
 from wpt.manager.rental import Address, Cap, Provider, RentalError
 from wpt.manager.skypilot import SkyPilot
 from wpt_training import load_state
-from wic_utils.lines import INFO, bare
+from wpt_utils.lines import INFO, bare
 from wpt_worker.link import Key
 from wpt.models import has_model
 from dock import api as dock_api

@@ -25,7 +25,7 @@ import math
 import statistics
 from pathlib import Path
 
-from wic_utils.lines import say
+from wpt_utils.lines import say
 from wpt.eval.scores import paired
 
 SCORE = "assistant_replies.nats_per_token"

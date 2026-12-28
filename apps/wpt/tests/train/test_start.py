@@ -17,7 +17,7 @@ from wpt.train import main as train
 from wpt.train.notice import START_HEADING, texts, with_start
 from wpt_model import PARTS
 from wpt_training import load_step
-from wic_utils.files import sha256_file
+from wpt_utils.files import sha256_file
 
 TALKS = [{"messages": [{"role": "user", "content": [{"type": "text", "text": f"Hi number {number}"}]},
                        {"role": "assistant", "content": [{"type": "text", "text": f"Hello {number}"}]}]}

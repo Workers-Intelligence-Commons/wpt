@@ -16,7 +16,7 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogR
 import wpt_telemetry
 from dock import api as dock_api
 from wpt_telemetry import ENDPOINT, FLUSH_THREAD, RELAY_THREAD, RecordError, Telemetry, runs
-from wic_utils.lines import ERROR, WARNING, bare
+from wpt_utils.lines import ERROR, WARNING, bare
 
 # Seconds a test gives what it waits for, far more than a loaded machine holds a thread back: it
 # costs nothing, since the wait ends when the thing happens; only a test that fails waits them out.

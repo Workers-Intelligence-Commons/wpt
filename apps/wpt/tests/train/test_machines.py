@@ -15,7 +15,7 @@ from safetensors.torch import load_file
 
 from wpt.train import LOST, main
 from wpt_training import load_state
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 from wpt_worker.link import Key, LinkError
 import dock_files
 

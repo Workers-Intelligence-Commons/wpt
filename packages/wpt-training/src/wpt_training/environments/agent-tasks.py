@@ -86,7 +86,7 @@ import torch
 
 from wpt_model import Routes
 from wpt_training import Environment, Stage, StepFailed, agentic, tagged
-from wic_utils.lines import WARNING
+from wpt_utils.lines import WARNING
 
 GIVES = "attempts"
 KINDS = ("task",)  # the kinds of texts it reads (depot.kinds)
