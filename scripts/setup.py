@@ -98,17 +98,16 @@ def amd_note(chips):
 
 
 def dock_folder():
-    """The local folder DOCK names (environment, else .env at the
-    root), as dock reads it; None when it names no local folder."""
-    # mirrors dock.api.url, which this cannot import: it runs before anything is installed
-    url = os.environ.get("DOCK")
+    """The local folder DOCK_STORE names (environment, else .env at the
+    root), as dock serve reads it; None when it names no local folder."""
+    url = os.environ.get("DOCK_STORE")
     if not url:
         try:
             lines = (ROOT / ".env").read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
             lines = []
         for line in map(str.strip, lines):
-            if line and not line.startswith("#") and line.split("=", 1)[0].strip() == "DOCK":
+            if line and not line.startswith("#") and line.split("=", 1)[0].strip() == "DOCK_STORE":
                 url = line.split("=", 1)[1].strip().strip("'\"")
     parsed = urlparse(url or "")
     if parsed.scheme != "file":
@@ -122,14 +121,14 @@ def defender_note():
     folders out of Microsoft Defender's scanning."""
     dock = dock_folder()
     folders = ([str(Path(dock))] if dock else []) + [tempfile.gettempdir()]
-    named = ("the dock (DOCK) and " if dock else "") + "the temporary folder where fetches clone"
+    named = ("the dock (DOCK_STORE) and " if dock else "") + "the temporary folder where fetches clone"
     quoted = ",".join("'" + folder.replace("'", "''") + "'" for folder in folders)
     say(f"\nMicrosoft Defender scans every file and process the fetches create, which can slow them. To leave "
         f"{named} out of its scanning, run in a PowerShell opened as administrator:\n\n"
         f"    Add-MpPreference -ExclusionPath {quoted}\n\n"
         f"Defender then never scans the files in these folders. This script changed nothing.")
     if not dock:
-        say("DOCK names no local folder (file://...), so only the temporary folder is listed.")
+        say("DOCK_STORE names no local folder (file://...), so only the temporary folder is listed.")
 
 
 def main():

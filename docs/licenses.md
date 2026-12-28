@@ -34,6 +34,7 @@ AGPL-3.0-or-later.
 
 | Package | Version | License | Note |
 | --- | --- | --- | --- |
+| anyio | 4.16.0 | MIT | through httpx, httpx2 and starlette |
 | apsw | 3.54.1.0 | any OSI-approved license, at the user's choice (its metadata: any-OSI); its compiled part includes SQLite (public domain) | the depot's SQLite file and the sessions that record each of its changes (depot) |
 | attrs | 26.1.0 | MIT | |
 | boto3 | 1.43.113 | Apache-2.0 | |
@@ -41,11 +42,18 @@ AGPL-3.0-or-later.
 | certifi | 2026.7.22 | MPL-2.0 | through requests |
 | cffi | 2.1.1 | MIT-0 | through cryptography |
 | charset-normalizer | 3.5.2 | MIT | through requests |
+| click | 8.5.1 | BSD-3-Clause | through uvicorn |
 | colorama | 0.4.6 | BSD-3-Clause | Windows only, through pytest |
 | coverage | 7.17.2 | Apache-2.0 | tests, through pytest-testmon |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | the gpu worker's certificate (wpt-worker), and tests through moto; its compiled part includes OpenSSL (Apache-2.0), statically linked |
 | execnet | 2.1.2 | MIT | tests, through pytest-xdist |
 | googleapis-common-protos | 1.75.5 | Apache-2.0 | through opentelemetry-exporter-otlp-proto-http |
+| h11 | 0.16.0 | MIT | through httpcore, httpcore2 and uvicorn |
+| httpcore | 1.0.9 | BSD-3-Clause | through httpx |
+| httpcore2 | 2.18.3 | BSD-3-Clause | through httpx2 |
+| httptools | 0.9.0 | MIT | the dock's service reads HTTP with it |
+| httpx | 0.29.0 | BSD-3-Clause | the dock's command |
+| httpx2 | 2.18.3 | BSD-3-Clause | the calls of WPT, the depot and the freight to the services |
 | idna | 3.20 | BSD-3-Clause | through requests |
 | iniconfig | 2.3.1 | MIT | through pytest |
 | jmespath | 1.1.0 | MIT | |
@@ -81,8 +89,11 @@ AGPL-3.0-or-later.
 | s3transfer | 0.19.2 | Apache-2.0 | |
 | safetensors | 0.8.0 | Apache-2.0 | |
 | six | 1.17.0 | MIT | |
+| starlette | 1.11.2 | BSD-3-Clause | the dock's service |
+| truststore | 0.10.5 | MIT | through httpx2 |
 | typing-extensions | 4.16.0 | PSF-2.0 | through opentelemetry; PyTorch needs it too |
 | urllib3 | 2.8.0 | MIT | |
+| uvicorn | 0.58.0 | BSD-3-Clause | the dock's service |
 | werkzeug | 3.1.9 | BSD-3-Clause | tests, through moto |
 | xmltodict | 1.0.4 | MIT | tests, through moto |
 
@@ -327,7 +338,7 @@ check first, above all for the NVIDIA, Intel and AMD runtimes.
 ### The web interface (`bun.lock`)
 
 Bun installs these when `depot web` builds its interface. The root
-`package.json` makes one workspace of the interface (`apps/depot/ui`) and the
+`package.json` makes one workspace of the interface (`packages/depot/ui`) and the
 packages of the organization's design system, a git submodule at
 `vendor/wic-design-system` pinned to commit 99ca81f. React, React DOM,
 scheduler, the CodeMirror packages with what they use, and the design
@@ -337,7 +348,7 @@ MPL-2.0 names the AGPL as a Secondary License (its section 1.12).
 bergamot-translator's worker and WebAssembly are copied unchanged into the
 built files, under their own MPL-2.0. So is Firefox's language detector,
 CLD2 compiled to asm.js, which is not a package: the repository holds a
-copy of it in `apps/depot/ui/vendor/cld2/`, with its Apache-2.0 license and
+copy of it in `packages/depot/ui/vendor/cld2/`, with its Apache-2.0 license and
 the Firefox commit it comes from.
 
 The translation models that the Texts page uses are Mozilla's, under
@@ -375,7 +386,7 @@ through Mark, so its built files hold that drawing.
 | style-mod | 4.1.4 | MIT | through @codemirror/view |
 | w3c-keyname | 2.2.8 | MIT | through @codemirror/view |
 | @browsermt/bergamot-translator | 0.4.9 | MPL-2.0 | in the built files, unchanged (the Texts page's translation engine) |
-| CLD2, as Firefox builds it | Firefox commit 7557821 | Apache-2.0 | `apps/depot/ui/vendor/cld2/`, in the built files, unchanged (the Texts page's language detector) |
+| CLD2, as Firefox builds it | Firefox commit 7557821 | Apache-2.0 | `packages/depot/ui/vendor/cld2/`, in the built files, unchanged (the Texts page's language detector) |
 | vite | 8.3.6 | MIT | builds the interface |
 | rolldown | 1.2.16 | MIT | through vite |
 | @rolldown/binding-* | 1.2.16 | MIT | one per platform (15), through rolldown |

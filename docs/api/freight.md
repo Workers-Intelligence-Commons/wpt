@@ -30,7 +30,7 @@ replace its copy, then run `uv run scripts/clients.py` in
 `packages/freight`.
 
 The Python module `freight.api` works out a request's delivery key with no
-service at hand. It is the only module code outside the freight imports.
+service at hand.
 
 ## Settings
 

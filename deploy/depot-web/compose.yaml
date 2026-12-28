@@ -17,13 +17,9 @@
 #                        folder beside the file, and the dock its local copies in cache/
 #     DEPOT_USER         uid:gid the app runs as, which must be able to write in that
 #                        folder (default 1000:1000)
-#     DOCK               the dock that keeps the backups, the Translate button's models and
-#                        the corpora built before the freight, which `depot upgrade` reads
-#                        (s3://BUCKET/PREFIX); unset, the Translate button has no model
-#     DOCK_ACCESS_KEY_ID, DOCK_SECRET_ACCESS_KEY
-#                        a key that reads and writes that dock
-#     DOCK_ENDPOINT_URL, DOCK_REGION, DOCK_SESSION_TOKEN
-#                        optional, as dock reads them
+#     DOCK               the address of the dock that keeps the backups and the Translate
+#                        button's models; unset, the Translate button has no model
+#     DOCK_TOKEN         the token that dock knows this depot by, to send backups
 #     CERTBOT_EMAIL      the address Let's Encrypt writes to about the certificate; required
 #
 # Every service uses the host's network: ports Docker publishes would pass
@@ -47,11 +43,7 @@ services:
       DEPOT_URL: https://depot.workers-intelligence-commons.org  # what an order names it by
       XDG_CACHE_HOME: /depot/cache
       DOCK: ${DOCK:-}
-      DOCK_ACCESS_KEY_ID: ${DOCK_ACCESS_KEY_ID:-}
-      DOCK_SECRET_ACCESS_KEY: ${DOCK_SECRET_ACCESS_KEY:-}
-      DOCK_ENDPOINT_URL: ${DOCK_ENDPOINT_URL:-}
-      DOCK_REGION: ${DOCK_REGION:-}
-      DOCK_SESSION_TOKEN: ${DOCK_SESSION_TOKEN:-}
+      DOCK_TOKEN: ${DOCK_TOKEN:-}
     volumes:
       - ${DEPOT_FOLDER:?set DEPOT_FOLDER, the host folder that holds wpt-depot.sqlite (docs/depot-web.md)}:/depot
     restart: unless-stopped

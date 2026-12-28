@@ -60,14 +60,18 @@ Requirements: [uv](https://docs.astral.sh/uv/), git and a Rust toolchain
 
 ```sh
 uv run scripts/setup.py                    # the PyTorch build for this machine's GPU
-echo "DOCK=file://$HOME/dock" >> .env      # where deliveries, models and runs live
-echo "DEPOT=$HOME/depot.sqlite" >> .env    # the depot the depot commands work on
-echo "FREIGHT_HOME=$HOME/freight" >> .env  # the freight's queue and the work of its jobs
+cp .env.example .env                       # then set its paths, and a token of your choice, TOKEN below,
+                                           # as DOCK_TOKEN and FREIGHT_TOKEN
+mkdir -p "$HOME/dock"                      # the folder DOCK_STORE names
+echo "me $(printf %s "$TOKEN" | sha256sum | cut -d ' ' -f 1)" | tee "$HOME/dock-tokens" > "$HOME/freight-tokens"
+uv run dock serve                          # keeps deliveries, models and runs; in a terminal of its own
+uv run depot serve                         # the texts, and their web pages; in another
+DEPOT=http://127.0.0.1:8000 uv run freight serve  # prepares vocabularies and corpora; in another
 uv run wpt doctor                          # what this machine still lacks, and how to fix it
 
 uv run depot snapshot new                  # the data admitted now
 cp data/orders/test.json data/orders/first.json
-uv run depot web                           # the snapshot's page gives its name, change and digest
+# the snapshot's page, on the address depot serve prints, gives its name, change and digest
 # put them in the "data" of data/orders/first.json, then commit the file
 uv run wpt build-resources first:128       # its vocabulary and corpus, from the freight, on the dock
 scripts/detach.sh uv run wpt train first:128 --stream --out runs/first
@@ -91,7 +95,7 @@ checkpoint, and the same command with `--resume` goes on.
 
 | To | Use |
 | --- | --- |
-| share data and runs between machines | `DOCK=s3://bucket/prefix` |
+| share data and runs between machines | one `dock serve` all of them reach by its address, `DOCK`; its files may be in a bucket (`DOCK_STORE=s3://bucket/prefix`) |
 | move a run to another machine | `--run NAME`, then `--run NAME --resume` there |
 | use several GPUs | `--strategy ddp --processes N` |
 | train on another machine's GPUs | a gpu worker there (`deploy/gpu-worker/`), named in `WPT_GPU_WORKERS` |

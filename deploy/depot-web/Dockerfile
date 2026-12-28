@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir uv==0.13.5
 WORKDIR /app
 COPY . .
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
-RUN uv sync --frozen --no-default-groups --package depot-app
+RUN uv sync --frozen --no-default-groups --package wic-depot
 # the interface, built by the same code that serves it; then what only the build reads
 RUN .venv/bin/python -c "from depot_app.web import ui; ui.built()" \
     && find . \( -name node_modules -o -name target \) -prune -exec rm -rf {} +

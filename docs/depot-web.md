@@ -228,7 +228,6 @@ docker compose up -d --build
 | --- | --- |
 | `DEPOT_FOLDER` | the host folder that holds `wpt-depot.sqlite`; required |
 | `DEPOT_USER` | `uid:gid` the app runs as; default `1000:1000` |
-| `DOCK` | the dock that keeps the backups, the Translate button's models (`s3://BUCKET/PREFIX`); unset, the Translate button has no model |
-| `DOCK_ACCESS_KEY_ID`, `DOCK_SECRET_ACCESS_KEY` | a key that reads and writes that dock |
-| `DOCK_ENDPOINT_URL`, `DOCK_REGION`, `DOCK_SESSION_TOKEN` | optional, as for any dock |
+| `DOCK` | the address of the dock that keeps the backups and the Translate button's models; unset, the Translate button has no model |
+| `DOCK_TOKEN` | the token that dock knows this depot by, to send backups |
 | `CERTBOT_EMAIL` | the address Let's Encrypt writes to about the certificate; required |
