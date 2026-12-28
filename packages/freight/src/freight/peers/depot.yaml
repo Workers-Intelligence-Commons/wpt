@@ -1,0 +1,521 @@
+openapi: 3.1.0
+info:
+  title: wic-depot
+  version: "1"
+  license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
+  description: |
+    What other services ask of a depot: its snapshots, the texts they hold and the erasures carried out.
+    Every route only reads, and anyone may call it. The routes of the depot's own web app are not part of this
+    contract.
+
+    A route that takes a list answers for the whole list at once, in the order asked. A caller far from the depot
+    asks for many things in one request, since each request costs a round trip.
+
+    The depot compresses an answer with zstd when the request's `Accept-Encoding` allows it.
+servers:
+  - url: "{address}"
+    description: the depot's public address
+    variables: {address: {default: "http://127.0.0.1:8000"}}
+security: []
+tags:
+  - {name: depot, description: The depot itself}
+  - {name: snapshots, description: Snapshots and what they hold}
+  - {name: texts, description: The content and the credits of texts}
+  - {name: erasures, description: Erasures carried out}
+paths:
+  /v1/health:
+    get:
+      tags: [depot]
+      operationId: getHealth
+      summary: Whether the depot can answer
+      responses:
+        "204": {description: The depot answers}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/about:
+    get:
+      tags: [depot]
+      operationId: getAbout
+      summary: The depot's name, maintainer and state
+      responses:
+        "200":
+          description: The depot
+          content: {application/json: {schema: {$ref: "#/components/schemas/About"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots:
+    get:
+      tags: [snapshots]
+      operationId: listSnapshots
+      summary: Snapshots, the last made first
+      description: "`limit=1` gives the last snapshot made. `name` gives the one snapshot of that name."
+      parameters:
+        - name: owner
+          in: query
+          description: The name of the depot that made them. By default, the depot asked.
+          schema: {type: string}
+        - name: name
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 100}
+      responses:
+        "200":
+          description: The snapshots, an empty list when none matches
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Snapshot"}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    get:
+      tags: [snapshots]
+      operationId: getSnapshot
+      summary: One snapshot
+      responses:
+        "200":
+          description: The snapshot
+          content: {application/json: {schema: {$ref: "#/components/schemas/Snapshot"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}/listing:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    post:
+      tags: [snapshots]
+      operationId: readListing
+      summary: The next entries of a snapshot's listing
+      description: |
+        The listing holds every text of the snapshot, without content, in an order the depot fixes: the same
+        snapshot always gives the same listing. A long plain text comes as its pieces. A text an erasure removed
+        whole is passed by.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                after:
+                  description: Where to go on from. Absent or null, from the start.
+                  oneOf: [{$ref: "#/components/schemas/Place"}, {type: "null"}]
+                limit: {type: integer, minimum: 1, maximum: 65536, default: 4096}
+      responses:
+        "200":
+          description: The entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, after]
+                properties:
+                  entries: {type: array, items: {$ref: "#/components/schemas/Entry"}}
+                  after:
+                    description: Where the next page goes on from. Null once the listing ended.
+                    oneOf: [{$ref: "#/components/schemas/Place"}, {type: "null"}]
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}/listing-size:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    get:
+      tags: [snapshots]
+      operationId: getListingSize
+      summary: How much a snapshot's listing holds
+      responses:
+        "200":
+          description: The size
+          content: {application/json: {schema: {$ref: "#/components/schemas/ListingSize"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}/sample:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    get:
+      tags: [snapshots]
+      operationId: readSample
+      summary: A few whole texts spread over a snapshot
+      description: The same snapshot and the same number of points give the same texts.
+      parameters:
+        - name: points
+          in: query
+          required: true
+          description: The most texts to give
+          schema: {type: integer, minimum: 1, maximum: 65536}
+      responses:
+        "200":
+          description: The texts, in the listing's order
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Entry"}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}/texts:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    post:
+      tags: [snapshots]
+      operationId: findSnapshotTexts
+      summary: What a snapshot reads of the texts named
+      requestBody: {$ref: "#/components/requestBodies/TextIds"}
+      responses:
+        "200":
+          description: Each text by its id. One the snapshot does not hold, or an erasure removed, is left out.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {$ref: "#/components/schemas/SnapshotText"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshots/{snapshot}/held:
+    parameters: [{$ref: "#/components/parameters/Snapshot"}]
+    post:
+      tags: [snapshots]
+      operationId: findHeldTexts
+      summary: Which of the texts named a snapshot was made with
+      description: A text an erasure removed since still counts.
+      requestBody: {$ref: "#/components/requestBodies/TextIds"}
+      responses:
+        "200":
+          description: The ids held, in the order asked
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/TextId"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/texts/{text}/revisions/{revision}/content:
+    parameters:
+      - name: text
+        in: path
+        required: true
+        schema: {$ref: "#/components/schemas/TextId"}
+      - name: revision
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    get:
+      tags: [texts]
+      operationId: getContent
+      summary: The content of one text
+      description: |
+        A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any length
+        never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+      parameters:
+        - name: piece
+          in: query
+          description: One piece of a long plain text
+          schema: {type: integer, minimum: 0}
+        - name: start
+          in: query
+          description: The first character wanted. Goes with `end`.
+          schema: {type: integer, minimum: 0}
+        - name: end
+          in: query
+          description: The character to stop before. Goes with `start`.
+          schema: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: The content, in UTF-8
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/contents:
+    post:
+      tags: [texts]
+      operationId: readContents
+      summary: The contents of many texts
+      description: |
+        For each text or piece asked, in order: a line that gives the length of its content in bytes, in decimal,
+        then exactly that many bytes of UTF-8. The depot checks that it holds every one before it sends the first.
+        An answer cut short was not read whole: the caller asks again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asked]
+              additionalProperties: false
+              properties:
+                asked:
+                  type: array
+                  minItems: 1
+                  maxItems: 4096
+                  items:
+                    type: object
+                    required: [id, revision]
+                    additionalProperties: false
+                    properties:
+                      id: {$ref: "#/components/schemas/TextId"}
+                      revision: {type: integer, minimum: 1}
+                      piece: {type: [integer, "null"], minimum: 0, description: Null or absent for a whole text}
+      responses:
+        "200":
+          description: The contents
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/matches:
+    post:
+      tags: [texts]
+      operationId: findMatches
+      summary: Where quoted passages lie in texts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asked]
+              additionalProperties: false
+              properties:
+                asked:
+                  type: array
+                  minItems: 1
+                  maxItems: 4096
+                  items:
+                    type: object
+                    required: [id, revision, selectors]
+                    additionalProperties: false
+                    properties:
+                      id: {$ref: "#/components/schemas/TextId"}
+                      revision: {type: integer, minimum: 1}
+                      selectors: {type: array, items: {$ref: "#/components/schemas/Selector"}}
+                      pieced: {type: boolean, default: false, description: Whether to name the pieces a passage lies in}
+      responses:
+        "200":
+          description: |
+            For each text asked, one answer for each of its selectors: null when the passage is found nowhere or in
+            several places, else the numbers of the pieces it lies in, an empty list when `pieced` is false.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  items: {type: [array, "null"], items: {type: integer}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/quotes:
+    post:
+      tags: [texts]
+      operationId: findQuotedTexts
+      summary: The texts that conversations quote
+      requestBody: {$ref: "#/components/requestBodies/Revisions"}
+      responses:
+        "200":
+          description: For each conversation asked, the ids of the texts it quotes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: array, items: {$ref: "#/components/schemas/TextId"}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/credits:
+    post:
+      tags: [texts]
+      operationId: findCredits
+      summary: Who made the texts named, and under which licenses
+      requestBody: {$ref: "#/components/requestBodies/Revisions"}
+      responses:
+        "200":
+          description: The credits of each text, in the order asked
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Credits"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/licenses:
+    post:
+      tags: [texts]
+      operationId: findLicenses
+      summary: The official texts of the licenses named
+      requestBody: {$ref: "#/components/requestBodies/Ids"}
+      responses:
+        "200":
+          description: The licenses the depot holds, in the order asked. The others are left out.
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/License"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/notices:
+    post:
+      tags: [texts]
+      operationId: findNotices
+      summary: The notices named
+      requestBody: {$ref: "#/components/requestBodies/Ids"}
+      responses:
+        "200":
+          description: The notices the depot holds, in the order asked. The others are left out.
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Notice"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/erasures:
+    get:
+      tags: [erasures]
+      operationId: listErasures
+      summary: The erasures carried out since a mark
+      description: |
+        A caller keeps the mark of each depot it reads and asks from it next time. A change number is not a mark: an
+        erasure received from another depot keeps that depot's change number.
+      parameters:
+        - name: since
+          in: query
+          description: The mark of the last answer. 0 gives every erasure.
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        "200":
+          description: The erasures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mark, erasures]
+                properties:
+                  mark: {type: integer, minimum: 0}
+                  erasures: {type: array, items: {$ref: "#/components/schemas/Erasure"}}
+        default: {$ref: "#/components/responses/Problem"}
+components:
+  parameters:
+    Snapshot:
+      name: snapshot
+      in: path
+      required: true
+      description: The snapshot's id
+      schema: {type: string}
+  requestBodies:
+    TextIds:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            additionalProperties: false
+            properties:
+              ids: {type: array, maxItems: 65536, items: {$ref: "#/components/schemas/TextId"}}
+    Ids:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            additionalProperties: false
+            properties:
+              ids: {type: array, maxItems: 65536, items: {type: string}}
+    Revisions:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [asked]
+            additionalProperties: false
+            properties:
+              asked:
+                type: array
+                maxItems: 65536
+                items:
+                  type: object
+                  required: [id, revision]
+                  additionalProperties: false
+                  properties:
+                    id: {$ref: "#/components/schemas/TextId"}
+                    revision: {type: integer, minimum: 1}
+  responses:
+    Problem:
+      description: |
+        The request was not met. The status goes with the code: `invalid` 400, `not_found` 404, `refused` 422,
+        `internal` 500, `unavailable` 503.
+      content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+  schemas:
+    Problem:
+      type: object
+      required: [status, code, detail]
+      properties:
+        status: {type: integer}
+        code:
+          type: string
+          description: What a program tells failures apart by
+          enum: [invalid, not_found, refused, internal, unavailable]
+        detail: {type: string, description: What a person reads}
+    TextId: {type: string, description: "The name of the depot that numbers the text, a hyphen and its number", examples: [gutenberg-12]}
+    About:
+      type: object
+      required: [name, maintainer, takedown_contact, upstream, format, revision, change]
+      properties:
+        name: {type: string, description: What the ids of its texts begin with}
+        maintainer: {type: string}
+        takedown_contact: {type: string}
+        upstream: {type: [string, "null"], description: The address of the depot it follows}
+        format: {type: integer}
+        revision: {type: integer}
+        change: {type: integer}
+    Snapshot:
+      type: object
+      required: [id, owner, name, change, at_change, made_at, origin, note, texts, characters, bytes, digest, summary]
+      properties:
+        id: {type: string}
+        owner: {type: string, description: The name of the depot that made it}
+        name: {type: string}
+        change: {type: integer}
+        at_change: {type: integer, description: The change number it reads}
+        made_at: {type: string}
+        origin: {type: [object, "null"], additionalProperties: true, description: How it was made}
+        note: {type: [string, "null"]}
+        texts: {type: integer}
+        characters: {type: integer}
+        bytes: {type: integer}
+        digest: {type: string, description: The SHA-256 of what it holds}
+        summary: {type: object, additionalProperties: true, description: "Texts, characters and bytes by kind, tag and license, and texts by owner"}
+    Place:
+      type: array
+      description: "The place of an entry in the listing: its `key`, `owner`, `number`, then its `piece`, -1 for a whole text"
+      minItems: 4
+      maxItems: 4
+      items: {type: [string, integer]}
+    Entry:
+      type: object
+      required: [key, owner, number, id, piece, name, revision, kind, tags, bytes]
+      properties:
+        key: {type: string, description: "What the listing is sorted by, a signed 64-bit integer in decimal"}
+        owner: {type: string}
+        number: {type: integer}
+        id: {$ref: "#/components/schemas/TextId"}
+        piece: {type: [integer, "null"], description: Null for a whole text}
+        name: {type: string, description: "The text's id, or `<id>#<piece>` for a piece"}
+        revision: {type: integer}
+        kind: {type: string}
+        tags: {type: array, items: {type: string}}
+        bytes: {type: integer, description: "The content's length. A piece's is its share of its text's."}
+    ListingSize:
+      type: object
+      required: [entries, long_texts, pieces, piece_characters]
+      properties:
+        entries: {type: integer}
+        long_texts: {type: integer, description: The plain texts that come as pieces}
+        pieces: {type: integer, description: Their pieces in all}
+        piece_characters: {type: integer, description: The length past which a plain text comes as pieces}
+    SnapshotText:
+      type: object
+      required: [revision, kind, tags, bytes]
+      properties:
+        revision: {type: integer}
+        kind: {type: string}
+        tags: {type: array, items: {type: string}}
+        bytes: {type: integer}
+    Selector:
+      type: object
+      required: [exact]
+      properties:
+        exact: {type: string, description: The passage}
+        prefix: {type: string, description: What comes right before it}
+        suffix: {type: string, description: What comes right after it}
+    Credits:
+      type: object
+      required: [kind, title, authors, address, licenses, tags, notice, scores]
+      properties:
+        kind: {type: string}
+        title: {type: [string, "null"]}
+        authors: {type: [array, "null"], items: {type: string}}
+        address: {type: [string, "null"]}
+        licenses: {type: array, items: {type: string}}
+        tags: {type: array, items: {type: string}, description: The text's tags now}
+        notice: {type: [string, "null"], description: The id of its notice}
+        scores: {description: "The scores it was given, each with the content version it was made from"}
+    License:
+      type: object
+      required: [id, name, text]
+      properties: {id: {type: string}, name: {type: string}, text: {type: string}}
+    Notice:
+      type: object
+      required: [id, text]
+      properties: {id: {type: string}, text: {type: string}}
+    Erasure:
+      type: object
+      required: [id, change, texts]
+      properties:
+        id: {type: string}
+        change: {type: integer, description: "The change that carried it out, in the numbering of the depot that owns it"}
+        texts: {type: array, items: {$ref: "#/components/schemas/TextId"}, description: The texts it removed or cut}
