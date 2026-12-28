@@ -15,11 +15,12 @@ import commits
 import data
 import lock
 import rust
+import service_tests
 import tests
 from common import base_of, changed_paths, duration, options, perform
 from wpt_utils.lines import ERROR, INFO, say
 
-PARTS = (lock.PART, tests.PART, rust.PART, data.PART, commits.PART)
+PARTS = (lock.PART, tests.PART, service_tests.PART, rust.PART, data.PART, commits.PART)
 
 
 def main():

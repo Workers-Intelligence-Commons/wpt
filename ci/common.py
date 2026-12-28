@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UV = os.environ.get("UV", "uv")  # uv tells the scripts it runs where it is
 # these scripts run in their own environment; what they check runs in the project's
 ENVIRON = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+SERVICES = ("packages/depot", "packages/dock", "packages/freight")  # programs of their own, which WPT's tests run
 PROJECT = ("pyproject.toml", "uv.lock")  # they decide which libraries every part's code runs on
 
 

@@ -83,7 +83,7 @@ url = "https://download.pytorch.org/whl/xpu"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "apps"]
+testpaths = ["packages/wpt-*", "apps"]  # each service has its own suite and settings: ci/service_tests.py
 # test files in different members may share a name
 addopts = "--import-mode=importlib"
 # test code several files share: the corpus build of before the freight, which the tests build their corpora under
