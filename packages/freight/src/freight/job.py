@@ -3,9 +3,10 @@
 
 A job checks the request's snapshot against the depot and its inputs on
 the dock (a snapshot named by its name alone, or not at all for the
-depot's latest, is resolved first: resolve), writes the code into its work folder, starts it in the sandbox
-(freight.program, freight.sandbox), sends `start`, and answers each message
-the program sends, in order:
+depot's latest, is resolved first: resolve), writes the code and installs
+its packages into its work folder (freight.packages), starts it in the
+sandbox (freight.program, freight.sandbox), sends `start`, and answers each
+message the program sends, in order:
 
 - `depot`: a read of the snapshot (freight.snapshot), its revisions marked
   in the read log;
@@ -35,6 +36,10 @@ on the dock before is not put again. The store and the read log are made
 again by the same messages. Once past the journal, the job goes on as if it
 had never stopped.
 
+A depot or a dock that does not answer is asked again for as long as its
+patience (freight.remote); past it, Unavailable ends the run, its journal
+written, and the job resumes later as after any other stop.
+
 An erasure the depot carried out while the job ran is looked for once the
 note is written, from the mark the queue saw before the job (since): when
 it reached a text whose content the read log says was read, the
@@ -44,8 +49,8 @@ stopped between its note and that check checks again from that mark when
 it resumes, even when another process moved the queue's mark past an
 erasure meanwhile.
 
-    Job(request, source, dock, work, ...).run()   the delivery note
-    resolve(request, source)                       the request with its snapshot's change and digest said
+    Job(request, depot, dock, work, ...).run()     the delivery note
+    resolve(request, depot)                        the request with its snapshot's change and digest said
     Journal(path)                                  the messages of a job, counted as it goes
 """
 
@@ -54,28 +59,27 @@ import json
 import os
 import shutil
 import sqlite3
-import time
 from collections import deque
 from concurrent.futures import Future, wait
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from depot import api
-from dock import api as dock_api
-from wic_utils.lines import say
-
 from . import code as codes
 from . import deliveries, erasures
-from . import sandbox as sandboxes
+from . import packages as installed
 from . import readers as readers_of
+from . import sandbox as sandboxes
+from .depot import Depot
+from .dock import Dock
+from .lines import say
 from .program import Program, ProgramFailed
 from .reads import Log
+from .remote import Problem, Spooled, Unavailable, pieces
 from .requests import FORMAT, Refused, canonical, delivery_key, fingerprint, origin, resolved_snapshot, shown
 from .snapshot import AHEAD, Refusal, Snapshot
 
 SHARE = 0.75  # the share of the cores the program may use
-FLUSH = 1.0  # seconds between two writes of the journal to its file
 NONE = bytes(32)  # the answer's hash of a message that gets none
 MARK = "since"  # the file of the work folder that keeps the erasure mark the job's first run started from
 POLL = 0.002  # seconds the exchange waits for the program's next message while a read asked ahead goes on
@@ -102,18 +106,20 @@ class Taken(NamedTuple):
     finish: object | None
 
 
-def _hash(message: dict, content: bytes | None) -> bytes:
+def _hash(message: dict, content: bytes | Spooled | None) -> bytes:
     found = hashlib.sha256(json.dumps(message, sort_keys=True, ensure_ascii=False,
                                       separators=(",", ":")).encode("utf-8"))
     if content is not None:
         found.update(b"\n")
-        found.update(content)
+        for piece in pieces(content):
+            found.update(piece)
     return found.digest()
 
 
 class Journal:
     """The messages of a job and their answers, as (SHA-256 of the message, SHA-256 of the answer), in the file
-    path: those a former run of the same job wrote are read first, and a run must make them again in order."""
+    path: those a former run of the same job wrote are read first, and a run must make them again in order. Each is
+    written at once, so a job whose process is killed loses none."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -121,10 +127,9 @@ class Journal:
         data = data[:len(data) - len(data) % 64]  # a record cut short by a stop was not made
         self.recorded = [(data[at:at + 32], data[at + 32:at + 64]) for at in range(0, len(data), 64)]
         self.at = 0
-        self._file = open(path, "r+b" if path.exists() else "wb")
+        self._file = open(path, "r+b" if path.exists() else "wb", buffering=0)
         self._file.truncate(len(data))
         self._file.seek(len(data))
-        self._written = time.monotonic()
 
     @property
     def replaying(self) -> bool:
@@ -143,13 +148,7 @@ class Journal:
                                     "got: the depot or an input changed since the job stopped")
         else:
             self._file.write(message + answer)
-            if time.monotonic() - self._written >= FLUSH:
-                self.flush()
         self.at += 1
-
-    def flush(self):
-        self._file.flush()
-        self._written = time.monotonic()
 
     def close(self):
         self._file.close()
@@ -186,13 +185,15 @@ def _path(path) -> str:
     return path
 
 
-def snapshot_row(request: dict, source: str) -> dict:
+def snapshot_row(request: dict, depot: Depot) -> dict:
     """The depot's row of the snapshot the request (canonical) names: by its name, else the depot's latest; once
-    its change and digest are the request's when it says them. Refused otherwise; the depot's NotFound
-    without it."""
+    its change and digest are the request's when it says them. Refused otherwise, and without such a snapshot."""
     named = request["snapshot"]
-    row = api.snapshot(source) if named["name"] is None else \
-        api.snapshot(source, name=named["name"], owner=named["owner"])
+    row = depot.snapshot(named["name"], named["owner"])
+    if row is None:
+        raise Refused("the depot has no snapshot" if named["name"] is None else
+                      f"the depot holds no snapshot {named['name']}"
+                      + (f" of {named['owner']}" if named["owner"] else ""))
     if resolved_snapshot(request) and (named["change"] != row["at_change"] or named["digest"] != row["digest"]):
         raise Refused(f"snapshot {row['name']} of depot {row['owner']} reads change {row['at_change']} with "
                       f"digest {row['digest']}; the request says {named['change']}, {named['digest']}")
@@ -204,32 +205,33 @@ def _said(row: dict) -> dict:
     return {"name": row["name"], "owner": row["owner"], "change": row["at_change"], "digest": row["digest"]}
 
 
-def resolve(request: dict, source: str) -> dict:
-    """The request as given, origin kept, its snapshot {name, owner, change, digest} as the depot at the address
-    source gives it (snapshot_row): its key can then be worked out. Refused for a request that cannot run or whose
-    snapshot the depot does not hold as it says."""
-    return {**request, "snapshot": _said(snapshot_row(canonical(request), source))}
+def resolve(request: dict, depot: Depot) -> dict:
+    """The request as given, origin kept, its snapshot {name, owner, change, digest} as the depot gives it
+    (snapshot_row): its key can then be worked out. Refused for a request that cannot run or whose snapshot the
+    depot does not hold as it says."""
+    return {**request, "snapshot": _said(snapshot_row(canonical(request), depot))}
 
 
 class Job:
-    """One request run, as the module says. source: the address of the depot the job reads; dock: the dock it
-    delivers on; work: its local folder; resume: whether a former run of the same job may have left its journal
-    there; since: the erasure mark of the depot the queue saw before the job (None: none looked for after); box: the
-    sandbox the code runs in (None: the one the settings name, freight.sandbox.configured); readers: how many
-    processes read the content the code asks ahead (None: as the settings say, freight.readers.count)."""
+    """One request run, as the module says. depot: the depot the job reads; dock: the dock it delivers on; work: its
+    local folder; resume: whether a former run of the same job may have left its journal there; since: the erasure
+    mark of the depot the queue saw before the job (None: none looked for after); box: the sandbox the code runs in
+    (None: the one the settings name, freight.sandbox.configured); readers: how many threads read the content the
+    code asks ahead (None: as the settings say, freight.readers.count)."""
 
-    def __init__(self, request: dict, source: str, dock: str, work: Path, *, resume: bool = False,
+    def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, *, resume: bool = False,
                  since: int | None = None, log=say, box=None, readers: int | None = None):
-        self.given, self.source, self.dock, self.work = request, source, dock, Path(work)
+        self.given, self.depot, self.dock, self.work = request, depot, dock, Path(work)
         self.resume, self.since, self.say, self.box = resume, since, log, box
         self.reading = readers
         self.request = canonical(request)
 
     def plan(self) -> str:
-        """Check the snapshot against the depot and the inputs on the dock: the delivery key. A snapshot the
-        request names by its name alone, or not at all, is resolved: given and request then say its change and
-        digest. Refused for a request that cannot be met, which includes one whose delivery an erasure reached."""
-        self.row = snapshot_row(self.request, self.source)
+        """Check the snapshot against the depot, the inputs and the packages on the dock: the delivery key. A
+        snapshot the request names by its name alone, or not at all, is resolved: given and request then say its
+        change and digest. Refused for a request that cannot be met, which includes one whose delivery an erasure
+        reached."""
+        self.row = snapshot_row(self.request, self.depot)
         if not resolved_snapshot(self.request):
             self.given = {**self.given, "snapshot": _said(self.row)}
             self.request = {**self.request, "snapshot": _said(self.row)}
@@ -243,6 +245,9 @@ class Job:
                           f"({', '.join(one['id'] for one in known['erasures'])}): a request on a newer snapshot "
                           "makes it again")
         self.known = known
+        lacking = [] if known is not None else installed.missing(self.dock, self.request["code"].get("packages", []))
+        if lacking:
+            raise Refused(f"the dock does not hold the packages {', '.join(one['key'] for one in lacking)}")
         return self.key
 
     def run(self) -> dict:
@@ -269,15 +274,17 @@ class Job:
         self.snapshot = {"id": self.row["id"], "name": self.row["name"], "owner": self.row["owner"],
                          "change": self.row["at_change"], "digest": self.row["digest"]}
         self.log = Log()
-        self.reader = Snapshot(self.source, self.row, self.log.section(self.request["depot"], self.snapshot))
+        self.reader = Snapshot(self.depot, self.row, self.log.section(self.request["depot"], self.snapshot))
         self.files, self.open, self.joined = {}, {}, set()
         self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite")
-        self.readers = readers_of.Readers(self.source, self.reading or readers_of.count(threads()))
+        self.readers = readers_of.Readers(self.depot, self.reading or readers_of.count(threads()))
         try:
             code_folder = self.work / "code"
             shutil.rmtree(code_folder, ignore_errors=True)
             codes.write(self.request["code"], code_folder)
-            with Program(code_folder, self.request["code"]["entry"], self.box, log=self.say) as program:
+            packages = self.request["code"].get("packages")
+            packages = installed.install(self.dock, packages, self.work) if packages else None
+            with Program(code_folder, self.request["code"]["entry"], self.box, packages, self.say) as program:
                 self.program = program
                 return self._talk()
         finally:
@@ -344,7 +351,7 @@ class Job:
         self._step(message, content, answer, data)
         return None
 
-    def _step(self, message: dict, content: bytes | None, answer: dict, data: bytes | None):
+    def _step(self, message: dict, content: bytes | None, answer: dict, data: bytes | Spooled | None):
         """Count a message and its answer in the journal, and send the answer."""
         self.journal.step(_hash(message, content), _hash(answer, data))
         self.program.send(answer, data)
@@ -357,6 +364,10 @@ class Job:
             refused = Future()
             refused.set_exception(_refused("depot", error))
             return Taken(message, content, refused, None)
+        except Problem as error:
+            refused = Future()
+            refused.set_exception(error)
+            return Taken(message, content, refused, None)
         return Taken(message, content, self.readers.read(message["call"], asked), finish)
 
     def _answer(self, ahead: Taken):
@@ -364,7 +375,7 @@ class Job:
         ProgramFailed for a read refused, by the freight or by the depot."""
         try:
             fetched = ahead.read.result()
-        except ProgramFailed:
+        except (ProgramFailed, Unavailable):
             raise
         except Exception as error:  # noqa: BLE001 a read the depot refuses fails the job, with the depot's reason
             raise ProgramFailed(f"the depot call {ahead.message['call']} failed: {type(error).__name__}: {error}") \
@@ -375,7 +386,7 @@ class Job:
     def _depot(self, message: dict, _content):
         try:
             answer, data = self.reader.answer(message["call"], message.get("args") or {})
-        except (Refusal, KeyError, TypeError, ValueError):
+        except (Refusal, KeyError, TypeError, ValueError, Unavailable):
             raise
         except Exception as error:  # noqa: BLE001 a read the depot refuses fails the job, with the depot's reason
             raise ProgramFailed(f"the depot call {message.get('call')} failed: {type(error).__name__}: {error}") \
@@ -395,7 +406,7 @@ class Job:
             self.joined.add(name)
         local = self.work / "inputs" / note["key"] / path
         if not local.exists():
-            dock_api.fetch_into(self.dock, files[path]["key"], local, files[path]["sha256"])
+            self.dock.fetch_into(files[path]["key"], files[path]["sha256"], local)
         size = files[path]["bytes"]
         start, end = (0, size) if span is None else span
         if not all(isinstance(one, int) and not isinstance(one, bool) for one in (start, end)) \
@@ -412,8 +423,8 @@ class Job:
     def _deliver(self, path: str, local: Path | None, data: bytes | None, sha256: str, size: int) -> dict:
         """Put a file of the delivery on the dock, unless a former run of the job did: the answer."""
         key = f"{self.folder}/files/{path}"
-        if not (self.journal.replaying and dock_api.has(self.dock, key)):
-            stored = dock_api.put(self.dock, key, data) if local is None else dock_api.put_from(self.dock, key, local)
+        if not (self.journal.replaying and self.dock.holds(key)):
+            stored = self.dock.put(key, data if local is None else local, sha256)
             if stored["sha256"] != sha256:
                 raise ProgramFailed(f"the dock holds {path} with the sha256 {stored['sha256']}, not {sha256}")
         self.files[path] = {"path": path, "key": key, "sha256": sha256, "bytes": size}
@@ -469,11 +480,10 @@ class Job:
     def _finish(self, result: dict) -> dict:
         if self.open:
             raise ProgramFailed(f"the program said done with files still open: {', '.join(sorted(self.open))}")
-        self.journal.flush()
         log = self.log.to_bytes()
-        reads = dock_api.put(self.dock, f"{self.folder}/reads", log)
+        reads = self.dock.put(f"{self.folder}/reads", log, hashlib.sha256(log).hexdigest())
         code = json.dumps(self.request["code"], sort_keys=True, ensure_ascii=False).encode("utf-8")
-        code_file = dock_api.put(self.dock, f"{self.folder}/code.json", code)
+        code_file = self.dock.put(f"{self.folder}/code.json", code, hashlib.sha256(code).hexdigest())
         files = [self.files[path] for path in sorted(self.files)]
         deliveries.discard(self.dock, self.key, {one["key"] for one in files})
         note = {
@@ -487,7 +497,7 @@ class Job:
                       "revisions": self.log.revisions(), "credited": self.log.credited()},
             "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
         }
-        note = self._erased_while_made(dock_api.put_json(self.dock, f"{self.folder}/{deliveries.NOTE}", note))
+        note = self._erased_while_made(self.dock.put_record(f"{self.folder}/{deliveries.NOTE}", note))
         self.say(f"delivery {self.key} of snapshot {self.row['name']}: {len(files)} files, "
                  f"{note['reads']['revisions']:,} text revisions read, id {note['id']}")
         return note
@@ -497,7 +507,7 @@ class Job:
         without a mark."""
         if self.since is None:
             return note
-        found = erasures.since(self.source, self.since)["erasures"]
+        found = self.depot.erasures(self.since)["erasures"]
         if erasures.reach(self.dock, [note], found):
             note = deliveries.of_key(self.dock, self.key)
             self.say(f"delivery {self.key}: an erasure carried out while it was made reached a text it read; "

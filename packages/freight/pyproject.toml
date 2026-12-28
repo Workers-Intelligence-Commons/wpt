@@ -1,13 +1,28 @@
 [project]
-name = "freight"
+name = "wic-freight"
 version = "0.1.0"
-description = "The freight: runs a program on a snapshot of a depot, sandboxed, and keeps what it writes on the dock"
+description = "The freight: a service that runs the code a request sends on a snapshot of a depot, sandboxed, and leaves what it writes on a dock"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.14"
-# depot: the depot, read only through its api module (packages/depot/docs/api.md); dock: the dock the deliveries are
-# put on; wic-utils: printed lines, the file lock, the settings file; numpy: the arrays of the read log
-dependencies = ["depot", "dock", "wic-utils", "numpy>=2.5"]
+# httpx2 and attrs: what the generated clients of the depot and the dock are written with; numpy: the arrays of the
+# read log
+dependencies = ["attrs>=26.1", "httpx2>=2.18", "numpy>=2.5"]
+
+[project.scripts]
+freight = "freight_app:entry"
+
+[dependency-groups]
+# jsonschema and pyyaml: the tests check every request and answer against the OpenAPI descriptions
+test = ["jsonschema>=4.26", "pytest>=8", "pytest-xdist>=3.8", "pyyaml>=6.0"]
+
+[tool.uv.build-backend]
+module-name = ["freight", "freight_app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["tests"]  # the modules conftest.py and the tests share
 
 [build-system]
-requires = ["uv_build>=0.13.0,<0.14.0"]
+requires = ["uv_build>=0.13.0,<0.15.0"]
 build-backend = "uv_build"

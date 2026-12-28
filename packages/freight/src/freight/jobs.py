@@ -1,18 +1,17 @@
-"""The freight's queue: the requests it was given, run one at a time in
-the order they came, each in a process of its own that has the whole
-machine (docs/api/freight.md, "The queue").
+"""The freight's queue: the jobs it was asked for, kept in the order they
+came (docs/api/freight.md, "The queue"). freight.runner runs them.
 
 The queue is a small SQLite file in the freight's own folder, its home
-(FREIGHT_HOME): queue.sqlite, which nothing backs up. It is the one way a
-request reaches the freight, and a request makes it run code, so the home
-is made readable and writable by its user alone, and the queue refuses a
-home or a file another user may write (guarded, Unsafe). It holds each job's
-request, the delivery key it was given when queued, the depot it reads and
-the dock it delivers on, its state and its answer (the delivery note), and
-the mark of the erasures the freight saw last in each depot
-(freight.erasures). The jobs work in home/work/<delivery key>/. A queue
-file of the freight before its read log (SCHEMA_VERSION) loses its jobs,
-whose requests no longer run, and keeps its marks.
+(FREIGHT_HOME): queue.sqlite, which nothing backs up. A job makes the
+freight run code, so the home is made readable and writable by its user
+alone, and the queue refuses a home or a file another user may write
+(guarded, Unsafe). It holds each job's request, the delivery key it was
+given when queued, its state and its answer (the delivery note), and the
+mark of the erasures the freight saw last in each depot
+(freight.erasures). A queue file of the freight before its read log
+(READ_LOG) loses its jobs, whose requests no longer run, and keeps its
+marks; one of the freight before it was a service gains the columns it
+lacks.
 
 A job's state is queued, running, done (its answer), refused (the request
 cannot be met as it is; nothing was delivered), failed (the job's process
@@ -20,43 +19,46 @@ ended without an answer, or with a failure no refusal names) or
 cancelled. Each delivery key has at most one job queued or running
 (Busy otherwise).
 
-One process at a time runs the queue (the lock home/worker.lock): it takes
-the oldest queued job, marks it running and runs it in a spawned process,
-looking at the queue every POLL seconds. A job a stop cut short (its runner
-gone) is queued again when a runner starts, and resumes (freight.job), at
-most RESTARTS times; then it fails with that reason. A cancelled job never
-runs, and a running one's process is stopped. Before a job runs, its
-process applies the erasures carried out since the last check to the
-deliveries (freight.erasures). A job's work folder is removed once it ended;
-one that ended without a delivery also leaves no file on the dock
-(Queue.discard).
+A running job cut short goes back to queued, in its place, and resumes:
+because the runner stopped (restarts, at most RESTARTS times, then it
+fails), or because the depot or the dock did not answer (given_up, as many
+times as it takes, since the job is not the cause). A job that ended
+without a delivery is marked `leftover` until what it left was removed:
+its work folder, and its files on the dock (freight.runner).
+
+    Queue(home)
+        add, answered                    a job queued; one done at once
+        state, phase, request            a job, its state alone, its request with its code
+        listed, cancel                   every job, one stopped
+        next, end, give_up, take_up      what the runner does with them
+        leftovers, cleaned
+        mark, keep_mark                  the erasures seen last in a depot
+        work_folder(key)
 """
 
 import json
-import multiprocessing
 import os
 import secrets
-import stat
 import sqlite3
+import stat
 import time
-import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
-from wic_utils.files import try_lock_file, unlock_file
-from wic_utils.lines import say
+from .requests import canonical, shown
 
 RESTARTS = 3  # stops of the runner a running job lives through before it fails
 KEPT = 1000  # jobs that ended the queue keeps; the older ones go
-POLL = 0.2  # seconds between two looks of the runner at the queue and at a running job
 OPEN = ("queued", "running")
 ENDED = ("done", "refused", "failed", "cancelled")
-SCHEMA_VERSION = 2  # the queue file's layout, as its user_version
+READ_LOG = 2  # the layout of the queue file, its user_version, since the freight keeps a read log
+SCHEMA_VERSION = 3  # its layout now
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, number INTEGER NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, depot TEXT NOT NULL,
     dock TEXT NOT NULL, state TEXT NOT NULL, answer TEXT, problem TEXT, created REAL NOT NULL, started REAL,
-    ended REAL, restarts INTEGER NOT NULL DEFAULT 0);
+    ended REAL, restarts INTEGER NOT NULL DEFAULT 0, given_up INTEGER NOT NULL DEFAULT 0,
+    leftover INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS jobs_open ON jobs (state, number);
 CREATE TABLE IF NOT EXISTS marks (depot TEXT PRIMARY KEY, mark INTEGER NOT NULL);
 """
@@ -67,7 +69,15 @@ class QueueError(Exception):
 
 
 class Busy(QueueError):
-    """The delivery key has a job queued or running already: nothing was queued."""
+    """The delivery key has a job queued or running already, whose id is job: nothing was queued."""
+
+    def __init__(self, said: str, job: str):
+        super().__init__(said)
+        self.job = job
+
+
+class Ended(QueueError):
+    """The job ended already: it cannot be cancelled."""
 
 
 class NoJob(QueueError):
@@ -81,8 +91,8 @@ class Unsafe(QueueError):
 
 def guarded(home: Path):
     """Make home, readable and writable by this user alone, and check that nobody else may write it or its queue:
-    Unsafe otherwise. A request reaches the freight only through the queue's file, so whoever may write it may
-    have the freight run code; on a system without POSIX owners (Windows) the folder's own permissions decide."""
+    Unsafe otherwise. Whoever may write the queue's file may have the
+    freight run code; on a system without POSIX owners (Windows) the folder's own permissions decide."""
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not hasattr(os, "getuid"):
         return
@@ -110,9 +120,7 @@ def connected(home: Path, write: bool = False):
         con.execute("PRAGMA journal_mode = WAL")
         con.execute("PRAGMA busy_timeout = 60000")
         if con.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
-            con.executescript(f"BEGIN IMMEDIATE; DROP TABLE IF EXISTS jobs; DROP TABLE IF EXISTS checkpoints; "
-                              f"{SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
-        con.executescript(SCHEMA)
+            _upgrade(con)
         if write:
             con.execute("BEGIN IMMEDIATE")
             try:
@@ -127,11 +135,32 @@ def connected(home: Path, write: bool = False):
         con.close()
 
 
+def _upgrade(con):
+    """Give the queue's file the layout SCHEMA_VERSION, whatever it had."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        version = con.execute("PRAGMA user_version").fetchone()[0]  # another process may have upgraded it meanwhile
+        if version < READ_LOG:
+            con.execute("DROP TABLE IF EXISTS jobs")
+            con.execute("DROP TABLE IF EXISTS checkpoints")
+        elif version < SCHEMA_VERSION:
+            con.execute("ALTER TABLE jobs ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0")
+            con.execute("ALTER TABLE jobs ADD COLUMN leftover INTEGER NOT NULL DEFAULT 0")
+        for statement in filter(str.strip, SCHEMA.split(";")):
+            con.execute(statement)
+        con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
+
+
 def _shown(row) -> dict:
-    """A job's row as the api and the command line give it."""
-    return {"id": row["id"], "key": row["key"], "request": _request_shown(row["request"]), "state": row["state"],
-            "answer": json.loads(row["answer"] or "null"), "problem": row["problem"], "created": row["created"],
-            "started": row["started"], "ended": row["ended"], "restarts": row["restarts"]}
+    """A job's row as the API gives it: its request with its code named by its SHA-256 (freight.requests.shown)."""
+    return {"id": row["id"], "key": row["key"], "request": shown(canonical(json.loads(row["request"]))),
+            "state": row["state"], "answer": json.loads(row["answer"] or "null"), "problem": row["problem"],
+            "created": row["created"], "started": row["started"], "ended": row["ended"],
+            "restarts": row["restarts"] + row["given_up"]}
 
 
 class Queue:
@@ -145,30 +174,18 @@ class Queue:
     def work_folder(self, key: str) -> Path:
         return self.home / "work" / key
 
-    def discard(self, key: str, dock: str):
-        """What a job of that key that ended without a delivery leaves: its work folder, and the files it put under
-        its delivery's files/ on the dock when the dock holds no note of that key (freight.deliveries.discard), so
-        no file of a delivery stays that no note names and no erasure could reach."""
-        import shutil
-
-        from . import deliveries
-
-        shutil.rmtree(self.work_folder(key), ignore_errors=True)
-        if deliveries.of_key(dock, key) is None:
-            deliveries.discard(dock, key)
-
     # Adding and reading
 
     def add(self, request: dict, key: str, depot: str, dock: str) -> dict:
-        """Queue the request, whose delivery key is key, to read the depot
-        at that address and deliver on the dock of that URL: its state.
-        Busy when the key has a job queued or running."""
+        """Queue the request, whose delivery key is key: its state. depot and dock, the addresses it was asked for
+        on, are kept to be read; it runs on those the settings name. Busy when the key has a job queued or
+        running."""
         job = secrets.token_hex(8)
         with connected(self.home, write=True) as con:
             found = con.execute("SELECT id FROM jobs WHERE key = ? AND state IN ('queued', 'running')",
                                 (key,)).fetchone()
             if found is not None:
-                raise Busy(f"the delivery {key} has a job queued or running already: {found['id']}")
+                raise Busy(f"the delivery {key} has a job queued or running already: {found['id']}", found["id"])
             con.execute("INSERT INTO jobs (id, number, key, request, depot, dock, state, created) VALUES "
                         "(?, (SELECT coalesce(max(number), 0) + 1 FROM jobs), ?, ?, ?, ?, 'queued', ?)",
                         (job, key, json.dumps(request), depot, dock, time.time()))
@@ -185,14 +202,29 @@ class Queue:
         self._forget()
         return self.state(job)
 
-    def state(self, job: str) -> dict:
-        """The state of the job: {id, key, request, state, answer, problem, created, started, ended, restarts},
-        times in seconds since the epoch. NoJob without one."""
+    def _row(self, job: str):
         with connected(self.home) as con:
             row = con.execute("SELECT * FROM jobs WHERE id = ?", (job,)).fetchone()
         if row is None:
             raise NoJob(f"no job {job}")
-        return _shown(row)
+        return row
+
+    def state(self, job: str) -> dict:
+        """The job: {id, key, request, state, answer, problem, created, started, ended, restarts}, times in seconds
+        since the epoch, in UTC. NoJob without one, as the two below."""
+        return _shown(self._row(job))
+
+    def phase(self, job: str) -> str:
+        """The job's state alone, for whoever asks often: its request may hold megabytes of code."""
+        with connected(self.home) as con:
+            found = con.execute("SELECT state FROM jobs WHERE id = ?", (job,)).fetchone()
+        if found is None:
+            raise NoJob(f"no job {job}")
+        return found["state"]
+
+    def request(self, job: str) -> dict:
+        """The request of the job, its code included."""
+        return json.loads(self._row(job)["request"])
 
     def listed(self, limit: int = 100) -> list[dict]:
         """Every job queued or running, in the order they run, then the limit latest that ended, the latest first."""
@@ -204,19 +236,17 @@ class Queue:
         return [_shown(row) for row in [*open_rows, *ended_rows]]
 
     def cancel(self, job: str) -> dict:
-        """Cancel a queued or running job: its state as it was. NoJob for a
-        job the queue does not hold; QueueError for one that ended."""
+        """Cancel a queued or running job: its state now. NoJob for a job the queue does not hold; Ended for one that
+        ended. The runner stops a running one, and removes what either left."""
         with connected(self.home, write=True) as con:
             row = con.execute("SELECT * FROM jobs WHERE id = ?", (job,)).fetchone()
             if row is None:
                 raise NoJob(f"no job {job}")
             if row["state"] not in OPEN:
-                raise QueueError(f"the job {job} ended already ({row['state']})")
-            con.execute("UPDATE jobs SET state = 'cancelled', problem = 'cancelled', ended = ? WHERE id = ?",
-                        (time.time(), job))
-        if row["state"] == "queued":  # one a stop cut short may have files; the runner discards a running one's
-            self.discard(row["key"], row["dock"])
-        return _shown(row)
+                raise Ended(f"the job {job} ended already ({row['state']})")
+            con.execute("UPDATE jobs SET state = 'cancelled', problem = 'cancelled', ended = ?, leftover = 1 "
+                        "WHERE id = ?", (time.time(), job))
+        return self.state(job)
 
     def mark(self, depot: str) -> int:
         """The mark of the erasures the freight saw last in the depot at that address, 0 for none."""
@@ -230,130 +260,49 @@ class Queue:
 
     def _forget(self):
         with connected(self.home, write=True) as con:
-            con.execute("DELETE FROM jobs WHERE state NOT IN ('queued', 'running') AND number <= "
+            con.execute("DELETE FROM jobs WHERE state NOT IN ('queued', 'running') AND NOT leftover AND number <= "
                         "(SELECT number FROM jobs WHERE state NOT IN ('queued', 'running') ORDER BY number DESC "
                         "LIMIT 1 OFFSET ?)", (KEPT,))
 
-    # The runner
+    # What the runner does
 
-    def run(self, until=lambda: False, stop=lambda: False) -> bool:
-        """Run the queued jobs, one at a time, while this process holds the
-        runner's lock, until until() says so once no job runs, or stop() at
-        any time (the running job's process stopped, the job left running so
-        the next runner takes it up): False when another process runs the
-        queue."""
-        lock = try_lock_file(self.home / "worker.lock")
-        if lock is None:
-            return False
-        try:
-            self._taken_up()
-            context = multiprocessing.get_context("spawn")
-            while not stop():
-                job = self._next()
-                if job is None:
-                    if until():
-                        return True
-                    time.sleep(POLL)
-                    continue
-                process = context.Process(target=_work, args=(str(self.home), job))
-                process.start()
-                while process.is_alive():
-                    process.join(POLL)
-                    if stop() or self.state(job)["state"] == "cancelled":
-                        process.terminate()
-                        process.join()
-                if stop():
-                    return True
-                with connected(self.home, write=True) as con:
-                    con.execute("UPDATE jobs SET state = 'failed', ended = ?, problem = ? WHERE id = ? AND "
-                                "state = 'running'", (time.time(), "the job's process ended before it answered "
-                                                                   f"(exit code {process.exitcode})", job))
-                    row = con.execute("SELECT key, dock, state FROM jobs WHERE id = ?", (job,)).fetchone()
-                if row["state"] != "done":
-                    self.discard(row["key"], row["dock"])
-                self._forget()
-            return True
-        finally:
-            unlock_file(lock)
+    def next(self):
+        """Mark the oldest queued job running: its row, None when none is queued."""
+        with connected(self.home, write=True) as con:
+            row = con.execute("SELECT * FROM jobs WHERE state = 'queued' ORDER BY number LIMIT 1").fetchone()
+            if row is not None:
+                con.execute("UPDATE jobs SET state = 'running', started = ? WHERE id = ?", (time.time(), row["id"]))
+        return row
 
-    def _taken_up(self):
+    def end(self, job: str, state: str, answer: dict | None = None, problem: str | None = None) -> bool:
+        """The running job ended in that state: whether it was still running. A cancelled job keeps its state."""
+        with connected(self.home, write=True) as con:
+            ended = con.execute("UPDATE jobs SET state = ?, answer = ?, problem = ?, ended = ?, leftover = ? "
+                                "WHERE id = ? AND state = 'running'",
+                                (state, None if answer is None else json.dumps(answer), problem, time.time(),
+                                 state != "done", job)).rowcount
+        self._forget()
+        return bool(ended)
+
+    def give_up(self, job: str):
+        """The running job is queued again, in its place: the depot or the dock did not answer it."""
+        with connected(self.home, write=True) as con:
+            con.execute("UPDATE jobs SET state = 'queued', given_up = given_up + 1 WHERE id = ? AND state = 'running'",
+                        (job,))
+
+    def take_up(self):
         """Queue again the jobs a stop of the runner cut short, or fail those past RESTARTS restarts."""
-        failed = []
         with connected(self.home, write=True) as con:
-            for row in con.execute("SELECT id, key, dock, restarts FROM jobs WHERE state = 'running'").fetchall():
-                if row["restarts"] >= RESTARTS:
-                    con.execute("UPDATE jobs SET state = 'failed', ended = ?, problem = ? WHERE id = ?",
-                                (time.time(), f"the runner stopped {row['restarts'] + 1} times while it ran",
-                                 row["id"]))
-                    failed.append(row)
-                else:
-                    con.execute("UPDATE jobs SET state = 'queued', restarts = restarts + 1 WHERE id = ?", (row["id"],))
-        for row in failed:
-            self.discard(row["key"], row["dock"])
+            con.execute("UPDATE jobs SET state = 'failed', ended = ?, leftover = 1, problem = 'the runner stopped ' || "
+                        "(restarts + 1) || ' times while it ran' WHERE state = 'running' AND restarts >= ?",
+                        (time.time(), RESTARTS))
+            con.execute("UPDATE jobs SET state = 'queued', restarts = restarts + 1 WHERE state = 'running'")
 
-    def _next(self) -> str | None:
-        """Mark the oldest queued job running: its id; None when none is queued."""
+    def leftovers(self) -> list[tuple[str, str]]:
+        """(id, delivery key) of each job that ended without a delivery and whose leftovers stand."""
+        with connected(self.home) as con:
+            return [tuple(row) for row in con.execute("SELECT id, key FROM jobs WHERE leftover ORDER BY number")]
+
+    def cleaned(self, job: str):
         with connected(self.home, write=True) as con:
-            row = con.execute("SELECT id FROM jobs WHERE state = 'queued' ORDER BY number LIMIT 1").fetchone()
-            if row is None:
-                return None
-            con.execute("UPDATE jobs SET state = 'running', started = ? WHERE id = ?", (time.time(), row["id"]))
-            return row["id"]
-
-
-def _work(home: str, job: str):
-    """A job's process: the erasures the depot carried out since the last
-    check applied to the dock's deliveries (freight.erasures), the request run
-    (freight.job.Job), resumed when the job ran before, then its answer or its
-    failure written to the queue while the job is still running there (a
-    cancelled job keeps its state). The job's work folder is removed once it
-    ended."""
-    import shutil
-
-    from . import erasures
-    from .job import Job
-    from .program import ProgramFailed
-    from .requests import Refused
-    from .sandbox import SandboxUnavailable
-
-    queue = Queue(home)
-    with connected(queue.home) as con:
-        row = con.execute("SELECT * FROM jobs WHERE id = ?", (job,)).fetchone()
-    key = row["key"]
-
-    def ended(state: str, answer=None, problem=None):
-        with connected(queue.home, write=True) as con:
-            con.execute("UPDATE jobs SET state = ?, answer = ?, problem = ?, ended = ? WHERE id = ? AND "
-                        "state = 'running'", (state, json.dumps(answer), problem, time.time(), job))
-        if state == "done":
-            shutil.rmtree(queue.work_folder(key), ignore_errors=True)
-        else:
-            queue.discard(key, row["dock"])
-
-    try:
-        dock = row["dock"]
-        mark = erasures.check(queue, row["depot"], dock)["mark"]
-        found = Job(json.loads(row["request"]), row["depot"], dock, queue.work_folder(key),
-                    resume=row["restarts"] > 0, since=mark).run()
-    except (Refused, ProgramFailed, SandboxUnavailable) as error:
-        ended("refused" if isinstance(error, Refused) else "failed", problem=f"{type(error).__name__}: {error}")
-    except Exception as error:  # noqa: BLE001 every other failure fails the job, with its trace in the log
-        say(traceback.format_exc(), "ERROR")
-        ended("failed", problem=f"{type(error).__name__}: {error}")
-    else:
-        if found["key"] != key:
-            ended("failed", problem=f"the request was queued for the delivery {key} and made {found['key']}: the "
-                                    "freight's FORMAT changed meanwhile")
-            return
-        ended("done", answer=found)
-
-
-def _request_shown(text: str) -> dict:
-    """A job's request as the api gives it: its code named by its SHA-256 (freight.requests.shown)."""
-    from .requests import Refused, canonical, shown
-
-    request = json.loads(text)
-    try:
-        return shown(canonical(request))
-    except Refused:
-        return request
+            con.execute("UPDATE jobs SET leftover = 0 WHERE id = ?", (job,))

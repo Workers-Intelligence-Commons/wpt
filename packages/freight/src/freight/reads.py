@@ -29,6 +29,7 @@ erasure: the flags of CREDITED. The others are logged, and neither.
         join(other)               another log's sections added to this one's
         reaches(texts)            whether a section read the content of one of the texts
         entries()                 every revision read: {depot, id, revision, flags, credited}
+        page(start, limit)        some of them, from the one numbered start
         revisions()               how many revisions it holds, a revision once a section
         credited()                how many of them had their content read
         to_bytes(), from_bytes(data)
@@ -38,6 +39,7 @@ import json
 import re
 from collections.abc import Iterator
 from compression import zstd
+from itertools import islice
 
 import numpy as np
 
@@ -153,10 +155,20 @@ class Log:
     def entries(self) -> Iterator[dict]:
         """Every revision read, section after section: {depot, id, revision, flags (the names of those set),
         credited (whether its content was read)}."""
+        yield from self._entries(0)
+
+    def page(self, start: int, limit: int) -> list[dict]:
+        """At most limit entries, from the one numbered start."""
+        return list(islice(self._entries(start), limit))
+
+    def _entries(self, start: int) -> Iterator[dict]:
+        """The entries from the one numbered start."""
         for key in sorted(self.sections):
             section = self.sections[key]
-            for owner, numbers, revisions, flags in section.read():
-                for number, revision, bits in zip(numbers.tolist(), revisions.tolist(), flags.tolist()):
+            for owner, *arrays in section.read():
+                skipped = min(start, len(arrays[0]))
+                start -= skipped
+                for number, revision, bits in zip(*(one[skipped:].tolist() for one in arrays)):
                     yield {"depot": section.depot, "id": f"{owner}-{number}", "revision": revision,
                            "flags": [name for name in FLAGS if bits & BIT[name]], "credited": bool(bits & CONTENT)}
 

@@ -11,7 +11,7 @@ A `log` message goes to the job's log as it comes. A line that is no
 message, or a program that ends before it said `done` or `failed`, raises
 ProgramFailed.
 
-    Program(code_folder, entry, box, readable, log)
+    Program(code_folder, entry, box, packages, log)
         send(message, content)   an answer, with its bytes
         next(seconds)            the program's next message that is no log line, with its bytes; None past seconds
         close()                  stop the program, whatever it was doing
@@ -21,9 +21,9 @@ import queue
 import threading
 from pathlib import Path
 
-from wic_utils.lines import say
-
 from . import messages, sandbox
+from .lines import say
+from .remote import Spooled
 
 _STOP = object()
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -34,13 +34,13 @@ class ProgramFailed(Exception):
 
 
 class Program:
-    """One run of the code written in code_folder from its entry, in the sandbox box: it reads the folders readable,
-    and its log lines go to log."""
+    """One run of the code written in code_folder from its entry, in the sandbox box: it imports the packages
+    installed in the folder packages (None: none), and its log lines go to log."""
 
-    def __init__(self, code_folder: Path, entry: str, box, readable=(), log=say):
+    def __init__(self, code_folder: Path, entry: str, box, packages: Path | None = None, log=say):
         self.log = log
-        self.process = sandbox.start(box, sandbox.program_argv(code_folder, entry),
-                                     [str(code_folder), *map(str, readable)], [])
+        self.process = sandbox.start(box, sandbox.program_argv(code_folder, entry, packages),
+                                     [str(one) for one in (code_folder, packages) if one is not None], [])
         # unbounded: the program may send several questions before it reads the answers
         self._waiting = queue.Queue()
         self._sender = threading.Thread(target=self._send_all, name="to-program", daemon=True)
@@ -64,7 +64,7 @@ class Program:
         except (OSError, ValueError):  # the program ended: the reader says why
             pass
 
-    def send(self, message: dict, content: bytes | None = None):
+    def send(self, message: dict, content: bytes | Spooled | None = None):
         self._waiting.put((message, content))
 
     def _read_all(self):
