@@ -15,4 +15,4 @@ target/
 *.pyd
 # the web interface's packages and build (`depot web` builds them when it starts)
 node_modules/
-apps/depot/ui/dist/
+packages/depot/ui/dist/

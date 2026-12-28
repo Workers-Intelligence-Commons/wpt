@@ -21,7 +21,7 @@ exclude = ["packages/__pycache__", "apps/__pycache__"]  # the pattern above matc
 # `uv sync` installs the apps, and through them every library (but not torch).
 # pytest-testmon and pytest-xdist are pinned exactly: ci/startup/child_files.py and heavy_lanes.py extend one of
 # their internals each.
-dev = ["wpt", "depot-app", "freight-app", "dock-app", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
+dev = ["wpt", "wic-depot", "wic-freight", "wic-dock", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
        "jinja2>=3.1.6"]  # jinja2: wpt-formats' checks render the exported chat template as a server would
 cpu = ["torch>=2.14"]
 # NVIDIA, CUDA 13.0: needs driver 580 or newer. The attention kernels: TileLang under Linux (DeepSeek's
@@ -37,14 +37,11 @@ xpu = ["torch>=2.14", "triton-xpu"]
 [tool.uv.sources]
 wpt-tokenizer = { workspace = true }
 wpt-formats = { workspace = true }
-dock = { workspace = true }
-dock-app = { workspace = true }
+wic-dock = { workspace = true }
 wpt-corpus = { workspace = true }
-freight = { workspace = true }
-freight-app = { workspace = true }
+wic-freight = { workspace = true }
 wpt-telemetry = { workspace = true }
-depot = { workspace = true }
-depot-app = { workspace = true }
+wic-depot = { workspace = true }
 wpt-orders = { workspace = true }
 wpt-model = { workspace = true }
 wpt-observe = { workspace = true }
