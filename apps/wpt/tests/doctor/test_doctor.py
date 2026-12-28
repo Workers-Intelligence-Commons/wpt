@@ -18,7 +18,8 @@ GIT = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org"]
 def clean(built, tmp_path, monkeypatch):
     """A checkout with nothing uncommitted, and gpu workers named, so this
     machine's own GPU does not matter."""
-    (tmp_path / ".gitignore").write_text(".env\n")
+    # not the files of the services, which run and so write and remove them meanwhile
+    (tmp_path / ".gitignore").write_text(".env\n/dock*\n/depot*\n/freight*\n")
     subprocess.run([*GIT, "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run([*GIT, "add", "-A"], cwd=tmp_path, check=True)
     subprocess.run([*GIT, "commit", "-qm", "c"], cwd=tmp_path, check=True)
