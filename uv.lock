@@ -2305,7 +2305,7 @@ wheels = [
 [[package]]
 name = "wic-depot"
 version = "0.1.0"
-source = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0#e425fba395a44c64e5115e3ddb8985f4253f099b" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0#58c684ed42e12ea9a61e2d81773d020ff88c8907" }
 dependencies = [
     { name = "apsw" },
     { name = "attrs" },
@@ -2318,7 +2318,7 @@ dependencies = [
 [[package]]
 name = "wic-dock"
 version = "0.1.0"
-source = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0#8d549b66b7971f8ee723763fc12497e4d4d2c5af" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0#5fa5a06f394d56b33b61bf259995e7fc97548eb1" }
 dependencies = [
     { name = "boto3" },
     { name = "httptools" },
@@ -2330,7 +2330,7 @@ dependencies = [
 [[package]]
 name = "wic-freight"
 version = "0.1.0"
-source = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0#305386190ed537b3b4430db263ef8ef11ae02006" }
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0#bde39f989c5d585100cd1587cc1fdde5d304ac0c" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },

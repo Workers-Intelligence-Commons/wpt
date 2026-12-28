@@ -1,6 +1,7 @@
 """What the settings naming the services take and refuse, and that WPT's
 copies of the services' descriptions are the ones they publish."""
 
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -46,5 +47,5 @@ def test_an_address_comes_from_the_environment_before_the_env_file_and_loses_its
 
 @pytest.mark.parametrize("service", ["dock", "freight"])
 def test_the_copy_a_client_is_generated_from_is_the_description_its_service_publishes(service):
-    assert (PEERS / f"{service}.yaml").read_text() == (ROOT / "packages" / service / "openapi.yaml").read_text(), \
+    assert (PEERS / f"{service}.yaml").read_text() == (files(service) / "openapi.yaml").read_text(), \
         "copy it again and generate the clients (packages/wpt-services/scripts/clients.py)"
