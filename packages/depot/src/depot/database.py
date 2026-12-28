@@ -65,10 +65,12 @@ recording back on and sends a full copy.
 """
 
 import contextlib
+import ctypes
 import functools
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -78,8 +80,6 @@ from urllib.parse import quote
 
 import apsw
 import apsw.ext
-
-from wic_utils.parallel import memory
 
 from . import ids
 from .errors import BadQuery, DepotExists, NotADepot, TimeLimitReached
@@ -93,6 +93,21 @@ FULL_COPY_NEXT = "full-copy-next"  # the marker of a file made whole: its next b
 TIMELINE = "timeline"  # the file of the waiting folder that holds the id of the file's timeline
 NO_BACKUP = "no-backup"  # the marker of a depot nothing backs up: its writes record no change file
 JOURNAL_LIMIT = 64 << 20
+
+
+def machine_memory() -> int | None:
+    """The bytes of memory this machine has, None when it does not say."""
+    if sys.platform == "win32":
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                        *((name, ctypes.c_ulonglong) for name in ("total", "available", "total_page_file",
+                          "available_page_file", "total_virtual", "available_virtual", "available_extended"))]
+        status = Status(length=ctypes.sizeof(Status))
+        return status.total if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        return None
 
 
 def cache_kib(total: int | None) -> int:
@@ -109,7 +124,7 @@ def cache_kib(total: int | None) -> int:
 # the pragmas of a connection that writes: the WAL file cut back to JOURNAL_LIMIT bytes once a checkpoint has copied
 # it into the file, so it does not keep the size of the largest write, and its page cache (cache_kib)
 WRITER = ("synchronous = FULL", "secure_delete = ON", "temp_store = FILE", f"journal_size_limit = {JOURNAL_LIMIT}",
-          f"cache_size = -{cache_kib((memory() or (None, None))[1])}")
+          f"cache_size = -{cache_kib(machine_memory())}")
 STEPS = 10_000  # SQLite steps between two checks of a person's statement's time limit
 # what a person's statement may do: read rows, call functions, recurse in a common table expression
 READS = {apsw.SQLITE_SELECT, apsw.SQLITE_READ, apsw.SQLITE_FUNCTION, apsw.SQLITE_RECURSIVE}

@@ -68,7 +68,7 @@ def test_a_depot_of_a_newer_format_is_refused_everywhere_and_never_brought_down(
         with pytest.raises(OtherFormat) as refused:
             way_in(depot.address)
         assert str(refused.value) == (f"{depot.address} is a depot of format {FORMAT + 1}, newer than the format "
-                                      f"{FORMAT} this wpt reads: update wpt to read it; a depot is never brought "
+                                      f"{FORMAT} this wic-depot reads: update wic-depot to read it; a depot is never brought "
                                       "down to an older format")
 
 
@@ -85,8 +85,8 @@ def test_a_depot_of_a_format_older_than_the_oldest_upgraded_is_refused_everywher
         with pytest.raises(OtherFormat) as refused:
             way_in(depot.address)
         assert str(refused.value).startswith(f"{depot.address} is a depot of format {OLDEST - 1}, older than the "
-                                             f"format {OLDEST}, the oldest this wpt upgrades")
-        assert "depot upgrade" not in str(refused.value)
+                                             f"format {OLDEST}, the oldest this wic-depot upgrades")
+        assert "`depot upgrade`" not in str(refused.value)
     assert Path(depot.address).read_bytes() == before
 
 

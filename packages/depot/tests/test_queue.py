@@ -16,6 +16,7 @@ from depot_app import jobs as jobs_module
 from depot_app.jobs import KIND_GONE, WRITES_BEFORE, Jobs, connected
 from depot_app.web.routes import STATUSES, routes
 from depot_app.web.server import make_server
+from operations import answered, from_a_worker, slow_once, written_once
 
 ME = Declaration("Ada Lovelace", "ada@example.org", True)
 TEXTS = ["the quick brown fox jumps over the lazy dog", "pack my box with five dozen liquor jugs",
@@ -37,11 +38,11 @@ def depot_with_texts(address: str, name: str, tags=((),) * len(TEXTS)) -> Depot:
 @pytest.fixture
 def served(tmp_path, monkeypatch):
     """serve(depot) -> call(method, target, body=None, headers=None) -> (status, headers, payload): the depot
-    served with its queue running, in a folder with no .env, DOCK naming a dock of the test's folder and
+    served with its queue running, in a folder with no .env, no dock and
     DEPOT_URL the depot's public address PUBLIC. Each server and queue stops when the test ends."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEPOT_URL", PUBLIC + "/")
-    monkeypatch.setenv("DOCK", (tmp_path / "dock").as_uri())
+    monkeypatch.delenv("DOCK", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     static = tmp_path / "static"
@@ -87,18 +88,7 @@ def ended(call, job: str) -> dict:
     raise AssertionError(f"the job {job} did not end")
 
 
-def slow_once(depot, marker: str, *, progress, job):
-    """A job that runs for a minute the first time and answers at once the next: how many times it started."""
-    path = Path(marker)
-    starts = int(path.read_text()) + 1 if path.exists() else 1
-    path.write_text(str(starts))
-    if starts == 1:
-        time.sleep(60)
-    return {"starts": starts}
-
-
-def test_a_job_a_restart_of_the_web_app_cut_short_runs_again_when_the_web_app_starts(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[3]))  # where the job's process finds slow_once by name
+def test_a_job_a_restart_of_the_web_app_cut_short_runs_again_when_the_web_app_starts(tmp_path):
     depot = Depot.new(str(tmp_path / "depot.sqlite"), About("test-depot", "Ada Lovelace", "ada@example.org"))
     marker = tmp_path / "starts"
     jobs = Jobs(depot.address, STATUSES)
@@ -119,17 +109,7 @@ def test_a_job_a_restart_of_the_web_app_cut_short_runs_again_when_the_web_app_st
     assert (found["state"], found["answer"], found["restarts"]) == ("done", {"starts": 2}, 1)
 
 
-def from_a_worker(depot, *, progress, job):
-    """A job that starts a worker process of its own: the worker's exit code."""
-    import multiprocessing
-    worker = multiprocessing.get_context("spawn").Process(target=time.sleep, args=(0,))
-    worker.start()
-    worker.join()
-    return {"exit": worker.exitcode}
-
-
-def test_a_job_may_start_worker_processes_of_its_own(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[3]))  # where the job's process finds from_a_worker by name
+def test_a_job_may_start_worker_processes_of_its_own(tmp_path):
     depot = Depot.new(str(tmp_path / "depot.sqlite"), About("test-depot", "Ada Lovelace", "ada@example.org"))
     jobs = Jobs(depot.address, STATUSES)
     job = jobs.add("snapshot", "a job with a worker", from_a_worker)["id"]
@@ -141,14 +121,8 @@ def test_a_job_may_start_worker_processes_of_its_own(tmp_path, monkeypatch):
     assert (found["state"], found["answer"]) == ("done", {"exit": 0})
 
 
-def answered(depot, *, progress):
-    """A write that ends at once."""
-    return {"done": True}
-
-
 def test_a_job_queued_while_the_runner_waits_starts_at_once_not_at_its_next_look_at_the_queue(tmp_path, monkeypatch):
     # a write over many texts is a job: the runner takes it when it is queued, not up to POLL seconds later
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[3]))  # where the job's process finds answered by name
     monkeypatch.setattr(jobs_module, "POLL", 600)
     depot = Depot.new(str(tmp_path / "depot.sqlite"), About("test-depot", "Ada Lovelace", "ada@example.org"))
     jobs = Jobs(depot.address, STATUSES)
@@ -230,14 +204,7 @@ def test_a_snapshot_s_page_gives_its_summary_what_erasures_did_since_and_sets_an
                                                                                            "erasures": [erasure]}
 
 
-def written_once(depot, text: str, *, progress) -> dict:
-    """A write job: the text admitted."""
-    decision, texts, _ = depot.decide("admitted", f"id = '{text}'", ME)
-    return {"texts": texts}
-
-
-def test_writes_inline_and_as_jobs_run_while_a_heavy_job_runs(served, tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[3]))  # where the job's process finds the operations
+def test_writes_inline_and_as_jobs_run_while_a_heavy_job_runs(served, tmp_path):
     depot = Depot.new(str(tmp_path / "depot.sqlite"), About("test-depot", "Ada Lovelace", "ada@example.org"))
     depot.add_license("CC0-1.0", "Creative Commons Zero v1.0 Universal", "The CC0 text.")
     first, second = depot.add([NewText(text="the fox", licenses=("CC0-1.0",)),

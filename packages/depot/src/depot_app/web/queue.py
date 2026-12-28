@@ -31,8 +31,8 @@ def queue_routes(depot: Depot, jobs: Jobs, refusals) -> list[Route]:
         Route("GET", "/api/jobs", jobs_listed, "the jobs' queue: every job queued or running in the order they run, "
               "then the latest that ended; each with its kind, its lane (write: the writes over many texts; heavy: "
               "the snapshots; read: a snapshot's order by length; each lane runs one job at a time), what it does, "
-              "its key (a sizes job's snapshot id), its state, its progress and its answer or problem; only `wpt "
-              "depot jobs cancel` cancels one", answer={"type": "array"}),
+              "its key (a sizes job's snapshot id), its state, its progress and its answer or problem; only `depot "
+              "jobs cancel` cancels one", answer={"type": "array"}),
         Route("GET", "/api/jobs/{id}", job_state, "one job's state", answer=job_answer),
         *snapshot_routes(depot, jobs, refusals),
     ]

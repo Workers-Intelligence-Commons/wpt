@@ -37,11 +37,11 @@ from depot.erasure import CONTEXT
 from depot.filters import Filter, Score
 from depot.kinds import PLAIN
 from depot.schema import ADMITTED, REFUSED, UNDER_REVIEW
-from dock.api import DockError
 
 from .. import shared
 from ..shared import CONFIRMATION, REQUIREMENTS, jsonable
 from . import readers as limits
+from ..dock import DockError
 from ..jobs import Busy, Jobs
 from .queue import queue_routes
 from .readers import Readers

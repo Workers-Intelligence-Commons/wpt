@@ -14,8 +14,8 @@ class OtherFormat(DepotError):
     """The depot's layout is of another format than the one this code
     reads (depot.schema.FORMAT): an older one, which `depot
     upgrade` brings up to it when it is of format OLDEST or newer, and
-    which no code of this wpt brings up when it is older than that, or a
-    newer one, which only a newer wpt reads.
+    which no code of this wic-depot brings up when it is older than that, or a
+    newer one, which only a newer wic-depot reads.
     The message names the depot's address, its format and the code's."""
 
 

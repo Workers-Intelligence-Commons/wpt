@@ -1,7 +1,7 @@
 """A depot that follows another, its upstream, as a Git clone follows its
 remote: clone copies a depot, and pull fetches its upstream's updates,
 admitted erasures included. The upstream is named by the web address of
-its web app (`depot web`), whose follow routes (FEED, served by the
+its web app (`depot serve`), whose follow routes (FEED, served by the
 functions of this module) only read: a clone reads nothing but those
 answers, so only the upstream's current state travels and an erased
 passage never leaves the upstream.
@@ -77,9 +77,7 @@ import urllib.error
 from collections.abc import Iterator
 from pathlib import Path
 
-from wic_utils import web
-
-from . import counts, ids, policy, snapshots
+from . import counts, ids, policy, snapshots, web
 from .database import Database, now
 from .depot import About, Depot, _drop_unlisted, _json, _remove_texts, index_quotes, location
 from .errors import BadQuery, DepotExists, NoUpstream, OtherFormat, Refused, UpstreamUnreachable
@@ -475,11 +473,11 @@ def _pull(depot: Depot, upstream: Upstream) -> list[str]:
 def _check_head(top: dict, name: str):
     if not isinstance(top.get("format"), int) or top["format"] < FORMAT:
         raise OtherFormat(f"the upstream is a depot of format {top.get('format')}, older than the format {FORMAT} "
-                          "this wpt follows: upgrade the upstream first (`depot upgrade` where it is kept), then "
+                          "this wic-depot follows: upgrade the upstream first (`depot upgrade` where it is kept), then "
                           "clone or pull again")
     if top["format"] > FORMAT:
         raise OtherFormat(f"the upstream is a depot of format {top['format']}, newer than the format {FORMAT} this "
-                          "wpt follows: update wpt first, then upgrade this depot (`depot upgrade`)")
+                          "wic-depot follows: update wic-depot first, then upgrade this depot (`depot upgrade`)")
     if top["name"] == name:
         raise Refused(f"a clone has a name of its own: {name!r} is the upstream's, and ids carry the name")
 

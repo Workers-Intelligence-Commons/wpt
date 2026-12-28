@@ -73,10 +73,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import apsw
-from wic_utils.lines import say
 
 from .database import JOURNAL_LIMIT, Database, now
 from .errors import OtherFormat
+from .lines import say
 from .schema import FORMAT, OLDEST
 
 UNDER_WAY = "upgrade_under_way"  # the table that marks a depot whose upgrade has not ended, and how far it went
@@ -131,7 +131,7 @@ def _alone(path: Path):
         try:
             con.execute("BEGIN EXCLUSIVE")
         except (apsw.BusyError, apsw.LockedError):
-            raise Refused(f"{path}: another process has the depot open (`depot web`, a job, a backup or another "
+            raise Refused(f"{path}: another process has the depot open (`depot serve`, a job, a backup or another "
                           "`depot` command): stop it, then upgrade; nothing was written") from None
         con.execute("ROLLBACK")
     finally:
@@ -499,11 +499,11 @@ RATE_14_SCORES = 400_000
 # index (1,241,690,112 for those scores), and an entry of texts_kind
 RATE_16_READ, RATE_16_SCORES, SCORE_ROW_16, KIND_ENTRY_16 = 250_000, 250_000, 137, 70
 RUNBOOK = (
-    "Before: run `depot backup` right before the upgrade; restoring that backup needs the wpt of the depot's "
-    f"format now, since this wpt (format {FORMAT}) cannot open a depot of format {FORMAT - 1} or older.",
+    "Before: run `depot backup` right before the upgrade; restoring that backup needs the wic-depot of the depot's "
+    f"format now, since this wic-depot (format {FORMAT}) cannot open a depot of format {FORMAT - 1} or older.",
     f"Order: upgrade the server first, then each clone: a clone of format {FORMAT} refuses an upstream of format "
     f"{FORMAT - 1}.",
-    "Stop: stop every process that has the depot open (`depot web`, its jobs, a backup, any other `depot` "
+    "Stop: stop every process that has the depot open (`depot serve`, its jobs, a backup, any other `depot` "
     "command) before `--yes`; the upgrade refuses while one still has the file open, since the code of the old "
     "format checks the format only when it opens the depot and would go on writing into the half-upgraded file.")
 

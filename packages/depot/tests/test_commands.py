@@ -7,28 +7,27 @@ import pytest
 import depot_app
 from depot import Declaration, Depot, NewText
 from depot.schema import FORMAT
-from wic_utils.lines import bare
 from depot_app.jobs import Jobs
 from depot_app.web.routes import routes
 from depot_app.web.server import make_server
+from lines import bare
 
 ME = ["--name", "Ada Lovelace", "--email", "ada@example.org", "--accept"]
 PROBE = {"question": "What is in the box?", "patterns": ["(?i)secret"]}
 
 
 @pytest.fixture
-def depot(tmp_path, monkeypatch):
+def depot(tmp_path, monkeypatch, dock_service):
     """A new depot made by `depot new`, named by DEPOT, with the
     license CC0-1.0 added by `depot license add`, in a folder that holds
-    no .env, so the settings are the test's alone; DOCK names a dock
-    of the test's folder."""
+    no .env, so the settings are the test's alone; DOCK names the
+    stand-in dock."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DEPOT", raising=False)
     address = str(tmp_path / "depot.sqlite")
     assert depot_command("new", address, "--name", "test-depot", "--maintainer", "Ada Lovelace",
                          "--takedown-contact", "ada@example.org") == 0
     monkeypatch.setenv("DEPOT", address)
-    monkeypatch.setenv("DOCK", (tmp_path / "dock").as_uri())
     (tmp_path / "cc0.txt").write_text("The CC0 text.", encoding="utf-8")
     assert depot_command("license", "add", "CC0-1.0", "Creative Commons Zero v1.0 Universal",
                          str(tmp_path / "cc0.txt")) == 0
@@ -491,5 +490,5 @@ def test_a_depot_of_a_newer_format_is_refused_and_the_upgrade_says_when_there_is
 
     assert depot_command("sql", "SELECT name FROM about") == 2
     assert bare(capsys.readouterr().err).strip() == (
-        f"OtherFormat: {depot} is a depot of format {FORMAT + 1}, newer than the format {FORMAT} this wpt reads: "
-        "update wpt to read it; a depot is never brought down to an older format")
+        f"OtherFormat: {depot} is a depot of format {FORMAT + 1}, newer than the format {FORMAT} this wic-depot reads: "
+        "update wic-depot to read it; a depot is never brought down to an older format")

@@ -12,8 +12,6 @@ import pytest
 from depot import About, Declaration, Depot, NewText, clone
 from depot.filters import LISTED, SCANNED
 from depot.schema import FORMAT
-from dock import api as dock_api
-from wic_utils.lines import bare
 from depot_app import main
 from depot_app.shared import CONFIRMATION, REQUIREMENTS
 from depot_app.web import readers, translations
@@ -21,6 +19,7 @@ from depot_app.jobs import Jobs, work_folder
 from depot_app.web.routes import STATUSES, routes
 from depot_app.web.server import Route, make_server
 from depot_app.web.translations import ATTACHMENTS, RECORDS, pairs_of
+from lines import bare
 
 ME = {"name": "Ada Lovelace", "email": "ada@example.org", "accepted": True}
 
@@ -294,14 +293,14 @@ def test_the_web_command_serves_the_depot_its_setting_names(tmp_path, monkeypatc
         def server_close(self):
             pass
 
-    def made(found, static, port):
-        served.append(({route.pattern for route in found}, port))
+    def made(found, static, port, host, workers):
+        served.append(({route.pattern for route in found}, port, host))
         return Stopped()
 
     monkeypatch.setattr("depot_app.web.make_server", made)
     assert main(["web", "--port", "8411"]) == 0
-    [(patterns, port)] = served
-    assert "/api/texts/{id}" in patterns and port == 8411
+    [(patterns, port, host)] = served
+    assert "/api/texts/{id}" in patterns and (port, host) == (8411, "127.0.0.1")
     monkeypatch.delenv("DEPOT")
     assert main(["web"]) == 1  # no depot to serve
 
@@ -615,7 +614,7 @@ def test_a_content_change_from_the_page_of_a_text_takes_a_plain_text_or_an_item_
 
 
 def test_the_chat_editor_s_save_keeps_every_field_a_harness_records(web):
-    # what the chat editor of apps/depot/ui sends (conversation-editor.tsx): the harness, a tool named alone, tools
+    # what the chat editor of packages/depot/ui sends (conversation-editor.tsx): the harness, a tool named alone, tools
     # blocks, text by the harness, both raw calls, a result's value and its sub-agent's conversation, the turns' ends
     request, depot = web
     request("POST", "/api/texts", {"kind": "conversation", "content": CONVERSATION, "licenses": ["CC0-1.0"],
@@ -884,8 +883,8 @@ def test_the_web_command_refuses_a_depot_of_another_format_before_serving(tmp_pa
 
     assert main(["web"]) == 1
     assert bare(capsys.readouterr().err).strip() == (
-        f"depot web: OtherFormat: {address} is a depot of format {FORMAT + 1}, newer than the format {FORMAT} "
-        "this wpt reads: update wpt to read it; a depot is never brought down to an older format")
+        f"depot serve: OtherFormat: {address} is a depot of format {FORMAT + 1}, newer than the format {FORMAT} "
+        "this wic-depot reads: update wic-depot to read it; a depot is never brought down to an older format")
 
 
 def test_texts_put_back_under_review_from_the_pages_and_the_job_says_so(web):
@@ -949,10 +948,9 @@ def test_each_pair_gets_its_newest_complete_model_that_every_firefox_gets():
                      ("ja", "en"): ("1.0", ["lex", "model", "srcvocab", "trgvocab"])}
 
 
-def test_a_model_file_is_fetched_once_checked_kept_in_the_dock_and_served_from_it(web, tmp_path, monkeypatch):
+def test_a_model_file_is_fetched_once_checked_kept_in_the_dock_and_served_from_it(web, tmp_path, monkeypatch, dock_service):
     request, _ = web
     monkeypatch.chdir(tmp_path)  # no .env: the settings are the test's alone
-    monkeypatch.setenv("DOCK", (tmp_path / "dock").as_uri())
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     good = record("de", "en", "1.0", "model", b"the model's bytes")
@@ -977,13 +975,11 @@ def test_a_model_file_is_fetched_once_checked_kept_in_the_dock_and_served_from_i
     assert request("GET", model_url) == (200, b"the model's bytes")
     assert request("GET", model_url) == (200, b"the model's bytes")
     assert len(fetched) == 1  # the second answer came from the dock
-    dock = dock_api.url()
-    assert dock_api.fetch(dock, dock_api.content_key(good["attachment"]["hash"])) == b"the model's bytes"
+    assert dock_service.contents == {good["attachment"]["hash"]: b"the model's bytes"}
 
     status, refused = request("GET", f"/api/translations/files/{lying['attachment']['hash']}")
     assert status == 503 and "other bytes" in refused["problems"][0]
-    assert not dock_api.has(dock, dock_api.content_key(lying["attachment"]["hash"]))
-    assert not dock_api.has(dock, dock_api.content_key(hashlib.sha256(b"other bytes").hexdigest()))
+    assert list(dock_service.contents) == [good["attachment"]["hash"]]
 
     assert request("GET", f"/api/translations/files/{'0' * 64}")[0] == 404  # only the files Mozilla lists
 
