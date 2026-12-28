@@ -214,10 +214,10 @@ class Cache:
             incoming = cache.folder / ".incoming"
             unpacked = cache.folder / UNPACKED
             known = set(unpacked.read_text(encoding="utf-8").split()) if unpacked.exists() else set()
-            added = 0
-            for offer in header["archives"]:
-                if offer["sha256"] in known:  # unpacked by an earlier job into this same folder
-                    continue
+            added, started, last_log = 0, time.monotonic(), time.monotonic()
+            offers = header["archives"]
+            pending = [offer for offer in offers if offer["sha256"] not in known]
+            for index, offer in enumerate(pending, 1):
                 path = incoming / f"{offer['sha256']}.tar"
                 try:
                     download(link, offer, path)
@@ -229,10 +229,15 @@ class Cache:
                         f"{error}); what it lacks is compiled", WARNING)
                 finally:
                     path.unlink(missing_ok=True)
+                now = time.monotonic()
+                if index < len(pending) and now - last_log >= 60.0:
+                    log(f"compile cache: {index} of {len(pending)} archives unpacked ({added:,} files) after "
+                        f"{now - started:.0f} s")
+                    last_log = now
             shutil.rmtree(incoming, ignore_errors=True)
-            if header["archives"]:
-                log(f"compile cache: {added:,} files from the dock's {cache.key} ({len(header['archives'])} "
-                    f"archives, {len(known & {offer['sha256'] for offer in header['archives']}):,} of them "
+            if offers:
+                log(f"compile cache: {added:,} files from the dock's {cache.key} ({len(offers)} "
+                    f"archives, {len(known & {offer['sha256'] for offer in offers}):,} of them "
                     "unpacked here before)")
             else:
                 log(f"compile cache: the dock holds nothing for {cache.key} yet; every kernel compiles here")

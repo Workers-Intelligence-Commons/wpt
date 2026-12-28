@@ -456,6 +456,28 @@ working assumption below: the noise is too large to rank them.
   PreLN). Fixed forgetting ($\lambda=1$) and fixed write weight ($\omega=1$)
   match or beat learned gates in ablation (*Depth Memory*, 2026, arXiv
   2610.18809). **published, one source**.
+- **Measured here at 20 tokens per parameter (width 256, 26-layer hybrid
+  with Gated DeltaNet and In-Place TTT, windows 128 to 4,096): Linear
+  Depth Memory slightly beats Full Attention Residuals while Block
+  Attention Residuals (8 groups) loses sharply.** Against Full Attention
+  Residuals (`residual_groups=52`):
+  - **Block Attention Residuals** (`residual_groups=8`) degrades
+    validation loss by +0.051 to +0.057 nats across every stage (2.9251
+    vs 2.8712 at update 4,618; 2.8089 vs 2.7522 at 5,376; 2.7841 at
+    6,156, worse even than a 26-layer model without Gated DeltaNet or
+    TTT at 2.7683). **measured here**, one seed (`seed 0`). Grouping
+    depth residuals into 8 blocks loses too much depth resolution in a
+    26-layer hybrid where attention, Gated DeltaNet and MoE sublayers
+    alternate.
+  - **Linear Depth Memory** beats Full Attention Residuals slightly in
+    both delta-rule (`ldm-delta`, -0.0070 nats at update 4,618: 2.8642
+    vs 2.8712; 2.7484 at 5,120) and exact Sherman-Morrison RLS forms
+    (`ldm-rls`, -0.0046 nats at 4,618: 2.8666), with the simpler
+    delta-rule form ahead of RLS. **measured here**, one seed each; the
+    margin is small enough to need a second seed, and without a fused
+    backward Triton kernel the plain PyTorch form needs 4 micro-passes
+    and runs ~2x slower, which is a fault of the form rather than the
+    idea.
 
 ## Evidence
 
@@ -512,6 +534,20 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
 - Cobaye 96 on 214M tokens, seed 195936478: with 3 or 4 of the far-reading
   layers made near-reading ones, 2.0693 and 2.0716 bits per byte on the
   hand-written texts, against 2.0746.
+
+### Measured at 20 tokens per parameter (width 256, 26-layer hybrid, commit `d93789601f`)
+
+- `cobaye:256-26l-4k-c20*` (60.50M body parameters, vocab 16,384,
+  windows 128 to 4,096, `seed 0`, A100-80GB-SXM, commit `d93789601f`,
+  one run each; compared at matched updates before budget caps). Full
+  Attention Residuals anchor (`256-26l-4k-c20`, `residual_groups=52`):
+  val loss 3.4650 at 1,540, 3.0813 at 3,080, 2.8712 at 4,618, 2.7522 at
+  5,376. `ldm-delta` (`depth_memory="delta"`): 3.4629 at 1,540, 3.0760
+  at 3,080, 2.8642 at 4,618, 2.7484 at 5,120 (~2x slower, 4
+  micro-passes). `ldm-rls` (`depth_memory="rls"`): 3.4618 at 1,540,
+  3.0787 at 3,080, 2.8666 at 4,618. Block Attention Residuals (`blk8`,
+  `residual_groups=8`): 3.5159 at 1,540, 3.1352 at 3,080, 2.9251 at
+  4,618, 2.8089 at 5,376, 2.7841 at 6,156.
 
 ### Measured on larger models only
 
@@ -697,6 +733,11 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
   change what a layer reads of the layers before it. Whether their gains
   add is an interaction nothing read measures: one order with neither,
   each alone, and both.
+- **Linear Depth Memory (`ldm-delta`) on a second seed and with a fused
+  backward kernel.** Confirm whether its -0.007 nat edge over Full
+  Attention Residuals at 20 tokens per parameter holds past seed noise
+  and extends to long-context recall, and whether a fused Triton
+  unwinding backward removes its ~2x wall-time overhead.
 - **Why the gain of removing the token's own value grows with the size**,
   unlike the gains that a fixed factor of parameters gives: nothing in
   this file explains it.

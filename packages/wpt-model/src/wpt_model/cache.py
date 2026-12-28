@@ -82,6 +82,15 @@ class Rows:
     def reading(self, counts, undoable):
         return Reading(self, counts, undoable)
 
+    def can_undo(self, kept) -> bool:
+        """Whether undo(kept) can take the last undoable reading back without
+        rewinding a State to an intermediate token."""
+        if self.pending is None:
+            return False
+        _, saved = self.pending
+        kept = torch.as_tensor(kept, dtype=torch.long, device=self.lengths.device)
+        return all(item.can_undo(new, kept) for item, _, new in saved.values() if hasattr(item, "can_undo"))
+
     def undo(self, kept):
         """Back to the state before the last undoable reading, then its first
         kept[b] tokens of row b again."""
@@ -208,6 +217,11 @@ class Cache:
     @property
     def rows(self):
         return len(self.text.lengths)
+
+    def can_undo(self, kept) -> bool:
+        """Whether WPT.undo(cache, kept) can keep kept[b] tokens of each row
+        without re-reading them from before the last undoable extend."""
+        return self.text.can_undo(kept)
 
     def select(self, index):
         """A new cache of the rows index names (a row may come several times),

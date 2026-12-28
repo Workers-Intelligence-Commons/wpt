@@ -281,9 +281,30 @@ def test_a_pass_undone_whole_leaves_a_gated_deltanet_as_if_it_was_never_read():
         cache = wpt.new_cache(1)
         wpt.extend(text[:, :30], cache)
         wpt.extend(torch.randint(50, (1, 4), generator=generator), cache, undoable=True)
+        assert cache.can_undo([0]) and cache.can_undo([4]) and not cache.can_undo([2])
         wpt.undo(cache, [0])
         scores, _ = wpt.extend(text[:, 30:], cache)
     assert close(scores[0], by_itself(wpt, text[0].tolist())[30:])
+
+
+def test_gated_deltanet_with_one_by_one_feedback_undoes_partway():
+    # extend(feedback="token") reads one token at a time and keeps every token's State,
+    # so undoing partway restores the exact state after kept[b] tokens
+    wpt = model(delta_layers=[1], feedback=True)
+    generator = torch.Generator().manual_seed(2)
+    text = torch.randint(50, (1, 14), generator=generator)
+    with torch.no_grad():
+        cache = wpt.new_cache(1)
+        wpt.extend(text[:, :6], cache, feedback="prompt")
+        wpt.extend(text[:, 6:10], cache, undoable=True, feedback="token")
+        assert cache.can_undo([2])
+        wpt.undo(cache, [2])
+        scores, _ = wpt.extend(text[:, 8:12], cache, feedback="token")
+        ref = wpt.new_cache(1)
+        wpt.extend(text[:, :6], ref, feedback="prompt")
+        wpt.extend(text[:, 6:8], ref, feedback="token")
+        expected, _ = wpt.extend(text[:, 8:12], ref, feedback="token")
+    assert close(scores, expected)
 
 
 def test_engram_reads_the_word_so_far_from_its_start_and_nothing_before():

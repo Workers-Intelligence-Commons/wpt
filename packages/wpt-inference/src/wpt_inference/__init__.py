@@ -256,7 +256,14 @@ class Writer:
             written[row] = tokens
             kept[row] = firsts[i] + len(tokens)  # the pending tokens and every written token but the last
         self.rounds += 1
-        self.model.undo(self.cache, kept)
+        if self.cache.can_undo(kept):
+            self.model.undo(self.cache, kept)
+        else:
+            self.model.undo(self.cache, [0] * len(self.pending))
+            replays = [[] for _ in self.pending]
+            for i, row in enumerate(rows):
+                replays[row] = (self.pending[row] + drafted[i, :lengths[i]].tolist())[:kept[row]]
+            self.model.extend(self._tensor(replays), self.cache, kept, **self._fed())
         self._remember(read, kept)
         return written
 

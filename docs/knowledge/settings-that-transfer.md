@@ -169,6 +169,15 @@ that way, and which must be set by a rule of their own.
   input/output vocabulary tables, so tied tables stay in AdamW; `SqrtGate`
   gives negligible gain (-0.0001 nat at `top_k=4`) when routed outputs
   are already RMS-normalized. **published, one source**.
+  Measured here at 20 tokens per parameter on a 26-layer hybrid with
+  Gated DeltaNet and In-Place TTT (width 256, 60.5M body parameters,
+  `radial="sphere"`, `lr=0.016`, `weight_decay=0`): validation loss
+  degrades by +0.335 nats against the NorMuon anchor at update 4,618
+  (3.2066 vs 2.8712; 2.4290 final at 9,232). **measured here**, one run
+  at `lr=0.016` (not swept at lower `lr=0.008` in this pass; the gap is
+  far beyond seed noise, showing that `lr=0.016` is far too high or
+  interacts poorly with CompleteP/NorMuon + Gated DeltaNet at depth 26
+  without re-tuning the sphere radius and rate).
 
 ## Evidence
 
@@ -267,6 +276,14 @@ that way, and which must be set by a rule of their own.
   without; batch scaling $\eta^* \propto B^{0.558}$; data scaling
   $\eta^* \propto D^{-0.32}$; 913M to 13.3B MoE models show bounded
   Z-values and activation outliers.
+- Measured here (`cobaye:256-26l-4k-c20-muonh-lr016`, width 256, 26
+  layers with Gated DeltaNet and In-Place TTT, `radial="sphere"`,
+  `lr=0.016`, `weight_decay=0`, `seed 0`, A100-80GB-SXM, commit
+  `d93789601f`, one run): val loss 3.7096 at 1,540, 3.3923 at 3,080,
+  3.2066 at 4,618, 3.0904 at 6,156, 2.6875 at 7,694, 2.4290 at 9,232,
+  against 3.4650, 3.0813 and 2.8712 for the NorMuon anchor
+  (`256-26l-4k-c20`, `lr=0.008`). At 5 tokens per parameter
+  (`256-26l-4k-c5-muonh-lr016`, 2,308 updates): 2.7150 final.
 
 ## Open
 

@@ -236,3 +236,27 @@ def test_the_scheduler_s_pass_times_are_replayed_only_on_the_setup_they_were_mea
         replayed_costs(recorded, {**setup, "device": "cuda (GPU)"})
     with pytest.raises(ValueError, match="name no setup"):
         replayed_costs(json.dumps({"rows": 1, "draft": DRAFT, "seconds": costs}).encode(), setup)
+
+
+def test_drafter_trains_and_speculates_on_a_gated_deltanet_model():
+    # a Gated DeltaNet keeps a matrix State that cannot rewind partway through
+    # a multi-token pass: speculative decoding restores the pass and re-reads
+    # the kept tokens so calibration and generation match reading straight through
+    from wpt_inference import Writer
+
+    cfg = dataclasses.replace(CONFIG, delta_layers=(1,))
+    torch.manual_seed(0)
+    target = WPT(cfg).eval()
+    drafter = train_drafter(target, documents(), DrafterConfig.for_model(cfg), SMALL, end=END, stops=(END,),
+                            device=torch.device("cpu"), telemetry=Quiet())
+    assert drafter.provenance["acceptance"]["verified"] > 0
+
+    prompt = [END, 3, 7, 11]
+    writer = Writer(target, prompt, generator=torch.Generator().manual_seed(4), stops=(END,),
+                    drafter=drafter, draft=drafter.block)
+    for _ in range(3):
+        writer.write({}, {0: 6})
+    # the cache after speculative steps matches reading every committed token straight through
+    next_scores = writer._scores([0])
+    whole = target(torch.tensor([writer.histories[0]]))[0, -1]
+    assert torch.allclose(next_scores[0], whole, rtol=1e-4, atol=1e-4)

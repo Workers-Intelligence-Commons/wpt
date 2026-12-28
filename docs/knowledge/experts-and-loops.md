@@ -692,6 +692,45 @@ question; training on this task jumps from chance to exact.
   strictly dominated because early looped blocks need reinforcement
   ($\beta < 0$) and unbounded projections still destabilize depth routing.
   **published, one source**.
+- **Measured here at 20 tokens per parameter (iso-parameter and iso-FLOP
+  looped MoE, 60M body parameters, windows 128 to 4,096): DeltaLoop is
+  the clear winner among looped-architecture mechanisms, while BRT and
+  LoopLoRA are neutral and HelixLoop Local gives a small long-window gain.**
+  Against an 18-layer looped MoE reference (`loopmoe`, 52 experts per
+  layer, matching a 26-layer unlooped model without Gated DeltaNet or TTT
+  within 0.4% in both parameters and FLOPs per token):
+  - **DeltaLoop** (`delta_loop=16`) lowers validation loss by 0.026 to
+    0.031 nats across every stage (2.3561 final vs 2.3862 for BRT and
+    2.3912 for LoopLoRA), beats the 26-layer unlooped anchor by 0.010 to
+    0.017 nats throughout training with 31% fewer stored layers and ~15%
+    lower wall time, beats every other looped variant on all three
+    bits-per-byte sets (-0.011 to -0.015 held-out, -0.017 to -0.028
+    fixed depot texts, -0.011 to -0.015 fixed written texts), and jumps
+    from 9.5-9.7 to **11.7 of 12** (98% overall; 97% at level 11 and 91%
+    at level 12, past the 4,096-token training window, where the other
+    looped variants collapse to 19-25%) on distant-fact recall, while
+    also leading `said_once_recall` (4.4 vs 3.1-4.0) and `contradiction`
+    (3.7 vs 3.0-3.1). **measured here**, one seed (`seed 0`). Mechanistic
+    explanation: bounding pre-$W_O$ writes with directional erasure keeps
+    Attention Residuals routing well-conditioned across passes and stops
+    repeated passes from overwriting or swamping long-range attention
+    entries.
+  - **HelixLoop Local** (`helix_loop="local"`) beats the looped reference
+    by a growing margin as windows lengthen (+0.0018 at 128-token stage 1,
+    -0.0031 at 256, -0.0050 at 512, -0.0083 at 1,024; 2.3830 final),
+    finishing second across all three bits-per-byte benchmarks (0.9928
+    held-out, 1.3706 fixed depot, 1.6756 fixed written) and highest on
+    `language_fidelity` (1.5 vs 0.8-1.1). **measured here**, one seed;
+    small gap near single-seed noise, orthogonal to DeltaLoop.
+  - **Block-contiguous looping (`loop_groups=2`, BRT)** and **Loop Matrix
+    LoRA (`loop_lora=8`)** stay near the looped reference (-0.003 nats at
+    stage 3-4; final 2.3862 and 2.3912; held-out 0.9945 and 0.9965 bpb)
+    and trail DeltaLoop by +0.030 to +0.035 nats, showing that pass
+    specialization and block-contiguous grouping do not fix the residual
+    write bottleneck of looped Attention Residuals. **measured here**,
+    one seed each. Exception: `brt2` leads `hidden_keys` choice (3.2 of
+    17 vs 1.6 for DeltaLoop and 2.1 for HelixLoop) while trailing
+    DeltaLoop on greedy written answers (31% vs 50%).
 - **Recurrent linear attention inside a looped core degrades exact
   associative recall.** Placing Gated DeltaNet layers inside a shared
   looped core drops 2k Passkey retrieval from 100% to 36-61%, whereas
@@ -1423,8 +1462,58 @@ so it trained and its input did not vary.
   *ARLoop* (2026, arXiv 2611.05234): sliding window adds +3.13 PPL on
   non-looped backbones and requires Value Residuals.
 
+### Measured with WPT at 20 tokens per parameter (iso-FLOP looped MoE, commit `d93789601f`)
+
+- Single-variable ablations on `cobaye:256-26l-4k-c20-*` (width 256,
+  vocab 16,384, windows 128 to 4,096, 1.21B trained tokens over 2
+  readings of a 605M-token prefix, 9,232 updates, `seed 0`, A100-80GB-SXM,
+  commit `d93789601f`, one run each; anchor runs hit budget cap before
+  update 9,232 so anchor comparisons use matched milestones up to 6,156
+  and 6,912). Unlooped 26-layer anchor without Gated DeltaNet or TTT
+  (`256-26l-4k-c20-base`, 59.61M body, 308.5 MFLOP/tok): val loss 3.5005
+  at 1,540, 3.1154 at 3,080, 2.9055 at 4,618, 2.7683 at 6,156. Looped
+  18-layer 52-expert anchor (`256-26l-4k-c20-loopmoe`, 59.36M body,
+  309.6 MFLOP/tok): 3.5198 at 1,540, 3.1288 at 3,080, 2.9193 at 4,618,
+  2.7846 at 6,156, 2.6597 at 6,912.
+- `loopmoe-deltaloop` (`delta_loop=16`): 3.4879, 3.0982, 2.8904, 2.7583,
+  2.4921 at 7,694, 2.3561 at 9,232; held-out 0.9817 ± 0.0199 bpb, 810
+  fixed depot texts 1.3541 ± 0.0324 bpb, 707 fixed written texts
+  1.6646 ± 0.0156 bpb; `distant_fact` 11.7 ± 0.1 of 12 (98%; 97% at
+  level 11, 91% at level 12), `said_once_recall` 4.4 ± 0.4 of 12,
+  `contradiction` 3.7 ± 0.2 of 12, `hidden_keys` 1.6 ± 0.4 of 17
+  (written 50%).
+- `loopmoe-helix` (`helix_loop="local"`): 3.5216, 3.1257, 2.9143,
+  2.7763, 2.5158 at 7,694, 2.3830 at 9,232; held-out 0.9928 ± 0.0200
+  bpb, fixed depot 1.3706 ± 0.0321 bpb, fixed written 1.6756 ± 0.0157
+  bpb; `distant_fact` 9.7 ± 0.2 of 12 (85%; 19% at level 11, 25% at
+  level 12), `said_once_recall` 3.1 ± 0.4 of 12, `contradiction`
+  3.1 ± 0.2 of 12, `language_fidelity` 1.5 ± 0.2 of 14.
+- `loopmoe-brt2` (`loop_groups=2`): 3.5324, 3.1304, 2.9167, 2.7811,
+  2.5174 at 7,694, 2.3862 at 9,232; held-out 0.9945 ± 0.0200 bpb, fixed
+  depot 1.3776 ± 0.0319 bpb, fixed written 1.6793 ± 0.0157 bpb;
+  `distant_fact` 9.5 ± 0.2 of 12 (84%; 25% / 22% at levels 11-12),
+  `hidden_keys` 3.2 ± 0.5 of 17 (written 31%).
+- `loopmoe-lora8` (`loop_lora=8`): 3.5108, 3.1234, 2.9169, 2.7814,
+  2.5225 at 7,694, 2.3912 at 9,232; held-out 0.9965 ± 0.0200 bpb, fixed
+  depot 1.3818 ± 0.0318 bpb, fixed written 1.6772 ± 0.0155 bpb (budget
+  cap hit near end of probes).
+
 ## Open
 
+- **Whether DeltaLoop keeps its gain when combined with Gated DeltaNet
+  and In-Place TTT (full pocket backbone), and whether HelixLoop Local
+  adds to DeltaLoop.** Pass-1 measured DeltaLoop on a pure-attention
+  looped MoE; testing DeltaLoop on a looped hybrid (with Gated DeltaNet
+  kept outside the looped core or in the prelude/coda so associative
+  recall does not degrade), testing `DeltaLoop + HelixLoop`, and
+  confirming DeltaLoop on a second seed would settle whether it enters
+  the production pocket architecture.
+- **Looped CED (`loop_draw` + `loop_tbptt=4` + `loop_last_kv`) and
+  Recurloop (`feedback_mode="asymmetric"`, `feedback_loss="later"`).**
+  Neither completed in pass-1 (CED failed config validation with
+  `loop_layers=11`, fixed to `10`; Recurloop hit the 25-minute silence
+  guard during compile-cache download). Both remain open at 20 tokens
+  per parameter.
 - **Which rule makes the loop trainable on the chaining task.** Of the
   five (read gates, sums read apart by block, normalized messages, the
   gate on the message, the anchor), only the anchor is removed in a

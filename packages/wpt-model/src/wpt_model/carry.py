@@ -161,13 +161,26 @@ class State:
     def across(self, earlier, shares, rank):
         self.share(shares)
 
+    def can_undo(self, new, kept) -> bool:
+        """Whether undo(before, new, kept) can restore the state after kept[b]
+        tokens: always when one state per token was kept (shape[1] > 1), else
+        only when every row keeps all tokens of the pass or none."""
+        kept = kept.to(new.device)
+        if new.shape[1] > 1:
+            return bool(((kept >= 0) & (kept <= new.shape[1])).all())
+        return bool(((kept == new[:, -1, -1]) | (kept == 0)).all())
+
     def undo(self, before, new, kept):
-        """The value once row b's first kept[b] tokens are read: only when
-        each row keeps all the pass's tokens, or none (then the value before
-        the pass). Inside a CUDA graph's capture, where the host cannot read
-        the GPU, the check is an assertion on the device."""
+        """The value once row b's first kept[b] tokens are read: any count when
+        each token's state was saved (shape[1] > 1), else only when each row
+        keeps all the pass's tokens, or none (then the value before the pass).
+        Inside a CUDA graph's capture, where the host cannot read the GPU, the
+        check is an assertion on the device."""
         kept = kept.to(new.device)
         none = kept == 0
+        if new.shape[1] > 1:
+            rows = torch.arange(len(kept), device=new.device)
+            return torch.where(none[:, None], before, new[rows, (kept - 1).clamp(min=0), :-1].float())
         whole = ((kept == new[:, -1, -1]) | none).all()
         if new.is_cuda and torch.cuda.is_current_stream_capturing():
             torch._assert_async(whole, "a value every token rewrites cannot be taken back to an earlier token")
