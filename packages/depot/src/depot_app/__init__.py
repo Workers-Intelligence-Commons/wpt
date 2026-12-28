@@ -4,12 +4,13 @@ and items, the decisions on them, its snapshots and erasures.
     depot new FILE --name N --maintainer M --takedown-contact C
                                           an empty depot in a new SQLite file
     depot clone URL TO --name N --maintainer M --takedown-contact C
-                                          a copy of the depot whose web app (depot web) is at the web
+                                          a copy of the depot whose web app (depot serve) is at the web
                                           address URL, in the new file TO, following it, with a name of its
                                           own (it begins the ids of the rows it adds); run again after it was
                                           cut short, it goes on where it stopped
     depot backup [--full]             send the change files waiting beside the depot's file onto the
-                                          dock DOCK names, under backups/NAME/, each deleted here once
+                                          dock whose web address DOCK holds (DOCK_TOKEN: a token it
+                                          accepts), under backups/NAME/, each deleted here once
                                           stored; the first run, one after a clone, an upgrade or a restore,
                                           and --full also send a full copy of the file; the app never removes
                                           a backup, and a timer outside it says how often it runs
@@ -25,7 +26,7 @@ and items, the decisions on them, its snapshots and erasures.
     depot pull                        fetch the updates of the depot this one follows, admitted
                                           erasures included, over the upstream's web app
     depot upgrade [--check | --yes]   what bringing a depot of an older format (13 or newer: older
-                                          ones are refused) up to the format this wpt reads would do, read
+                                          ones are refused) up to the format this wic-depot reads would do, read
                                           without writing its file: the steps, the cost (time, disk, WAL, the
                                           next backup's full copy) and what to do before; --yes runs that
                                           check again and, when it passes, upgrades; every other subcommand,
@@ -81,8 +82,8 @@ and items, the decisions on them, its snapshots and erasures.
                                           under review again; a snapshot keeps the content of the revision it
                                           holds; a content that changes nothing writes nothing
     depot content-file FILE DECLARATION
-                                          change the content of many plain texts at once, each as wpt
-                                          depot content changes one: FILE (UTF-8) holds one JSON object per
+                                          change the content of many plain texts at once, each as
+                                          `depot content` changes one: FILE (UTF-8) holds one JSON object per
                                           line, one line per text, {"id": ID, "text": T, "was": V}: T its
                                           new plain text, V (optional) the content version the line was
                                           written from, the text changing only while that is still its
@@ -172,19 +173,22 @@ and items, the decisions on them, its snapshots and erasures.
     depot about [--maintainer M] [--takedown-contact C]
                                           change who maintains the depot, or where to ask for a takedown;
                                           its name never changes, since it begins every id
-    depot web [--port N]              the same operations as pages, on http://127.0.0.1:N/, but
+    depot serve [--host H] [--port N] the depot's service, on http://H:N/ (127.0.0.1 and 8000 by
+                                          default): the routes other services ask (/v1/, openapi.yaml of the
+                                          depot's package), and the same operations as pages, but
                                           new, clone, pull, upgrade, backup, restore, about's change, jobs
                                           cancel and recount; a snapshot runs as a job of its heavy lane, one
                                           at a time, and the writes over many texts as jobs of its write
                                           lane, beside them
+    depot web [--port N]              depot serve on 127.0.0.1, on the port 8410 by default
 
 DECLARATION is --name LEGAL_NAME --email EMAIL --accept: who decides, and
 the confirmation every decision needs (an add and an erasure request are
 decisions 'under review'). The name and email are recorded on the decision
 and are public. The requirements are docs/requirements.md in the WPT repository.
 
-Every subcommand is a controller over depot, as every route of `wpt
-depot web` is: the depot applies its rules, and a refused change writes
+Every subcommand is a controller over depot, as every route of the
+web app is: the depot applies its rules, and a refused change writes
 nothing. A refusal prints its kind and message and ends with exit code 2.
 In a clone, every change to a row its upstream owns is refused
 (BelongsToUpstream): only the upstream changes it, and pull brings it.
@@ -203,10 +207,10 @@ from depot.parts import FileText
 from depot.schema import ADMITTED, FORMAT, REFUSED, UNDER_REVIEW
 from depot.settings import depot_address
 from depot import snapshots, upgrade
-from dock import api as dock_api
-from dock.api import DockError, DockSettingError
-from wic_utils.lines import ERROR, say
+from depot.lines import ERROR, say
 
+from . import dock
+from .dock import DockError
 from .jobs import Jobs
 from .shared import CONFIRMATION, env_file, jsonable, opened
 
@@ -214,30 +218,6 @@ PASSAGE_CHARACTERS = 200_000  # the characters depot show --from prints unless t
 
 STATUSES = {"admit": ADMITTED, "refuse": REFUSED, "back-to-review": UNDER_REVIEW}
 BACK = "back-to-review"  # the status of decide that puts texts back under review, never an erasure request
-
-
-class DockBackups:
-    """Where `depot backup` and `depot restore` keep the depot's backups:
-    the calls depot.backup makes of its `dock`, each on the dock named by
-    its URL, through dock.api (depot.backup knows nothing of the dock)."""
-
-    def __init__(self, dock: str):
-        self.dock = dock
-
-    def put_from(self, key: str, path) -> dict:
-        return dock_api.put_from(self.dock, key, path)
-
-    def put_json(self, key: str, record: dict) -> dict:
-        return dock_api.put_json(self.dock, key, record)
-
-    def get_json(self, key: str) -> dict | None:
-        return dock_api.get_json(self.dock, key)
-
-    def folders(self, prefix: str) -> list[str]:
-        return dock_api.folders(self.dock, prefix)
-
-    def fetch_into(self, reference: dict, path) -> dict:
-        return dock_api.fetch_into(self.dock, reference["key"], path, reference["sha256"])
 
 
 def cmd_new(args):
@@ -259,7 +239,7 @@ def cmd_backup(args):
         say(f"{depot.address}: its writes record no change file until its next backup, which sends a full copy; "
             "its waiting change files are deleted")
         return 0
-    record = backup(depot, DockBackups(dock_api.url(env_file())), full=args.full)
+    record = backup(depot, dock.named(env_file()), full=args.full)
     full = record["full"]
     say(f"{depot.address}: sent {len(record['changes'])} change files"
         + (f" and a full copy at its change {full['change']}" if full else "")
@@ -268,7 +248,7 @@ def cmd_backup(args):
 
 
 def cmd_restore(args):
-    found = restore(DockBackups(dock_api.url(env_file())), args.to, args.at, args.depot)
+    found = restore(dock.named(env_file()), args.to, args.at, args.depot)
     say(f"{found.address}: restored from the dock's backups of {found.name()}, at its change {found.change()}")
     return 0
 
@@ -524,9 +504,9 @@ def cmd_erasures(args):
     return 0
 
 
-def cmd_web(args):
+def cmd_serve(args):
     from .web import serve
-    return serve(args.port)
+    return serve(args.port, args.host)
 
 
 def _rows(found):
@@ -582,7 +562,7 @@ def parser() -> argparse.ArgumentParser:
     restoring.set_defaults(run=cmd_restore)
     commands.add_parser("pull", help="fetch the updates of the depot this one follows").set_defaults(run=cmd_pull)
     upgrading = commands.add_parser("upgrade", help="what bringing a depot of an older format up to the format "
-                                                    "this wpt reads would do and cost; with --yes, do it")
+                                                    "this wic-depot reads would do and cost; with --yes, do it")
     acting = upgrading.add_mutually_exclusive_group()
     acting.add_argument("--check", action="store_true", help="only say what the upgrade would do and cost, reading "
                                                              "the depot's file without writing it (the default)")
@@ -755,9 +735,14 @@ def parser() -> argparse.ArgumentParser:
     abouting.add_argument("--maintainer", help="who maintains it")
     abouting.add_argument("--takedown-contact", help="where to ask for a takedown")
     abouting.set_defaults(run=cmd_about)
-    serving = commands.add_parser("web", help="the same operations as pages, on 127.0.0.1")
-    serving.add_argument("--port", type=int, default=8410)
-    serving.set_defaults(run=cmd_web)
+    serving = commands.add_parser("serve", help="the depot's service: what other services ask of it, and its web app")
+    serving.add_argument("--host", default="127.0.0.1", help="the address to listen on (default 127.0.0.1); the web "
+                                                             "app asks no login of whoever reaches it")
+    serving.add_argument("--port", type=int, default=8000)
+    serving.set_defaults(run=cmd_serve)
+    paging = commands.add_parser("web", help="depot serve on 127.0.0.1, on the port 8410 by default")
+    paging.add_argument("--port", type=int, default=8410)
+    paging.set_defaults(run=cmd_serve, host="127.0.0.1")
     return found
 
 
@@ -780,7 +765,7 @@ def main(argv=None) -> int:
             found.error(f"credits takes --clear {both[0]} or a new value for it, not both")
     try:
         return args.run(args)
-    except (DepotError, DockError, DockSettingError, OSError, UnicodeDecodeError, ValueError) as error:
+    except (DepotError, DockError, OSError, UnicodeDecodeError, ValueError) as error:
         say(f"{type(error).__name__}: {error}", ERROR)
         return 2
 

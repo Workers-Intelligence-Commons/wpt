@@ -1,9 +1,10 @@
 """Serve one local web interface: its built files, the JSON routes given,
-and their OpenAPI description at /api/openapi.json.
+their OpenAPI description at /api/openapi.json, and the routes other services
+ask (/v1/, depot_app.v1), which its workers answer.
 
-The server listens on 127.0.0.1 and answers any client, like the commands:
-no login and no header to send; it checks neither the Host header nor a
-request's Content-Type. A query or a filter's condition only reads the
+The server listens on 127.0.0.1 unless told otherwise, and answers any
+client, like the commands: no login and no header to send; it checks
+neither the Host header nor a request's Content-Type. A query or a filter's condition only reads the
 depot's file and runs in a process of its own, stopped at a time limit
 and capped in memory (readers.py); the follow routes, which a clone or a
 pull of this depot reads, send their answers as they are made (Stream);
@@ -14,12 +15,15 @@ of its answer: the server refuses a body that does not match with 400, and
 the OpenAPI description is made from the same declarations, so it cannot
 drift from the routes. An answer of the API is never kept by a browser; of
 the built files, those under ASSETS, named by a hash of their content, are
-kept for good, and the others read again each time.
+kept for good, and the others read again each time. A connection carries one
+request of the web app, and as many as its caller sends of /v1/, whose callers
+may be far: it is closed after IDLE seconds without one.
 """
 
 import json
 import mimetypes
 import re
+import socket
 import traceback
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,13 +32,21 @@ from typing import Callable, Iterator
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import jsonschema
-from wic_utils.lines import ERROR, say
+
+from depot.lines import ERROR, say
+
+from ..v1.routes import Asked, Problem
+from ..v1.wire import refuse
+from ..v1.workers import Workers
 
 PROBLEMS = {"type": "object", "required": ["problems"],
             "properties": {"problems": {"type": "array", "items": {"type": "string"}}}}
 # the built interface's folder of files whose names carry a hash of their content: a browser keeps them for good, and
 # reads again every other file (index.html, which names them) each time
 ASSETS = "assets"
+SERVICE = "/v1/"  # what the paths of the routes other services ask begin with
+IDLE = 75  # seconds a connection may wait for its next request, or for more of the one it is sending
+SERVICE_BODY = 64 << 20  # bytes the body of a request of another service holds at most
 HASHED, REVALIDATED = "public, max-age=31536000, immutable", "no-cache"
 REFUSALS = {"400": "the body does not match the route's schema, or a query is not one read of the depot",
             "404": "no such text, snapshot or erasure, or no such route",
@@ -119,22 +131,32 @@ def openapi(routes: list[Route]) -> dict:
             operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": route.body}}}
         paths.setdefault(route.pattern, {})[route.method.lower()] = operation
     return {"openapi": "3.1.0",
-            "info": {"title": "depot web", "version": "1",
+            "info": {"title": "the depot's web app", "version": "1",
                      "description": "The depot DEPOT names, read and changed through depot, as the "
                                     "`depot` commands do: the depot applies its rules, and a refused change "
                                     "writes nothing."},
             "paths": paths}
 
 
-def make_server(routes: list[Route], static: Path, port: int = 0) -> ThreadingHTTPServer:
-    """A server on 127.0.0.1:port (0: any free port), not started yet:
-    call serve_forever(). OSError if the port is taken."""
-    static = Path(static).resolve()
+def make_server(routes: list[Route], static: Path | None, port: int = 0, host: str = "127.0.0.1",
+                workers: Workers | None = None) -> ThreadingHTTPServer:
+    """A server on host:port (0: any free port), not started yet:
+    call serve_forever(). static: the folder of the built interface, None
+    to serve no page. workers: what answers the routes other services ask,
+    which are not served without it. OSError if the port is taken."""
+    static = None if static is None else Path(static).resolve()
     routes = [*routes, Route("GET", "/api/openapi.json", lambda values, body: (200, description),
                              "this description of every route", answer={"type": "object"})]
     description = openapi(routes)
 
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True  # a short answer leaves at once
+        timeout = IDLE
+
         def do_GET(self):
             self._answer("GET")
 
@@ -144,7 +166,40 @@ def make_server(routes: list[Route], static: Path, port: int = 0) -> ThreadingHT
         def do_POST(self):
             self._answer("POST")
 
+        def _other(self):
+            """A method the web app has no route for."""
+            if workers is not None and self.path.startswith(SERVICE):
+                return self._service(self.command)
+            self.send_error(501, f"Unsupported method ({self.command!r})")
+
+        do_HEAD = do_DELETE = do_PATCH = do_OPTIONS = _other
+
+        def _service(self, method):
+            """A request of another service: read here, answered by a worker on this connection."""
+            path, _, query = self.path.partition("?")
+            asked = Asked(method, path, query, b"", self.headers.get("Accept-Encoding", ""),
+                          self.request_version != "HTTP/1.0", self.close_connection or self.request_version == "HTTP/1.0")
+            length = self.headers.get("Content-Length", "0")
+            if "Transfer-Encoding" in self.headers or not (length.isascii() and length.isdigit()):
+                problem = "a request gives the length of its body (Content-Length)"
+            elif int(length) > SERVICE_BODY:
+                problem = f"the body of a request holds at most {SERVICE_BODY} bytes"
+            else:
+                body = self.rfile.read(int(length))
+                if len(body) < int(length):  # the caller went away
+                    self.close_connection = True
+                    return
+                status, keep = workers.answer(self.connection, asked._replace(body=body))
+                self.close_connection = not keep
+                return self.log_request(status)
+            self.close_connection = True  # what follows on the connection is a body nobody read
+            self.log_request(refuse(self.connection, asked._replace(close=True), Problem("invalid", problem))[0])
+
         def _answer(self, method):
+            if workers is not None and self.path.startswith(SERVICE):
+                return self._service(method)
+            self.close_connection = True
+            self.connection.settimeout(None)  # a job or a slow page takes its time
             parts = urlsplit(self.path)
             path = parts.path
             if path.startswith("/api/"):
@@ -185,6 +240,8 @@ def make_server(routes: list[Route], static: Path, port: int = 0) -> ThreadingHT
             self._json(404, {"problems": [f"no route {method} {path}"]})
 
         def _file(self, path):
+            if static is None:
+                return self._send(404, b"this depot serves no page: its log says why", "text/plain")
             target = (static / path.lstrip("/")).resolve()
             if target == static or target.is_dir():
                 target = target / "index.html"
@@ -227,6 +284,7 @@ def make_server(routes: list[Route], static: Path, port: int = 0) -> ThreadingHT
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", caching)
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
 
@@ -234,4 +292,8 @@ def make_server(routes: list[Route], static: Path, port: int = 0) -> ThreadingHT
             if str(code).isdigit() and int(code) >= 400:
                 super().log_request(code, size)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        def log_error(self, format, *args):
+            if not (args and isinstance(args[0], TimeoutError)):  # a connection left idle is closed, which is no error
+                super().log_error(format, *args)
+
+    return Server((host, port), Handler)
