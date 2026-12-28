@@ -33,6 +33,14 @@ from .taps import tap, wanted
 STATS_EPS = 1e-6
 
 
+def _triton_kernels():
+    try:
+        from . import delta_loop_kernels
+        return delta_loop_kernels
+    except ImportError:
+        return None
+
+
 class DeltaLoop(nn.Module):
     """Per-block DeltaLoop write controller inserted immediately before W_O."""
 
@@ -51,9 +59,29 @@ class DeltaLoop(nn.Module):
         """context: (B, T, H, d_h), prev: cached u_tilde^(r-1) (B, T, H, d_h) or None.
         Returns (scaled pre-W_O flat vector (B, T, H * d_h) in context.dtype,
         new cache p^(r) of shape (B, T, H, d_h) in FP32)."""
+        B, T, H, d_h = context.shape
+        if (context.is_cuda and not torch.compiler.is_compiling()
+                and d_h <= 256 and H * d_h <= 4096 and (dk := _triton_kernels()) is not None):
+            with torch.autocast(context.device.type, enabled=False):
+                u, p_hat, proj, stats = dk.prepare(context, prev, STATS_EPS)
+                if prev is None:
+                    beta = None
+                    u_delta_flat = u.flatten(2)
+                    gate_in = torch.cat([u_delta_flat, stats], -1)
+                else:
+                    beta = torch.tanh(F.linear(stats, self.erase.weight.float()))
+                    u_delta_flat, gate_in = dk.erase_pack(u, p_hat, proj, beta, stats)
+                hidden = F.silu(F.linear(gate_in, self.down.weight.float()))
+                gate_logits = F.linear(hidden, self.up.weight.float())
+                out, u_tilde_flat = dk.gate_scale(u_delta_flat, gate_logits, self.scale, context.dtype)
+                if wanted(self, "write_rms"):
+                    tap(self, "write_rms", out.float().square().mean(-1).sqrt())
+                if wanted(self, "beta_mean"):
+                    tap(self, "beta_mean",
+                        torch.zeros((B, T), dtype=torch.float32, device=context.device) if beta is None else beta.mean(-1))
+                return out, u_tilde_flat.view(B, T, H, d_h)
         with torch.autocast(context.device.type, enabled=False):
             c = context.float()
-            B, T, H, d_h = c.shape
             rms_all = (c.flatten(2).square().mean(-1, keepdim=True) + STATS_EPS).sqrt()  # (B, T, 1)
             u = c / rms_all.unsqueeze(-1)  # (B, T, H, d_h), global unit RMS
             head_rms = (c.square().mean(-1) + STATS_EPS).sqrt()  # (B, T, H)

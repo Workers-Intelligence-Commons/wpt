@@ -36,6 +36,14 @@ def _rms_norm(x: torch.Tensor) -> torch.Tensor:
     return F.rms_norm(x, (x.shape[-1],), eps=EPS)
 
 
+def _triton_kernels():
+    try:
+        from . import helix_loop_kernels
+        return helix_loop_kernels
+    except ImportError:
+        return None
+
+
 class HelixLocal(nn.Module):
     """One pass's token-local boundary transition block (arXiv 2612.24497)."""
 
@@ -72,6 +80,20 @@ class HelixLocal(nn.Module):
         dtype = delta.dtype
         B, T, D = delta.shape
         H, dh = self.heads, self.head_dim
+        if (delta.is_cuda and not torch.compiler.is_compiling()
+                and D <= 4096 and dh <= 256 and (hk := _triton_kernels()) is not None):
+            s_hat, d_hat, x_hat = hk.triple_rmsnorm(s_prev, delta, EPS)
+            e_r = F.silu(self.w_s(s_hat) + self.w_d(d_hat))
+            q_t = self.w_q(x_hat)
+            k_t = self.w_k(e_r)
+            v_t = self.w_v(e_r)
+            beta_logits = self.w_beta(e_r)
+            c_t = self.skip_up(self.skip_down(x_hat))
+            o_u, o_g = hk.boundary_mix(q_t, k_t, v_t, c_t, beta_logits, H, dh, EPS)
+            u_r = self.w_u(o_u * torch.sigmoid(self.w_ug(x_hat).float()).to(dtype))
+            g_logits = self.w_g(torch.cat([o_g, e_r], -1))
+            s_next, g_r = hk.commit(s_prev, delta, g_logits, u_r)
+            return s_next, g_r, u_r
         s_hat = _rms_norm(s_prev.float()).to(dtype)
         d_hat = _rms_norm(delta.float()).to(dtype)
         x_hat = _rms_norm((s_prev.float() + delta.float())).to(dtype)

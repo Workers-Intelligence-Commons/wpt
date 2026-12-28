@@ -49,6 +49,18 @@ MODES = ("none", "delta", "rls")
 FORGET_INIT = math.log(0.99 / 0.01)  # sigmoid(logit) = 0.99 at initialization
 
 
+def _triton_kernels():
+    try:
+        from . import depth_memory_kernels
+        return depth_memory_kernels
+    except ImportError:
+        return None
+
+
+def _use_triton(M: torch.Tensor) -> bool:
+    return M.is_cuda and not torch.compiler.is_compiling() and M.shape[-2] <= 128 and M.shape[-1] <= 32
+
+
 def _init_address(linear: nn.Linear):
     nn.init.normal_(linear.weight, mean=0.0, std=0.02)
     nn.init.zeros_(linear.bias)
@@ -166,16 +178,26 @@ class MemorySources:
         with torch.autocast(self.x.device.type, enabled=False):
             k, omega, lam = self.memory.writes[step](self.x.to(self.memory.writes[step].down.weight.dtype))
             v = value.float().unflatten(-1, (G, Dv))
+            mk = _triton_kernels() if _use_triton(self.M) else None
             if self.memory.mode == "delta":
-                self.M = self._run(_delta_update)(self.M, v, k, omega, lam)
+                if mk is not None:
+                    self.M = mk.delta_update(self.M, v, k, omega, lam)
+                else:
+                    self.M = self._run(_delta_update)(self.M, v, k, omega, lam)
             else:
-                self.M, self.P = self._run(_rls_update)(self.M, self.P, v, k, omega, lam)
+                if mk is not None:
+                    self.M, self.P = mk.rls_update(self.M, self.P, v, k, omega, lam)
+                else:
+                    self.M, self.P = self._run(_rls_update)(self.M, self.P, v, k, omega, lam)
 
     def input(self, j: int) -> torch.Tensor:
         """Read for sublayer j (or the output head when j == sublayers)."""
         cell = self.memory.reads[j]
         with torch.autocast(self.x.device.type, enabled=False):
             q_tilde = cell(self.x.to(cell.down.weight.dtype))
+            mk = _triton_kernels() if _use_triton(self.M) else None
+            if mk is not None:
+                return mk.memory_read(self.x, self.M, q_tilde)
             return self._run(_memory_read)(self.x, self.M, q_tilde)
 
     def output(self, j: int, out: torch.Tensor):
