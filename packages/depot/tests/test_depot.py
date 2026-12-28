@@ -1595,7 +1595,8 @@ def test_a_plain_search_of_a_word_of_three_characters_reads_the_title_index_and_
         # the words matched and the place's bounds both read by the index (M, then < and >), at most 10 rows of it
         # sorted afterwards; the text named by its id looked up by its key
         assert any(re.fullmatch(r"SCAN text_titles VIRTUAL TABLE INDEX \d+:M\d*[<>]{2}", one) for one in steps), steps
-        assert "SEARCH texts_revisions USING INDEX texts_latest (id=?)" in steps
+        assert any(re.fullmatch(r"SEARCH texts_revisions USING (COVERING )?INDEX texts_latest \(id=\?\)", one)
+                   for one in steps), steps
         assert not any(one.startswith("SCAN texts_revisions") for one in steps), steps
     assert depot._plan(Filter(search="he wo")).listing.scans  # no trigram: the bounded reading of every text
     assert depot._plan(Filter(search="hello", in_text=True)).listing.scans

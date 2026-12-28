@@ -1,20 +1,33 @@
 """Which depot to work on, and the address it is known by.
 
 DEPOT names the depot to work on, from the environment, else from a
-.env file, as DOCK names the dock: the path of its SQLite file, or a
-file:// address. DEPOT_URL, read the same way, is that depot's public
-address, the web address of its web app, which its web app gives as the
+.env file: the path of its SQLite file, or a file:// address. DEPOT_URL,
+read the same way, is that depot's public address, the web address of its web app, which its web app gives as the
 depot's address (GET /api/about, what an order's data section names it by).
 """
 
 import os
-
-from wic_utils.env import read_env_file
+from pathlib import Path
 
 from .errors import BadDepotSetting, NoDepotSetting
 
 SETTING = "DEPOT"
 URL_SETTING = "DEPOT_URL"
+
+
+def read_env_file(path) -> dict[str, str]:
+    """The KEY=VALUE lines of a .env file, blank lines and # comments
+    skipped; {} when there is no such file."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    pairs = {}
+    for line in map(str.strip, lines):
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            pairs[key.strip()] = value.strip().strip("'\"")
+    return pairs
 
 
 def depot_address(environ=None, env_file=None) -> str:

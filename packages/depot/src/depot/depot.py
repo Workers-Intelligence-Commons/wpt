@@ -2793,14 +2793,14 @@ def _check_format(depot: "Depot", found: int):
 def other_format(address: str, found: int) -> str:
     """Why a depot of the format found is not read: what OtherFormat says."""
     if found < OLDEST:
-        return (f"{address} is a depot of format {found}, older than the format {OLDEST}, the oldest this wpt "
-                f"upgrades to the format {FORMAT} it reads: bring it to format {OLDEST} or newer first, with a wpt "
+        return (f"{address} is a depot of format {found}, older than the format {OLDEST}, the oldest this wic-depot "
+                f"upgrades to the format {FORMAT} it reads: bring it to format {OLDEST} or newer first, with a wic-depot "
                 "from the repository's history that still upgrades it")
     if found < FORMAT:
-        return (f"{address} is a depot of format {found}, older than the format {FORMAT} this wpt reads: "
+        return (f"{address} is a depot of format {found}, older than the format {FORMAT} this wic-depot reads: "
                 f"run `depot upgrade` to bring it up to format {FORMAT}")
-    return (f"{address} is a depot of format {found}, newer than the format {FORMAT} this wpt reads: "
-            "update wpt to read it; a depot is never brought down to an older format")
+    return (f"{address} is a depot of format {found}, newer than the format {FORMAT} this wic-depot reads: "
+            "update wic-depot to read it; a depot is never brought down to an older format")
 
 
 def _written(address: str) -> str:

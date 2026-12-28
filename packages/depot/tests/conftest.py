@@ -1,11 +1,18 @@
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from depot import About, Declaration, Depot, follow, titles
 from depot.ids import export_key
+from depot_app.dock import Dock
+
+sys.path.insert(0, str(Path(__file__).parent / "support"))  # what several tests share
+
+from stand_in_dock import TOKEN, StandInDock
 
 ME = Declaration("Ada Lovelace", "ada@example.org", True)
 # the revisions of texts whose kind, length and bytes (schema.SIZES) are not those of the content version they read,
@@ -31,6 +38,23 @@ def tags_apart(depot: Depot) -> list[tuple]:
 def sizes_apart(depot: Depot) -> list[tuple]:
     """The rows of SIZES_APART in the depot."""
     return [tuple(row.values()) for row in depot.rows(SIZES_APART)]
+
+
+@pytest.fixture
+def dock_service(monkeypatch):
+    """The stand-in dock (stand_in_dock), which DOCK and DOCK_TOKEN name: what it was asked and what it answered
+    were as the dock's description says."""
+    service = StandInDock()
+    monkeypatch.setenv("DOCK", service.url)
+    monkeypatch.setenv("DOCK_TOKEN", TOKEN)
+    yield service
+    service.close()
+    assert service.apart == []
+
+
+@pytest.fixture
+def dock(dock_service):
+    return Dock(dock_service.url, TOKEN)
 
 
 @pytest.fixture

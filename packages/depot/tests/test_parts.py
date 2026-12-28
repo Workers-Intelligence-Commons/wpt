@@ -5,16 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from wpt_corpus.files import DockFiles
-from wpt_corpus.shards import read_verified
-from wpt_tokenizer import END, Tokenizer
-from depot import About, NewText, clone, erasure, parts, pieces
-from corpus_build import _Encoder, build
+from depot import About, NewText, api, clone, erasure, parts, pieces
 from depot.follow import pull
 from depot.parts import FileText, Sizes, listed, parted, split
 
 SMALL = Sizes(minimum=64, target=256, maximum=1024)  # parts of a few lines, so a test text of a few KB has many
-TOKENIZER = Tokenizer.train([b"the quick brown fox jumps over the lazy dog\n"] * 4, vocab_size=560)
 
 
 @pytest.fixture
@@ -61,7 +56,7 @@ def test_an_edit_in_the_middle_changes_only_the_parts_around_it():
     assert len(set(new) - set(old)) <= 3
 
 
-def test_a_text_bigger_than_a_part_is_added_from_a_file_read_shown_and_built_into_a_corpus(
+def test_a_text_bigger_than_a_part_is_added_from_a_file_read_shown_and_given_whole_by_a_snapshot(
         make_depot, me, small_parts, tmp_path):
     text = lines(300)
     path = tmp_path / "text.txt"
@@ -86,14 +81,11 @@ def test_a_text_bigger_than_a_part_is_added_from_a_file_read_shown_and_built_int
     assert depot.passage(one, len(text) + 10, 5000)["text"] == ""
     depot.decide("admitted", "true", me)
     snapshot = depot.create_snapshot()
-    dock = (tmp_path / "dock").as_uri()
-    vocabulary = {"sha256": hashlib.sha256(TOKENIZER.to_bytes()).hexdigest(), "size": TOKENIZER.vocab_size}
 
-    record = build(depot, snapshot["id"], {"vocabulary": vocabulary}, dock, TOKENIZER, log=lambda *_: None)
-
-    [(tokens, _, document, _, _)] = [row for shard in record["shards"]["plain"] for row in read_verified(DockFiles(dock, tmp_path / "reader"), shard)]
-    assert document == one
-    assert list(tokens) == [*TOKENIZER.encode(text.encode()), END]  # read in parts, tokenized as one text
+    [entry] = api.listing(depot.address, snapshot["id"])
+    assert (entry["id"], entry["piece"], entry["bytes"]) == (one, None, len(text.encode()))
+    # read in parts, given as one text
+    assert list(api.contents(depot.address, [[one, entry["revision"], None]])) == [text.encode()]
 
 
 def test_a_new_content_version_stores_only_the_parts_no_version_held_before(make_depot, me, small_parts):
@@ -150,23 +142,6 @@ def test_cutting_a_text_read_in_blocks_cuts_as_cutting_it_whole():
         assert erasure._cut_pieces(lambda: iter(blocks), len(value), named, removing) == whole
         assert erasure.holds_erased([iter(block for _, block in blocks)], [erasure.named(one) for one in removing]) \
             == any(one in value for one in removing)
-
-
-def test_a_text_fed_to_the_corpus_encoder_in_pieces_gives_the_tokens_of_the_whole_text_and_holds_little():
-    # indented JSON and one long line: no line starts with a byte that is not whitespace
-    rng = random.Random(5)
-    words = ["the", "quick", "fox", "{", "}", '"key":', "1,", "\u00e9t\u00e9", "\u4e2d"]
-    spaces = [" ", "  ", "\t", "\n    ", "\r\n  ", "\x0b", "\x0c", "\n\n   "]
-    for _ in range(200):
-        text = "".join(rng.choice(words) + rng.choice(spaces) for _ in range(rng.randint(0, 300)))
-        text = rng.choice(["", " ", "  "]) + text
-        bounds = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randint(0, 40)))) if len(text) > 1 else []
-        encoder, held = _Encoder(TOKENIZER), 0
-        for start, end in zip([0, *bounds], [*bounds, len(text)]):
-            encoder.feed(text[start:end])
-            held = max(held, sum(map(len, encoder.pending)) - len(text[start:end].encode()))
-        assert list(encoder.finish()) == TOKENIZER.encode(text.encode())
-        assert held <= 2 * max(map(len, words + spaces)) * 4  # never more than the last chunk or two before a piece
 
 
 def test_a_clone_of_a_clone_pulls_the_parts_of_a_text_added_upstream_after_its_upstream_s_own_changes(serve, 

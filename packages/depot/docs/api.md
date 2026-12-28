@@ -11,8 +11,9 @@ module of the package `depot` that code outside it imports. The command
 - Every other argument, and every answer, is a value JSON can carry
   (`null`, a boolean, a number, a string, a list, an object with string
   keys), or a stream of bytes. No call hands out a connection, a row
-  object or a path into the depot's files. So each call can become a
-  route of the depot's web app without its callers changing.
+  object or a path into the depot's files. The routes other services ask
+  over HTTP (`openapi.yaml`, beside this folder) are answered through these
+  calls.
 - Nothing is written: the depot is opened read-only.
 - A depot of another format than the code's is refused (`OtherFormat`,
   `HalfUpgraded`), an address that holds no depot too (`NotADepot`), and a
@@ -37,6 +38,10 @@ snapshot the depot asked made last, gives the snapshot's row:
 `summary` (texts, characters and bytes by kind, tag, plain tag set and
 license, and texts by owner). The
 summary gives a corpus's census with no further call.
+
+`snapshots_made(depot, owner=None, name=None, limit=100)` gives the rows of
+the snapshots of the depot `owner` (the depot asked by default), the last
+made first, at most `limit` of them; with `name`, only the one called so.
 
 ### Its listing
 
@@ -65,6 +70,10 @@ whatever asks, and an erasure that removed a text whole passes it by.
 as the listing gives it and `-1` for a whole text's piece: the listing
 goes on right after it. `spread` gives at most that many places spread
 evenly over the listing instead of every one.
+
+`listing_page(depot, snapshot, after=None, limit=4096)` gives the next
+`limit` entries of the listing after the place `after`: `{entries, after}`,
+`after` the place to go on from, `null` once the listing ended.
 
 `listing_size(depot, snapshot)` gives `{entries, long_texts, pieces,
 piece_characters}`: the places of the listing (a text an erasure removed
@@ -99,8 +108,12 @@ its characters from `start` to `end`, excluded.
 piece], ...]` with `piece` `null` for a whole text, and gives the content
 of each as UTF-8 bytes, one value an entry, in the order asked. An entry
 of the listing is never a whole long plain text, which comes as its
-pieces, so no value holds more than a piece. As a route, each value comes
-after a line that gives its length in bytes.
+pieces, so no value holds more than a piece.
+
+`sized_contents(depot, asked)` takes the same entries, whole long texts
+too, and gives for each the length of its content in bytes and its content
+as a stream, to read before the next. It finds every one before it gives
+the first.
 
 `matched(depot, text, revision, selectors, pieced=False)` says where quote
 selectors ([chat-format.md](../../../docs/chat-format.md), "Excerpts") match the content version a

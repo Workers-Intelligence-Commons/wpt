@@ -3,7 +3,6 @@ from pathlib import Path
 
 import apsw
 import pytest
-from depot_app import DockBackups
 
 from depot import Depot, NewText, backup, restore, upgrade
 from depot.database import FULL_COPY_NEXT, PENDING
@@ -27,11 +26,6 @@ def table_rows(path) -> dict[str, list[tuple]]:
                 for table, keys in KEYS.items()}
     finally:
         con.close()
-
-
-@pytest.fixture
-def dock(tmp_path):
-    return DockBackups((tmp_path / "dock").as_uri())
 
 
 def test_a_restore_holds_every_row_the_depot_held_after_a_full_copy_and_its_changes(make_depot, me, tmp_path,
@@ -134,8 +128,8 @@ def conversation_schema(path) -> str:
 def test_the_step_to_format_15_is_a_change_the_backups_carry_and_restore(make_depot, me, tmp_path, dock, monkeypatch):
     # the step changes no layout, so a depot backed up onto the dock goes on with change files: its next backup
     # sends no full copy of a file that may weigh terabytes, and its backups still give the depot back as it is after
-    # the step, at format 15 with the new conversation schema, and as it was before it, at format 14, for the wpt of
-    # that format; run as the wpt of format 15 runs it, the step to format 16 after it changing the layout
+    # the step, at format 15 with the new conversation schema, and as it was before it, at format 14, for the wic-depot of
+    # that format; run as the wic-depot of format 15 runs it, the step to format 16 after it changing the layout
     for module in ("depot.upgrade", "depot.depot", "depot.backup"):
         monkeypatch.setattr(sys.modules[module], "FORMAT", 15)
     depot = make_depot()
@@ -157,11 +151,11 @@ def test_the_step_to_format_15_is_a_change_the_backups_carry_and_restore(make_de
     restored = restore(dock, str(tmp_path / "after.sqlite"))
     assert table_rows(restored.address) == table_rows(upgraded.address)
     assert restored.format() == 15 and conversation_schema(restored.address) == upgrade.CONVERSATION_15
-    with pytest.raises(OtherFormat, match="restore it with the wpt of format 14"):
+    with pytest.raises(OtherFormat, match="restore it with the wic-depot of format 14"):
         restore(dock, str(tmp_path / "before.sqlite"), at=str(before))
     assert list(tmp_path.glob("before.sqlite*")) == []
 
-    # the wpt of format 14 restores that moment: the same chain, its format and its opening those of format 14
+    # the wic-depot of format 14 restores that moment: the same chain, its format and its opening those of format 14
     restoring = sys.modules["depot.backup"]
     monkeypatch.setattr(restoring, "FORMAT", 14)
     monkeypatch.setattr(restoring, "Depot", type("Format14", (), {"open": staticmethod(str)}))

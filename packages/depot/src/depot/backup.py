@@ -1,4 +1,4 @@
-"""The depot's backups, on the dock (DOCK, dock), under
+"""The depot's backups, on the dock (depot_app.dock), under
 backups/<the depot's name>/.
 
 Every change of the depot leaves a change file in the folder next to its
@@ -15,7 +15,7 @@ then writes its record under runs/: its timeline, the full copy and the
 change files it sent, each with its change number, the number of the
 change before it, and the time it was made. How often it runs is not the
 app's business: a timer of the machine runs it. The dock compresses what
-it holds (dock), and the app never removes a backup.
+it holds, and the app never removes a backup.
 
 `depot restore TO --at MOMENT` (restore) makes a new depot file at TO
 from the backups of one timeline: the latest one by default; for a change
@@ -46,11 +46,11 @@ erased passage stays in the waiting folder until the next backup sends it,
 and in the backups for good.
 
 The depot knows nothing of the dock: backup and restore take `dock`, the
-place the backups go, which answers put_from(key, path) and put_json(key,
-record) (each giving the reference {key, sha256} of what it stored),
-get_json(key), folders(prefix) (the folders right under a key prefix) and
+place the backups go, which answers put_from(key, path) (giving the
+reference {key, sha256} of what it stored), put_json(key, record) (the
+record as stored), get_json(key), folders(prefix) (the folders right under a key prefix) and
 fetch_into(reference, path) (a stored file into a local file, checked).
-The depot's command gives one over dock.api (depot_app.DockBackups).
+The depot's command gives one over HTTP (depot_app.dock.Dock).
 """
 
 import shutil
@@ -171,7 +171,7 @@ def restore(dock, to: str, at: str | None = None, name: str | None = None) -> De
         found_format = format_of(str(working))
         if found_format != FORMAT:
             raise OtherFormat(f"the backups of {name} give a depot of format {found_format} at that moment, and this "
-                              f"depot restores format {FORMAT}: restore it with the wpt of format {found_format}")
+                              f"depot restores format {FORMAT}: restore it with the wic-depot of format {found_format}")
     except BaseException:
         _remove(working, copies)
         raise

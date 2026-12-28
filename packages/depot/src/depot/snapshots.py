@@ -215,8 +215,8 @@ def create(depot, note: str | None = None, progress: Callable[[str], None] | Non
     longest read transaction), "moved" (texts read again), "tries",
     "started" (C0), "at_change" (C1)}. Refused when a pull keeps coming in
     between (TRIES), when an admitted text's number is above LARGEST, and
-    when the counts do not hold as many admitted texts as were read (`wpt
-    depot recount` makes them again)."""
+    when the counts do not hold as many admitted texts as were read (`depot
+    recount` makes them again)."""
     own = depot.name()
     progress = progress or (lambda stage: None)
     stats = {"pages": 0, "longest_read": 0.0, "moved": 0, "tries": 0}
@@ -371,12 +371,18 @@ def snapshot(depot, name: str, owner: str | None = None) -> dict:
 def latest(depot) -> dict:
     """The snapshot the depot made last, as snapshot gives it. NotFound when
     it made none."""
-    found = depot._rows(f"SELECT {COLUMNS}, {ids.owner_sql('id')} AS owner FROM snapshots "
-                        f"WHERE {ids.owner_sql('id')} = ? ORDER BY {ids.order_sql('id')} DESC LIMIT 1",
-                        (depot.name(),))
+    found = made(depot, depot.name(), limit=1)
     if not found:
         raise NotFound(f"no snapshot of {depot.name()}")
     return found[0]
+
+
+def made(depot, owner: str, name: str | None = None, limit: int = 100) -> list[dict]:
+    """The snapshots of the depot owner, the last made first, at most limit
+    of them, each as snapshot gives it; with name, only the one called so."""
+    named, params = ("", ()) if name is None else (" AND name = ?", (name,))
+    return depot._rows(f"SELECT {COLUMNS}, {ids.owner_sql('id')} AS owner FROM snapshots WHERE {ids.owner_sql('id')} = ?"
+                       f"{named} ORDER BY {ids.order_sql('id')} DESC LIMIT ?", (owner, *params, limit))
 
 
 def owner_named(depot, address: str, public: str | None) -> str | None:

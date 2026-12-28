@@ -58,10 +58,14 @@ class Sizes(NamedTuple):
 SIZES = Sizes(minimum=1 << 20, target=4 << 20, maximum=64 << 20)
 BLOCK = 16 << 20  # characters read from a file at a time
 WINDOW = 16  # the bytes that end at a line end which the cut's hash reads
-FETCHED = 64 << 20  # characters of parts a Reader fetches in one query, about
+FETCHED = 8 << 20  # characters of parts a Reader fetches in one query, about: what a content read whole holds at once
 OFFSETS = 1 << 16  # bytes whose characters offsets counts at once
 LEVEL = 3  # the zstd level a part's stored value is compressed at
 _MIX = (np.uint64(0x9E3779B97F4A7C15), np.uint64(0xC2B2AE3D27D4EB4F), np.uint64(0x94D049BB133111EB))
+
+
+class NoPart(LookupError):
+    """The depot holds no such part: an erasure cut the content version that listed it since its list was read."""
 
 
 class Part(NamedTuple):
@@ -189,7 +193,12 @@ def pack(value: str) -> bytes:
 
 def unpack(stored: bytes) -> str:
     """A part's text from the value the parts table stores."""
-    return zstd.decompress(stored).decode("utf-8")
+    return unpacked(stored).decode("utf-8")
+
+
+def unpacked(stored: bytes) -> bytes:
+    """A part's UTF-8 bytes from the value the parts table stores."""
+    return zstd.decompress(stored)
 
 
 def made(data: bytes) -> Part:
@@ -277,7 +286,7 @@ class Reader:
 
     def raw(self, text: str, hashes: Iterable[bytes], keep: bool = True) -> dict[bytes, bytes]:
         """{hash: its UTF-8 bytes} of the parts of the text named, those read kept in the cache unless keep is
-        false. LookupError when one is missing."""
+        false. NoPart when one is missing."""
         wanted = list(dict.fromkeys(hashes))
         values = {}
         if self.cache is not None:
@@ -291,13 +300,13 @@ class Reader:
         for hash_, value in self.connection().execute(
                 "SELECT hash, value FROM parts WHERE id = ? AND hash IN (SELECT unhex(value) FROM json_each(?))",
                 (text, json.dumps([one.hex() for one in asked]))).fetchall():
-            hash_, value = bytes(hash_), zstd.decompress(value)
+            hash_, value = bytes(hash_), unpacked(value)
             values[hash_] = value
             if keep and self.cache is not None:
                 self.cache.put(text, hash_, value)
         missing = [one for one in asked if one not in values]
         if missing:
-            raise LookupError(f"the depot holds no part {missing[0].hex()} of the text {text}")
+            raise NoPart(f"the depot holds no part {missing[0].hex()} of the text {text}")
         return values
 
     def stream(self, text: str, parts: list[tuple[bytes, int]]) -> Iterator[str]:
