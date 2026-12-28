@@ -4,9 +4,9 @@ What the depot will hold or serve itself, and what points to each piece
 now, so that every link is mended when it moves.
 
 - `docs/requirements.md`, the page every declaration accepts. Linked from
-  every decision form of `depot web` through `REQUIREMENTS` in
-  `apps/depot/src/depot_app/shared.py`, named in
-  `apps/depot/src/depot_app/__init__.py`, and linked from
+  every decision form of the web app through `REQUIREMENTS` in
+  `packages/depot/src/depot_app/shared.py`, named in
+  `packages/depot/src/depot_app/__init__.py`, and linked from
   `docs/licenses.md`.
 - The license rules of `docs/licenses.md`: "What the corpus accepts",
   "Rules" and "Who decides". The rest of that file, the licenses of the

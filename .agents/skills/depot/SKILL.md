@@ -65,9 +65,31 @@ operations, on the whole depot or the machine (pull, upgrade, backup,
 restore, recount, the depot's maintainer, cancelling a job), are commands
 only.
 
-## The api is a contract
+## What other services ask is a contract
 
-`depot.api` is the only module code outside the depot imports. Its
-contract is `packages/depot/docs/api.md`, and the module's docstring
-points to it without repeating it. A change to the module changes that
-document in the same commit.
+Other services reach a depot only over HTTP, under `/v1/`, at the address
+of its web app. `packages/depot/openapi.yaml` describes those routes, and
+is the only thing of the depot they hold: they generate their client from
+it. A route answers exactly what it describes, so a change starts there.
+`tests/test_service.py` asks every route it describes and holds each
+answer to it.
+
+These routes only read, and anyone may call them. Worker processes answer
+them (`depot_app.v1`), never the web app's own process, which a long read
+would make wait.
+
+`depot.api` is what these routes read through. It is the only module of
+`depot` that code outside the depot may import. Its contract is
+`packages/depot/docs/api.md`, and the module's docstring points to it
+without repeating it. A change to the module changes that document in the
+same commit.
+
+## The depot stands alone
+
+The depot imports no code of WPT, of the dock or of the freight, tests
+included. It asks the dock over HTTP, through a client generated from the
+copy of the dock's description it keeps
+(`src/depot_app/dock.openapi.yaml`). Never edit that client by hand: run
+`scripts/generate_dock_client.py` after changing the copy. The tests play
+the dock with `tests/support/stand_in_dock.py`, which checks each request
+and each answer against that copy.
