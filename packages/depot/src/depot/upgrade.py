@@ -75,7 +75,7 @@ from pathlib import Path
 import apsw
 
 from .database import JOURNAL_LIMIT, Database, now
-from .errors import OtherFormat
+from .errors import OtherFormat, Refused
 from .lines import say
 from .schema import FORMAT, OLDEST
 

@@ -7,7 +7,7 @@ import pytest
 
 from depot.filters import Filter, Score
 from depot import About, Depot, NewText, clone, upgrade
-from depot.errors import HalfUpgraded, OtherFormat
+from depot.errors import HalfUpgraded, OtherFormat, Refused
 from depot.filters import KEY_INDEXES
 from depot.database import FULL_COPY_NEXT
 from depot.schema import FORMAT, KEYS, OLDEST
@@ -248,3 +248,20 @@ def test_an_upgrade_to_format_16_lists_the_scores_and_indexes_the_kinds_and_goes
     assert (upgraded.db.waiting / FULL_COPY_NEXT).exists()  # a change of layout no change file records
     assert [one["id"] for one in upgraded.search(Filter(kinds=("conversation",)))["rows"]] == [talk]
     assert [one["id"] for one in upgraded.search(Filter(scores=(Score("quality", 5),)))["rows"]] == [texts[0], texts[2]]
+
+
+def test_an_upgrade_is_refused_while_another_connection_has_the_depot_open_and_writes_nothing(make_depot, me,
+                                                                                              monkeypatch):
+    monkeypatch.setattr(upgrade, "ALONE_WAIT_MS", 1)
+    depot = make_depot()
+    depot.add([NewText(text="one", licenses=("CC0-1.0",))], me)
+    made_older(depot, 15)
+    held = table_rows(depot.address)
+    other = apsw.Connection(depot.address)
+    other.execute("SELECT count(*) FROM kinds").fetchall()
+
+    with pytest.raises(Refused, match="another process has the depot open"):
+        upgrade.upgrade(depot.address, log=lambda line: None)
+    assert table_rows(depot.address) == held
+    other.close()
+    assert upgrade.upgrade(depot.address, log=lambda line: None)[1] == 15
