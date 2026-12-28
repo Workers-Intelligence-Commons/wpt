@@ -1,0 +1,393 @@
+openapi: 3.1.0
+info:
+  title: wic-freight
+  version: "1"
+  license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
+  description: |
+    The freight runs the code a request sends on a snapshot of a depot, in a sandbox with no network, and leaves what
+    the code writes on a dock. It knows nothing of what the code does. Its administrator names the one depot it reads
+    and the one dock it delivers on.
+
+    Anyone may read what a delivery is and what its code read. Everything else needs a token, since a request makes
+    the freight run its code.
+
+    The files of a delivery are fetched from the dock, by the `key` and the `sha256` its note gives. How the code
+    talks to the freight while it runs is not part of this contract.
+servers:
+  - url: "{address}"
+    description: the freight's address
+    variables: {address: {default: "http://127.0.0.1:8002"}}
+security:
+  - token: []
+tags:
+  - {name: freight, description: The freight itself}
+  - {name: jobs, description: Asking for work and following it}
+  - {name: deliveries, description: What the work gave}
+  - {name: erasures, description: Applying the depot's erasures}
+paths:
+  /v1/health:
+    get:
+      tags: [freight]
+      operationId: getHealth
+      summary: Whether the freight can run jobs
+      security: []
+      responses:
+        "200":
+          description: "The state of what it needs: a job runs only when all three are true"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sandbox, depot, dock]
+                properties:
+                  sandbox: {type: boolean, description: Whether the sandbox runs a program and confines it}
+                  depot: {type: boolean, description: Whether the depot answers}
+                  dock: {type: boolean, description: Whether the dock answers}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/resolve:
+    post:
+      tags: [jobs]
+      operationId: resolveRequest
+      summary: The key a request would be delivered under
+      description: |
+        Queues nothing. A caller that sends several requests on one snapshot resolves it once and sends each of them
+        with that snapshot, so they all read the same one.
+      requestBody: {$ref: "#/components/requestBodies/Request"}
+      responses:
+        "200":
+          description: The key, and the snapshot the request reads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, snapshot]
+                properties:
+                  key: {$ref: "#/components/schemas/Sha256"}
+                  snapshot: {$ref: "#/components/schemas/ResolvedSnapshot"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: "The jobs queued or running, then the latest that ended"
+      parameters:
+        - {name: limit, in: query, description: The most ended jobs to give, schema: {type: integer, minimum: 0, maximum: 1000, default: 100}}
+      responses:
+        "200":
+          description: The jobs
+          content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Job"}}}}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [jobs]
+      operationId: createJob
+      summary: Ask for work
+      description: |
+        A request whose delivery exists already is a job done at once. Refused with `busy` when the same work is
+        queued or running, the answer naming that job: a caller that got no answer sends its request again and finds
+        its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+      requestBody: {$ref: "#/components/requestBodies/Request"}
+      responses:
+        "201":
+          description: The job
+          content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/jobs/{job}:
+    parameters: [{$ref: "#/components/parameters/Job"}]
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: A job's state
+      parameters:
+        - name: wait
+          in: query
+          description: The seconds the freight may hold its answer until the job ends
+          schema: {type: integer, minimum: 0, maximum: 60, default: 0}
+      responses:
+        "200":
+          description: The job, ended or not
+          content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/jobs/{job}/cancel:
+    parameters: [{$ref: "#/components/parameters/Job"}]
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      summary: Stop a job
+      description: A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+      responses:
+        "200":
+          description: The job, cancelled
+          content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/deliveries:
+    get:
+      tags: [deliveries]
+      operationId: listDeliveries
+      summary: The notes of the deliveries, the last made first
+      security: []
+      parameters:
+        - {name: after, in: query, description: What the page before gave as `after`, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+      responses:
+        "200":
+          description: The notes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deliveries, after]
+                properties:
+                  deliveries: {type: array, items: {$ref: "#/components/schemas/Delivery"}}
+                  after: {type: [string, "null"], description: What the next page asks after. Null on the last one.}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/deliveries/{key}:
+    parameters: [{$ref: "#/components/parameters/Delivery"}]
+    get:
+      tags: [deliveries]
+      operationId: getDelivery
+      summary: The note of a delivery
+      security: []
+      responses:
+        "200":
+          description: The note
+          content: {application/json: {schema: {$ref: "#/components/schemas/Delivery"}}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/deliveries/{key}/reads:
+    parameters: [{$ref: "#/components/parameters/Delivery"}]
+    get:
+      tags: [deliveries]
+      operationId: getDeliveryReads
+      summary: Every text the delivery's code read
+      description: Refused with `refused` for a delivery made before the freight kept this log.
+      security: []
+      parameters:
+        - {name: after, in: query, description: What the page before gave as `after`, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 65536, default: 4096}}
+      responses:
+        "200":
+          description: The texts read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reads, after]
+                properties:
+                  reads: {type: array, items: {$ref: "#/components/schemas/Read"}}
+                  after: {type: [string, "null"], description: What the next page asks after. Null on the last one.}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/erasure-checks:
+    post:
+      tags: [erasures]
+      operationId: checkErasures
+      summary: Apply the erasures the depot carried out since the last check
+      description: |
+        The freight deletes the files of every delivery whose code read the content of an erased text, and writes the
+        erasure into its note. It also checks by itself before every job.
+      responses:
+        "200":
+          description: What it found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mark, erasures, reached]
+                properties:
+                  mark: {type: integer, description: How far the depot's erasures have been applied}
+                  erasures: {type: array, items: {type: string}, description: Their ids}
+                  reached: {type: array, items: {$ref: "#/components/schemas/Sha256"}, description: The keys of the deliveries they reached}
+        default: {$ref: "#/components/responses/Problem"}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer, description: A token the freight's administrator gives to each caller}
+  parameters:
+    Job: {name: job, in: path, required: true, schema: {type: string}}
+    Delivery: {name: key, in: path, required: true, schema: {$ref: "#/components/schemas/Sha256"}}
+  requestBodies:
+    Request:
+      required: true
+      content: {application/json: {schema: {$ref: "#/components/schemas/Request"}}}
+  responses:
+    Problem:
+      description: |
+        The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
+        `busy` and `ended` 409, `refused` 422, `internal` 500, `unavailable` 503. `unavailable` is a depot, a dock or
+        a sandbox that does not answer.
+      content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+  schemas:
+    Problem:
+      type: object
+      required: [status, code, detail]
+      properties:
+        status: {type: integer}
+        code:
+          type: string
+          description: What a program tells failures apart by
+          enum: [invalid, unauthorized, not_found, busy, ended, refused, internal, unavailable]
+        detail: {type: string, description: What a person reads}
+        job: {type: string, description: "With `busy`, the job that does this work already"}
+    Sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+    Request:
+      type: object
+      required: [depot, code]
+      additionalProperties: false
+      properties:
+        depot: {type: string, description: The public address of the depot to read. It must be the one this freight reads.}
+        snapshot:
+          description: |
+            The snapshot to read. Null or absent, the last the depot made. By its `name` and `owner` alone, the freight
+            finds its `change` and `digest`. With all four, the freight checks them.
+          oneOf: [{$ref: "#/components/schemas/NamedSnapshot"}, {type: "null"}]
+        code: {$ref: "#/components/schemas/Code"}
+        settings: {type: object, additionalProperties: true, description: "What the code reads, and the freight never does"}
+        inputs:
+          type: object
+          description: "Earlier deliveries the code reads, each by its key, under a name the code uses"
+          additionalProperties: {$ref: "#/components/schemas/Sha256"}
+        origin: {$ref: "#/components/schemas/Origin"}
+    NamedSnapshot:
+      type: object
+      required: [name]
+      additionalProperties: false
+      dependentRequired: {change: [digest], digest: [change]}
+      properties:
+        name: {type: string}
+        owner: {type: string, description: "The name of the depot that made it. By default, the depot asked."}
+        change: {type: integer}
+        digest: {$ref: "#/components/schemas/Sha256"}
+    ResolvedSnapshot:
+      type: object
+      required: [name, owner, change, digest]
+      properties:
+        name: {type: string}
+        owner: {type: string}
+        change: {type: integer}
+        digest: {$ref: "#/components/schemas/Sha256"}
+    Code:
+      type: object
+      required: [files, entry]
+      additionalProperties: false
+      properties:
+        files:
+          type: object
+          description: "Python files, each by its relative path, 8 MiB at most in all"
+          additionalProperties: {type: string}
+        entry: {type: string, description: "The function to run, which takes no argument, as `module:function`", examples: ["wpt_corpus.build:corpus"]}
+        packages:
+          type: array
+          description: |
+            The Python packages the code imports, as wheels the dock holds. The freight installs these and nothing
+            else: beside Python's own library, the code finds only what its request names.
+          items: {$ref: "#/components/schemas/FileReference"}
+    FileReference:
+      type: object
+      required: [key, sha256]
+      properties:
+        key: {type: string, description: Its key on the dock}
+        sha256: {$ref: "#/components/schemas/Sha256"}
+    Origin:
+      type: object
+      description: The checkout the request was sent from
+      additionalProperties: false
+      properties:
+        repository_commit: {type: [string, "null"]}
+        repository_dirty: {type: [boolean, "null"], description: Whether it had uncommitted changes}
+    ShownRequest:
+      type: object
+      description: "The request, its snapshot resolved and its code named by its hash"
+      required: [depot, snapshot, code, settings, inputs]
+      properties:
+        depot: {type: string}
+        snapshot:
+          type: object
+          required: [name, owner, change, digest]
+          properties:
+            name: {type: string}
+            owner: {type: [string, "null"], description: Null when the request named none}
+            change: {type: integer}
+            digest: {$ref: "#/components/schemas/Sha256"}
+        code:
+          type: object
+          required: [sha256, entry]
+          properties: {sha256: {$ref: "#/components/schemas/Sha256"}, entry: {type: string}}
+        settings: {type: object, additionalProperties: true}
+        inputs: {type: object, additionalProperties: {$ref: "#/components/schemas/Sha256"}}
+    Job:
+      type: object
+      required: [id, key, request, state, answer, problem, created, started, ended, restarts]
+      properties:
+        id: {type: string}
+        key: {$ref: "#/components/schemas/Sha256"}
+        request: {$ref: "#/components/schemas/ShownRequest"}
+        state:
+          type: string
+          description: "`refused` is a request that cannot be met as it is, `failed` a job that ran and did not end well"
+          enum: [queued, running, done, refused, failed, cancelled]
+        answer:
+          description: "Once `done`, the delivery's note"
+          oneOf: [{$ref: "#/components/schemas/Delivery"}, {type: "null"}]
+        problem: {type: [string, "null"], description: Why it ended without a delivery}
+        created: {type: number, description: "Seconds since 1970, in UTC, as are the two below"}
+        started: {type: [number, "null"]}
+        ended: {type: [number, "null"]}
+        restarts: {type: integer, description: How many times it was cut short and resumed}
+    DeliveredFile:
+      type: object
+      required: [key, sha256, bytes]
+      properties:
+        path: {type: string, description: Its path in the delivery}
+        key: {type: string, description: Its key on the dock}
+        sha256: {$ref: "#/components/schemas/Sha256"}
+        bytes: {type: integer}
+    Delivery:
+      type: object
+      description: "A delivery's note. One made before the freight kept a read log has no `reads`."
+      required: [key, id, request, snapshot, inputs, result, files, made_at, format]
+      properties:
+        key: {$ref: "#/components/schemas/Sha256"}
+        id: {$ref: "#/components/schemas/Sha256"}
+        depot: {type: string}
+        request: {$ref: "#/components/schemas/ShownRequest"}
+        origin: {$ref: "#/components/schemas/Origin"}
+        snapshot:
+          type: object
+          required: [id, name, owner, change, digest]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            owner: {type: string}
+            change: {type: integer}
+            digest: {$ref: "#/components/schemas/Sha256"}
+        inputs: {type: object, additionalProperties: {$ref: "#/components/schemas/Sha256"}}
+        result: {description: What the code answered when it ended}
+        files: {type: array, items: {$ref: "#/components/schemas/DeliveredFile"}}
+        code: {$ref: "#/components/schemas/DeliveredFile"}
+        reads:
+          type: object
+          required: [key, sha256, bytes, revisions, credited]
+          properties:
+            key: {type: string}
+            sha256: {$ref: "#/components/schemas/Sha256"}
+            bytes: {type: integer}
+            revisions: {type: integer, description: How many texts the code read something of}
+            credited: {type: integer, description: How many it read the content of}
+        erasures:
+          type: array
+          description: The erasures that reached it. Its files are deleted once there is one.
+          items:
+            type: object
+            required: [id, found_at]
+            properties: {id: {type: string}, found_at: {type: string}}
+        made_at: {type: string}
+        format: {type: integer}
+        check: {$ref: "#/components/schemas/Sha256"}
+    Read:
+      type: object
+      required: [depot, id, revision, flags, credited]
+      properties:
+        depot: {type: string}
+        id: {type: string}
+        revision: {type: integer}
+        flags:
+          type: array
+          items: {type: string, enum: [listed, held, content, places, quotes, credits]}
+        credited: {type: boolean, description: "Whether the code read its content, so its authors are credited"}
