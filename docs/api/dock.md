@@ -4,17 +4,21 @@ The dock keeps what machines made: the freight's deliveries, models, run
 records and cached results. Everything on it can be made again. It knows
 nothing of the depot, the freight or WPT.
 
-`dock.api` is what code outside the dock asks of it, and the only module of
-the package `dock` that code outside it imports
-(`packages/wic-utils/tests/test_part_imports.py` checks it). The command
-`dock` (`apps/dock`) is a controller over the same functions. A change to
-the module changes this document in the same commit.
+The dock is a service, which `packages/dock/README.md` presents and
+`packages/dock/openapi.yaml` describes. This document is about `dock.api`,
+the same dock inside the caller's own process, over the same files. It is
+the only module of the package `dock` that code outside it imports
+(`packages/wic-utils/tests/test_part_imports.py` checks it). A change to the
+module changes this document in the same commit.
+
+While a service runs on a dock, only the service writes the logs of runs
+there: it does not see the lines `dock.api` adds to a file it already read.
 
 ## Settings
 
 | Setting | What it names |
 | --- | --- |
-| `DOCK` | the dock, by its URL: `file:///path` for a local folder, `s3://bucket/prefix` for an S3-compatible bucket |
+| `DOCK` | the dock, by its URL: `file:///path` for a local folder, `s3://bucket/prefix` for an S3-compatible bucket. The command `dock` reads the same name as the service's address |
 | `DOCK_ACCESS_KEY_ID`, `DOCK_SECRET_ACCESS_KEY` | an S3 dock's keys, both needed |
 | `DOCK_SESSION_TOKEN`, `DOCK_ENDPOINT_URL`, `DOCK_REGION` | an S3 dock's session token, its endpoint when it is not AWS, its region (default `us-east-1`) |
 
@@ -113,14 +117,6 @@ added to line by line, by several processes at once if need be.
 | `read_new(dock, run, name, cursor=None)` | `(bytes, cursor)`: the bytes added since `cursor` (`None`: since the file began) and the cursor to give next time, a JSON value, for a reader that follows a run still going; a read that raises moves nothing |
 | `record_files(dock, run)` | the names of the run's record files, sorted; `[]` for no such run |
 | `record_folders(dock)` | every run's name, oldest first |
-
-### The command
-
-`dock` (`apps/dock`) gives three of the calls: `dock find PREFIX` prints one
-JSON line per file, `dock fetch KEY [--sha256 S] [--out FILE]` writes the
-bytes to standard output or into a new file, `dock put KEY FILE` prints
-`{key, sha256, bytes}`. Exit codes: 1 refused or failed, 2 a wrong command
-line.
 
 ## Names and refusals
 

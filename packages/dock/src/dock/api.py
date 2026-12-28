@@ -45,8 +45,6 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wic_utils.env import read_env_file
-
 from . import CACHE, FILES, RUNS, SHA256
 from . import Dock as _Dock
 from . import LocalDock as _LocalDock
@@ -57,6 +55,7 @@ from . import s3_settings as _s3_settings
 from .errors import CorruptFile, DockError, DockSettingError, MissingFile, MixedRecord, NoDockFolder
 from .names import NAME, as_record_name, check_name, check_record_name
 from .names import File as _File
+from .settings import read_env_file
 
 SETTING = "DOCK"
 CHUNK = 1 << 20

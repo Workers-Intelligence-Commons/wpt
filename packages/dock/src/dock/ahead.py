@@ -29,6 +29,7 @@ REQUESTS = 8
 # compressed bytes of blocks requested ahead and not yet taken, for the reads of one process: about 8 blocks of
 # 2 to 8 MB, enough to keep REQUESTS requests busy while a reader works, small enough for many worker processes
 LIMIT = 64 << 20
+READERS = 1024  # files whose reader's place is known
 FRAMES = 8  # frames in one block: a request of about 1 MB of text compressed 3 to 4 times per frame, with the wait paid once
 
 
@@ -38,7 +39,7 @@ class Ahead:
         self._executor = None
         self._lock = threading.Lock()
         self._held = collections.OrderedDict()  # (key, block) -> (future, compressed bytes), oldest first
-        self._next = {}  # key -> the block after the last one a read took
+        self._next = collections.OrderedDict()  # key -> the block after the last one a read took, of the last READERS
 
     def cover(self, table, first, last):
         """The first and last frame of the blocks that hold frames first to
@@ -58,6 +59,9 @@ class Ahead:
                 sequential = sequential or held is not None
                 futures.append(held[0] if held is not None else self._request(table, block, read))
             self._next[key] = wanted[-1] + 1
+            self._next.move_to_end(key)
+            while len(self._next) > READERS:
+                self._next.popitem(last=False)
             if sequential:
                 self._ahead(key, table, wanted[-1] + 1, read)
         try:

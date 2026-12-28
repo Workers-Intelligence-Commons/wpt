@@ -12,25 +12,17 @@ back the original bytes.
 
 Every frame holds about FRAME bytes, whatever the file.
 
-Writer compresses while the bytes come, several frames at once as
-wic_utils.parallel allows, the frames written in order. SeekTable reads a
-file's table and says which compressed bytes hold a range; read() reads
-a range of a local file through its table.
+Writer compresses while the bytes come. SeekTable reads a file's table and
+says which compressed bytes hold a range.
 """
 
 import bisect
-import functools
+import io
 import struct
 from compression import zstd
-from concurrent.futures import ThreadPoolExecutor
-
-from wic_utils.parallel import Sizing, in_order
 
 FRAME = 1 << 20  # original bytes per frame: the unit a range read decompresses
-LEVEL = 3  # zstd's own default, for whatever is not a source's text: checkpoints, shards, records
-# a source's tar is written once and read many times, so it takes the level where zstd stops gaining: in frames of
-# 1 MiB of text, level 19 keeps 17% less than level 3, levels 20 to 22 no less than 19, and reads as fast
-SOURCE_LEVEL = 19
+LEVEL = 3  # zstd's own default
 SKIPPABLE = 0x184D2A5E  # the magic number of the skippable frame holding the seek table
 SEEKABLE = 0x8F92EAB1  # the seekable format's magic number, last in the file
 FOOTER = 9  # number of frames (4 bytes), descriptor (1), magic (4)
@@ -44,87 +36,44 @@ class Writer:
     """Bytes written into out (a binary file open for writing) as seekable
     zstd, compressed as they come: write() any number of times, then
     close(), which writes the seek table and gives (original size, stored
-    size). flush() ends the frame being filled early, so every byte
-    written so far is in out and in `sizes`. Up to `batch` frames wait to be compressed together; with an
-    executor and a sizing they are compressed side by side
-    (wic_utils.parallel.in_order), otherwise one after the other, at zstd's
-    level `level`."""
+    size)."""
 
-    def __init__(self, out, executor=None, sizing=None, batch=64, level=LEVEL):
-        self.out, self.executor, self.sizing, self.batch, self.level = out, executor, sizing, batch, level
+    def __init__(self, out):
+        self.out = out
         self.sizes = []  # (compressed, original) of every frame written
         self._block = bytearray()  # bytes not yet a whole frame
-        self._waiting = []  # whole frames not yet compressed
 
     def write(self, data):
-        self._block += data
-        while len(self._block) >= FRAME:
-            self._waiting.append(bytes(self._block[:FRAME]))
-            del self._block[:FRAME]
-            if len(self._waiting) >= self.batch:
+        data = memoryview(data)
+        while data:
+            taken = min(len(data), FRAME - len(self._block))
+            self._block += data[:taken]
+            data = data[taken:]
+            if len(self._block) == FRAME:
                 self._compress()
 
-    def flush(self):
-        if self._block:
-            self._waiting.append(bytes(self._block))
-            self._block.clear()
-        self._compress()
-
     def close(self):
-        self.flush()
+        if self._block:
+            self._compress()
         table = b"".join(struct.pack("<II", *sizes) for sizes in self.sizes)
         table += struct.pack("<IBI", len(self.sizes), 0, SEEKABLE)
         self.out.write(struct.pack("<II", SKIPPABLE, len(table)) + table)
         return sum(original for _, original in self.sizes), sum(stored for stored, _ in self.sizes) + 8 + len(table)
 
     def _compress(self):
-        blocks, self._waiting = self._waiting, []
-        work = functools.partial(compress, level=self.level)
-        if self.executor is not None and len(blocks) > 1:
-            frames = in_order(work, blocks, self.executor, self.sizing)
-        else:
-            frames = map(work, blocks)
-        for block, frame in zip(blocks, frames):
-            self.out.write(frame)
-            self.sizes.append((len(frame), len(block)))
+        frame = zstd.compress(self._block, LEVEL)
+        self.out.write(frame)
+        self.sizes.append((len(frame), len(self._block)))
+        self._block.clear()
 
 
-def compress(block: bytes, level=LEVEL) -> bytes:
-    return zstd.compress(block, level)
-
-
-def compressed(data: bytes, executor=None, sizing=None) -> bytes:
-    """data as a whole seekable zstd file, in memory; its frames compressed
-    as Writer does with that executor and sizing."""
-    import io
-
+def compressed(data: bytes) -> bytes:
+    """data as a whole seekable zstd file, in memory."""
     out = io.BytesIO()
-    writer = Writer(out, executor, sizing)
+    writer = Writer(out)
     writer.write(data)
     writer.close()
     return out.getvalue()
-
-
-def read(file, table: "SeekTable", start: int, length: int) -> bytes:
-    """Original bytes [start, start + length) of a seekable zstd file open
-    for reading (file), whose frames table describes; fewer when it ends
-    first."""
-    frames = table.frames(start, length)
-    if not frames:
-        return b""
-    file.seek(table.stored[frames[0]])
-    data = file.read(table.stored[frames[-1] + 1] - table.stored[frames[0]])
-    at = table.stored[frames[0]]
-    joined = b"".join(zstd.decompress(data[table.stored[i] - at:table.stored[i + 1] - at]) for i in frames)
-    offset = start - table.original[frames[0]]
-    return joined[offset:offset + length]
-
-
-def parallel():
-    """An executor and a sizing for Writer: as many frames at once as
-    wic_utils.parallel allows."""
-    sizing = Sizing("compressions")
-    return ThreadPoolExecutor(sizing.limit), sizing
 
 
 class SeekTable:
