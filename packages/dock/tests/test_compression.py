@@ -73,18 +73,16 @@ def test_a_damaged_compressed_file_is_refused(tmp_path):
         dock.path(sha)
 
 
-def test_frames_compressed_side_by_side_give_the_bytes_one_at_a_time_gives():
-    alone, together = io.BytesIO(), io.BytesIO()
-    writer = blocks.Writer(alone)
+def test_the_same_bytes_make_the_same_compressed_file_however_they_come():
+    whole, pieces = io.BytesIO(), io.BytesIO()
+    writer = blocks.Writer(whole)
     writer.write(TEXT)
     writer.close()
-    executor, sizing = blocks.parallel()
-    with executor:
-        writer = blocks.Writer(together, executor, sizing, batch=4)
-        for at in range(0, len(TEXT), 300_000):  # written in pieces that do not match the frames
-            writer.write(TEXT[at:at + 300_000])
-        writer.close()
-    assert together.getvalue() == alone.getvalue()
+    writer = blocks.Writer(pieces)
+    for at in range(0, len(TEXT), 300_000):  # in pieces that do not match the frames
+        writer.write(TEXT[at:at + 300_000])
+    writer.close()
+    assert whole.getvalue() == pieces.getvalue()
 
 
 def test_each_file_is_looked_for_once_however_many_ranges_are_read(dock):

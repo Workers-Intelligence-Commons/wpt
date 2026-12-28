@@ -1,7 +1,9 @@
 """The dock: what machines made, every one of which can be made again.
 
-Code outside the dock reaches it through dock.api alone (docs/api/dock.md).
-Each machine points the DOCK setting at its own dock,
+The dock is a service (dock.service, over dock.store and dock.runs). This
+module and dock.api are the dock inside the caller's own process, over the
+same files, for the callers that do not go through the service yet
+(docs/api/dock.md). Each points the DOCK setting at its own dock,
 
     DOCK=file:///home/me/dock           a local folder
     DOCK=s3://bucket/prefix             an S3-compatible bucket
@@ -13,8 +15,8 @@ on a bucket:
 
     deliveries/<key>/                  what the freight delivered for a request (freight.deliveries)
     corpora/<name>/                    a corpus built before the freight: its record corpus.json, token
-                                       files, vocabulary, tables and tasks (wpt_corpus.corpora)
-    models/<name>/                     the model's real files (wpt.models)
+                                       files, vocabulary, tables and tasks
+    models/<name>/                     the model's real files
     runs/<run>/                        each command's log
     cache/<stage>/<fingerprint>        results that can be rebuilt
 
@@ -26,8 +28,7 @@ fingerprint names its result.
 
     put_result(stage, fingerprint, data, made_by), get_result(stage, fingerprint), has_result
         a result, cache/<stage>/<fingerprint>: its first line says its
-        sha256 and what made it (wic_utils.programs.code_name), so finding
-        it says that at no further read
+        sha256 and what made it, so finding it says that at no further read
     put_bytes(data), put_file(path)
         a result too large to hold in another one, or whose content is all
         that names it (a cut's or a patch's output, a token file), under
@@ -41,16 +42,14 @@ Every file a dock writes is compressed while it is written, with zstd in
 frames of about 1 MB that a range read takes a few at a time (dock.blocks),
 and kept so only when that saves space, under its key plus .zst then, under
 its key as it is otherwise (Dock.keep_smaller). Which of the two names a
-file is stored under is found once and kept in memory. Large files are compressed several
-frames at once, as wic_utils.parallel allows, and sent to S3 in parts that
-every upload of the process sends together, at most dock.kinds.UPLOADS
-at once in total. Record files are compressed, except the one a local dock
-adds lines to while its record runs.
+file is stored under is found once and kept in memory. Large files are sent
+to S3 and fetched from it in parts, several at once (dock.transfers).
+Record files are compressed, except the one a local dock adds lines to
+while its record runs.
 
 A run's record is one folder of files written by name, a command's own
-account of one run (see wpt_telemetry), runs/<run>/, named here by
-its run's name, built on the same five operations as everything else, alike
-for both kinds. A file is written whole, or added to line by line, never
+account of one run, runs/<run>/, named here by its run's name, built on the
+same operations as everything else, alike for both kinds. A file is written whole, or added to line by line, never
 both. A file written whole is on the dock, on the disk for a local dock,
 when the call returns. An S3 dock holds added lines back until
 flush_records() sends them together, as one part of the file, since each
@@ -87,39 +86,30 @@ the folder or the bucket raised (OSError, botocore's errors): nothing is
 known to be stored.
 """
 
-import collections
 import contextlib
-import copy
 import hashlib
-import json
 import os
-import re
 import secrets
 import shutil
 import tempfile
 import threading
 import time
 from compression import zstd
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
-from wic_utils.files import lock_file, sha256_file, unlock_file
-from wic_utils.parallel import Sizing, in_order
+from . import blocks, records
+from .ahead import Ahead
+from .errors import CorruptFile, DockSettingError, MissingFile, MixedRecord
+from .files import lock_file, sha256_file, unlock_file
+from .kinds import Absent, Bucket, Changed, Folder, sync_file, sync_folder
+from .names import SHA256, File, check_name, check_record_name
+from .opening import default_cache, local_folder, s3_client, s3_settings
+from .store import Kept
+from .stored import PACKED, TAIL, Stored
 
-from . import blocks
-from .ahead import REQUESTS, Ahead
-from .errors import CorruptFile, MissingFile, MixedRecord, DockError, DockSettingError
-from .kinds import UPLOADS, Absent, Bucket, Folder, sync_file, sync_folder
-from .names import NAME, NAME_CHARACTERS, File, as_record_name, check_name, check_record_name
-from .settings import now, read_env_file
-
-SHA256 = re.compile(r"[0-9a-f]{64}")
 CHUNK = 1 << 20
-PACKED = ".zst"  # the end of a key whose file is compressed
 OPEN = ".open"  # the end of the key of the plain file a local dock adds a record file's lines to while it runs
-TAIL = 64 << 10  # bytes read at a compressed file's end for its seek table: the whole table up to 8,000 frames
-DOWNLOAD = 64 << 20  # bytes of one file fetched in one request, when a whole file is copied from the dock
 FRAMES_KEPT = 64  # decompressed frames kept in memory for range reads (about 64 MB)
 READ_AHEAD = 16  # frames one range read of a kind that reads in place (a folder) fetches at most when it needs some
 # that are not kept: about 16 MB per request, fewer than FRAMES_KEPT so that all of them stay kept
@@ -127,9 +117,6 @@ TABLES_KEPT = 1024  # seek tables kept in memory
 KEYS_KEPT = 1 << 16  # keys files were found under (compressed or not) kept in memory
 CACHE, FILES = "cache", "files"  # the folder of what can be rebuilt, and its stage of results named by their content
 RUNS = "runs"  # the folder of the run records
-CHECK = "check"  # the field of a record (put_json) holding the sha256 of its other fields
-
-
 WHOLE, APPENDED = "written whole", "added to line by line"  # the two kinds of record file
 
 
@@ -151,37 +138,6 @@ def _result_key(stage, fingerprint) -> str:
     check_name(stage)
     check_name(fingerprint)
     return f"{CACHE}/{stage}/{fingerprint}"
-
-
-def _record_bytes(record: dict) -> bytes:
-    """A record as put_json writes it, without its CHECK: its sha256 is what
-    CHECK holds."""
-    return json.dumps(record, ensure_ascii=False, sort_keys=True, indent=1).encode("utf-8", "surrogatepass")
-
-
-class _Kept:
-    """The last `size` values by key, for several threads."""
-
-    def __init__(self, size):
-        self.size, self._values, self._lock = size, collections.OrderedDict(), threading.Lock()
-
-    def get(self, key):
-        with self._lock:
-            if key in self._values:
-                self._values.move_to_end(key)
-            return self._values.get(key)
-
-    def put(self, key, value):
-        with self._lock:
-            self._values[key] = value
-            self._values.move_to_end(key)
-            while len(self._values) > self.size:
-                self._values.popitem(last=False)
-
-    def drop(self, test):
-        with self._lock:
-            for key in [key for key in self._values if test(key)]:
-                del self._values[key]
 
 
 class _Ticks:
@@ -214,21 +170,20 @@ class Dock:
         self.kind, self.cache = kind, Path(cache)
         self.copies_only = False  # as dock.api opens it: no copy is kept, and only path() makes one
         self._record_kinds = {}  # (folder, name) -> WHOLE or APPENDED, as this dock learned it
-        self._tables, self._frames, self._keys = _Kept(TABLES_KEPT), _Kept(FRAMES_KEPT), _Kept(KEYS_KEPT)
+        self._tables, self._frames, self._keys = Kept(TABLES_KEPT), Kept(FRAMES_KEPT), Kept(KEYS_KEPT)
         self._ahead = Ahead()  # reads of a kind that waits (S3) with several requests in flight
-        self._compressing, self._compressing_lock = None, threading.Lock()
         # record lines added and not yet sent: (folder, name) -> [(time, number, data)]; see _raw_append_record
         self._writer, self._pending, self._ticks = secrets.token_hex(4), {}, _Ticks()
         self._pending_lock = threading.Lock()
         self._record_started = set()  # (folder, name) of the plain record files this dock has added to
-        self._versions = _Kept(KEYS_KEPT)  # key -> the version of its file when refresh last saw it
+        self._versions = Kept(KEYS_KEPT)  # key -> the version of its file when refresh last saw it
 
     # Results
 
     def put_result(self, stage: str, fingerprint: str, data: bytes, made_by: str | None = None) -> str:
         """Keep a result under the fingerprint of what made it, replacing
-        any earlier one. made_by, one word, says what made it
-        (wic_utils.programs.code_name). Its sha256."""
+        any earlier one. made_by, one word, says what made it.
+        Its sha256."""
         sha = hashlib.sha256(data).hexdigest()
         self.keep_smaller(_result_key(stage, fingerprint), b"%s %s\n" % (sha.encode(), (made_by or "").encode()) + data)
         return sha
@@ -318,27 +273,16 @@ class Dock:
 
     def put_json(self, key: str, record: dict) -> dict:
         """Store a record, a JSON object, under key, replacing any earlier
-        one, with the sha256 of its fields in CHECK: the record as stored. It
+        one, with the sha256 of its fields in `check`: the record as stored. It
         is on the disk, or held by S3, when this returns."""
-        record = {name: value for name, value in record.items() if name != CHECK}
-        record[CHECK] = hashlib.sha256(_record_bytes(record)).hexdigest()
-        self.keep_smaller(key, _record_bytes(record), durable=True)
+        record, data = records.sealed(record)
+        self.keep_smaller(key, data, durable=True)
         return record
 
     def get_json(self, key: str) -> dict | None:
-        """The record under key, checked against its CHECK, None without one."""
+        """The record under key, checked against its `check`, None without one."""
         data = self._whole(key)
-        if data is None:
-            return None
-        try:
-            record = json.loads(data)
-            check = record.pop(CHECK)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise CorruptFile(f"{key} is not a record") from None
-        if hashlib.sha256(_record_bytes(record)).hexdigest() != check:
-            raise CorruptFile(f"{key} does not match its check")
-        record[CHECK] = check
-        return record
+        return None if data is None else records.opened(key, data)
 
     def version(self, key: str) -> str | None:
         """What the kind says of the file under key now, compressed or not,
@@ -539,20 +483,12 @@ class Dock:
 
     # Compressed files
 
-    def compressing(self):
-        """(executor, sizing) for dock.blocks.Writer, made once per
-        dock: as many frames at once as wic_utils.parallel allows."""
-        with self._compressing_lock:
-            if self._compressing is None:
-                self._compressing = blocks.parallel()
-            return self._compressing
-
     def keep_smaller(self, key, source, durable=False):
         """Store source (bytes, or a local file, left as it is) under
         key + PACKED, compressed, when that is smaller, else under key as
         it is, replacing either. durable: as the kind's write."""
         if isinstance(source, (bytes, bytearray, memoryview)):
-            packed = blocks.compressed(source, *(self.compressing() if len(source) > blocks.FRAME else (None, None)))
+            packed = blocks.compressed(source)
             if len(packed) < len(source):
                 self._write_one(key, PACKED, packed, durable=durable)
             else:
@@ -561,7 +497,7 @@ class Dock:
         self.cache.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=self.cache, prefix=".partial-", delete=False) as out:
             try:
-                writer = blocks.Writer(out, *self.compressing())
+                writer = blocks.Writer(out)
                 with open(source, "rb") as file:
                     while block := file.read(CHUNK):
                         writer.write(block)
@@ -677,50 +613,18 @@ class Dock:
             raise CorruptFile(f"{key}: not zstd: {error}") from None
 
     def _copy(self, key, target: Path):
-        """A whole stored file's original bytes into the local file target,
-        several parts fetched at once as wic_utils.parallel allows."""
-        if key.endswith(PACKED):
-            table = self._table(key)
-            parts, group, size = [], [], 0
-            for i, (stored, _) in enumerate(table.sizes):  # frames grouped into requests of about DOWNLOAD bytes
-                group.append(i)
-                size += stored
-                if size >= DOWNLOAD:
-                    parts.append(group)
-                    group, size = [], 0
-            if group:
-                parts.append(group)
-
-            def fetch(group):
-                first, last = group[0], group[-1]
-                data = self.kind.read(key, table.stored[first], table.stored[last + 1] - table.stored[first])[0]
-                return b"".join(self._frame(key, table, i, data[table.stored[i] - table.stored[first]:
-                                                                 table.stored[i + 1] - table.stored[first]])
-                                for i in group)
-        else:
-            total = self.kind.list(key).get(key)
-            if total is None:
-                raise MissingFile(f"{key} is not on the dock")
-            parts = [(at, min(DOWNLOAD, total - at)) for at in range(0, total, DOWNLOAD)]
-
-            def fetch(part):
-                return self.kind.read(key, *part)[0]
-
+        """A whole stored file's original bytes into the local file target."""
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".partial-")
         try:
             with os.fdopen(fd, "wb") as out:
-                if len(parts) > 1:
-                    sizing = Sizing("downloads")
-                    with ThreadPoolExecutor(sizing.limit) as executor:
-                        for data in in_order(fetch, parts, executor, sizing):
-                            out.write(data)
-                else:
-                    for part in parts:
-                        out.write(fetch(part))
+                for data in Stored(self.kind, key).pieces():
+                    out.write(data)
             _replace_file(tmp, target)
-        except BaseException:
+        except BaseException as error:
             Path(tmp).unlink(missing_ok=True)
+            if isinstance(error, Changed):
+                raise CorruptFile(f"{key} was replaced while it was read") from None
             raise
 
     def forget(self, key):
@@ -838,8 +742,11 @@ class Dock:
         prefix ending in '/', each name without .zst."""
         names = {}
         for key in self.kind.list(prefix, deep=False):
-            name = key[len(prefix):].removesuffix("/")
-            names[name.removesuffix(PACKED) if name.endswith(PACKED) else name.removesuffix(OPEN)] = key.endswith("/")
+            name = key[len(prefix):]
+            if name.endswith("/"):
+                names[name.removesuffix("/")] = True
+            else:
+                names[name.removesuffix(PACKED) if name.endswith(PACKED) else name.removesuffix(OPEN)] = False
         return names
 
     def _raw_record_kind(self, folder, name):
@@ -909,7 +816,7 @@ class Dock:
             try:
                 while at < len(body):
                     end = body.index(b"\n", at)
-                    moment, number, length = (int(field) for field in body[at:end].split(b" "))
+                    moment, number, length = (int(field) for field in body[at:end].split(b" ")[:3])
                     additions.append((moment, writer, number, body[end + 1:end + 1 + length]))
                     at = end + 1 + length
             except ValueError:
@@ -1008,28 +915,6 @@ class LocalDock(Dock):
 
 
 
-S3_SETTINGS = {"access_key_id": "DOCK_ACCESS_KEY_ID", "secret_access_key": "DOCK_SECRET_ACCESS_KEY",
-               "session_token": "DOCK_SESSION_TOKEN", "endpoint_url": "DOCK_ENDPOINT_URL",
-               "region": "DOCK_REGION"}
-S3_REQUIRED = ("access_key_id", "secret_access_key")
-S3_DEFAULT_REGION = "us-east-1"
-
-
-def s3_settings(environ=None, env_file=None) -> dict:
-    """{name: value} of the S3 dock's own settings (S3_SETTINGS) set in the
-    environment, else in env_file (None: no file). DockSettingError when a
-    key of S3_REQUIRED is not set. No AWS_* setting is read."""
-    environ = os.environ if environ is None else environ
-    from_file = read_env_file(env_file) if env_file is not None else {}
-    found = {name: value for name, variable in S3_SETTINGS.items()
-             if (value := environ.get(variable) or from_file.get(variable))}
-    missing = [S3_SETTINGS[name] for name in S3_REQUIRED if name not in found]
-    if missing:
-        raise DockSettingError(f"an s3 dock needs {' and '.join(missing)} (in the environment or in .env); it reads "
-                                f"no AWS_* setting")
-    return found
-
-
 class S3Dock(Dock):
     """The same layout as a LocalDock, as keys under s3://bucket/prefix
     (dock.kinds.Bucket); its cache and scratch folders are local. Its
@@ -1037,25 +922,13 @@ class S3Dock(Dock):
     the environment when not given)."""
 
     def __init__(self, bucket, prefix, cache_dir=None, client=None, settings=None):
-        import boto3
-        from botocore.config import Config
-
         self.bucket = bucket
         self.prefix = prefix.strip("/")
         self.settings = (s3_settings() if settings is None else settings) if client is None else settings
         if client is None:
-            client = boto3.Session(botocore_session=_own_session()).client(
-                "s3", aws_access_key_id=self.settings["access_key_id"],
-                aws_secret_access_key=self.settings["secret_access_key"],
-                aws_session_token=self.settings.get("session_token"),
-                endpoint_url=self.settings.get("endpoint_url"),
-                region_name=self.settings.get("region", S3_DEFAULT_REGION),
-                # as many open connections as the upload parts at once, as a whole file's copy fetches, and as the reads
-                # in flight at once (dock.ahead)
-                config=Config(ignore_configured_endpoint_urls=True,
-                              max_pool_connections=UPLOADS + Sizing("downloads").limit + REQUESTS))
+            client = s3_client(self.settings)
         self.client = client
-        cache = Path(cache_dir) if cache_dir else _default_cache() / bucket / (self.prefix or "_")
+        cache = Path(cache_dir) if cache_dir else default_cache() / bucket / (self.prefix or "_")
         super().__init__(Bucket(self.client, bucket, self.prefix), cache)
         self.scratch = self.cache / "scratch"
 
@@ -1067,20 +940,6 @@ class S3Dock(Dock):
         """The DOCK value that opens this dock (open_dock)."""
         return f"s3://{self.bucket}/{self.prefix}"
 
-
-
-def _own_session():
-    """A new botocore session that reads no AWS_* environment variable and
-    no AWS configuration or credentials file (a client is built from its
-    arguments alone). One per client: boto3 adds its methods to a
-    session's client class once."""
-    import botocore.session
-    from botocore.configprovider import BOTOCORE_DEFAUT_SESSION_VARIABLES
-
-    files = ("config_file", "credentials_file")
-    return botocore.session.Session(session_vars={
-        name: (config, None, os.devnull if name in files else default, convert)
-        for name, (config, _variable, default, convert) in BOTOCORE_DEFAUT_SESSION_VARIABLES.items()})
 
 
 def _cut(path: Path) -> bool:
@@ -1105,20 +964,6 @@ def _append(path: Path, data: bytes):
             view = view[file.write(view):]
 
 
-def local_folder(url: str) -> Path | None:
-    """The folder a file:// DOCK value names; None for any other
-    value. DockSettingError for a file:// value that is not local."""
-    parsed = urlparse(url)
-    if parsed.scheme != "file":
-        return None
-    if parsed.netloc not in ("", "localhost"):
-        raise DockSettingError(f"file URLs must name a local path: {url!r}")
-    path = unquote(parsed.path)
-    if os.name == "nt" and re.match(r"/[A-Za-z]:", path):
-        path = path[1:]  # file:///C:/x -> C:/x
-    return Path(path)
-
-
 def open_dock(url: str, environ=None, env_file=None) -> Dock:
     """A dock from a DOCK value; an s3 dock reads its own settings
     (s3_settings) from environ (default: the environment) and env_file."""
@@ -1131,11 +976,6 @@ def open_dock(url: str, environ=None, env_file=None) -> Dock:
             raise DockSettingError(f"s3 URLs need a bucket: {url!r}")
         return S3Dock(parsed.netloc, parsed.path, settings=s3_settings(environ, env_file))
     raise DockSettingError(f"DOCK must start with file:// or s3://, got {url!r}")
-
-
-def _default_cache():
-    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
-    return Path(base or Path.home() / ".cache") / "dock"
 
 
 def _replace_file(tmp, target: Path):
