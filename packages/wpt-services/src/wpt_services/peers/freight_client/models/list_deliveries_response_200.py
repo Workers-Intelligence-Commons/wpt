@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
     from ..models.delivery import Delivery
+    from ..models.earlier_delivery import EarlierDelivery
 
 
 T = TypeVar("T", bound="ListDeliveriesResponse200")
@@ -17,18 +18,25 @@ T = TypeVar("T", bound="ListDeliveriesResponse200")
 class ListDeliveriesResponse200:
     """
     Attributes:
-        deliveries (list[Delivery]):
+        deliveries (list[Delivery | EarlierDelivery]):
         after (None | str): What the next page asks after. Null on the last one.
     """
 
-    deliveries: list[Delivery]
+    deliveries: list[Delivery | EarlierDelivery]
     after: None | str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.delivery import Delivery
+
         deliveries = []
         for deliveries_item_data in self.deliveries:
-            deliveries_item = deliveries_item_data.to_dict()
+            deliveries_item: dict[str, Any]
+            if isinstance(deliveries_item_data, Delivery):
+                deliveries_item = deliveries_item_data.to_dict()
+            else:
+                deliveries_item = deliveries_item_data.to_dict()
+
             deliveries.append(deliveries_item)
 
         after: None | str
@@ -48,12 +56,29 @@ class ListDeliveriesResponse200:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.delivery import Delivery
+        from ..models.earlier_delivery import EarlierDelivery
 
         d = dict(src_dict)
         deliveries = []
         _deliveries = d.pop("deliveries")
         for deliveries_item_data in _deliveries:
-            deliveries_item = Delivery.from_dict(deliveries_item_data)
+
+            def _parse_deliveries_item(data: object) -> Delivery | EarlierDelivery:
+                try:
+                    if not isinstance(data, dict):
+                        raise TypeError()
+                    componentsschemas_held_delivery_type_0 = Delivery.from_dict(data)
+
+                    return componentsschemas_held_delivery_type_0
+                except TypeError, ValueError, AttributeError, KeyError:
+                    pass
+                if not isinstance(data, dict):
+                    raise TypeError()
+                componentsschemas_held_delivery_type_1 = EarlierDelivery.from_dict(data)
+
+                return componentsschemas_held_delivery_type_1
+
+            deliveries_item = _parse_deliveries_item(deliveries_item_data)
 
             deliveries.append(deliveries_item)
 

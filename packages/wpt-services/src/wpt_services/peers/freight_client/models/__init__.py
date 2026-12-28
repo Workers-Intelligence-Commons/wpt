@@ -9,6 +9,9 @@ from .delivery_erasures_item import DeliveryErasuresItem
 from .delivery_inputs import DeliveryInputs
 from .delivery_reads import DeliveryReads
 from .delivery_snapshot import DeliverySnapshot
+from .earlier_delivery import EarlierDelivery
+from .earlier_delivery_files_item import EarlierDeliveryFilesItem
+from .earlier_delivery_snapshot import EarlierDeliverySnapshot
 from .file_reference import FileReference
 from .get_delivery_reads_response_200 import GetDeliveryReadsResponse200
 from .get_health_response_200 import GetHealthResponse200
@@ -42,6 +45,9 @@ __all__ = (
     "DeliveryInputs",
     "DeliveryReads",
     "DeliverySnapshot",
+    "EarlierDelivery",
+    "EarlierDeliveryFilesItem",
+    "EarlierDeliverySnapshot",
     "FileReference",
     "GetDeliveryReadsResponse200",
     "GetHealthResponse200",

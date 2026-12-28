@@ -55,7 +55,9 @@ def sync_detailed(
 ) -> Response[Job | Problem]:
     """Stop a job
 
-     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended or
+    that writes
+    its delivery note.
 
     Args:
         job (str):
@@ -86,7 +88,9 @@ def sync(
 ) -> Job | Problem | None:
     """Stop a job
 
-     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended or
+    that writes
+    its delivery note.
 
     Args:
         job (str):
@@ -112,7 +116,9 @@ async def asyncio_detailed(
 ) -> Response[Job | Problem]:
     """Stop a job
 
-     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended or
+    that writes
+    its delivery note.
 
     Args:
         job (str):
@@ -141,7 +147,9 @@ async def asyncio(
 ) -> Job | Problem | None:
     """Stop a job
 
-     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+     A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended or
+    that writes
+    its delivery note.
 
     Args:
         job (str):

@@ -113,7 +113,9 @@ paths:
       tags: [jobs]
       operationId: cancelJob
       summary: Stop a job
-      description: A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended.
+      description: |
+        A queued job never runs, and a running one is stopped. Refused with `ended` for a job that ended or that writes
+        its delivery note.
       responses:
         "200":
           description: The job, cancelled
@@ -137,7 +139,7 @@ paths:
                 type: object
                 required: [deliveries, after]
                 properties:
-                  deliveries: {type: array, items: {$ref: "#/components/schemas/Delivery"}}
+                  deliveries: {type: array, items: {$ref: "#/components/schemas/HeldDelivery"}}
                   after: {type: [string, "null"], description: What the next page asks after. Null on the last one.}
         default: {$ref: "#/components/responses/Problem"}
   /v1/deliveries/{key}:
@@ -150,7 +152,7 @@ paths:
       responses:
         "200":
           description: The note
-          content: {application/json: {schema: {$ref: "#/components/schemas/Delivery"}}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/HeldDelivery"}}}
         default: {$ref: "#/components/responses/Problem"}
   /v1/deliveries/{key}/reads:
     parameters: [{$ref: "#/components/parameters/Delivery"}]
@@ -211,7 +213,8 @@ components:
       description: |
         The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
         `busy` and `ended` 409, `refused` 422, `internal` 500, `unavailable` 503. `unavailable` is a depot, a dock or
-        a sandbox that does not answer.
+        a sandbox that does not answer. `internal` is a fault of the freight or of its settings, such as a token the dock
+        refuses.
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
   schemas:
     Problem:
@@ -338,9 +341,25 @@ components:
         key: {type: string, description: Its key on the dock}
         sha256: {$ref: "#/components/schemas/Sha256"}
         bytes: {type: integer}
+    HeldDelivery:
+      description: "What the dock holds of a delivery: its note, or an earlier note as it was written"
+      anyOf: [{$ref: "#/components/schemas/Delivery"}, {$ref: "#/components/schemas/EarlierDelivery"}]
+    EarlierDelivery:
+      type: object
+      description: |
+        The note of a delivery made before the freight kept a read log. It has no `reads`, it may lack anything not
+        named here, and no request may read it as an input.
+      required: [key, id, snapshot, files, made_at]
+      additionalProperties: true
+      properties:
+        key: {$ref: "#/components/schemas/Sha256"}
+        id: {$ref: "#/components/schemas/Sha256"}
+        snapshot: {type: object, additionalProperties: true}
+        files: {type: array, items: {type: object, additionalProperties: true}}
+        made_at: {type: string}
     Delivery:
       type: object
-      description: "A delivery's note. One made before the freight kept a read log has no `reads`."
+      description: A delivery's note
       required: [key, id, request, snapshot, inputs, result, files, made_at, format]
       properties:
         key: {$ref: "#/components/schemas/Sha256"}

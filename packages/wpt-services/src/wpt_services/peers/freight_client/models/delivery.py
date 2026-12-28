@@ -23,7 +23,7 @@ T = TypeVar("T", bound="Delivery")
 
 @_attrs_define
 class Delivery:
-    """A delivery's note. One made before the freight kept a read log has no `reads`.
+    """A delivery's note
 
     Attributes:
         key (str):
