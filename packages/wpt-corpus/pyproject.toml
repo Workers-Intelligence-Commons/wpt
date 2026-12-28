@@ -7,7 +7,7 @@ requires-python = ">=3.14"
 # wpt-tokenizer: the vocabulary; wpt-formats: an item as its tokens; dock: the files a corpus's record names (shards.py,
 # corpora.py);
 # wpt-utils: the one sha256 of a file, and the noise and duplicates jobs' worker processes; pyarrow, numpy: the token file format (shards.py)
-dependencies = ["wpt-tokenizer", "wpt-formats", "wic-dock", "wpt-utils", "pyarrow>=21", "numpy>=2"]
+dependencies = ["wpt-tokenizer", "wpt-formats", "wpt-services", "wpt-utils", "pyarrow>=21", "numpy>=2"]
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]

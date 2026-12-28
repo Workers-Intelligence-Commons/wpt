@@ -3,8 +3,8 @@ wrote, so that afterwards one can know exactly what happened.
 
 wpt train, wpt eval and wpt manager each open one Telemetry per run. Its
 record is its own folder on the dock named by DOCK, runs/<run>/
-(docs/api/dock.md, "Run records"), written through dock.api on the dock's
-URL (DockRecords), or through the link to the manager on a gpu worker,
+(docs/api/dock.md, "Run records"), written through wpt_services.dock on the
+dock's address (DockRecords), or through the link to the manager on a gpu worker,
 named
 <UTC start>-<command>-<main id>-<8 random hex digits>, where the command is
 the one that ran (`wpt train`; as_record_name turns each space into a '-':
@@ -28,13 +28,22 @@ is that name, which every read of the record takes:
     other files    written by a part of the command (write_file, append_file)
 
 Each file written whole is on the dock before the call that makes it
-returns; a run with no end.json did not reach its end. The dock holds
-added lines back (see dock): they are sent every FLUSH_SECONDS, before
+returns; a run with no end.json did not reach its end. Added lines are
+held back in this process: they are sent every FLUSH_SECONDS, before
 every step that cannot be undone (irreversible) and at the end of the run,
 so a crash loses at most the lines of the last FLUSH_SECONDS, and a long
 run writes a few large parts instead of one small part per span or result.
+
+A dock that stops answering does not break the record of a run that waits
+for it (wpt_services.remote.patient). The lines are kept in this process
+and sent once it answers, the run going on meanwhile, up to the next step
+that cannot be undone or the next file written whole: that one waits, and
+so does the end of the run. The record breaks once the dock stayed silent
+for as long as the run waits. A crash of this process while the dock is
+silent loses the lines not sent.
+
 Keeping a result the build can compute again (set_result) waits for the
-next group of lines. When the dock does not take a part,
+next group of lines. When the dock refuses a part,
 RecordError is raised, and every later call raises it again without
 writing anything: the command stops, since without its record it must do
 nothing more (wpt train's training process still saves its checkpoint
@@ -125,8 +134,9 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
 from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
 
-from dock import api as dock_api
-from dock.api import MissingFile, MixedRecord, as_record_name, check_record_name
+from wpt_services import dock as dock_api
+from wpt_services.errors import MissingFile, MixedRecord, Unavailable
+from wpt_services.names import as_record_name, check_name
 
 from wpt_utils.env import read_env_file
 from wpt_utils.files import sha256_file
@@ -242,7 +252,7 @@ def _memory_in_use() -> str:
 
 class DockRecords:
     """The run records of the dock named by its URL, read and written
-    through dock.api: what a Telemetry given a URL writes to. A gpu
+    through wpt_services.dock: what a Telemetry given a URL writes to. A gpu
     worker's process, which cannot reach the dock, gives Telemetry the
     link to the manager instead (wpt_worker.job.LinkDock), which answers to
     the same calls."""
@@ -262,8 +272,8 @@ class DockRecords:
     def append_record(self, folder, name, data):
         dock_api.append_record(self.dock, folder, name, data)
 
-    def flush_records(self):
-        dock_api.flush_records(self.dock)
+    def flush_records(self, once=False):
+        dock_api.flush_records(self.dock, once)
 
     def end_records(self, folder):
         dock_api.end_records(self.dock, folder)
@@ -274,13 +284,18 @@ class DockRecords:
 
 class NewLines:
     """The lines added to a file of a run's record since the last read():
-    each read gives only what is new (dock.api.read_new)."""
+    each read gives only what is new (wpt_services.dock.read_new). A run
+    whose first lines are not on the dock yet, a few seconds after it
+    started, has nothing new."""
 
     def __init__(self, dock: str, folder, name):
         self.dock, self.folder, self.name, self.cursor = dock, folder, name, None
 
     def read(self) -> bytes:
-        data, self.cursor = dock_api.read_new(self.dock, self.folder, self.name, self.cursor)
+        try:
+            data, self.cursor = dock_api.read_new(self.dock, self.folder, self.name, self.cursor)
+        except MissingFile:
+            return b""
         return data
 
 
@@ -297,6 +312,7 @@ class Telemetry:
         # thread took it and leave it taken; the main thread can then still take it again in close()
         self._lock = threading.RLock()
         self._broken = None  # why the dock refused a part; then everything is refused
+        self._silent_since = None  # when the flush thread first met a dock that does not answer, None while it does
         self._started, self._clock = time.time(), time.monotonic()
         self._closed = False
         self._closing = False  # close() has begun: the flush thread no longer interrupts (under _lock)
@@ -645,7 +661,7 @@ class Telemetry:
         not allow, before anything reaches the dock."""
         if name in (START, EVENTS, IDS, END):
             raise ValueError(f"{name} is the record's own file; give another name")
-        check_record_name(name)
+        check_name(name)
 
     def _line(self, line):
         if self.dock is None:
@@ -660,14 +676,51 @@ class Telemetry:
         self._dock_call(name, lambda: self.dock.write_record(self.folder, name, data))
 
     def _end_records(self):
-        """The record ended: a local dock compresses the file it added the
-        events to into one part."""
+        """The record ended: the dock keeps its files in their final form."""
         if self.dock is not None:
             self._dock_call(EVENTS, lambda: self.dock.end_records(self.folder))
 
     def _flush(self):
-        if self.dock is not None:
-            self._dock_call(EVENTS, self.dock.flush_records)
+        """Send every line held back, waiting for a dock that stopped
+        answering as long as the run does. The record's lock is not held
+        meanwhile, so the other threads go on recording."""
+        if self.dock is None:
+            return
+        self._check_whole()
+        try:
+            self.dock.flush_records()
+        except Exception as error:  # noqa: BLE001: whatever the dock refused, the lines are not stored
+            self._break(EVENTS, error)
+
+    def _flush_now_and_then(self):
+        """Send the lines held back, asking the dock once: when it does not
+        answer, they are kept for the next time, until it stayed silent for
+        as long as the run waits."""
+        self._check_whole()
+        try:
+            self.dock.flush_records(once=True)
+        except Unavailable as error:
+            now = time.monotonic()
+            self._silent_since = now if self._silent_since is None else self._silent_since
+            if now - self._silent_since >= dock_api.patience():
+                self._break(EVENTS, error)
+        except Exception as error:  # noqa: BLE001: as in _flush
+            self._break(EVENTS, error)
+        else:
+            self._silent_since = None
+
+    def _check_whole(self):
+        with self._lock:
+            if self._broken is not None:
+                raise RecordError(self._broken)
+
+    def _break(self, name, error):
+        """The record broke on error: RecordError now, and at every later call."""
+        with self._lock:
+            if self._broken is None:
+                self._broken = (f"the record of this run could not be written to {self.dock} "
+                                f"({self.folder}/{name}): {type(error).__name__}: {error}")
+            raise RecordError(self._broken) from error
 
     def _start_flushing(self):
         """Send the lines a dock holds back every FLUSH_SECONDS, from now on:
@@ -679,7 +732,8 @@ class Telemetry:
     def _flush_regularly(self):
         while not self._stop.wait(FLUSH_SECONDS):
             try:
-                self._flush()
+                if self.dock is not None:
+                    self._flush_now_and_then()
             except RecordError:
                 with self._lock:
                     if self._closing:
@@ -716,10 +770,8 @@ class Telemetry:
                 call()
             except MixedRecord:  # the caller's mistake, refused before anything was written: the record goes on
                 raise
-            except Exception as error:  # whatever the folder or the bucket raised: the part is not stored
-                self._broken = (f"the record of this run could not be written to {self.dock} "
-                                f"({self.folder}/{name}): {type(error).__name__}: {error}")
-                raise RecordError(self._broken) from error
+            except Exception as error:  # noqa: BLE001: whatever the dock refused, the part is not stored
+                self._break(name, error)
 
 
 class _Ids(RandomIdGenerator):
@@ -1013,7 +1065,7 @@ def _interrupt_main():
 
 def set_result(dock, stage, fingerprint, data, telemetry):
     """Keep data, a result the build can compute again, as
-    cache/<stage>/<fingerprint> (dock.api.put_result): the event
+    cache/<stage>/<fingerprint> (wpt_services.dock.put_result): the event
     "dock.result_set" goes with the next group of lines, so a run that
     keeps one result per source writes no part of the record for each. A
     crash may leave such a result unrecorded; it then only saves work. The

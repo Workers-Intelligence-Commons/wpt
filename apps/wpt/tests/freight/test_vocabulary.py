@@ -13,12 +13,13 @@ import json
 
 import pytest
 
-from freight import api
+import depots
+import services
+from wpt import deliveries
 from wpt_corpus import jobs
 from wpt_corpus.code import code
 from wpt_corpus.parts import shares as rule
-from depot import NewText
-from depot import api as depot_api
+from depots import NewText
 import dock_files
 import freight_stand_in
 from wpt_tokenizer import Tokenizer
@@ -61,18 +62,10 @@ def request(built, name, shares, size=SAMPLE) -> dict:
             "code": code(jobs.VOCABULARY), "settings": settings_of(shares, size), "inputs": {}}
 
 
-def asked(built, folder, asking) -> dict:
-    """The delivery note of the request, run by a freight whose dock is in folder."""
-    where = {"depot": built.depot.address, "dock": (folder / "dock").as_uri()}
-    done = api.wait(api.request(asking, **where)["id"])
-    assert done["state"] == "done", done["problem"]
-    return done["answer"]
-
-
-def vocabulary_of(folder, note) -> bytes:
+def vocabulary_of(dock, note) -> bytes:
     (file,) = note["files"]
     assert file["path"] == "vocabulary.json"
-    return dock_files.fetch((folder / "dock").as_uri(), file)
+    return dock_files.fetch(dock, file)
 
 
 def sample(built, name, settings) -> tuple[dict, list[dict]]:
@@ -80,19 +73,19 @@ def sample(built, name, settings) -> tuple[dict, list[dict]]:
     its sample took, in the order it read them)."""
     snapshot = freight_stand_in.DepotSnapshot.of(built.depot.address, built.names.get(name, name))
     done = freight_stand_in.run(jobs.vocabulary_job, snapshot, settings)
-    listed = {(one["id"], one["piece"]): one for one in depot_api.listing(built.depot.address, snapshot.id)}
+    listed = {(one["id"], one["piece"]): one for one in depots.listing(built.depot.address, snapshot.id)}
     read = [listed[(text, piece)] for one in done["calls"] if one["type"] == "depot" and one["call"] == "contents"
             for text, _, piece in one["args"]["asked"]]
     return done, read
 
 
 def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_request_gives_the_same_vocabulary(
-        built, tmp_path):
+        built, freight, serve_freight, tmp_path):
     built.snapshot("v", texts())
     asking = request(built, "v", SHARES)
-    note = asked(built, tmp_path / "a", asking)
+    note = deliveries.ask(asking, "vocabulary", built.dock, freight)
     done, rows = sample(built, "v", asking["settings"])
-    assert done["result"] == note["result"] and done["files"]["vocabulary.json"] == vocabulary_of(tmp_path / "a", note)
+    assert done["result"] == note["result"] and done["files"]["vocabulary.json"] == vocabulary_of(built.dock, note)
     tags = [tag for tag, _ in SHARES]
     held = dict.fromkeys(tags, 0)
     for row in rows:
@@ -104,8 +97,8 @@ def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_reque
     assert result.pop("selection")["texts"] == len(rows)
 
     # the vocabulary the tokenizer learns from the texts, read once in the order the job reads them
-    data = vocabulary_of(tmp_path / "a", note)
-    contents = list(depot_api.contents(built.depot.address,
+    data = vocabulary_of(built.dock, note)
+    contents = list(depots.contents(built.depot.address,
                                        [(row["id"], row["revision"], row["piece"]) for row in rows]))
     assert Tokenizer.train(contents, VOCAB_SIZE).to_bytes() == data
     # and the bytes per token of the vocabulary on those items, each block of them kept while they fit the budget
@@ -118,9 +111,10 @@ def test_each_share_holds_its_proportion_of_the_samples_bytes_and_the_same_reque
                                           "measured": {"bytes": total, "tokens": tokens}}}
 
     # the same request, run again on another dock
-    again = asked(built, tmp_path / "b", asking)
+    other = services.dock(tmp_path / "other")
+    again = deliveries.ask(asking, "vocabulary", other, serve_freight(tmp_path / "again", other))
     assert (again["key"], again["id"], again["result"]) == (note["key"], note["id"], note["result"])
-    assert vocabulary_of(tmp_path / "b", again) == data
+    assert vocabulary_of(other, again) == data
 
 
 def test_without_shares_each_tag_set_takes_the_first_plain_texts_of_the_listing_that_fit_its_part(built, tmp_path):
@@ -133,7 +127,7 @@ def test_without_shares_each_tag_set_takes_the_first_plain_texts_of_the_listing_
     parts_of = {tagset: most for (_, tagset), most in rule._balanced({0: sets}, {0: size}, 0.7).items()}
     assert sum(parts_of.values()) == size and len(parts_of) == 6  # en fable, en news, en, de, fr, xx
     expected, used, missed = [], dict.fromkeys(parts_of, 0), dict.fromkeys(parts_of, 0)
-    for entry in depot_api.listing(built.depot.address, snapshot["id"]):
+    for entry in depots.listing(built.depot.address, snapshot["id"]):
         tagset = tuple(sorted(entry["tags"]))
         if entry["kind"] != "plain":
             continue
@@ -165,9 +159,8 @@ def test_the_alpha_a_request_names_balances_the_languages_closer_the_smaller_it_
 
 @pytest.mark.parametrize("settings, why", [({"vocab_size": None}, "has a vocab_size"),
                                            ({"merges": 3}, "no setting merges")])
-def test_a_request_without_the_vocabularys_size_or_with_a_setting_it_does_not_take_fails(built, tmp_path, settings, why):
+def test_a_request_without_the_vocabularys_size_or_with_a_setting_it_does_not_take_fails(built, freight, settings, why):
     asking = request(built, "d", [("en", 1.0)])
     asking["settings"] = {**asking["settings"], **settings}
-    where = {"depot": built.depot.address, "dock": (tmp_path / "dock").as_uri()}
-    done = api.wait(api.request(asking, **where)["id"])  # the job refuses its settings
-    assert done["state"] == "failed" and re.search(f"ValueError: .*{why}", done["problem"]), done["problem"]
+    with pytest.raises(deliveries.Unanswered, match=rf"ended failed: .*ValueError: .*{re.escape(why)}"):
+        deliveries.ask(asking, "vocabulary", built.dock, freight)  # the job refuses its settings

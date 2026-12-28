@@ -3,30 +3,33 @@ depot of 16 plain texts, and a tiny model trained through wpt train on the
 corpus the freight delivers for the same order, trained once per test
 process and copied for each test. Test files
 reach them as fixtures (they cannot import this file under
---import-mode=importlib). The freight is a stand-in built to its contract
-(support/freight_stand_in.py), which runs each job's code in a process of
-its own."""
+--import-mode=importlib). The depot, the dock and the freight are the real
+services, each started on a free port in the test's folder (services.py)."""
 
 import copy
 import hashlib
 import io
 import json
+import os
 import secrets
 import shutil
 import socket
 from contextlib import redirect_stdout
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from depot import About, Declaration, Depot, NewText
-from wpt_corpus import corpora, roles
-from depot.errors import NotFound
-from corpus_build import build
 import freight_stand_in
-from dock import api as dock_api
+import services
+from corpus_build import build
+from depots import Declaration, Depot, NewText
+from wpt_corpus import corpora, jobs, roles
+from wpt_corpus.code import code, imported
+from wpt_services import dock as dock_api
 from wpt_tokenizer import Tokenizer
+from wpt import wheels
 from wpt.resources import main as build_resources
 from wpt.train import main as train
 
@@ -115,16 +118,91 @@ def _drafter(request) -> bool:
     return request.node.get_closest_marker("drafter") is not None
 
 
-@pytest.fixture(autouse=True)
-def freight(monkeypatch):
-    """The stand-in that answers freight.api's calls in this test (freight_stand_in.StandIn)."""
-    return freight_stand_in.install(monkeypatch)
+def _linked(source, target):
+    """A copy of a file, as a link where the disk allows it: of the wheels, which nothing changes in place."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        pass
+    except OSError:
+        shutil.copy2(source, target)
+
+
+@pytest.fixture(scope="session")
+def job_wheels(tmp_path_factory):
+    """The folder of a dock that holds the wheels the jobs import, made by wpt.wheels as a command makes them, once
+    per test process. A copy stays in the user's cache folder, so PyPI is asked once per machine; a dock's folder
+    serves one dock at a time, so each process has its own, its files linked to that copy."""
+    kept = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "wpt" / "test-wheels"
+    kept.mkdir(parents=True, exist_ok=True)
+    folder = tmp_path_factory.mktemp("wheels") / "dock"
+    shutil.copytree(kept, folder, copy_function=_linked)
+    names = {name for one in (jobs.CORPUS, jobs.VOCABULARY, jobs.MEASURE, jobs.PURITY, jobs.PURITY_GROUPS)
+             for name in imported(code(one))}
+    dock = services.dock(folder)
+    try:
+        wheels.made(sorted(names), dock)
+    finally:
+        services.stop(dock)
+    for path in folder.rglob("*"):
+        place = path.relative_to(folder)
+        if path.is_file() and not any(part.startswith(".") for part in place.parts) and not (kept / place).exists():
+            (kept / place).parent.mkdir(parents=True, exist_ok=True)
+            _linked(path, kept / place)
+    for hidden in folder.glob(".*"):  # what the dock keeps for itself: the docks this is copied into have their own
+        shutil.rmtree(hidden) if hidden.is_dir() else hidden.unlink()
+    return folder
+
+
+def _serve_freight(folder: Path, depot: str, dock: str, wheels_folder: Path) -> str:
+    """A freight at home in folder between that depot and that dock, which is given the wheels first."""
+    shutil.copytree(wheels_folder, services.folder(dock), dirs_exist_ok=True, copy_function=_linked)
+    return services.freight(folder, depot, dock)
 
 
 @pytest.fixture
-def built(request, tmp_path, monkeypatch):
+def serve_freight(request, job_wheels, monkeypatch):
+    """serve_freight(folder, dock=built.dock): the address of a freight at home in folder, which reads the test's
+    depot and delivers on dock; FREIGHT names it from then on."""
+    built = request.getfixturevalue("trained" if "trained" in request.fixturenames else "built")
+
+    def serve(folder, dock=None):
+        address = _serve_freight(Path(folder), built.depot.address, dock or built.dock, job_wheels)
+        monkeypatch.setenv("FREIGHT", address)
+        return address
+
+    return serve
+
+
+@pytest.fixture
+def freight(serve_freight, tmp_path):
+    """The address of the freight between the test's depot and its dock, which FREIGHT names."""
+    return serve_freight(tmp_path / "freight")
+
+
+@pytest.fixture(scope="session")
+def _built_once(tmp_path_factory):
+    """(the folder that holds what built gives, what it gave there), made once per test process."""
+    root = tmp_path_factory.mktemp("built")
+    mark = services.started()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        made = _built(root, monkeypatch)
+    services.stop_since(mark)
+    return root, made
+
+
+def _copied(root, folder):
+    """Every file of root copied into folder: a depot's, a dock's (its wheels linked), the orders'."""
+    def copy(source, target):
+        (_linked if Path(source).parent.parts[-3:] == ("dock", "cache", "files") else shutil.copy2)(source, target)
+    shutil.copytree(root, folder, dirs_exist_ok=True, copy_function=copy)
+
+
+@pytest.fixture
+def built(request, tmp_path, monkeypatch, _built_once):
     """A corpus of a depot's snapshot "d": 16 plain texts. The working folder tmp_path is the
-    repository, the dock is DOCK and the depot DEPOT. Gives dock, depot (the Depot),
+    repository, the dock is DOCK and the depot DEPOT, both served; made once per test process and copied for each
+    test. Gives dock, depot (depots.Depot),
     corpus_id (the corpus of every token of "d", which the order "d:s", a tiny model
     trained one step, names), tokenizer (the vocabulary every corpus here is built with), records(command) (the record folders of that
     command's runs, oldest first), notice (the texts' notice), vocabulary
@@ -154,7 +232,9 @@ def built(request, tmp_path, monkeypatch):
     a test of its own). The test's runs of wpt train end without training
     the drafter (WPT_DRAFTER=0), a few seconds each, unless the test is
     marked drafter. The repository holds the fixed texts FIXED_TEXTS."""
-    return _built(tmp_path, monkeypatch, drafter=_drafter(request))
+    root, kept = _built_once
+    _copied(root, tmp_path)
+    return _built(tmp_path, monkeypatch, kept, drafter=_drafter(request))
 
 
 def _built(tmp_path, monkeypatch, kept=None, drafter=False):
@@ -164,14 +244,14 @@ def _built(tmp_path, monkeypatch, kept=None, drafter=False):
     drafter only when drafter says so."""
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     monkeypatch.setattr(roles, "HELD_OUT_MIN_TOKENS", 0)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     stories = [f"story {i}: the quick brown fox jumps over the lazy dog. " * 30 for i in range(16)]
     if kept is None:
-        depot = Depot.new(str(tmp_path / "depot"), About("fox", "Ada Writer", "ada@example.org"))
+        depot = Depot.new(tmp_path / "depot", "fox")
         depot.add_license(*LICENSE)
         tokenizer = Tokenizer.train([story.encode() for story in stories], vocab_size=VOCAB_SIZE)
     else:
-        depot, tokenizer = Depot.open(str(tmp_path / "depot")), kept.tokenizer
+        depot, tokenizer = Depot.open(tmp_path / "depot"), kept.tokenizer
     vocabulary = {"sha256": hashlib.sha256(tokenizer.to_bytes()).hexdigest(), "size": tokenizer.vocab_size}
 
     # the name the depot gave each snapshot, by the label the test calls it
@@ -182,7 +262,7 @@ def _built(tmp_path, monkeypatch, kept=None, drafter=False):
         name = names.get(label, label)
         try:
             snapshot = depot.snapshot(name)
-        except NotFound:  # an order of a snapshot not made: its change and digest are not known
+        except KeyError:  # an order of a snapshot not made: its change and digest are not known
             snapshot = {"at_change": 0, "digest": ""}
         return {"depot": depot.name(), "snapshot": name, "change": snapshot["at_change"],
                 "digest": snapshot["digest"], "shares": [{"tag": TAG, "share": 1.0}], "total_tokens": size,
@@ -227,7 +307,7 @@ def _built(tmp_path, monkeypatch, kept=None, drafter=False):
     else:
         corpus_id = kept.corpus_id
     monkeypatch.setenv("DOCK", dock)  # where each command run also writes its record
-    monkeypatch.setenv("DEPOT", depot.address)  # the depot the orders name (by its name: it has no public address)
+    monkeypatch.setenv("DEPOT", depot.address)  # the depot the orders name, by its name
     monkeypatch.delenv("DEPOT_URL", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)  # no live backend, whatever this machine sets
     monkeypatch.setenv("WPT_MAX_RESTARTS", "0")  # wpt train runs in the test's own process, unless a test says
@@ -278,7 +358,7 @@ HELD_OUT = 3500  # the held-out part's bytes in the app's tests: two of the 16 s
 
 
 @pytest.fixture(scope="session")
-def _trained_once(tmp_path_factory):
+def _trained_once(tmp_path_factory, _built_once, job_wheels):
     """made(form): (the folder that holds what trained gives, what built gave
     there, the two delivery notes, the keys wpt train fetched) for that form
     of the order's vocabulary, made the first time this test process asks
@@ -287,13 +367,14 @@ def _trained_once(tmp_path_factory):
 
     def make(form):
         if form not in made:
-            root = tmp_path_factory.mktemp(f"trained-{form}")
+            root, mark = tmp_path_factory.mktemp(f"trained-{form}"), services.started()
+            _copied(_built_once[0], root)
             with pytest.MonkeyPatch.context() as monkeypatch:
-                freight_stand_in.install(monkeypatch)
-                monkeypatch.setenv("FREIGHT_HOME", str(root / "freight"))
-                built = _built(root, monkeypatch)
+                built = _built(root, monkeypatch, _built_once[1])
+                monkeypatch.setenv("FREIGHT", _serve_freight(root / "freight", built.depot.address, built.dock,
+                                                             job_wheels))
                 made[form] = (root, built, *_train(built, root, monkeypatch, form))
-            dock_api._forget_opened()
+            services.stop_since(mark)
         return made[form]
 
     return make
@@ -303,7 +384,7 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
     """(the delivery notes, the keys fetched): the model of the order "d:s"
     trained into root/model as trained says, from built in root."""
     if form == "named":
-        freight_stand_in.deliver(built.dock, f"vocabulary-{built.vocabulary}",
+        freight_stand_in.deliver(built.dock, freight_stand_in.elsewhere(built.vocabulary),
                                  {"vocabulary.json": built.tokenizer.to_bytes()},
                                  {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size,
                                   "tokenizer_version": json.loads(built.tokenizer.to_bytes())["tokenizer_version"]})
@@ -318,7 +399,7 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
     out = printed.getvalue()
     notes = json.loads(out[out.index("\n{\n") + 1:])  # printed last, after the lines of the jobs
     fetched = []
-    for name in ("fetch", "fetch_into", "fetch_range", "stream"):
+    for name in ("fetch", "fetch_into"):
         def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
             fetched.append(key)
             return _read(dock, key, *args, **kwargs)
@@ -329,13 +410,12 @@ def _train(built, root, monkeypatch, form) -> tuple[dict, list[str]]:
 
 @pytest.fixture(params=["named"])
 def trained(request, tmp_path, monkeypatch, _trained_once):
-    """tmp_path/model, trained by the order "d:s" on deliveries of the freight
-    (its home FREIGHT_HOME, tmp_path/freight), as a person makes it:
+    """tmp_path/model, trained by the order "d:s" on deliveries of the freight, as a person makes it:
     `wpt build-resources d:s`, then `wpt train d:s`, its drafter included
     (the test's own runs of wpt train train none unless the test is marked
     drafter, as with built). By default ("named") the
     order names its vocabulary by its sha256, the test vocabulary, which
-    the dock holds as the delivery `vocabulary-<sha256>`, made elsewhere
+    the dock holds as the delivery `freight_stand_in.elsewhere` keys, made elsewhere
     (freight_stand_in.deliver), with no measure of its own; with the parameter "learned"
     (indirect), the order learns its vocabulary of VOCAB_SIZE entries from
     the stories instead (LEARNED). The order's corpus has the default roles,
@@ -345,58 +425,33 @@ def trained(request, tmp_path, monkeypatch, _trained_once):
     corpus_id, the corpus delivery's id, and fetched, the keys of every
     file `wpt train` fetched from the dock. Each form is trained once per
     test process, and each test gets a copy of everything it made (the
-    depot, the dock, the freight's home, the orders and the model), so a
+    depot, the dock, the orders and the model), so a
     test changes none of what another reads."""
     root, kept, notes, fetched = _trained_once(request.param)
-    shutil.copytree(root, tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*-shm"))
+    _copied(root, tmp_path)
     built = _built(tmp_path, monkeypatch, kept, drafter=_drafter(request))
-    monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
     return SimpleNamespace(**{**vars(built), "corpus_id": notes["corpus"]["id"]}, folder=tmp_path / "model",
                            notes=copy.deepcopy(notes), fetched=list(fetched))
 
 
 @pytest.fixture
-def s3(tmp_path, monkeypatch):
-    """An S3 dock that DOCK now names (moto answers its requests inside
-    the test process).
-    Gives dock, copy(local), which puts a local dock's files into it, its
-    run records left out (the built corpus, for a command that reads it),
-    and refuse(marker), after which the bucket refuses every group of
-    record lines that holds marker: once such a line is added, every send
-    of the lines held back fails, as it would on S3, where they stay held
-    back."""
-    import boto3
-    from moto import mock_aws
+def refuse(monkeypatch):
+    """refuse(marker): after it, the dock refuses every group of record lines that holds marker: once such a line is
+    added, every send of the lines held back fails, and they stay held back."""
+    def refusing(marker):
+        append, flush, held = dock_api.append_record, dock_api.flush_records, []
 
-    for name, value in {"DOCK_ACCESS_KEY_ID": "test", "DOCK_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
-                        "XDG_CACHE_HOME": str(tmp_path / "cache"), "LOCALAPPDATA": str(tmp_path / "cache")}.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-    monkeypatch.delenv("AWS_PROFILE", raising=False)
-    with mock_aws():
-        boto3.client("s3").create_bucket(Bucket="wpt-test")
-        dock = "s3://wpt-test/dock"
-        monkeypatch.setenv("DOCK", dock)
+        def appending(dock, run, name, data):
+            append(dock, run, name, data)
+            if marker in data:
+                held.append(name)
 
-        def copy(local):
-            for found in dock_api.find(local, ""):
-                if not found["key"].startswith("runs/"):
-                    dock_api.put(dock, found["key"], dock_api.stream(local, found["key"]))
+        def refused(dock, once=False):
+            if held:
+                raise dock_api.DockError("the dock refused the request")
+            flush(dock, once)
 
-        def refuse(marker):
-            append, flush, held = dock_api.append_record, dock_api.flush_records, []
+        monkeypatch.setattr(dock_api, "append_record", appending)
+        monkeypatch.setattr(dock_api, "flush_records", refused)
 
-            def appending(url, run, name, data):
-                append(url, run, name, data)
-                if url == dock and marker in data:
-                    held.append(name)
-
-            def refusing(url):
-                if url == dock and held:
-                    raise OSError("the bucket refused the request")
-                flush(url)
-
-            monkeypatch.setattr(dock_api, "append_record", appending)
-            monkeypatch.setattr(dock_api, "flush_records", refusing)
-
-        yield SimpleNamespace(dock=dock, copy=copy, refuse=refuse)
+    return refusing

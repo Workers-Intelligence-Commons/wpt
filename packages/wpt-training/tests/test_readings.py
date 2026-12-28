@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from dock import api
+import services
+from wpt_services import dock as api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import write_shard
 from wpt_model import PARTS, WPT, ModelConfig
@@ -33,7 +34,7 @@ def positions(tmp_path):
     """A dock holding 4 token files of 100 tokens, token i at place i of the
     corpus's 400 tokens of plain text, so a window's first token is where it
     starts; and the corpus's record."""
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     shards = []
     for i in range(4):
         path = tmp_path / f"{i}.parquet"
@@ -255,7 +256,7 @@ def test_a_corpus_with_a_held_out_part_is_evaluated_on_it_alone_on_the_same_wind
     dock, record = positions
     path = tmp_path / "held.parquet"  # 300 tokens no training file holds: 1000 to 1299
     digest = write_shard(path, [(list(range(1000, 1300)), "h", "h/d", "p", 0)])
-    stored = api.put_from((tmp_path / "dock").as_uri(), f"corpora/d/{digest}.parquet", path)
+    stored = api.put_from(dock.dock, f"corpora/d/{digest}.parquet", path)
     held = {"shards": [{"key": stored["key"], "sha256": stored["sha256"], "token_sha256": digest, "rows": 1,
                         "tokens": 300}], "total_tokens": 300}
     with_held = (dock, {**record, "held_out": held})

@@ -40,12 +40,14 @@ from dataclasses import asdict
 from pathlib import Path
 
 from wpt_inference import replayed_costs
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt_training import Context, load_state
 from wpt_utils.programs import code
 from wpt_worker.writing import RemoteWriter
 
 from .compile_cache import CompileCaches
+from .unfinished import as_left
+
 
 def _reference(value: dict) -> dict:
     return {"key": value["key"], "sha256": value["sha256"]}
@@ -177,12 +179,12 @@ class Training:
         run.setup, run.parameters = header["setup"], header["parameters"]
         processes = header["processes"]
         run.log(f"device: {header['device']}" + (f", {processes} processes" if processes > 1 else ""))
-        marks = run.fingerprints(code())  # the checkout this side sent the worker
+        trained_by, marks = as_left(run, code())  # the checkout this side sent the worker, or the one it continues
         telemetry.event("training.settings", order=run.order, model=asdict(run.model_config),
                         parameters=run.parameters, device=header["device"], processes=processes,
                         strategy={"name": run.strategy_file.name, "file_sha256": run.strategy_file.sha256},
                         steps=[{**step.record(), "fingerprint": mark} for step, mark in zip(run.steps, marks)],
-                        resume=run.args.resume, checkpoint=str(run.checkpoint))
+                        resume=run.args.resume, checkpoint=str(run.checkpoint), fingerprints_of=trained_by)
         kept = [run.results.found(mark) for mark in marks]
         reused = max((number for number, result in enumerate(kept, 1) if result), default=0)
         state = None

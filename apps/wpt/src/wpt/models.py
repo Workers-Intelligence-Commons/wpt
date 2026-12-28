@@ -26,8 +26,9 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dock import api
-from dock.api import CorruptFile, MissingFile, check_name
+from wpt_services import dock as api
+from wpt_services.errors import CorruptFile, MissingFile
+from wpt_services.names import check_name
 
 MODELS = "models"  # the dock's folder of models
 FILES = "files.json"  # the file of models/<name>/ that names the others (a model folder holds no file of that name)

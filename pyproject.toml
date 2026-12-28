@@ -1,5 +1,5 @@
-# Workspace root: holds no code. Libraries live in packages/, the apps in apps/: wpt (the wpt command), depot (the
-# depot command and its web app), freight (the freight command) and dock (the dock command).
+# Workspace root: holds no code. WPT's libraries live in packages/wpt-*, and its command in apps/wpt. The three
+# services WPT works with, packages/depot, packages/dock and packages/freight, share no code with it.
 # Never built itself; it exists to carry the groups below.
 [project]
 name = "wpt-workspace"
@@ -18,7 +18,8 @@ members = ["packages/*", "apps/*"]
 exclude = ["packages/__pycache__", "apps/__pycache__"]  # the pattern above matches them, and uv refuses a member with no project
 
 [dependency-groups]
-# `uv sync` installs the apps, and through them every library (but not torch).
+# `uv sync` installs the wpt command, and through it every library (but not torch), and the three services: WPT's
+# tests run them, and a machine that runs WPT alone uses the same commands.
 # pytest-testmon and pytest-xdist are pinned exactly: ci/startup/child_files.py and heavy_lanes.py extend one of
 # their internals each.
 dev = ["wpt", "wic-depot", "wic-freight", "wic-dock", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
@@ -48,6 +49,7 @@ wpt-observe = { workspace = true }
 wpt-inference = { workspace = true }
 wpt-training = { workspace = true }
 wpt-utils = { workspace = true }
+wpt-services = { workspace = true }
 wpt-agent = { workspace = true }
 wpt-worker = { workspace = true }
 wpt = { workspace = true }
@@ -84,9 +86,9 @@ explicit = true
 testpaths = ["packages", "apps"]
 # test files in different members may share a name
 addopts = "--import-mode=importlib"
-# the corpus build of before the freight, which the tests build their corpora under corpora/ with and compare the
-# freight's deliveries against: test code, so no part's library holds it
-pythonpath = ["apps/wpt/tests/support"]
+# test code several files share: the corpus build of before the freight, which the tests build their corpora under
+# corpora/ with and compare the freight's deliveries against, and the three services started and asked by the tests
+pythonpath = ["apps/wpt/tests/support", "packages/wpt-services/tests/support"]
 # ci/tests.py runs image_build beside the others, and only when a change touches image code, and alone after the
 # others, one at a time
 markers = ["image_build: locks and builds a real image with Docker",

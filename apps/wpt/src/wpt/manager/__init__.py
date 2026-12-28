@@ -51,9 +51,10 @@ repository's root (an empty value counts as unset):
                       as each command reads them: from the environment, else from the same
                       .env file
 
-In a container (a /.dockerenv file), a file:// dock must be on a mounted
-volume or folder: one in the container's own layer would go with the
-container, so the manager refuses it.
+The dock is a service the manager reaches at the address DOCK gives. In
+its container, deploy/manager/compose.yaml runs one beside it, on a volume,
+unless DOCK names another. A run waits for a dock that stops answering
+(DOCK_RETRY_SECONDS, wpt_services.settings) and goes on once it is back.
 
 The steps, each its own command, in order, each stopping the run with its
 exit code when it fails:
@@ -149,13 +150,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wpt_orders import OrderError, Orders
-from dock.api import NAME as DOCK_NAME
-from dock import api as dock_api
-from dock.api import MissingFile, DockError
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError, MissingFile
+from wpt_services.names import NAME as DOCK_NAME
+from wpt_services.names import as_record_name
+from wpt_services.settings import retry
 from wpt_utils.env import read_env_file
 from wpt.eval import BATTERIES
 from wpt.models import has_model, keep_model, put_model
-from dock.api import as_record_name
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry
 from wpt.train import CRASHED, LOST, InputError, find_corpus, step_updates
 from wpt_training import PluginError
@@ -175,8 +177,6 @@ SWEEP = 300.0  # seconds between two tries to stop the rentals that could not be
 WATCH = 5.0  # seconds between two looks at whether a run must stop, while a command it runs goes on
 RUN_LINE = re.compile(r"# run (\S+) of the (?:order|recipe) (\S+);")  # the first line of RUN_FILE, "recipe" in an older one
 COMMAND = ["-m", "wpt"]  # the wpt command, by the Python that runs it: each step is one of its subcommands
-CONTAINER = Path("/.dockerenv")  # Docker's mark that this process runs in a container
-MOUNTS = Path("/proc/self/mountinfo")
 
 
 class Failed(Exception):
@@ -310,29 +310,6 @@ def settings(root) -> dict:
     return {**read_env_file(root / ".env"), **{key: value for key, value in os.environ.items() if value}}
 
 
-def mount_point(path, mountinfo: str) -> str:
-    """The mount point, among those of mountinfo (/proc/self/mountinfo's
-    text), that holds path: the longest one path is in."""
-    points = []
-    for line in mountinfo.splitlines():
-        fields = line.split()
-        if len(fields) > 4:  # the fifth field, with its spaces and other bytes written as \ooo
-            points.append(re.sub(r"\\([0-7]{3})", lambda found: chr(int(found[1], 8)), fields[4]))
-    path = Path(path)
-    return max((point for point in points if path == Path(point) or Path(point) in path.parents),
-               key=len, default="/")
-
-
-def dock_in_layer(url) -> str | None:
-    """In a container, the folder of a file:// dock that is in the
-    container's own layer (no mount holds it, so it goes with the
-    container); None otherwise."""
-    if not url.startswith("file://") or not CONTAINER.exists() or not MOUNTS.is_file():
-        return None
-    folder = Path(url.removeprefix("file://")).absolute()
-    return str(folder) if mount_point(folder, MOUNTS.read_text(encoding="utf-8")) == "/" else None
-
-
 def main(argv=None):
     with StopSignal() as signalled:
         code = _main(argv, signalled)
@@ -386,16 +363,11 @@ def _main(argv, signalled) -> int:
     except (rental.RentalError, machines.WorkersError) as error:
         say(f"{type(error).__name__}: {error}", ERROR)
         return leave(REFUSED)
-    layer = dock_in_layer(environ.get("DOCK", ""))
-    if layer is not None:
-        say(f"DOCK names {layer}, which is in this container's own files, deleted with the container: name "
-            "a bucket, or leave DOCK unset for the volume wpt-store, or set DOCK_FOLDER to that folder "
-            "on this machine to mount it at the same path", ERROR)
-        return leave(REFUSED)
     folder = Path(environ.get("WPT_MANAGER_FOLDER") or root / DEFAULT_FOLDER)
     kept = Path(environ.get("WPT_MANAGER_STATE") or root / DEFAULT_STATE)
     try:
         dock = dock_api.url(root / ".env")
+        retry(root / ".env")  # refused now, not when the run starts
         previous = previous_run(root, order, dock, name)
     except (DockError, ValueError) as error:
         say(f"{type(error).__name__}: {error}", ERROR)
@@ -493,15 +465,17 @@ def stop_rentals(dock, kept, environ, root, arguments) -> int:
     ended. Each try is in a record of its own (command wpt manager). Returns
     how many rentals are still named afterwards; the files of runs another
     manager holds are left to it."""
-    waiting = machines.with_rentals(kept)
-    if not waiting:
+    left_over = machines.with_rentals(kept)
+    if not left_over:
         return 0
     left = 0
     try:
-        with Telemetry.start(dock, "wpt manager", arguments, "rentals",
-                             inputs={"stop_rentals": [path.stem for path in waiting]},
-                             env_file=root / ".env") as telemetry:
-            for path in waiting:
+        with dock_api.patient(retry(root / ".env")) as waiting, \
+                Telemetry.start(dock, "wpt manager", arguments, "rentals",
+                                inputs={"stop_rentals": [path.stem for path in left_over]},
+                                env_file=root / ".env") as telemetry:
+            waiting.say = telemetry.log
+            for path in left_over:
                 workers = machines.Workers.claim(path)
                 if workers is None:
                     continue
@@ -515,7 +489,7 @@ def stop_rentals(dock, kept, environ, root, arguments) -> int:
                     workers.release()
     except RecordError as error:
         say(f"RecordError: {error}; the rentals are not stopped without a record of each try", ERROR)
-        return len(waiting)
+        return len(left_over)
     return left
 
 
@@ -543,8 +517,10 @@ def one_run(order, name, folder, evaluate, dock, environ, root, workers, argumen
     outcome: a person starts it again with the same WPT_RUN); its exit
     code."""
     try:
-        with Telemetry.start(dock, "wpt manager", arguments, name, inputs={"order": order, "run": name},
-                             env_file=root / ".env") as telemetry:
+        with dock_api.patient(retry(root / ".env")) as waiting, \
+                Telemetry.start(dock, "wpt manager", arguments, name, inputs={"order": order, "run": name},
+                                env_file=root / ".env") as telemetry:
+            waiting.say = telemetry.log
             code = _run(order, name, folder / name, evaluate, dock, telemetry, environ, root, workers, signalled)
             if code:
                 raise SystemExit(code)  # recorded as the run's exit code

@@ -43,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 import wpt_formats
-from dock import api
+from wpt_services import dock as api
 
 from .encoding import TASK, tokens
 from .shards import write_shard

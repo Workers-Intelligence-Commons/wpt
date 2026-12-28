@@ -27,7 +27,7 @@ from wpt_training import load_state
 from wpt_utils.lines import INFO, bare
 from wpt_worker.link import Key
 from wpt.models import has_model
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 import dock_files
 
 
@@ -210,7 +210,7 @@ def cut_run(built, tmp_path) -> Workers:
     dock_api.write_record(built.dock, folder, "start.json", json.dumps({"command": "wpt manager", "started": "2026-10-25T12:00:00Z",
                                                                "arguments": [], "inputs": {"run": "cut"}}).encode())
     dock_api.write_record(built.dock, folder, "ids.json", json.dumps({"inputs": {"run": "cut"}, "outputs": {}}).encode())
-    dock_api.append_record(built.dock, folder, "events.jsonl", b"")
+    dock_api.write_record(built.dock, folder, "events.jsonl", b"")
     return workers
 
 
@@ -261,8 +261,8 @@ elif arguments[0] == "down" and arguments[-1] == "wpt-gone":
     (bin_folder / "sky").chmod(0o755)
     settings = {**os.environ, "PATH": f"{bin_folder}{os.pathsep}{os.environ['PATH']}", "WPT_RENTAL_GPUS": "H100:8",
                 "WPT_WORKER_WAIT": "600", "RUNPOD_API_KEY": "provider-key", "AWS_ACCESS_KEY_ID": "provider-key",
-                "DOCK": "s3://bucket", "DOCK_ACCESS_KEY_ID": "dock-key",
-                "DOCK_SECRET_ACCESS_KEY": "dock-secret", "GITHUB_TOKEN": "x", "WPT_ORDER": "d:s"}
+                "DOCK": "https://dock.example", "DOCK_TOKEN": "dock-secret",
+                "FREIGHT_TOKEN": "freight-secret", "GITHUB_TOKEN": "x", "WPT_ORDER": "d:s"}
     sky = SkyPilot(settings, tmp_path)
     sky.rent("wpt-one", "secret-token-123", True)
     assert sky.address("wpt-one", lambda: None) == Address("34.0.0.9", 30123, pin)
@@ -280,7 +280,7 @@ elif arguments[0] == "down" and arguments[-1] == "wpt-gone":
     # sky gets its own provider keys, the shell's basics and what the workers are given, never the dock's
     for call in seen:
         assert {"PATH", "HOME", "RUNPOD_API_KEY", "AWS_ACCESS_KEY_ID", "WPT_WORKER_WAIT"} <= set(call["names"])
-        assert not ({"DOCK", "DOCK_ACCESS_KEY_ID", "DOCK_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "WPT_ORDER"}
+        assert not ({"DOCK", "DOCK_TOKEN", "FREIGHT_TOKEN", "GITHUB_TOKEN", "WPT_ORDER"}
                     & set(call["names"]))
     assert "--num-nodes" not in launch and not any(argument.startswith("WPT_WORKER_PLACE") for argument in launch)
 

@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt_utils.files import sha256_file
 from wpt_utils.lines import WARNING
 from wpt_worker.compile_cache import key as cache_key

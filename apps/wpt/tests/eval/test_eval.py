@@ -16,7 +16,7 @@ from wpt.eval import BATTERIES, BUILT_IN, built_in_names, held_out, main, probes
 from wpt.eval.probes import openings
 from wpt.eval.probes.families import FAMILIES
 from before_contract import as_texts, as_tokens
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt_telemetry import FLUSH_THREAD
 
 
@@ -98,13 +98,13 @@ def test_a_record_the_dock_refuses_stops_the_evaluation_with_code_3(trained, mon
     assert not (trained.folder / "evals").exists()
 
 
-def test_on_s3_a_result_is_written_only_once_its_record_is_in_the_bucket(trained, s3, tmp_path):
-    # S3 holds record lines back: each file's sha256 must be in the bucket
+def test_a_result_is_written_only_once_its_record_is_on_the_dock(trained, refuse, tmp_path):
+    # record lines are held back: each file's sha256 must be on the dock
     # before the file is written, so a refused send leaves the earlier files
     test = tmp_path / "constant.py"
     test.write_text("from wpt.eval import Result\n\ndef run(context):\n    return Result(data={'x': 1}, text='x is 1')\n")
     before = {path.name: path.read_bytes() for path in trained.folder.iterdir() if path.is_file()}
-    s3.refuse(b'"eval_constant"')
+    refuse(b'"eval_constant"')
     with pytest.raises(SystemExit) as stopped:
         main(["--battery", "pretraining", str(trained.folder), str(test)])
     assert stopped.value.code == 3
@@ -128,10 +128,10 @@ def test_a_send_refused_in_the_background_stops_the_evaluation_before_its_next_r
     # and exit as a record failure (3), not as a stop asked for (130)
     real = dock_api.flush_records
 
-    def refused_in_the_background(dock):
+    def refused_in_the_background(dock, once=False):
         if threading.current_thread().name == FLUSH_THREAD:
             raise OSError(28, "No space left on device")
-        real(dock)
+        real(dock, once)
 
     monkeypatch.setattr(wpt_telemetry, "FLUSH_SECONDS", 0.02)
     monkeypatch.setattr(dock_api, "flush_records", refused_in_the_background)

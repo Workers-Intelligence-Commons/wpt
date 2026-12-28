@@ -4,9 +4,8 @@ a link that calls the manager's answers directly and a local dock."""
 
 import time
 
-import pytest
 
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt.train import compile_cache as manager_side
 from wpt_worker import compile_cache, job
 from wpt_worker.compile_cache import INDUCTOR, TRITON, Cache, key, pack, unpack
@@ -55,13 +54,6 @@ class Run:
             path = self.cache.folders[top] / rest
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-
-
-@pytest.fixture
-def dock(tmp_path):
-    folder = tmp_path / "dock"
-    folder.mkdir()
-    return folder.as_uri()
 
 
 def archives(dock):

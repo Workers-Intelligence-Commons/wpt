@@ -7,9 +7,9 @@ import json
 
 import pytest
 
-from depot import NewText
+from depots import NewText
 from wpt_corpus import corpora
-from wpt.manager import RUN_FILE, main, mount_point, task_images
+from wpt.manager import RUN_FILE, main, task_images
 from wpt.docked import main as dock_command
 from wpt_telemetry import file_hashes
 
@@ -101,14 +101,3 @@ def test_the_manager_reads_its_settings_from_dot_env_when_the_environment_leaves
     with pytest.raises(SystemExit) as refused:
         main([])
     assert refused.value.code == 2 and "no-such-order" in capsys.readouterr().err
-
-
-def test_a_dock_folder_counts_as_mounted_only_under_a_mount_point_other_than_the_root():
-    # /proc/self/mountinfo's fifth field is the mount point, with a space written as \040
-    mountinfo = ("1 0 0:1 / / rw - overlay overlay rw\n"
-                 "2 1 0:2 / /store rw - ext4 /dev/a rw\n"
-                 "3 1 0:3 / /my\\040repo rw - ext4 /dev/b rw\n")
-    assert mount_point("/store/objects", mountinfo) == "/store"
-    assert mount_point("/my repo/store", mountinfo) == "/my repo"
-    assert mount_point("/home/user/dock", mountinfo) == "/"  # in the container's own layer
-    assert mount_point("/storehouse", mountinfo) == "/"

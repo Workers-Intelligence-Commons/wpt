@@ -32,7 +32,7 @@ import io
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from dock import api
+from wpt_services import dock as api
 
 FOLDER = "corpora"
 RECORD = "corpus.json"

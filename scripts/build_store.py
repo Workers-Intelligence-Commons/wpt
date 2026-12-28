@@ -64,7 +64,7 @@ def main():
                         "read instead of searching the dock, which takes minutes, when its id is the model's corpus")
     args = parser.parse_args()
     env()
-    from dock import api as dock_api
+    from wpt_services import dock as dock_api
     from wpt.train import find_corpus, load_data
     from wpt_corpus.files import DockFiles, FileCache, cache_folder
     from wpt_model import ModelConfig, WPT, load_model, load_tokenizer, save_model

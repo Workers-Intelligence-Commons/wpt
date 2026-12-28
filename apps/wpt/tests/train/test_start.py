@@ -10,7 +10,7 @@ import torch
 from safetensors.torch import load_file
 
 import wpt.train
-from depot import NewText
+from depots import NewText
 from wpt.models import keep_model, put_model
 from wpt.train import start as starts
 from wpt.train import main as train

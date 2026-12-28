@@ -29,11 +29,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from dock import api
-from dock.api import MissingFile
+from wpt_services import dock as api
+from wpt_services.errors import MissingFile
 from wpt_utils.lines import ERROR, INFO
 
-from . import END, EVENTS, START
+from . import END, EVENTS, START, NewLines
 
 READERS = 16  # record folders read at once
 LAST = 20  # the last events and errors a summary keeps
@@ -161,11 +161,10 @@ def follow(dock, folder, seconds=FOLLOW_SECONDS, wait=time.sleep):
     """Each line of the run as described gives it, as it reaches the dock,
     from the run's first; it ends once the run's end.json is there and every
     line is read."""
-    cursor = None
+    new = NewLines(dock, folder, EVENTS)
     while True:
         ended = END in api.record_files(dock, folder)
-        data, cursor = api.read_new(dock, folder, EVENTS, cursor)
-        for raw in data.splitlines():
+        for raw in new.read().splitlines():
             try:
                 shown = described(json.loads(raw))
             except ValueError:

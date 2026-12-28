@@ -105,7 +105,7 @@ def remote(error: RemoteError):
     """The exception of this side that a RemoteError stands for: the
     dock's own errors and RecordError as themselves (so a dock call fails
     here as it would on the manager), the rest as the RemoteError."""
-    from dock.api import CorruptFile, MissingFile
+    from wpt_services.errors import CorruptFile, MissingFile
     from wpt_telemetry import RecordError
 
     known = {"MissingFile": MissingFile, "CorruptFile": CorruptFile, "RecordError": RecordError}
@@ -125,7 +125,7 @@ def download(link, offer, target: Path) -> Path:
     """The file the manager offers ({"file": its id, "size", "sha256"}) into
     target, part by part, checked against its sha256 before it takes
     target's name. CorruptFile when it differs."""
-    from dock.api import CorruptFile
+    from wpt_services.errors import CorruptFile
 
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.{os.getpid()}.partial")
@@ -172,8 +172,10 @@ class LinkDock:
     to, as wpt_telemetry.DockRecords answers on the manager. Files by
     their sha256, which only the manager holds and gives part by part; the
     record folder of the run, whose every write goes to the manager's dock
-    before the call returns, and whose lines that dock holds back are sent
-    when flush_records() returns. Copies of files go into folder/files
+    before the call returns, and whose added lines, which the manager holds,
+    are on the dock when flush_records() returns. With once, it returns at
+    once: the manager sends the lines it holds every FLUSH_SECONDS of its
+    own record (wpt_telemetry), and waits for a dock that does not answer. Copies of files go into folder/files
     (path(), until release()), files derived from them into folder/scratch.
     The manager answers only for the files of the run's corpus and
     states, and only for its record folder."""
@@ -209,8 +211,9 @@ class LinkDock:
     def append_record(self, folder, name, data):
         call(self.link, "record.append", data, folder=folder, name=name)
 
-    def flush_records(self):
-        call(self.link, "record.flush")
+    def flush_records(self, once=False):
+        if not once:
+            call(self.link, "record.flush")
 
 
 def main():

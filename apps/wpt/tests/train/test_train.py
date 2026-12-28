@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -17,13 +18,14 @@ from safetensors.torch import load_file
 from wpt_inference import COSTS_FILE, DRAFT, costs_setup, replayed_costs
 from wpt_model import DrafterMismatch, load_drafter, load_model, load_tokenizer, tokenizer_identity, weight_hashes
 import wpt_telemetry
-from dock.api import DockError
-from dock import api as dock_api
+from wpt_services.dock import DockError
+from wpt_services import dock as dock_api
 from wpt_telemetry import FLUSH_THREAD
 from wpt_tokenizer import Tokenizer
 from wpt_utils.device import select_device
 from wpt.eval import open_context
 from wpt.train import InputError, DockCheckpoint, check_record, main
+from wpt.train import remote, unfinished
 from wpt.train.notice import model_notice
 from wpt_training import load_state
 from wpt_utils.lines import bare
@@ -31,6 +33,7 @@ import corpus_marks as corpora
 from wpt_corpus import corpora as readers
 from wpt_corpus.shards import shard_file
 import dock_files
+import services
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -266,7 +269,7 @@ def test_the_model_folder_is_written_from_the_state_the_run_holds_without_fetchi
     # that reuses the step fetches that state once, for the worker, and writes the folder from the same copy
     order = built.order("three", training=one_stage(3))
     fetched = []
-    for name in ("fetch", "fetch_into", "fetch_range", "stream"):
+    for name in ("fetch", "fetch_into"):
         def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
             fetched.append(key)
             return _read(dock, key, *args, **kwargs)
@@ -306,8 +309,8 @@ def test_what_the_model_folder_reads_from_the_dock_is_read_while_the_drafter_tra
     learned = json.loads((tmp_path / "model" / "provenance.json").read_text())["learned"]
     for folder in ("model", "reused"):
         assert (tmp_path / folder / "CREDITS").read_text() == model_notice(built.dock, record, learned)
-        assert (tmp_path / folder / "vocabulary.json").read_bytes() == dock_api.fetch(
-            built.dock, record["tokenizer"]["vocabulary"]["key"])
+        assert (tmp_path / folder / "vocabulary.json").read_bytes() == dock_files.fetch(
+            built.dock, record["tokenizer"]["vocabulary"])
 
 
 @pytest.mark.drafter
@@ -430,10 +433,10 @@ def test_a_send_refused_in_the_background_keeps_the_step_in_the_dock_checkpoint(
     # is not deleted, since its deletion could not be recorded first
     real, now = dock_api.flush_records, tmp_path / "refuse-now"  # the gpu worker's job makes now at update 3
 
-    def refused_in_the_background(dock):
+    def refused_in_the_background(dock, once=False):
         if threading.current_thread().name == FLUSH_THREAD and now.exists():
             raise OSError(28, "No space left on device")
-        real(dock)
+        real(dock, once)
 
     monkeypatch.setattr(wpt_telemetry, "FLUSH_SECONDS", 0.02)
     monkeypatch.setattr(dock_api, "flush_records", refused_in_the_background)
@@ -500,15 +503,14 @@ def test_training_into_a_model_folder_replaces_it_whole_and_only_once_recorded(b
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".model")] == []  # nothing left beside it
 
 
-def test_on_s3_the_model_folder_is_replaced_only_once_its_record_is_in_the_bucket(built, s3, tmp_path):
-    # S3 holds record lines back: the lines naming the new files must be in
-    # the bucket before the earlier folder goes, so a refused send leaves it
+def test_the_model_folder_is_replaced_only_once_its_record_is_on_the_dock(built, refuse, tmp_path):
+    # record lines are held back: the lines naming the new files must be on
+    # the dock before the earlier folder goes, so a refused send leaves it
     # as it was
-    s3.copy(built.dock)
     folder = tmp_path / "model"
     folder.mkdir()
     (folder / "notes.txt").write_text("mine\n")
-    s3.refuse(b'"training.checkpoint_removed"')
+    refuse(b'"training.checkpoint_removed"')
     with pytest.raises(SystemExit) as stopped:
         main(["d:s", built.corpus_id, "--out", "model"])
     assert stopped.value.code == 3
@@ -517,11 +519,13 @@ def test_on_s3_the_model_folder_is_replaced_only_once_its_record_is_in_the_bucke
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".model")] == []
 
 
-def test_on_s3_a_later_run_takes_the_corpus_shards_from_the_machines_cache(built, s3, tmp_path, monkeypatch):
-    # the first run keeps the shards it copies from the bucket in the machine's file cache; a later run on another
+def test_a_later_run_takes_the_corpus_shards_of_a_dock_elsewhere_from_the_machines_cache(built, tmp_path, monkeypatch):
+    # the first run keeps the shards it copies from a dock on another machine in the machine's file cache; a later run on another
     # order of the same corpus takes them from there, each checked against its sha256, and fetches none; with
     # --shard-cache 0 nothing is kept
-    s3.copy(built.dock)
+    monkeypatch.setattr("wpt.train.on_this_machine", lambda dock: False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     record = readers.find(built.dock, built.corpus_id)
     shards = {one["key"] for part in [*record["shards"].values(), (record.get("held_out") or {}).get("shards", [])]
               for one in part}
@@ -572,19 +576,18 @@ def test_every_checkpoint_deleted_from_the_dock_is_named_in_the_record_first(bui
     assert state["key"].startswith("models/fox-1/")  # beside the run's checkpoint record
 
 
-def test_on_s3_a_checkpoint_is_deleted_only_once_its_deletion_is_in_the_bucket(built, s3, tmp_path, monkeypatch):
-    # S3 holds record lines back: a deletion the bucket did not record must
+def test_a_checkpoint_is_deleted_only_once_its_deletion_is_on_the_dock(built, refuse, tmp_path, monkeypatch):
+    # record lines are held back: a deletion the dock did not record must
     # not happen, so the previous checkpoint stays
-    s3.copy(built.dock)
     deleted, real = [], dock_api.delete
     monkeypatch.setattr(dock_api, "delete", lambda dock, key: deleted.append(key) if "/state-" in key else real(dock, key))
     monkeypatch.setenv("WPT_LINK_CHECKPOINTS", "every")
-    s3.refuse(b'"training.checkpoint_deleted"')
+    refuse(b'"training.checkpoint_deleted"')
     with pytest.raises(SystemExit) as stopped:
         main([built.order("three", training=one_stage(3)), built.corpus_id, "--out", "model",
               "--checkpoint-every", "1", "--run", "fox-1"])
     assert stopped.value.code == 3 and deleted == []
-    assert checkpoint(s3.dock, "fox-1") is not None
+    assert checkpoint(built.dock, "fox-1") is not None
 
 
 class Said:
@@ -842,6 +845,80 @@ def test_a_crashed_run_resumes_where_its_checkpoint_left_it(built, tmp_path, mon
     assert not (tmp_path / "resumed" / "checkpoint").exists()
 
 
+def before_the_separation() -> str:
+    """The last commit whose dock and freight were not services of their own."""
+    found = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%H", "--diff-filter=D", "--",
+                            "packages/wic-utils/pyproject.toml"], capture_output=True, text=True, check=True)
+    if not found.stdout.strip():
+        pytest.skip("this checkout's history does not reach the separation")
+    return f"{found.stdout.strip()}^"
+
+
+@pytest.mark.parametrize("where", ["folder", "dock"])
+def test_a_run_the_code_from_before_the_separation_left_goes_on_and_a_later_change_of_the_code_still_ends_one(
+        built, tmp_path, monkeypatch, capsys, where):
+    # a checkpoint names its step with the code that trained it, so moving the services out would end every run
+    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", before_the_separation()], capture_output=True,
+                            text=True, check=True).stdout.strip()
+    options = [*interrupting(built, tmp_path, "if os.environ.get('CRASH'): raise RuntimeError('power cut')"),
+               "--checkpoint-every", "2"]
+    monkeypatch.setenv("WPT_LINK_CHECKPOINTS", "every")
+    main([*options, "--out", "whole"])
+    forget_steps(built.dock)
+    out = ["--out", "resumed", *(["--run", "left"] if where == "dock" else [])]
+
+    def crashed_under(code, steps):
+        with monkeypatch.context() as then:
+            then.setenv("CRASH", "1")
+            then.setattr(wpt_telemetry, "code", lambda: code)
+            then.setattr(remote, "as_left", lambda run, _: (code, run.fingerprints(code, steps(run))))
+            crash(capsys, [*options, *out])
+
+    crashed_under({"commit": commit, "changes": None}, lambda run: unfinished._steps(run.steps, commit))
+    main([*options, *out, "--resume"])
+
+    assert "this run was left by the code" in "".join(capsys.readouterr())
+    whole, resumed = weights(tmp_path / "whole"), weights(tmp_path / "resumed")
+    assert all(torch.equal(whole[k], resumed[k]) for k in whole)
+    [settings] = [event for event in built.records("wpt train")[-1].events if event.get("name") == "training.settings"]
+    assert settings["attributes"]["fingerprints_of"]["commit"] == commit
+
+    forget_steps(built.dock)
+    shutil.rmtree(tmp_path / "resumed")
+    crashed_under({"commit": "0" * 40, "changes": None}, lambda run: None)
+    with pytest.raises(SystemExit) as refused:
+        main([*options, *out, "--resume"])
+    assert refused.value.code != 0
+
+
+def test_a_dock_that_stops_during_a_run_loses_none_of_its_record_lines_nor_checkpoints(built, tmp_path, monkeypatch,
+                                                                                       capsys):
+    # the run trains on while its dock is down: the lines and the checkpoint made then arrive once it answers
+    down, up = tmp_path / "down", tmp_path / "up"
+    options = interrupting(built, tmp_path, f"""import pathlib, time
+            pathlib.Path({str(up)!r}).touch()
+            while not pathlib.Path({str(down)!r}).exists(): time.sleep(0.02)""")
+    monkeypatch.setenv("WPT_LINK_CHECKPOINTS", "every")
+
+    def outage():
+        while not up.exists():
+            time.sleep(0.02)
+        services.stop(built.dock, kill=True)
+        down.touch()  # updates 3 to 5 and the checkpoint after update 4 meet no dock
+        time.sleep(3)
+        services.start_again(built.dock)
+
+    cut = threading.Thread(target=outage)
+    cut.start()
+    main([*options, "--checkpoint-every", "2", "--run", "outlived", "--out", "model"])
+    cut.join()
+
+    [run] = [one for one in built.records("wpt train") if one.start["inputs"]["order"] == options[0]]
+    assert [event["attributes"]["step"] for event in run.events if event.get("name") == "training.step"] == [1, 2, 3, 4, 5]
+    assert run.end["status"] == "succeeded" and (tmp_path / "model" / "model.safetensors").is_file()
+    assert "the dock does not answer" in "".join(capsys.readouterr())
+
+
 def staged(built, tmp_path, crash_at, best=None):
     """The options of a run of two stages on the CPU: updates of 256 tokens over the size's tokens, shared 1 to
     11 (the corpus's 4,608 to 7,680 tokens make 2 updates of the first
@@ -1009,7 +1086,7 @@ def test_the_update_asked_for_is_profiled_into_the_record_and_training_goes_on(b
 
 
 def test_a_dock_that_fails_while_the_last_corpus_is_found_refuses_the_run_in_one_line(built, monkeypatch, capsys):
-    from freight import api
+    from wpt_services import freight as api
 
     def failing(key, dock=None):
         raise DockError("the bucket does not answer")

@@ -9,8 +9,7 @@ from wpt_utils.lines import ERROR
 from wpt.docked import main
 
 
-def test_a_run_s_lines_print_at_the_level_of_its_record(tmp_path, monkeypatch, capsys):
-    dock = (tmp_path / "dock").as_uri()
+def test_a_run_s_lines_print_at_the_level_of_its_record(dock, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DOCK", dock)
     with pytest.raises(ValueError, match="boom"):
         with Telemetry.start(dock, "wpt train", [], "failed", env_file=tmp_path / ".env", environ={},

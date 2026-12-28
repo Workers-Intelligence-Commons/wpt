@@ -25,14 +25,14 @@ import numpy as np
 import pyarrow.parquet as pq
 import pytest
 
-from depot import Declaration, NewText
-from freight import api
-from wpt import resources
+from depots import Declaration, NewText
+from wpt import deliveries, resources
 from wpt.resources import main as build_resources
 from wpt.eval import BUILT_IN, Context
 from wpt_corpus import corpora, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus.parts.shares import LEFT_OUT
+from wpt_services import freight as api
 from wpt_training.plugins import part_view
 from wpt_orders import orders
 from wpt_tokenizer import Tokenizer
@@ -74,7 +74,7 @@ def cut(built, monkeypatch):
         talk([{"role": "user", "content": [{"type": "text", "text": "What is it?"}, quoted]},
               {"role": "assistant", "content": [{"type": "text", "text": "A crow."}]}]),
         NewText(kind="task", content=json.dumps(TASK), licenses=("MIT",), tags=("en",))])
-    key = f"vocabulary-{built.vocabulary}"
+    key = freight_stand_in.elsewhere(built.vocabulary)
     freight_stand_in.deliver(built.dock, key, {"vocabulary.json": built.tokenizer.to_bytes()},
                              {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size})
 
@@ -91,13 +91,9 @@ def short(request: dict) -> dict:
     return {**request, "settings": {**request["settings"], "shard_bytes": SHORT}}
 
 
-def asked(built, tmp_path, request: dict) -> dict:
+def asked(built, freight, request: dict) -> dict:
     """The delivery note of the request, run by the freight, its text files closing every SHORT bytes."""
-    request = short(request)
-    where = {"home": str(tmp_path / "freight"), "depot": built.depot.address, "dock": built.dock}
-    done = api.wait(api.request(request, **where)["id"], home=where["home"])
-    assert done["state"] == "done", done["problem"]
-    return done["answer"]
+    return deliveries.ask(short(request), "corpus", built.dock, freight)
 
 
 def placed(note: dict, path: str) -> dict:
@@ -116,7 +112,7 @@ def items(dock: str, note: dict) -> list[dict]:
             for row in pq.read_table(io.BytesIO(dock_files.fetch(dock, placed(note, path)))).to_pylist()]
 
 
-def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_path):
+def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, freight):
     request = resources.corpus_request(cut.cut_data(), 4.0)
     shares = cut.cut_data()["shares"]
     assert request["settings"]["parts"] == [
@@ -124,7 +120,7 @@ def test_an_order_s_corpus_is_made_of_its_parts_each_in_its_own_files(cut, tmp_p
         # 1,500 tokens at 4 bytes a token and 2 percent more
         {"name": "pretrain", "kinds": ["plain"], "shares": shares, "alpha": 0.7, "bytes": 6120, "tokens": 1500},
         {"name": "finetune", "kinds": ["conversation", "task"], "bytes": None, "tokens": None}]
-    note = asked(cut, tmp_path, request)
+    note = asked(cut, freight, request)
     made, rows = {one["name"]: one for one in note["result"]["parts"]}, items(cut.dock, note)
     assert list(made) == ["held_out", "pretrain", "finetune"]
     for name, part in made.items():
@@ -206,9 +202,9 @@ def test_an_order_s_alpha_reaches_every_part_of_plain_texts_and_changes_the_keys
     assert api.key(resources.vocabulary_request({**data, "alpha": 0.5})) != api.key(resources.vocabulary_request(data))
 
 
-def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_whatever_their_sizes(cut, tmp_path):
-    small = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(roles=["held_out", "pretrain"]), 4.0))
-    large = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=4000, finetune_tokens=100), 4.0))
+def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_whatever_their_sizes(cut, freight):
+    small = asked(cut, freight, resources.corpus_request(cut.cut_data(roles=["held_out", "pretrain"]), 4.0))
+    large = asked(cut, freight, resources.corpus_request(cut.cut_data(total_tokens=4000, finetune_tokens=100), 4.0))
     held = [[(row["id"], row["piece"]) for row in items(cut.dock, note) if row["part"] == "held_out"]
             for note in (small, large)]
     assert held[0] and held[0] == held[1]
@@ -221,7 +217,7 @@ def test_two_corpora_of_one_snapshot_and_shares_hold_the_same_held_out_texts_wha
     assert hashes[0] == hashes[1] != hashes[2]
 
 
-def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path, monkeypatch):
+def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, freight, tmp_path):
     other = Tokenizer.train([f"Geschichte {n}: der schnelle Fuchs springt. ".encode() * 40 for n in range(30)],
                             vocab_size=700)
     spec = importlib.util.spec_from_file_location("bits_per_byte_under_test", BUILT_IN / "bits_per_byte.py")
@@ -233,7 +229,7 @@ def test_bits_per_byte_measures_two_vocabularies_on_the_same_bytes(cut, tmp_path
                  "entropy": np.zeros(len(window) - 1), "top_probability": np.ones(len(window) - 1)}
                 for window in windows]
 
-    note = asked(cut, tmp_path, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
+    note = asked(cut, freight, resources.corpus_request(cut.cut_data(total_tokens=2000), 4.0))
     found = {}
     for name, tokenizer in (("own", cut.tokenizer), ("other", other)):
         model = SimpleNamespace(config=SimpleNamespace(block_size=16, vocab_size=tokenizer.vocab_size),
@@ -308,10 +304,9 @@ def test_the_order_check_refuses_a_held_out_part_in_too_small_a_corpus_where_wpt
 
 
 def test_wpt_build_resources_refuses_a_held_out_part_its_corpus_is_too_small_for_before_any_request(
-        built, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
+        built, freight, monkeypatch, capsys):
     monkeypatch.setattr(roles, "HELD_OUT_MIN_TOKENS", 10**6)  # the order "d" asks for a few thousand tokens
     assert build_resources(["d:s"]) == 1
     said = bare(capsys.readouterr().err)
     assert "too small for a held-out part" in said and 'name the roles without held_out, such as ["pretrain"]' in said
-    assert api.jobs() == []
+    assert api.jobs(freight) == []

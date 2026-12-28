@@ -10,18 +10,22 @@ starts)."""
 import base64
 import hashlib
 import json
+import time
 
 import pyarrow.parquet as pq
 from wpt_corpus.shards import TokenHash, read_shard
 import pytest
 
-from freight import api
-from depot import Declaration, NewText
+import services
+from depots import Declaration, NewText
+from wpt import deliveries, wheels
 from wpt_corpus import jobs
+from wpt_corpus.code import imported
 from wpt_corpus import tokens as tokenized
 from wpt_corpus.code import code
 from wpt_corpus.corpora import rows as corpus_rows
 from corpus_build import build
+from wpt_services import freight as api
 import io
 import dock_files
 
@@ -95,15 +99,12 @@ def request_of(built, name, kinds, shares, size) -> dict:
                          "shard_bytes": SHORT_BYTES}}
 
 
-def asked(built, tmp_path, name, kinds, shares, size) -> dict:
+def asked(built, freight, name, kinds, shares, size) -> dict:
     """The delivery note of the corpus request of that snapshot, kinds, shares and size, run by the freight."""
     request = request_of(built, name, kinds, shares, size)
-    where = {"home": str(tmp_path / "freight"), "depot": built.depot.address, "dock": built.dock}
-    state = api.request(request, **where)
-    done = api.wait(state["id"], home=where["home"])
-    assert done["state"] == "done", done["problem"]
-    assert done["answer"]["key"] == api.key(request)
-    return done["answer"]
+    note = deliveries.ask(request, "corpus", built.dock, freight)
+    assert note["key"] == deliveries.key(request, built.dock)  # the key worked out here is the freight's
+    return note
 
 
 def token_rows(dock, shards, folder) -> str:
@@ -164,14 +165,35 @@ def same(built, record: dict, note: dict, folder):
     ([], []),                                  # every text
     (["plain", "conversation"], [("en", 1.0)]),
 ])
-def test_a_corpus_request_gives_the_token_files_and_rows_depot_build_gives(built, tmp_path, kinds, shares):
+def test_a_corpus_request_gives_the_token_files_and_rows_depot_build_gives(built, freight, tmp_path, kinds, shares):
     name = rich(built)
     record = build(built.depot, built.depot.snapshot(name)["id"], section(built, name, kinds, shares, None),
                    built.dock, built.tokenizer, address=built.depot.name(), shard_tokens=SHORT,
                    log=lambda *_: None)
-    note = asked(built, tmp_path, name, kinds, shares, None)
+    note = asked(built, freight, name, kinds, shares, None)
     assert len(record["shards"]["plain"]) > 1 and len(note["result"]["parts"][0]["files"]["plain"]) > 1
     if not shares:  # every text: the pieces of the long one, every conversation and the task
         assert (record["pieces"], record["conversations"], record["tasks"]["count"]) == (2, 4, 1)
     same(built, record, note, tmp_path)
     assert hashlib.sha256(json.dumps(note["request"], sort_keys=True).encode()).hexdigest()  # the request kept
+
+
+def test_a_corpus_job_whose_freight_is_killed_goes_on_to_the_same_delivery_once_it_starts_again(
+        built, freight, serve_freight, tmp_path):
+    name = rich(built)
+    request = request_of(built, name, [], [("en", 0.7), ("de", 0.3)], None)
+    whole = deliveries.ask(request, "corpus", built.dock, freight)
+    other = services.dock(tmp_path / "other")
+    second = serve_freight(tmp_path / "second", other)
+    sent = {**request, "code": {**request["code"], "packages": wheels.made(imported(request["code"]), other)}}
+    job = api.request(second, sent)["id"]
+    while api.jobs(second)[0]["state"] == "queued":
+        time.sleep(0.05)
+    time.sleep(0.5)
+    services.stop(second, kill=True)
+    services.start_again(second)
+    done = api.wait(second, job)
+    assert done["state"] == "done", done["problem"]
+    again = done["answer"]
+    assert (again["key"], again["id"], again["result"]) == (whole["key"], whole["id"], whole["result"])
+    assert done["restarts"] >= 1, "the job had ended before the freight was killed"

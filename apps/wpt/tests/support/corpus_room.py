@@ -1,7 +1,6 @@
 """The cap the tests' reference build (corpus_build) works under on the
 dock's corpora/: the room it leaves, what it refuses, and the deletion of
-a corpus's files, its record kept and marked. The freight's own cap on
-its deliveries is freight.deliveries.Room.
+a corpus's files, its record kept and marked. 
 
 A cap (Room) bounds the bytes the corpora's files take together, as the
 records give each file's size: past it, a build deletes the corpus
@@ -16,8 +15,8 @@ being built or downloaded; a build that alone needs more than the cap fails
 
 from datetime import UTC, datetime
 
-from dock import api as dock_api
 from corpus_marks import FOLDER, RECORD, files, folder_of
+from wpt_services import dock as dock_api
 
 CAPPED = "the dock's cap needed its room"
 
@@ -96,10 +95,7 @@ class Room:
     def _size(self, one: dict) -> int:
         if "bytes" in one:
             return one["bytes"]
-        try:
-            return dock_api.size(self.dock, one["key"])
-        except Exception:  # a file the dock no longer holds takes no room
-            return 0
+        return sum(held["bytes"] for held in dock_api.find(self.dock, one["key"]) if held["key"] == one["key"])
 
     def _listed(self) -> dict:
         if self._kept is None:

@@ -7,6 +7,7 @@ import subprocess
 import pytest
 import torch
 
+import services
 from wpt.doctor import main
 from wpt_utils.lines import bare
 
@@ -60,13 +61,23 @@ def test_every_gap_is_named_with_its_fix_in_one_pass(clean, built, tmp_path, mon
     assert printed.splitlines()[-1] == "4 thing(s) missing"
 
 
-def test_a_file_dock_whose_folder_does_not_exist_is_missing_and_stays_absent(clean, tmp_path, monkeypatch, capsys):
-    # opening a dock creates its folders: a mistyped path must not read as a healthy, empty dock
-    absent = tmp_path / "typed-wrong" / "dock"
-    monkeypatch.setenv("DOCK", f"file://{absent}")
+def test_a_dock_named_by_its_folder_says_how_to_start_the_service_on_it(clean, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DOCK", (tmp_path / "dock").as_uri())
     with pytest.raises(SystemExit) as gaps:
         main([])
     assert gaps.value.code == 1
     printed = bare(capsys.readouterr().out)
-    assert f"MISSING  dock: {absent} does not exist" in printed and "fix: correct DOCK" in printed
-    assert not absent.parent.exists()
+    assert f"DOCK_STORE={(tmp_path / 'dock').as_uri()}, by `dock serve`" in printed
+    assert "MISSING  dock: DOCK names a folder" in printed
+
+
+def test_a_dock_that_does_not_answer_and_a_missing_token_are_each_named(clean, built, monkeypatch, capsys):
+    monkeypatch.delenv("DOCK_TOKEN")
+    with pytest.raises(SystemExit):
+        main([])
+    assert "MISSING  dock: DOCK_TOKEN is not set" in bare(capsys.readouterr().out)
+    services.stop(built.dock)
+    with pytest.raises(SystemExit):
+        main([])
+    printed = bare(capsys.readouterr().out)
+    assert f"MISSING  dock: the dock at {built.dock}" in printed and "start the dock" in printed

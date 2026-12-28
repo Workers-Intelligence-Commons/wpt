@@ -27,7 +27,7 @@ from wpt_model.notice import CREDITS_NAME
 from wpt_utils.files import sha256_file
 
 from ..models import model_files
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 
 PROVENANCE = "provenance.json"
 VOCABULARIES = (TOKENIZER_NAME, OLD_TOKENIZER_NAME)  # the vocabulary's file, the first the folder holds

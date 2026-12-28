@@ -3,8 +3,8 @@ unless WPT_TEST_GPU asks for it, one PyTorch thread per test process when
 pytest-xdist runs the tests in parallel (ci/tests.py), the `on_the_cpu`
 fixture, whether Docker runs
 on this machine and a Debian-based image the sandbox tests run in, how two
-passes over the same tokens may differ in routing, a dock in the test's
-folder (each test opening its docks anew), and a local OpenTelemetry backend. Test files reach them as
+passes over the same tokens may differ in routing, a dock served for the
+test, which it may write to, every service stopped when the test ends, and a local OpenTelemetry backend. Test files reach them as
 fixtures (they cannot import this file under --import-mode=importlib)."""
 
 import http.server
@@ -15,7 +15,7 @@ import threading
 
 import pytest
 
-from dock import api as dock_api
+import services
 
 NO_GPU = {"CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}  # the settings that hide every GPU from a program
 WITH_GPU = "WPT_TEST_GPU"  # set to 1, a serial run's tests and the programs they start see the machine's GPUs
@@ -42,6 +42,12 @@ elif os.environ.get(WITH_GPU, "") not in ("1", "true", "yes"):
 else:  # a test that names a GPU itself finds it made ready, as the code that chooses one makes it
     from wpt_utils.device import gpu_count
     gpu_count()
+
+
+# what the services the tests start know them by (services.py). A run waits for a dock that stopped answering as
+# long as DOCK_RETRY_SECONDS says, a day by default: a test that stops one starts it again within seconds
+os.environ["DOCK_TOKEN"] = os.environ["FREIGHT_TOKEN"] = services.TOKEN
+os.environ["DOCK_RETRY_SECONDS"] = "60"
 
 
 def pytest_configure(config):
@@ -140,16 +146,16 @@ def routing():
 
 @pytest.fixture
 def dock(tmp_path):
-    """A dock in the test's folder, by its URL."""
-    return (tmp_path / "dock").as_uri()
+    """The address of a dock that keeps its files in the test's folder."""
+    return services.dock(tmp_path / "dock")
 
 
 @pytest.fixture(autouse=True)
-def fresh_docks():
-    """Each test opens its docks anew: dock.api keeps the dock of a URL
-    open for the process, and a test's mock S3 bucket goes with the test."""
+def stopped_services():
+    """Every service the test starts is stopped when it ends."""
+    mark = services.started()
     yield
-    dock_api._forget_opened()
+    services.stop_since(mark)
 
 
 class OtlpBackend:

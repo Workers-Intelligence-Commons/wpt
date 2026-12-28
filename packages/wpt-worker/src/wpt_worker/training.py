@@ -91,7 +91,7 @@ from wpt_inference.drafting import settings as drafter_settings
 from wpt_model import PARTS, WPT, ModelConfig
 from wpt_model.kernels import KernelUnavailable, kernels
 from wpt_model.model import compile_failure, fused_loss_failure
-from dock.api import DockError
+from wpt_services.errors import DockError
 from wpt_corpus.shards import documents, prefix_shards
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry
 from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Interrupted, Limit, Options, PluginError,

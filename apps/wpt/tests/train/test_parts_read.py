@@ -11,8 +11,8 @@ import json
 import pyarrow.parquet as pq
 import pytest
 
-from depot import NewText
-from dock import api as dock_api
+from depots import NewText
+from wpt_services import dock as dock_api
 from wpt.resources import main as build_resources
 from wpt.train import main as train
 from wpt_corpus import roles
@@ -46,15 +46,14 @@ def credited(folder) -> list[str]:
 
 
 @pytest.fixture
-def delivered(built, tmp_path, monkeypatch, capsys):
+def delivered(built, freight, tmp_path, monkeypatch, capsys):
     """resources(name, roles, steps): writes the family name, of one size, of the snapshot "chat" (the 16 stories and two
     conversations tagged answer-as-assistant) with those roles and steps after its read-text step, asks the freight
     for its corpus through `wpt build-resources` and gives its delivery note. The vocabulary is the test one, which
     the dock holds as a delivery made elsewhere; the held-out part is HELD_OUT bytes."""
-    monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
     monkeypatch.setattr(roles, "HELD_OUT_BYTES", HELD_OUT)
     built.snapshot("chat", [NewText(kind="conversation", content=json.dumps(TALK), tags=("answer-as-assistant",))] * 2)
-    freight_stand_in.deliver(built.dock, f"vocabulary-{built.vocabulary}",
+    freight_stand_in.deliver(built.dock, freight_stand_in.elsewhere(built.vocabulary),
                              {"vocabulary.json": built.tokenizer.to_bytes()},
                              {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size})
 
@@ -96,7 +95,7 @@ def test_the_conversation_step_reads_the_fine_tuning_part(built, delivered, tmp_
     note = delivered("talks", ["held_out", "pretrain", "finetune"], chat_step)
     assert [one["name"] for one in parts(note)] == ["held_out", "pretrain", "finetune"]
     fetched = []
-    for name in ("fetch", "fetch_into", "fetch_range", "stream"):
+    for name in ("fetch", "fetch_into"):
         def reading(dock, key, *args, _read=getattr(dock_api, name), **kwargs):
             fetched.append(key)
             return _read(dock, key, *args, **kwargs)
@@ -136,7 +135,7 @@ def test_a_corpus_without_a_held_out_part_validates_on_training_text(built, deli
 @pytest.mark.parametrize("given", [False, True], ids=["by-the-order", "by-its-id"])
 def test_a_corpus_search_lists_the_dock_s_deliveries_once(built, delivered, tmp_path, monkeypatch, given):
     # each listing reads every delivery's note, one request each: the vocabulary's key and the corpus share one
-    from freight import api
+    from wpt_services import freight as api
     from wpt.train import find_corpus, load_data
     note = delivered("whole", ["pretrain"])
     data = load_data("whole:s")

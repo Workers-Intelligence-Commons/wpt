@@ -9,8 +9,8 @@ requires-python = ">=3.14"
 # of wpt build-resources and the deliveries wpt train reads, through freight.api; dock: the dock, through dock.api;
 # wpt-corpus: the programs the freight runs for WPT and their versions, which the delivery keys cover, and the
 # corpora built before the freight; torch comes from the root group that scripts/setup.py picks
-dependencies = ["wpt-tokenizer", "wpt-formats", "wic-dock", "wpt-telemetry", "wpt-model", "wpt-inference", "wpt-training",
-                "wpt-utils", "wpt-orders", "wpt-agent", "wpt-worker", "wic-freight", "wpt-corpus", "numpy>=2"]
+dependencies = ["wpt-tokenizer", "wpt-formats", "wpt-services", "wpt-telemetry", "wpt-model", "wpt-inference", "wpt-training",
+                "wpt-utils", "wpt-orders", "wpt-agent", "wpt-worker", "wpt-corpus", "numpy>=2"]
 
 [project.scripts]
 wpt = "wpt:main"

@@ -15,7 +15,8 @@ from wpt_model.engram import Engram, MemoryHead
 from wpt_model.experts import Experts
 from wpt_model.window_memory import Scorer
 from wpt_orders import Orders, counts, family
-from dock import api
+import services
+from wpt_services import dock as api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import write_shard
 from wpt_telemetry import Telemetry
@@ -276,7 +277,7 @@ def dataset(tmp_path):
     """A dock holding 4 token files of 100 tokens each, token i at place i
     of the corpus's plain text, each file its own text; and the corpus's
     record."""
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     shards = []
     for i in range(4):
         path = tmp_path / f"{i}.parquet"

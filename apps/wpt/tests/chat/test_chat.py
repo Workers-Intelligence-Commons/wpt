@@ -7,8 +7,9 @@ from wpt.chat import main
 import pytest
 import torch
 
+from depots import Declaration, Depot, NewText
 from wpt_inference import COSTS_FILE, costs_file, costs_setup
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 
 from wpt_model import (WPT, Drafter, DrafterConfig, DrafterMismatch, ModelConfig, load_drafter, load_model, save_drafter, save_model,
                        tokenizer_identity, weight_hashes)
@@ -95,11 +96,10 @@ def test_notices_reach_a_pipe_as_utf8(tmp_path):
     assert out.replace(b"\r\n", b"\n") == "Ada Writer \u2192 Fox Stories, \u00e9t\u00e9\n".encode()
 
 
-def test_the_scheduler_s_times_can_be_read_from_a_run_s_record_on_the_same_setup(tmp_path, monkeypatch, capsys):
+def test_the_scheduler_s_times_can_be_read_from_a_run_s_record_on_the_same_setup(dock, tmp_path, monkeypatch, capsys):
     # --scheduler-costs reads a record's
     # times instead of measuring them; another setup is refused
     folder = model_folder(tmp_path / "model")
-    dock = (tmp_path / "dock").as_uri()
     monkeypatch.setenv("DOCK", dock)
     monkeypatch.chdir(tmp_path)
     config = load_model(folder).config
@@ -122,8 +122,6 @@ def test_the_scheduler_s_times_can_be_read_from_a_run_s_record_on_the_same_setup
 
 def test_a_chat_is_a_conversation_in_the_current_shape(tmp_path, monkeypatch):
     # what --chat holds is a chat-format conversation that a depot accepts as an item as it is
-    from depot.kinds import check_content, starting_rows
-
     folder = model_folder(tmp_path / "model")
     typed = iter(["hello", ""])
     monkeypatch.setattr("builtins.input", lambda prompt: next(typed))
@@ -131,8 +129,10 @@ def test_a_chat_is_a_conversation_in_the_current_shape(tmp_path, monkeypatch):
     monkeypatch.setattr("wpt.chat.answer", lambda model, tokenizer, conversation, *rest: (
         asked.append(json.loads(json.dumps(conversation))) or ([{"type": "text", "text": "hi"}], "hi")))
     main([str(folder), "--chat"])
-    [schema] = [row["schema"] for row in starting_rows() if row["id"] == "conversation"]
-    check_content("conversation", schema, json.dumps(asked[0]))
+    depot = Depot.new(tmp_path / "depot", "d")
+    depot.add_license("MIT", "MIT License", "Permission is hereby granted.")
+    depot.add([NewText(kind="conversation", content=json.dumps(asked[0]), licenses=("MIT",))],
+              Declaration("Ada Writer", "ada@example.org", True))
 
 
 def test_the_kernels_named_reach_the_attention_before_the_model_loads_and_one_that_cannot_work_stops_the_command(

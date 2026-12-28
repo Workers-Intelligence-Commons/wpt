@@ -2418,14 +2418,13 @@ version = "0.1.0"
 source = { editable = "apps/wpt" }
 dependencies = [
     { name = "numpy" },
-    { name = "wic-dock" },
-    { name = "wic-freight" },
     { name = "wpt-agent" },
     { name = "wpt-corpus" },
     { name = "wpt-formats" },
     { name = "wpt-inference" },
     { name = "wpt-model" },
     { name = "wpt-orders" },
+    { name = "wpt-services" },
     { name = "wpt-telemetry" },
     { name = "wpt-tokenizer" },
     { name = "wpt-training" },
@@ -2436,14 +2435,13 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=2" },
-    { name = "wic-dock", editable = "packages/dock" },
-    { name = "wic-freight", editable = "packages/freight" },
     { name = "wpt-agent", editable = "packages/wpt-agent" },
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
     { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-inference", editable = "packages/wpt-inference" },
     { name = "wpt-model", editable = "packages/wpt-model" },
     { name = "wpt-orders", editable = "packages/wpt-orders" },
+    { name = "wpt-services", editable = "packages/wpt-services" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
     { name = "wpt-training", editable = "packages/wpt-training" },
@@ -2477,8 +2475,8 @@ source = { editable = "packages/wpt-corpus" }
 dependencies = [
     { name = "numpy" },
     { name = "pyarrow" },
-    { name = "wic-dock" },
     { name = "wpt-formats" },
+    { name = "wpt-services" },
     { name = "wpt-tokenizer" },
     { name = "wpt-utils" },
 ]
@@ -2487,8 +2485,8 @@ dependencies = [
 requires-dist = [
     { name = "numpy", specifier = ">=2" },
     { name = "pyarrow", specifier = ">=21" },
-    { name = "wic-dock", editable = "packages/dock" },
     { name = "wpt-formats", editable = "packages/wpt-formats" },
+    { name = "wpt-services", editable = "packages/wpt-services" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },
 ]
@@ -2592,7 +2590,7 @@ source = { editable = "packages/wpt-telemetry" }
 dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
-    { name = "wic-dock" },
+    { name = "wpt-services" },
     { name = "wpt-utils" },
 ]
 
@@ -2600,7 +2598,7 @@ dependencies = [
 requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30" },
     { name = "opentelemetry-sdk", specifier = ">=1.30" },
-    { name = "wic-dock", editable = "packages/dock" },
+    { name = "wpt-services", editable = "packages/wpt-services" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },
 ]
 
@@ -2614,13 +2612,13 @@ version = "0.1.0"
 source = { editable = "packages/wpt-training" }
 dependencies = [
     { name = "numpy" },
-    { name = "wic-dock" },
     { name = "wpt-agent" },
     { name = "wpt-corpus" },
     { name = "wpt-formats" },
     { name = "wpt-model" },
     { name = "wpt-observe" },
     { name = "wpt-orders" },
+    { name = "wpt-services" },
     { name = "wpt-telemetry" },
     { name = "wpt-tokenizer" },
     { name = "wpt-utils" },
@@ -2629,13 +2627,13 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=2" },
-    { name = "wic-dock", editable = "packages/dock" },
     { name = "wpt-agent", editable = "packages/wpt-agent" },
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
     { name = "wpt-formats", editable = "packages/wpt-formats" },
     { name = "wpt-model", editable = "packages/wpt-model" },
     { name = "wpt-observe", editable = "packages/wpt-observe" },
     { name = "wpt-orders", editable = "packages/wpt-orders" },
+    { name = "wpt-services", editable = "packages/wpt-services" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-tokenizer", editable = "packages/wpt-tokenizer" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },
@@ -2654,11 +2652,11 @@ dependencies = [
     { name = "cryptography" },
     { name = "numpy" },
     { name = "psutil" },
-    { name = "wic-dock" },
     { name = "wpt-corpus" },
     { name = "wpt-inference" },
     { name = "wpt-model" },
     { name = "wpt-observe" },
+    { name = "wpt-services" },
     { name = "wpt-telemetry" },
     { name = "wpt-training" },
     { name = "wpt-utils" },
@@ -2669,11 +2667,11 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46" },
     { name = "numpy", specifier = ">=2" },
     { name = "psutil", specifier = ">=7" },
-    { name = "wic-dock", editable = "packages/dock" },
     { name = "wpt-corpus", editable = "packages/wpt-corpus" },
     { name = "wpt-inference", editable = "packages/wpt-inference" },
     { name = "wpt-model", editable = "packages/wpt-model" },
     { name = "wpt-observe", editable = "packages/wpt-observe" },
+    { name = "wpt-services", editable = "packages/wpt-services" },
     { name = "wpt-telemetry", editable = "packages/wpt-telemetry" },
     { name = "wpt-training", editable = "packages/wpt-training" },
     { name = "wpt-utils", editable = "packages/wpt-utils" },

@@ -47,8 +47,8 @@ from wpt_inference import COSTS_FILE, costs_setup, measure_costs, next_message, 
 from wpt_model import TokenizerMismatch, check_drafter, load_drafter, load_model, load_tokenizer
 from wpt_model.kernels import FORMS, KernelUnavailable, kernels, named_form
 from wpt_model.notice import LICENSE, NOTICE_NAME, OUTPUT_LICENSE, REPOSITORY
-from dock import api as dock_api
-from dock.api import DockError
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError
 from wpt_formats import DEFAULT_EFFORT, level, read, show
 from wpt_tokenizer import Tokenizer
 from wpt_utils.device import describe, select_device
