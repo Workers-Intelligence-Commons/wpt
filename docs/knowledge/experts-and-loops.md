@@ -731,6 +731,70 @@ question; training on this task jumps from chance to exact.
     one seed each. Exception: `brt2` leads `hidden_keys` choice (3.2 of
     17 vs 1.6 for DeltaLoop and 2.1 for HelixLoop) while trailing
     DeltaLoop on greedy written answers (31% vs 50%).
+- **Measured here at 20 tokens per parameter across two seeds (width 256,
+  60M body parameters, windows 128 to 4,096, commit `215a64ef0d`):
+  keeping 26 unlooped layers with 8 Gated DeltaNet layers beats an
+  18-layer looped hybrid (`DeltaLoop` + `HelixLoop Local`), while
+  shrinking a looped core to add a recurrent prelude weakens DeltaLoop,
+  and unnormalized Looped CED and asymmetric Recurloop both lose.**
+  - **26-layer unlooped hybrid vs 18-layer looped hybrid (two seeds
+    each).** Over two seeds (`seed 0` and `seed 1`), the 26-layer
+    unlooped hybrid with 8 Gated DeltaNet layers and In-Place TTT
+    (`256-26l-4k-c20`) beats an 18-layer looped hybrid with 3 Gated
+    DeltaNet layers in the prelude and 7 looped attention/MoE/TTT layers
+    using `DeltaLoop=16` plus `HelixLoop Local`
+    (`256-26l-4k-c20-pocket-loop-deltaloop-helix`) on validation loss
+    (mean 2.3506 vs 2.3633 nats), held-out bits per byte (0.9792 vs
+    0.9850), fixed depot texts (1.3537 vs 1.3613), fixed written texts
+    (1.6577 vs 1.6679), `distant_fact` (11.30 vs 10.65 of 12),
+    `hidden_keys` (2.60 vs 2.00 of 17), and `language_fidelity` (1.15 vs
+    0.95 of 14). The looped hybrid runs 19% faster with 31% fewer stored
+    layers and edges slightly ahead on `said_once_recall` (4.65 vs 4.55)
+    and `contradiction` (3.60 vs 3.45). **measured here**, two seeds
+    each. Single-seed evaluation would have misled: on `seed 0` alone the
+    looped hybrid trailed by only 0.0061 nats and tied on fixed depot
+    texts, before jumping by +0.0207 nats on `seed 1` against +0.0075
+    for the unlooped anchor ([run-to-run-spread.md](run-to-run-spread.md)).
+  - **Shrinking the looped core behind a Gated DeltaNet prelude weakens
+    DeltaLoop.** At the same 20 tokens per parameter and `seed 0`, moving
+    3 layers out of the 12-layer pure-attention looped core
+    (`loopmoe-deltaloop`, 2.3561 val loss, `distant_fact` 11.7 of 12 with
+    91% at level 12) into a 3-layer Gated DeltaNet prelude leaving only 7
+    looped layers (`H1 nu`, `256-26l-4k-c20-pocket-loop-deltaloop`)
+    degrades validation loss by +0.0178 nats (2.3739), held-out by
+    +0.0079 bpb (0.9896 vs 0.9817), fixed depot by +0.0118 bpb (1.3659
+    vs 1.3541), and `distant_fact` to 10.8 of 12 (31% at level 12).
+    Adding `HelixLoop Local` on top of the 7-layer hybrid recovers
+    -0.0210 nats on `seed 0` (2.3529, held-out 0.9802, `said_once_recall`
+    5.0 vs 4.2), but lands at 2.3736 (held-out 0.9897) on `seed 1`, so
+    the net gain of `HelixLoop Local` over `DeltaLoop` alone stays inside
+    the hybrid's inter-seed spread. **measured here**, one seed for
+    `loopmoe-deltaloop` and `H1 nu`, two seeds for `H1 + HelixLoop`.
+    Confound: the 12-layer pure loop and 7-layer hybrid also differ in
+    Gated DeltaNet and In-Place TTT placement.
+  - **Unnormalized Looped CED over Gated DeltaNet layers collapses.**
+    Looping 10 layers that include all 8 Gated DeltaNet layers under a
+    stochastic pass draw of 1 to 7 passes (`loop_draw=[1,1,2,2,2,1,1]`,
+    `loop_tbptt=4`, `loop_last_kv=True`) with no `loop_normed`,
+    `loop_anchor`, or `DeltaLoop` write control diverges immediately
+    (train loss 10.1750, worse than uniform random 9.70, and validation
+    loss 8.3797 at update 768 against 3.7379 for the 26-layer anchor).
+    **measured here**, one run (stopped at update 775). This shows that
+    unbounded stochastic pass depth across recurrent layers breaks
+    optimization without write control or anchoring.
+  - **Asymmetric horizontal feedback (`Recurloop`) loses at iso-FLOPs
+    at 20 tokens per parameter.** On the 26-layer anchor with
+    `feedback_mode="asymmetric"`, `feedback_loss="later"`, and the 7:1
+    periodic schedule (`[2x7, 3]`, 4,344 iso-FLOP updates), validation
+    loss trails the 26-layer anchor by +0.294 nats at the end of stage 1
+    (one sixth of total compute: 3.7593 at update 724 vs 3.4650 at
+    update 1,540) and by about +0.26 nats early in stage 2 (3.5437 at
+    update 768 vs ~3.28), pass 3 adds -0.0001 nats over pass 2 (3.7593
+    vs 3.7594 and 3.5437 vs 3.5438), and activation memory forces 8
+    micro-passes per update, more than doubling wall-clock time per
+    equivalent FLOP. **measured here**, one run (stopped at update 939).
+    Confound: measured at 20 tokens per parameter (1.21B tokens), far
+    below the published 400M / 84B-token (~210 TPP) regime.
 - **Recurrent linear attention inside a looped core degrades exact
   associative recall.** Placing Gated DeltaNet layers inside a shared
   looped core drops 2k Passkey retrieval from 100% to 36-61%, whereas
@@ -1498,22 +1562,78 @@ so it trained and its input did not vary.
   depot 1.3818 ± 0.0318 bpb, fixed written 1.6772 ± 0.0155 bpb (budget
   cap hit near end of probes).
 
+### Measured with WPT at 20 tokens per parameter (Wave 2: full hybrid vs looped hybrid, CED, Recurloop, commit `215a64ef0d`)
+
+- `cobaye:256-26l-4k-c20*` with fused Triton kernels for `DeltaLoop`,
+  `HelixLoop Local`, `DepthMemory`, and `Feedback` (width 256, vocab
+  16,384, windows 128 to 4,096, 1.21B trained tokens over 2 readings of
+  a 605M-token prefix, 9,232 updates unless iso-FLOP adjusted,
+  `WPT_DRAFTER=0`, A100-80GB-SXM, commit `215a64ef0d`; all five full
+  runs finished with zero collapsed attention heads).
+- Full 26-layer unlooped hybrid anchor with 8 Gated DeltaNet layers and
+  In-Place TTT (`256-26l-4k-c20` and `-seed1`, 60.50M body): `seed 0`
+  finished in 14,333 s with final val loss 2.3468, held-out
+  0.9775 ± 0.0197 bpb, fixed depot 1.3528 ± 0.0319 bpb, fixed written
+  1.6559 ± 0.0154 bpb, `distant_fact` 11.7 ± 0.1 of 12 (98%, 81% at
+  level 12, written 100%), `said_once_recall` 4.8 ± 0.4,
+  `contradiction` 3.6 ± 0.2, `hidden_keys` 2.6 ± 0.4 of 17, and
+  `language_fidelity` 1.5 ± 0.2 of 14; `seed 1` finished in 14,338 s
+  with final val loss 2.3543, held-out 0.9808 ± 0.0197 bpb, fixed depot
+  1.3546 ± 0.0320 bpb, fixed written 1.6595 ± 0.0154 bpb, `distant_fact`
+  10.9 ± 0.1 (93%, 31% at level 12, written 88%), `said_once_recall`
+  4.3 ± 0.4, `contradiction` 3.3 ± 0.2, `hidden_keys` 2.6 ± 0.4, and
+  `language_fidelity` 0.8 ± 0.1.
+- 18-layer looped hybrid with 3 Gated DeltaNet prelude layers `[2,3,4]`
+  and 7 looped attention/MoE/TTT layers `6..12` (`loop_from=5`,
+  `loop_layers=7`, `loops=1`, `delta_loop=16`, 52 experts, ~60.5M body):
+  with `HelixLoop Local` (`-pocket-loop-deltaloop-helix` and `-seed1`),
+  `seed 0` finished training in 11,797 s with final val loss 2.3529,
+  held-out 0.9802 ± 0.0200 bpb, fixed depot 1.3530 ± 0.0325 bpb, fixed
+  written 1.6609 ± 0.0156 bpb, `distant_fact` 10.8 ± 0.2 (93%, 44% at
+  level 12, written 75%), `said_once_recall` 5.0 ± 0.4, `contradiction`
+  3.9 ± 0.2, `hidden_keys` 1.9 ± 0.4, and `language_fidelity` 1.3 ± 0.1
+  (budget cap hit 12 s after the last evaluation table); `seed 1`
+  finished in 11,307 s with final val loss 2.3736, held-out
+  0.9897 ± 0.0200 bpb, fixed depot 1.3695 ± 0.0324 bpb, fixed written
+  1.6749 ± 0.0159 bpb, `distant_fact` 10.5 ± 0.2 (90%, 41% at level 12,
+  written 81%), `said_once_recall` 4.3 ± 0.4, `contradiction` 3.3 ± 0.2,
+  `hidden_keys` 2.1 ± 0.4, and `language_fidelity` 0.6 ± 0.1. Without
+  `HelixLoop Local` (`-pocket-loop-deltaloop`, `seed 0`), training
+  finished in 11,357 s with final val loss 2.3739, held-out
+  0.9896 ± 0.0200 bpb, fixed depot 1.3659 ± 0.0323 bpb, fixed written
+  1.6715 ± 0.0157 bpb, `distant_fact` 10.8 ± 0.2 (92%, 31% at level 12,
+  written 88%), `said_once_recall` 4.2 ± 0.4, `contradiction` 3.8 ± 0.2,
+  `hidden_keys` 1.9 ± 0.4, and `language_fidelity` 1.4 ± 0.1.
+- Early-stopped Wave 2 runs (`seed 0`): `256-26l-4k-c20-ced-delta`
+  (`loop_layers=10`, `loop_draw=[1,1,2,2,2,1,1]`, `loop_tbptt=4`,
+  `loop_last_kv=True`, 5,124 iso-FLOP updates) gave train/val loss
+  9.4656 / 7.6763 at update 256, 10.2933 / 8.4576 at 512, and
+  10.1750 / 8.3797 at 768 before graceful stop at update 775.
+  `256-26l-4k-c20-recurloop-flops` (`feedback_mode="asymmetric"`,
+  `feedback_loss="later"`, 4,344 iso-FLOP updates) gave val loss 4.3754
+  at update 256 (passes 1/2/3: 4.3970 / 4.3755 / 4.3754), 3.9123 at 512,
+  3.7593 at stage-1 end update 724 in 4,265 s (passes 3.7690 / 3.7594 /
+  3.7593, vs 3.4650 in 2,373 s for the 26-layer anchor at stage-1 end
+  update 1,540), and 3.5437 at update 768 (passes 3.5551 / 3.5438 /
+  3.5437, 7.0 s/update in stage 2) before graceful stop at update 939.
+
 ## Open
 
-- **Whether DeltaLoop keeps its gain when combined with Gated DeltaNet
-  and In-Place TTT (full pocket backbone), and whether HelixLoop Local
-  adds to DeltaLoop.** Pass-1 measured DeltaLoop on a pure-attention
-  looped MoE; testing DeltaLoop on a looped hybrid (with Gated DeltaNet
-  kept outside the looped core or in the prelude/coda so associative
-  recall does not degrade), testing `DeltaLoop + HelixLoop`, and
-  confirming DeltaLoop on a second seed would settle whether it enters
-  the production pocket architecture.
-- **Looped CED (`loop_draw` + `loop_tbptt=4` + `loop_last_kv`) and
-  Recurloop (`feedback_mode="asymmetric"`, `feedback_loss="later"`).**
-  Neither completed in pass-1 (CED failed config validation with
-  `loop_layers=11`, fixed to `10`; Recurloop hit the 25-minute silence
-  guard during compile-cache download). Both remain open at 20 tokens
-  per parameter.
+- **Pure 12-layer `loopmoe-deltaloop` on a second seed and combined with
+  `HelixLoop Local`.** Shrinking the looped core from 12 pure-attention
+  layers to 7 layers behind a 3-layer Gated DeltaNet prelude degraded
+  both loss (+0.0178 nats on `seed 0`) and distant-fact recall (11.7 to
+  10.8 of 12). Testing `loopmoe-deltaloop` (12 looped layers, no Gated
+  DeltaNet) on `seed 1` and combined with `HelixLoop Local` across two
+  seeds would settle whether a full pure-attention DeltaLoop core beats
+  the 26-layer Gated DeltaNet anchor at equal compute without suffering
+  the 7-layer hybrid's seed spread.
+- **Looped CED with write control (`DeltaLoop`) and anchoring kept
+  outside recurrent layers, and Recurloop at higher tokens per
+  parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and
+  asymmetric Recurloop lost at 20 tokens per parameter; neither settles
+  whether stabilized CED outside recurrent layers or Recurloop at 100+
+  tokens per parameter pays.
 - **Which rule makes the loop trainable on the chaining task.** Of the
   five (read gates, sums read apart by block, normalized messages, the
   gate on the message, the anchor), only the anchor is removed in a

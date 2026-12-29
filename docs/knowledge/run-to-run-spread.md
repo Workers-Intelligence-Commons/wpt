@@ -383,7 +383,19 @@ and which gap between two models one run of each can show.
   decayed passes by 0.0032, against 0.0090 for the standard model, on the
   same windows. A gap of 0.005 between two models there changes sign from
   one seed to another: -0.0047, +0.0011, -0.0064. **published, one
-  source**
+  source**.
+  Contrary to that 191M result, at 60M body parameters and 20 tokens per
+  parameter (width 256, 2 readings of 605M tokens, windows 128 to 4,096),
+  an 18-layer looped hybrid (`DeltaLoop` + `HelixLoop Local` behind a
+  3-layer Gated DeltaNet prelude) moved nearly three times as far between
+  two seeds as the 26-layer unlooped hybrid: 0.0207 against 0.0075 nats
+  in final validation loss, 0.0095 against 0.0033 bits per byte on
+  held-out text, 0.0165 against 0.0018 on fixed depot texts, and 0.0140
+  against 0.0036 on fixed written texts. **measured here**, two seeds of
+  each (`commit 215a64ef0d`). On `seed 0` alone the two architectures sat
+  0.0061 nats apart and tied on fixed depot texts, while the two-seed
+  mean opened to 0.0127 nats in favor of the unlooped hybrid: another
+  case where a single-seed margin under 0.01 nats cannot be trusted.
 - Changing only the initial weights, or only the order of the text, gives
   nearly the whole spread each. **published, one source**, **unchecked**.
   The two sources do not add as independent ones would: their spreads
@@ -639,6 +651,19 @@ from one window to the next, 0.054, against 0.75 for the loss itself;
 (0.75 / 0.054)² = 190. These windows are shorter than the last stage's,
 which is why the loss is higher than the run's own last measure of 2.79.
 
+Two pairs of runs at 60M body parameters, width 256, 20 tokens per
+parameter (1.21B trained tokens over 2 readings of 605M tokens, 9,232
+updates, windows 128 to 4,096, A100-80GB-SXM, commit `215a64ef0d`,
+`WPT_DRAFTER=0`): on the 26-layer unlooped hybrid (`cobaye:256-26l-4k-c20`
+and `-seed1`), `seed 0` and `seed 1` reached final validation loss 2.3468
+and 2.3543, held-out 0.9775 and 0.9808 bpb, fixed depot 1.3528 and 1.3546
+bpb, fixed written 1.6559 and 1.6595 bpb, and `distant_fact` 11.7 and
+10.9 of 12. On the 18-layer looped hybrid (`-pocket-loop-deltaloop-helix`
+and `-seed1`), `seed 0` and `seed 1` reached final validation loss 2.3529
+and 2.3736, held-out 0.9802 and 0.9897 bpb, fixed depot 1.3530 and 1.3695
+bpb, fixed written 1.6609 and 1.6749 bpb, and `distant_fact` 10.8 and
+10.5 of 12.
+
 ### Repeatable runs and seeds under 10M parameters
 
 Pocket's architecture at widths 64, 96 and 128 (2.9M, 5.9M and 9.2M
@@ -831,4 +856,7 @@ leads are runs `0216` and `0220` (four facets), `0221` (memory), `0240`
   one order evaluated with and without the average would say.
 - **Whether a model with loops, or with a lookup table, has the same
   spread** as a plain one under 100M. At 191M, two seeds find a looped
-  model's spread no larger.
+  model's spread no larger; at 60M body parameters here, two seeds show a
+  2.8x wider spread for an 18-layer looped hybrid than for a 26-layer
+  unlooped hybrid (0.0207 vs 0.0075 nats). A third seed of each would
+  bound that ratio.

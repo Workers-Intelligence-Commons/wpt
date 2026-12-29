@@ -733,11 +733,13 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
   change what a layer reads of the layers before it. Whether their gains
   add is an interaction nothing read measures: one order with neither,
   each alone, and both.
-- **Linear Depth Memory (`ldm-delta`) on a second seed and with a fused
-  backward kernel.** Confirm whether its -0.007 nat edge over Full
-  Attention Residuals at 20 tokens per parameter holds past seed noise
-  and extends to long-context recall, and whether a fused Triton
-  unwinding backward removes its ~2x wall-time overhead.
+- **Linear Depth Memory (`ldm-delta`) on a second seed with its fused
+  Triton kernel.** A fused forward and backward Triton kernel
+  (`depth_memory_kernels.py`, commit `215a64ef0d`, FP32/BF16 parity
+  checked on A100-80GB-SXM) is now in place; a full 20-TPP run on two
+  seeds would settle whether its -0.007 nat edge over Full Attention
+  Residuals holds past seed noise and extends to long-context recall, and
+  how much of its ~2x wall-time overhead the fused kernel removes.
 - **Why the gain of removing the token's own value grows with the size**,
   unlike the gains that a fixed factor of parameters gives: nothing in
   this file explains it.
