@@ -87,7 +87,7 @@ def test_a_gpu_worker_that_cannot_be_reached_or_whose_link_breaks_is_lost(built,
 
     import wpt.train
 
-    def broken(*_):
+    def broken(*_, **__):
         raise LinkError("the gpu worker at 127.0.0.1:1: the other side closed the link")
 
     monkeypatch.delenv("WPT_GPU_WORKERS")
@@ -103,7 +103,7 @@ def test_a_training_process_that_crashes_on_one_of_several_gpu_workers_ends_the_
     # it holds, as for a lost worker; on one worker the crash's own exit code stays
     import wpt.train
 
-    monkeypatch.setattr(wpt.train, "run_jobs", lambda *_: 1)
+    monkeypatch.setattr(wpt.train, "run_jobs", lambda *_, **__: 1)
     for count, expected in ((2, wpt.train.CRASHED), (1, 1)):
         with ExitStack() as stack:
             text = " ".join(str(start_worker(stack, tmp_path, f"w{count}-{index}", worker_port()))
