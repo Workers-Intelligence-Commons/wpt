@@ -210,12 +210,14 @@ def test_delta_solve_unit_lower_triton_matches_pytorch_forward_and_backward(chun
     rhs_tri = rhs_ref.detach().clone().requires_grad_(True)
     w = torch.randn(2, 4, 3, chunk, 128, device="cuda", dtype=torch.float32)
 
-    out_ref = torch.linalg.solve_triangular(lower_ref, rhs_ref, upper=False, unitriangular=True)
-    (out_ref * w).sum().backward()
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        out_ref = torch.linalg.solve_triangular(lower_ref, rhs_ref, upper=False, unitriangular=True)
+        (out_ref * w).sum().backward()
 
-    out_tri = solve_unit_lower(lower_tri, rhs_tri)
-    (out_tri * w).sum().backward()
+        out_tri = solve_unit_lower(lower_tri, rhs_tri)
+        (out_tri * w).sum().backward()
 
+    assert out_tri.dtype == torch.float32
     assert torch.allclose(out_tri, out_ref, rtol=1e-4, atol=1e-4)
     assert torch.allclose(rhs_tri.grad, rhs_ref.grad, rtol=1e-4, atol=1e-4)
     assert torch.allclose(lower_tri.grad, lower_ref.grad, rtol=1e-4, atol=1e-4)

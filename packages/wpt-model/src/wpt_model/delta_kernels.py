@@ -222,24 +222,26 @@ class _SolveUnitLower(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, lower, rhs):
-        lower_c = lower.contiguous()
-        rhs_c = rhs.contiguous()
+        lower_c = lower.contiguous().float()
+        rhs_c = rhs.contiguous().float()
         C = lower_c.shape[-1]
         batch = lower_c.numel() // (C * C)
         inv = torch.empty_like(lower_c)
         if batch > 0:
             _invert_unit_lower_64_kernel[(batch,)](lower_c, inv, C=C, num_warps=4, num_stages=1)
-        out = torch.matmul(inv, rhs_c)
+        with torch.autocast(device_type="cuda", enabled=False):
+            out = torch.matmul(inv, rhs_c)
         ctx.save_for_backward(inv, out)
         return out
 
     @staticmethod
     def backward(ctx, d_out):
         inv, out = ctx.saved_tensors
-        d_rhs = torch.matmul(inv.transpose(-1, -2), d_out)
-        d_lower = None
-        if ctx.needs_input_grad[0]:
-            d_lower = -torch.matmul(d_rhs, out.transpose(-1, -2)).tril(-1)
+        with torch.autocast(device_type="cuda", enabled=False):
+            d_rhs = torch.matmul(inv.transpose(-1, -2), d_out.float())
+            d_lower = None
+            if ctx.needs_input_grad[0]:
+                d_lower = -torch.matmul(d_rhs, out.transpose(-1, -2)).tril(-1)
         return d_lower, d_rhs if ctx.needs_input_grad[1] else None
 
 
