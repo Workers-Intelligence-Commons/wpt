@@ -23,6 +23,7 @@ Any other refusal is raised at once, as the error its code names.
 
     patient(seconds, say)           the calls of this process wait that long for a service that stopped answering
     patience()                      how long that is now
+    stop_waiting(), stopped()       nothing waits any more, before the block ends; whether that was asked
     Remote(name, client, refusals, unavailable, wrong_version, passing, patience)
         health()                    (its version, checked; what the service says of itself)
         call(request, read, ...)    what read makes of the answer to a request
@@ -48,7 +49,7 @@ PIECE = 1 << 20  # bytes read or sent at once
 # connecting is quick or fails; an answer to a file of many gigabytes comes once the service has put it in place
 PATIENT = httpx2.Timeout(connect=10, read=600, write=120, pool=None)
 BRISK = httpx2.Timeout(connect=5, read=30, write=30, pool=None)
-LAST = httpx2.Timeout(5, pool=None)  # the one try a call makes once its patience was ended (_Patience.end)
+LAST = httpx2.Timeout(5, pool=None)  # the one try a call makes once nothing waits any more (stop_waiting)
 HEALTH = {"method": "get", "url": "/v1/health"}  # the same in every service
 
 
@@ -81,12 +82,7 @@ class _Patience:
 
     def __init__(self):
         self.seconds, self.over, self.say = 0.0, threading.Event(), lines.say
-        self.began = time.monotonic()
-
-    def end(self):
-        """No call waits any more: those that wait give up, and each later one asks once, briefly, until one of them
-        finds the service silent."""
-        self.over.set()
+        self.began, self.stopped = time.monotonic(), False
 
 
 _now = _Patience()
@@ -107,6 +103,19 @@ def patient(seconds: float, say=None):
     finally:
         _now = before
         mine.over.set()
+
+
+def stop_waiting():
+    """No call of the block of patient() that runs now waits any more: those that wait give up, and each later one
+    asks once, briefly, until one of them finds the service silent. A signal's handler may call it: the event is set
+    by another thread, as the one the signal interrupted may hold its lock."""
+    _now.stopped = True
+    threading.Thread(target=_now.over.set, daemon=True).start()
+
+
+def stopped() -> bool:
+    """Whether stop_waiting() was called in the block of patient() that runs now."""
+    return _now.stopped
 
 
 def patience() -> float:
@@ -174,7 +183,7 @@ class Remote:
         wait = FIRST
         while True:
             patience = _now
-            ended = patience.over.is_set()
+            ended = patience.stopped
             if ended and self._said:
                 raise self.unavailable(f"the {self.name} at {self._http.base_url} does not answer, and nothing waits "
                                        "for it any more")

@@ -18,7 +18,8 @@ A local worker gets this process's environment without DOCK and the
 dock's keys (DOCK_*): a gpu worker never holds them, wherever it
 runs. What the job prints, the manager prints. Ctrl+C or SIGTERM to the
 manager is passed on to the job, which finishes its update, saves, and
-stops; a second one again, which stops it at once. On several workers, a
+stops; a second one again, which stops it at once, and the manager with it
+when its caller asks for that (run_jobs' at_once). On several workers, a
 job that fails or a link that breaks stops the other workers' jobs, which
 would wait for it.
 
@@ -48,6 +49,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from compression import zstd
 from pathlib import Path
 
@@ -60,6 +62,7 @@ from .training import LINK, NCCL, ONE_MACHINE, STOPPED
 
 WORKERS = "WPT_GPU_WORKERS"
 SECRETS = re.compile(r"DOCK\w*")  # what a local worker's environment never holds: the dock and its keys
+LEAVING = 10  # seconds the threads that answer the jobs get to end once the run was stopped at once
 
 
 class NoCheckout(Exception):
@@ -131,14 +134,16 @@ def start_workers(environ=None, log=say) -> list["Worker"]:
     return workers
 
 
-def run_jobs(workers, specs, handlers) -> int:
+def run_jobs(workers, specs, handlers, at_once=None) -> int:
     """Start the job of each spec on its worker and answer their requests
     with handlers(worker) ({kind: handler(header, body)}) until every job
     ends; the exit code of the first that failed, else 0. A job that fails
     stops the others; a link that breaks stops the others, then raises
     LinkError, naming its worker. A stop signal meanwhile is passed on to
     every job, and a job that ends stopped then leaves the others alone: a
-    second stop would end a job at once, while it sends its checkpoint."""
+    second stop would end a job at once, while it sends its checkpoint.
+    at_once: called at the second stop signal, to end whatever the handlers
+    wait for; KeyboardInterrupt then leaves this call."""
     for worker in workers:
         worker.exit = None
         worker.link.handlers.update(handlers(worker))
@@ -169,7 +174,7 @@ def run_jobs(workers, specs, handlers) -> int:
             if other is not worker:
                 other.stop()
 
-    with _Passed(workers) as passed:
+    with _Passed(workers, at_once) as passed:
         if len(workers) == 1:
             serve(workers[0])
         else:
@@ -177,9 +182,15 @@ def run_jobs(workers, specs, handlers) -> int:
                        for index, worker in enumerate(workers)]
             for thread in threads:
                 thread.start()
-            for thread in threads:
-                while thread.is_alive():  # in steps, so a signal reaches this thread's handlers
-                    thread.join(0.2)
+            try:
+                for thread in threads:
+                    while thread.is_alive():  # in steps, so a signal reaches this thread's handlers
+                        thread.join(0.2)
+            except KeyboardInterrupt:  # the threads finish what they answer now: it may keep a job's checkpoint
+                end = time.monotonic() + LEAVING
+                for thread in threads:
+                    thread.join(max(0.0, end - time.monotonic()))
+                raise
     if broken:
         raise broken[0]
     return failed[0] if failed else 0
@@ -380,13 +391,14 @@ class Worker:
 
 class _Passed:
     """While active, a stop signal to the manager is passed on to every
-    worker's job (Worker.stop), each time; signals reach Python's main
-    thread only."""
+    worker's job (Worker.stop), each time; from the second on, at_once,
+    when given, is called too and KeyboardInterrupt raised. Signals reach
+    Python's main thread only."""
 
     NAMES = ("SIGINT", "SIGTERM", "SIGBREAK")
 
-    def __init__(self, workers):
-        self.workers, self.previous, self.asked = workers, {}, False
+    def __init__(self, workers, at_once=None):
+        self.workers, self.at_once, self.previous, self.asked = workers, at_once, {}, False
 
     def __enter__(self):
         if threading.current_thread() is threading.main_thread():
@@ -397,9 +409,12 @@ class _Passed:
         return self
 
     def _stop(self):
-        self.asked = True
+        again, self.asked = self.asked, True
         for worker in self.workers:
             worker.stop()
+        if again and self.at_once is not None:
+            self.at_once()
+            raise KeyboardInterrupt
 
     def __exit__(self, *exc):
         for number, handler in self.previous.items():

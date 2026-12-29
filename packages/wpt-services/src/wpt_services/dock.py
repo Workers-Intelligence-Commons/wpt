@@ -19,7 +19,9 @@ and every file fetched is checked against the sha256 its caller knows it by.
     put_result, get_result                  a result kept under the fingerprint of what made it, and what made it
     write_record, append_record, flush_records, end_records, read_record, read_new, record_files,
     record_folders                          the records of runs
-    patient                                 wpt_services.remote.patient, for a run that must outlive an outage
+    unsent(dock, run)                       the lines of a run's files this process still holds: {file name: how many}
+    patient, patience, stop_waiting, stopped
+                                            those of wpt_services.remote, for a run that must outlive an outage
 
 append_record gathers lines in this process, and flush_records sends them,
 each request under a number of its own, so one that got no answer is sent
@@ -49,14 +51,14 @@ from .peers.dock_client.api.results import get_result as get_result_, put_result
 from .peers.dock_client.api.runs import (append_run_lines, end_run, list_run_files, list_runs, read_run_file,
                                          write_run_file)
 from .peers.dock_client.types import UNSET, File
-from .remote import BRISK, PIECE, Remote, nothing, patience, patient, read_bytes, read_json, whole
+from .remote import BRISK, PIECE, Remote, nothing, patience, patient, read_bytes, read_json, stop_waiting, stopped, whole
 
-__all__ = ["NAME", "CorruptFile", "DockError", "DockSettingError", "DockUnavailable", "DockVersionError",
-           "MissingFile", "MixedRecord", "Unauthorized", "append_record", "as_record_name", "check_name",
-           "content_key", "delete", "end_records", "fetch", "fetch_into", "find", "flush_records", "folders",
-           "get_json", "get_result", "has", "patience", "patient", "put", "put_content", "put_content_from",
-           "put_from", "put_json", "put_result", "read_new", "read_record", "ready", "record_files", "record_folders",
-           "url", "write_record"]
+__all__ = ["CorruptFile", "DockError", "DockSettingError", "DockUnavailable", "DockVersionError", "MissingFile",
+           "MixedRecord", "NAME", "Unauthorized", "append_record", "as_record_name", "check_name", "content_key",
+           "delete", "end_records", "fetch", "fetch_into", "find", "flush_records", "folders", "get_json",
+           "get_result", "has", "patience", "patient", "put", "put_content", "put_content_from", "put_from",
+           "put_json", "put_result", "read_new", "read_record", "ready", "record_files", "record_folders",
+           "stop_waiting", "stopped", "unsent", "url", "write_record"]
 
 PAGE = 10_000  # the files one page of a listing names
 BATCH = 8 << 20  # bytes of lines one request adds, unless one append holds more
@@ -371,6 +373,12 @@ class _Lines:
                 file.sending, file.waiting = b"".join(file.waiting[:taken]), file.waiting[taken:]
             return file.sending
 
+    def held(self, run: str) -> dict[str, int]:
+        with self.lock:
+            counts = {name: sum(part.count(b"\n") for part in [file.sending or b"", *file.waiting])
+                      for (of, name), file in self.files.items() if of == run}
+        return {name: count for name, count in counts.items() if count}
+
     def flush(self, once: bool):
         with self.sender:
             with self.lock:
@@ -403,6 +411,11 @@ def flush_records(dock: str, once: bool = False):
     """Send the lines append_record holds in this process: on the dock when it returns. The lines not sent are kept,
     to be sent again. once: the dock is asked one time even inside patient()."""
     _dock(dock).lines.flush(once)
+
+
+def unsent(dock: str, run: str) -> dict[str, int]:
+    """How many lines of each file of the run's record this process holds that the dock did not say it added."""
+    return _dock(dock).lines.held(run)
 
 
 def end_records(dock: str, run: str):

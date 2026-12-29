@@ -191,6 +191,13 @@ and every file it wrote, one folder over the worker's restarts. When that
 record cannot be written, the run finishes its update unrecorded, saves its
 checkpoint (which the broken record does not name), and stops with code 3.
 
+A dock that stops answering is waited for, DOCK_RETRY_SECONDS from the start
+of its silence (a day by default), while the training goes on. After that,
+or at a second Ctrl+C or SIGTERM, which ends the run at once, the last
+checkpoint the dock did not take is kept in the model folder's checkpoint/,
+from which the same command with --resume and without --run goes on; the
+command says where it is, and how many lines of the run's record are lost.
+
 After the last step, the gpu worker trains the model's drafter for
 speculative decoding against the final weights, the model frozen, with the
 order's `drafter` section (wpt_inference.drafting): its prompts are the beginnings of the plain texts the steps
@@ -264,6 +271,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -303,10 +311,9 @@ from wpt_worker.training import CHECKPOINTS, STEP_ENDS
 from .. import old_deliveries, resources
 from . import start as starts
 from .notice import PLAIN, model_notice, texts, with_start
-from .remote import Training
+from .remote import CHECKPOINT_FOLDER, Training
 
 SIZE_UNITS = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
-CHECKPOINT_FOLDER = "checkpoint"
 POINTS_FOLDER = "points"  # the model folder's points of its steps (--points-every), each a model folder
 LOST = 4  # a gpu worker could not be reached or its link broke: the manager may replace it and resume
 CRASHED = 5  # a training process crashed while the run spans several gpu workers: the manager may resume
@@ -1122,7 +1129,21 @@ def main(argv=None):
                 sys.exit(code)
     except RecordError as error:
         say(f"RecordError: {error}; stopped, nothing more was recorded", ERROR)
-        sys.exit(RECORD_FAILED)
+        _leave(RECORD_FAILED, waiting)
+    except KeyboardInterrupt:
+        say("stopped", ERROR)
+        _leave(STOPPED, waiting)
+
+
+def _leave(code, waiting):
+    """Exit with code. A run stopped at once does not stay for a thread that still copies a file from a dock that
+    does not answer: Python would wait for it."""
+    if waiting.stopped and any(not thread.daemon for thread in threading.enumerate()
+                               if thread is not threading.main_thread()):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    sys.exit(code)
 
 
 def find_start(order, dock, folder=None) -> starts.Start | None:
@@ -1482,13 +1503,15 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     # /tmp in memory) cannot do: they arrive in a folder of work
     answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="link-", dir=work))), Refused,
                        end=functools.partial(end_reads, dock, record, start))
+    code = None
     try:
         with telemetry.span("gpu_worker.checkout", workers=len(workers)):
             for worker in workers:
                 worker.send_checkout(Orders(checkout_root).data_folder(), checkout_root)
         with telemetry.span("gpu_worker.job", checkpoints=mode, workers=len(workers),
                             transport=placed[0]["transport"]), telemetry.relay():
-            code = run_jobs(workers, [{**spec, "machines": where} for where in placed], answers.handlers)
+            code = run_jobs(workers, [{**spec, "machines": where} for where in placed], answers.handlers,
+                            at_once=dock_api.stop_waiting)
         if len(workers) > 1 and code not in (0, REFUSED, RECORD_FAILED, STOPPED):
             code = _crashed(code, len(workers), telemetry)
         if code == 0:
@@ -1496,7 +1519,13 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
                     telemetry, log)
     except LinkError as error:
         code = _lost(error, telemetry)
+    except KeyboardInterrupt:
+        say("stopped at once: what the gpu worker learned since the last checkpoint it sent is lost", WARNING)
+        raise
     finally:
+        if code != 0 and answers.points:
+            say(f"the run stops before it writes its model folder: its {len(answers.points)} points (--points-every) "
+                "are lost", WARNING)
         answers.close()
         shutil.rmtree(answers.files.folder, ignore_errors=True)
         for worker in workers:
@@ -1642,6 +1671,9 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                 f"{staging}; move it to {out} by hand", ERROR)
         else:
             shutil.rmtree(staging, ignore_errors=True)
+            if isinstance(error, (RecordError, DockError, KeyboardInterrupt)):
+                say(f"{out} was not written. The steps' results are on the dock: the same command with --resume writes "
+                    "it from them" + (", and trains its drafter again" if drafter is not None else ""), ERROR)
         raise
     checkpoint.remove()  # a checkpoint left by a step this run reused
     log(f"saved {out} (licenses and the texts it learned from: {out / 'NOTICE'})")

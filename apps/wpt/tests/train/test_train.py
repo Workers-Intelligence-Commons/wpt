@@ -3,7 +3,9 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -917,6 +919,99 @@ def test_a_dock_that_stops_during_a_run_loses_none_of_its_record_lines_nor_check
     assert [event["attributes"]["step"] for event in run.events if event.get("name") == "training.step"] == [1, 2, 3, 4, 5]
     assert run.end["status"] == "succeeded" and (tmp_path / "model" / "model.safetensors").is_file()
     assert "the dock does not answer" in "".join(capsys.readouterr())
+
+
+class Command:
+    """wpt train run as a person runs it, in a process of its own, its lines read as they come."""
+
+    def __init__(self, arguments, folder, **settings):
+        self.process = subprocess.Popen([sys.executable, "-m", "wpt", "train", *arguments], cwd=folder,
+                                        env={**os.environ, **settings}, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, encoding="utf-8", process_group=0)
+        self.lines, self.came = [], threading.Condition()
+        self.reader = threading.Thread(target=self._read)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            with self.came:
+                self.lines.append(line)
+                self.came.notify_all()
+
+    def said(self, text, longest=120):
+        with self.came:
+            assert self.came.wait_for(lambda: any(text in line for line in self.lines), longest), "".join(self.lines)
+
+    def ended(self, longest) -> int:
+        try:
+            return self.process.wait(longest)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.process.pid, signal.SIGKILL)
+            raise AssertionError("it did not end:\n" + "".join(self.lines)) from None
+        finally:
+            self.reader.join(30)
+
+    @property
+    def output(self):
+        return "".join(self.lines)
+
+
+def cut_off(built, tmp_path, gone=lambda dock: services.stop(dock, kill=True), **settings):
+    """(the options of a run whose dock goes for good during update 3, the command that runs it, once the dock is
+    gone)."""
+    up, down = tmp_path / "up", tmp_path / "down"
+    options = interrupting(built, tmp_path, f"""import pathlib, time
+            pathlib.Path({str(up)!r}).touch()
+            while not pathlib.Path({str(down)!r}).exists(): time.sleep(0.02)""")
+    options += ["--checkpoint-every", "2", "--out", "model"]
+    command = Command([*options, *settings.pop("more", [])], tmp_path, **settings)
+    while not up.exists():
+        assert command.process.poll() is None, command.output
+        time.sleep(0.02)
+    gone(built.dock)
+    down.touch()
+    return options, command
+
+
+def goes_on_from_the_kept_checkpoint(built, options, tmp_path, at_least):
+    """The checkpoint kept in the model folder holds at least that update, and --resume makes the model from it."""
+    kept = load_state(tmp_path / "model" / "checkpoint" / "checkpoint.safetensors", only=("step",))
+    assert kept["step"] >= at_least
+    services.stop(built.dock, kill=True)
+    services.start_again(built.dock)
+    main([*options, "--resume"])
+    assert (tmp_path / "model" / "model.safetensors").is_file()
+
+
+@pytest.mark.parametrize("gone, waits", [(lambda dock: services.stop(dock, kill=True), "the dock does not answer"),
+                                         (services.freeze, "update     4")], ids=["stopped", "frozen"])
+def test_a_second_ctrl_c_ends_a_run_whose_dock_is_silent_and_what_did_not_reach_it_is_kept_or_named(
+        built, tmp_path, gone, waits):
+    # frozen: it takes the connections and never answers, so the run is held inside a call rather than between two
+    options, command = cut_off(built, tmp_path, gone, more=["--run", "left"], WPT_LINK_CHECKPOINTS="every",
+                               DOCK_RETRY_SECONDS="3600")
+    command.said(waits)
+    time.sleep(1)
+    command.process.send_signal(signal.SIGINT)
+    time.sleep(1)
+    assert command.process.poll() is None  # one asks the run to stop once everything is on the dock
+    command.process.send_signal(signal.SIGINT)
+    assert command.ended(45) == 3, command.output  # its record is not whole
+    assert "model/checkpoint" in command.output and "without --run" in command.output  # where it is, how to go on
+    assert re.search(r"[1-9]\d* lines of its record", command.output)
+    goes_on_from_the_kept_checkpoint(built, options, tmp_path, 4)
+
+
+@pytest.mark.parametrize("more", [[], ["--run", "left"]], ids=["folder", "dock"])
+def test_a_run_whose_dock_never_comes_back_waits_once_and_leaves_its_last_update_on_this_machine(built, tmp_path, more):
+    options, command = cut_off(built, tmp_path, more=more, DOCK_RETRY_SECONDS="8")
+    command.said("the dock does not answer")
+    began = time.monotonic()
+    assert command.ended(100) == 3, command.output
+    assert time.monotonic() - began < 8 + 30  # the patience once, then the end: never the patience again per call
+    assert re.search(r"[1-9]\d* lines of its record", command.output)
+    assert "model/checkpoint" in command.output
+    goes_on_from_the_kept_checkpoint(built, options, tmp_path, 3)
 
 
 def staged(built, tmp_path, crash_at, best=None):

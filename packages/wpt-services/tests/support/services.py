@@ -7,9 +7,10 @@ caller does. No test imports a module of theirs.
     depot(file)                       the address of the depot of that file (new_depot makes one)
     freight(folder, depot, dock)      the address of a freight whose home is folder, between those two
     folder(address)                   the folder of a dock this process started
-    stop(address), start_again(address)
+    stop(address), start_again(address), freeze(address)
                                       a service stopped as its administrator stops it (killed with kill=True),
-                                      and started again on the same port and the same folder
+                                      started again on the same port and the same folder, or left there, answering
+                                      nothing
     stop_since(mark)                  stop every service started since mark = started()
 
 TOKEN is the token each one knows the tests by. A service still running when
@@ -158,6 +159,11 @@ def printed(address: str) -> list[str]:
 
 def stop(address: str, kill: bool = False):
     _running[address].stop(kill)
+
+
+def freeze(address: str):
+    """The service stays there and answers nothing, until stop(kill=True)."""
+    os.killpg(_running[address].process.pid, signal.SIGSTOP)
 
 
 def start_again(address: str):

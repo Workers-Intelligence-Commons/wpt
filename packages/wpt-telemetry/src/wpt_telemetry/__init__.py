@@ -278,6 +278,9 @@ class DockRecords:
     def end_records(self, folder):
         dock_api.end_records(self.dock, folder)
 
+    def unsent(self, folder) -> dict[str, int]:
+        return dock_api.unsent(self.dock, folder)
+
     def record_reader(self, folder, name) -> "NewLines":
         return NewLines(self.dock, folder, name)
 
@@ -586,7 +589,8 @@ class Telemetry:
         then send what is left to the live backend. When the record broke,
         meanwhile or before (a send in the background), nothing is written
         and RecordError is raised, from error: the command must exit with
-        RECORD_FAILED, whatever else stopped it."""
+        RECORD_FAILED, whatever else stopped it. The process that opened the
+        record first says how many of its lines are lost."""
         if self._closed:
             return
         self._closed = True
@@ -612,8 +616,18 @@ class Telemetry:
                 raise
             if self._live:
                 self._live.close()  # what the interruption cut short
+        finally:
+            if self._owner and self.dock is not None and (self._broken is not None or isinstance(error, RecordError)):
+                self._tell_missing()
         if self._broken is not None and not isinstance(error, RecordError):
             raise RecordError(self._broken) from error
+
+    def _tell_missing(self):
+        """Say what the record of this run lacks on the dock: the lines that never reached it, and how it ended."""
+        lost = self.dock.unsent(self.folder)
+        self._echo(f"{sum(lost.values()):,} lines of its record are not on the dock and are lost with this process"
+                   + (f" ({', '.join(f'{name}: {count:,}' for name, count in sorted(lost.items()))})" if lost else "")
+                   + f"; the record {self.folder} has no {END}, which says how the run ended", ERROR)
 
     # -- inside --------------------------------------------------------------------
 
