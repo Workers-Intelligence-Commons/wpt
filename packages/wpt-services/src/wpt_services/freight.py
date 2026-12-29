@@ -23,6 +23,8 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from wpt_utils.lines import WARNING, say
+
 from . import dock as docks
 from . import settings
 from .errors import (Busy, FreightError, FreightSettingError, FreightUnavailable, FreightVersionError,
@@ -179,8 +181,17 @@ def delivery(key: str, *, dock: str) -> dict | None:
 
 
 def deliveries_on(*, dock: str) -> list[dict]:
-    """The note of every delivery on the dock, the last made first."""
+    """The note of every delivery on the dock, the last made first. One the dock cannot give any more (its bytes
+    changed, or it is larger than the records the dock takes) is left out, and said: the others stay usable."""
+    def note(key: str) -> dict | None:
+        try:
+            return delivery(key, dock=dock)
+        except docks.DockError as error:
+            if error.code not in ("corrupt", "record_too_large"):
+                raise
+            say(f"delivery {key} is left out, its note cannot be read: {error}", WARNING)
+            return None
+
     with ThreadPoolExecutor(READERS) as pool:
-        notes = [note for note in pool.map(lambda one: delivery(one, dock=dock), docks.folders(dock, "deliveries/"))
-                 if note is not None]
-    return sorted(notes, key=lambda note: (note.get("made_at") or "", note["key"]), reverse=True)
+        notes = [one for one in pool.map(note, docks.folders(dock, "deliveries/")) if one is not None]
+    return sorted(notes, key=lambda one: (one.get("made_at") or "", one["key"]), reverse=True)

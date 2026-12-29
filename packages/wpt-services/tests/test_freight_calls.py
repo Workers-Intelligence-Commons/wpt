@@ -5,7 +5,9 @@ import json
 
 import pytest
 
+import services
 from scripted import healthy, problem
+from wpt_services import dock as docks
 from wpt_services import freight as api
 from wpt_services.errors import Busy, FreightError, FreightUnavailable, FreightVersionError, Refused
 
@@ -44,3 +46,12 @@ def test_a_freight_of_another_version_is_refused_and_one_whose_depot_is_says_so(
         api.ready(scripted(lambda method, path: healthy("0.3.0", WORKS)))
     with pytest.raises(FreightUnavailable, match="its depot .*version"):
         api.ready(scripted(lambda method, path: healthy(state={**WORKS, "depot": False})))
+
+
+def test_one_damaged_note_leaves_the_other_deliveries_readable_and_is_said(dock, capsys):
+    for key in ("a", "b"):
+        docks.put_json(dock, f"deliveries/{key}/delivery.json", {"key": key, "made_at": "2026-12-28T00:00:00Z"})
+    note = services.folder(dock) / "deliveries" / "a" / "delivery.json"
+    note.write_text(note.read_text().replace("2026", "2025"))
+    assert [one["key"] for one in api.deliveries_on(dock=dock)] == ["b"]
+    assert "delivery a is left out" in capsys.readouterr().err
