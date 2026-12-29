@@ -369,9 +369,12 @@ class ModelConfig:
                      if not 1 <= n <= self.n_layer]
         problems += [f"delta layer {n} is not a window layer" for n in self.delta_layers
                      if not 1 <= n <= self.n_layer or self.kinds[n - 1] != WINDOW]
-        if self.delta_layers and (self.value_residual or self.loop_kv):
-            problems.append("delta_layers takes neither value_residual nor loop_kv: a Gated DeltaNet has no "
+        if self.delta_layers and self.loop_kv:
+            problems.append("delta_layers cannot be combined with loop_kv: a Gated DeltaNet has no "
                             "window layer's values or keys")
+        if self.value_residual and 1 in self.delta_layers:
+            problems.append("value_residual mixes the first layer's attention values into later attention layers, "
+                            "and layer 1 is in delta_layers")
         problems += self._parallax_problems()
         problems += self._forget_problems()
         problems += [f"loglinear layer {n} is not one of delta_layers: a log-linear layer is a Gated DeltaNet's "

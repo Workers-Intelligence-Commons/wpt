@@ -151,6 +151,21 @@ class Remote:
             parts.append(one)
         return parts
 
+    def suffix_measures(self, windows, starts) -> list[dict]:
+        lengths = [len(window) for window in windows]
+        starts = [max(int(s), 1) for s in starts]
+        body = np.concatenate([np.asarray(window, dtype="<u4") for window in windows]).tobytes() if windows else b""
+        _, found = self.worker.call(self.channel, "model.suffix_measures", body, lengths=lengths, starts=starts)
+        values, pos, parts = np.frombuffer(found, dtype="<f4"), 0, []
+        for length, s in zip(lengths, starts):
+            count, one = max(length - s, 0), {}
+            for name in MEASURES:
+                part = values[pos:pos + count]
+                one[name] = part.astype(np.int32) if name == "rank" else part.astype(np.float32)
+                pos += count
+            parts.append(one)
+        return parts
+
     def health(self, windows) -> dict:
         lengths = [len(window) for window in windows]
         body = np.concatenate([np.asarray(window, dtype="<u4") for window in windows]).tobytes() if windows else b""

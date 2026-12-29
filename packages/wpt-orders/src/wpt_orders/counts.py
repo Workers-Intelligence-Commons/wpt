@@ -259,7 +259,7 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
         count = own + experts(number <= model.get("hash_layers", HASH_LAYERS)) + 2 * norm + 2 * mix + gates
         count += memory(model) if kind != "sparse" else 0
         count += 2 * D * CONV_KERNEL if model.get("canon_layers") else 0  # its two Canon convolutions
-        count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" else 0  # its two weights
+        count += 2 if model.get("value_residual") and number > 1 and kind != "sparse" and number not in model.get("delta_layers", ()) else 0  # its two weights
         if kind == "window" and number not in model.get("delta_layers", ()):  # a window memory's key per slot
             count += model.get("window_memory", 0) * c
         if model.get("loop_own_mix") and _looped(model, number):  # each later pass's own two sums, read by its

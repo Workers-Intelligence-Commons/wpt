@@ -316,7 +316,7 @@ class Layer(nn.Module):
         D = config.d_model
         self.kind = config.kinds[number - 1]
         with drawn_as("attention"):
-            mixes = config.value_residual and number > 1
+            mixes = config.value_residual and number > 1 and number not in config.delta_layers
             if self.kind == EXACT:  # its choice of tokens is made only for the sparse layers that follow it
                 self.attention = ExactAttention(config, chooses=config.kinds[number:number + 1] == (SPARSE,),
                                                 mixes=mixes, number=number, looped=looped)
@@ -1406,6 +1406,15 @@ class WPT(nn.Module):
             weights, shares = (one.reshape(-1).float() for one in mix)
         code = None if code is None else code[:, :len(targets) // code.shape[0]].reshape(len(targets), -1)
         grads, total = torch.is_grad_enabled(), 0
+        if grads and flats[0].is_cuda and self.head.n_facets == 1 and code is None and mix is None and (fused := _fused_mixture()):
+            # reuse head_loss.mixture_loss with uniform log-prior -log(K): exact Polyphase Eq. 5
+            # in one fused Triton pass per chunk with zero checkpoint recomputation
+            facets = torch.stack(flats, dim=1)
+            prior = flats[0].new_full((len(targets), len(flats)), -math.log(len(flats)), dtype=torch.float32)
+            dtype = compute_dtype(flats[0])
+            with torch.autocast("cuda", enabled=False):
+                return fused(facets.to(dtype), prior, targets, self.head.weight,
+                             max(1, CHUNK // len(flats)), self.head.cap, self.head.sigsoftmax)
         for a in range(0, len(targets), MIX_CHUNK):
             b = a + MIX_CHUNK
             args = (self.head, targets[a:b],
@@ -1944,10 +1953,11 @@ class WPT(nn.Module):
                 if self.config.value_residual and number == 1 and not run:  # its attention's values: one product
                     first = layer.attention.v(layer.attention_norm(h))
                 args = (h, canonical, sequence, bridge, handoff)
-                args += () if memory is None and first is None else (memory,)
-                args += () if first is None or number == 1 else (first,)
+                layer_first = None if number in self.config.delta_layers else first
+                args += () if memory is None and layer_first is None else (memory,)
+                args += () if layer_first is None or number == 1 else (layer_first,)
                 if self.config.token_matching:  # the tokens' rows, read by the queries and keys too
-                    args = (h, canonical, sequence, bridge, handoff, memory, None if number == 1 else first,
+                    args = (h, canonical, sequence, bridge, handoff, memory, None if number == 1 else layer_first,
                             embedding)
                 kept = {} if retained is None or layer.kind in (EXACT, SPARSE) else {"retained": retained}
                 uses_delta = delta_cache is not None and getattr(layer.attention, "delta_loop", None) is not None

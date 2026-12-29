@@ -93,6 +93,9 @@ class Served:
     def measures(self, windows: list[list[int]]) -> list[dict]:
         return measures(self.model, windows)
 
+    def suffix_measures(self, windows: list[list[int]], starts: list[int]) -> list[dict]:
+        return suffix_measures(self.model, windows, starts)
+
     def health(self, windows: list[list[int]]) -> dict:
         return inner.health(self.model, windows)
 
@@ -127,14 +130,11 @@ def _written(model, prompts, steps, seeds, temperature, top_k, stops) -> list[li
     device = next(model.parameters()).device
     if not prompts or steps <= 0:
         return [[] for _ in prompts]
-    lengths, width = [len(prompt) for prompt in prompts], max(1, LOSS_CHUNK // len(prompts))
+    lengths, width = [len(prompt) for prompt in prompts], max(1, _eval_chunk(model, device) // len(prompts))
     cache, last = model.new_cache(len(prompts)), None
     for start in range(0, max(lengths), width):
         counts = [min(max(length - start, 0), width) for length in lengths]
-        ids = torch.zeros(len(prompts), max(counts), dtype=torch.long, device=device)
-        for row, (prompt, count) in enumerate(zip(prompts, counts)):
-            if count:
-                ids[row, :count] = torch.tensor(prompt[start:start + count], dtype=torch.long)
+        ids = _pack_rows(prompts, start, counts, device)
         scores, _ = model.extend(ids, cache, counts)
         if last is None:
             last = scores.new_zeros(len(prompts), scores.shape[-1])
@@ -207,21 +207,66 @@ def fitting(run, items: list, rows: int, device) -> list:
     return found
 
 
-LOSS_CHUNK = 4096  # tokens read in one pass, over every row: the scores of one pass are LOSS_CHUNK x vocab_size
+LOSS_CHUNK = 4096  # default/floor tokens read in one pass: scores are chunk x vocab_size
+MAX_EVAL_CHUNK = 65536  # upper bound on CUDA when free VRAM allows larger eval batches
 
 
-def batches(windows: list[list[int]]) -> list[list[int]]:
+def _eval_chunk(model, device) -> int:
+    """Tokens per evaluation pass: LOSS_CHUNK on CPU or when monkeypatched below
+    the default; on CUDA, scaled to at most ~12% of free VRAM for score buffers
+    (rounded to a multiple of LOSS_CHUNK, capped at MAX_EVAL_CHUNK)."""
+    if device.type != "cuda" or LOSS_CHUNK < 4096:
+        return LOSS_CHUNK
+    free, _ = torch.cuda.mem_get_info(device)
+    # float32 scores + log_softmax + intermediates in _figures ~= 16 bytes * vocab per token
+    vocab = max(1, int(model.config.vocab_size))
+    budget = int(free * 0.12 // (16 * vocab))
+    scaled = (budget // LOSS_CHUNK) * LOSS_CHUNK
+    return max(LOSS_CHUNK, min(MAX_EVAL_CHUNK, scaled))
+
+
+def _pack_rows(sequences: list[list[int]], start: int, counts: list[int], device) -> torch.Tensor:
+    """Pack counts[row] tokens from sequences[row][start:] into one (B, max(counts))
+    long tensor on device with a single CPU->GPU transfer."""
+    width = max(counts) if counts else 0
+    buf = np.zeros((len(sequences), width), dtype=np.int64)
+    for row, (seq, count) in enumerate(zip(sequences, counts)):
+        if count:
+            buf[row, :count] = seq[start:start + count]
+    return torch.from_numpy(buf).to(device, non_blocking=device.type == "cuda")
+
+
+def batches(windows: list[list[int]], chunk: int | None = None) -> list[list[int]]:
     """The windows' numbers in batches read together: by length, as many in
     a batch as keep the rows times the longest's tokens read within
-    LOSS_CHUNK; a window longer than that alone."""
+    chunk (LOSS_CHUNK by default); a window longer than that alone."""
+    limit = LOSS_CHUNK if chunk is None else chunk
     found, current = [], []
     for number in sorted(range(len(windows)), key=lambda number: len(windows[number])):
         read = max(len(windows[number]) - 1, 1)  # the longest of the batch so far: they come by length
-        if current and (len(current) + 1) * read > LOSS_CHUNK:
+        if current and (len(current) + 1) * read > limit:
             found.append(current)
             current = []
         current.append(number)
     return found + [current] if current else found
+
+
+def _run_token_batch(model, windows: list[list[int]], batch: list[int], chunk: int, measure, dtype, device):
+    reads = [len(windows[number]) - 1 for number in batch]  # every token but the last is read
+    cache, parts = model.new_cache(len(batch)), [[] for _ in batch]
+    step = max(1, chunk // len(batch))
+    for start in range(0, max(reads, default=0), step):
+        counts = [min(max(read - start, 0), step) for read in reads]
+        if not any(counts):
+            break
+        ids = _pack_rows([windows[number] for number in batch], start, counts, device)
+        scores, _ = model.extend(ids, cache, counts)
+        after_buf = _pack_rows([windows[number] for number in batch], start + 1, counts, device)
+        for row, count in enumerate(counts):
+            if count:
+                parts[row].append(measure(scores[row, :count].float(), after_buf[row, :count]))
+    return [torch.cat(found_parts).cpu().numpy().astype(dtype) if found_parts else np.zeros(0, dtype)
+            for found_parts in parts]
 
 
 @torch.no_grad()
@@ -230,26 +275,17 @@ def each_token(model, windows: list[list[int]], measure, dtype) -> list[np.ndarr
     tokens after the first, from the model's scores read with only the
     window's earlier tokens before it: one fewer than the window, of dtype.
     The windows are read through the model's generation cache, several as the rows of one cache (batches), each row its
-    own number of tokens, at most LOSS_CHUNK tokens over the rows in one
-    pass, a longer window LOSS_CHUNK tokens at a time, so the scores held at
-    once stay LOSS_CHUNK x vocab_size whatever the windows' lengths."""
-    device, found = next(model.parameters()).device, [np.zeros(0, dtype)] * len(windows)
-    for batch in batches(windows):
-        reads = [len(windows[number]) - 1 for number in batch]  # every token but the last is read
-        cache, parts = model.new_cache(len(batch)), [[] for _ in batch]
-        for start in range(0, max(reads), LOSS_CHUNK):
-            counts = [min(max(read - start, 0), LOSS_CHUNK) for read in reads]
-            ids = torch.zeros(len(batch), max(counts), dtype=torch.long, device=device)
-            for row, (number, count) in enumerate(zip(batch, counts)):
-                ids[row, :count] = torch.tensor(windows[number][start:start + count], dtype=torch.long)
-            scores, _ = model.extend(ids, cache, counts)
-            for row, (number, count) in enumerate(zip(batch, counts)):
-                if count:
-                    after = torch.tensor(windows[number][start + 1:start + count + 1], dtype=torch.long, device=device)
-                    parts[row].append(measure(scores[row, :count].float(), after))
-        for number, found_parts in zip(batch, parts):
-            if found_parts:
-                found[number] = torch.cat(found_parts).cpu().numpy().astype(dtype)
+    own number of tokens, at most chunk tokens over the rows in one
+    pass, a longer window chunk tokens at a time, so the scores held at
+    once stay bounded whatever the windows' lengths."""
+    device = next(model.parameters()).device
+    chunk = _eval_chunk(model, device)
+    found = [np.zeros(0, dtype)] * len(windows)
+    for batch in batches(windows, chunk):
+        results = fitting(lambda part: _run_token_batch(model, windows, part, chunk, measure, dtype, device),
+                          batch, len(batch), device)
+        for number, result in zip(batch, results):
+            found[number] = result
     return found
 
 
@@ -282,8 +318,112 @@ def measures(model, windows: list[list[int]]) -> list[dict]:
     """For each window, {name: array} of each figure of MEASURES of each of
     its tokens after the first (each_token): float32, the rank int32."""
     found = each_token(model, windows, _figures, np.float32)
-    return [{name: (one.reshape(-1, len(MEASURES))[:, column].astype(np.int32 if name == "rank" else np.float32))
-             for column, name in enumerate(MEASURES)} for one in found]
+    return [_unpack_measures(one) for one in found]
+
+
+def _unpack_measures(one: np.ndarray) -> dict:
+    shaped = one.reshape(-1, len(MEASURES))
+    return {name: shaped[:, column].astype(np.int32 if name == "rank" else np.float32)
+            for column, name in enumerate(MEASURES)}
+
+
+def _run_prefix_group_batch(model, groups: list[tuple[list[int], list[tuple[int, list[int]]]]], chunk: int, device):
+    """Prefill each group's shared prefix once without computing token figures,
+    then branch via Cache.select to score only each candidate's suffix."""
+    prefixes = [prefix for prefix, _ in groups]
+    p_lens = [len(prefix) for prefix in prefixes]
+    cache = model.new_cache(len(groups))
+    p_step = max(1, chunk // len(groups))
+    for offset in range(0, max(p_lens), p_step):
+        counts = [min(max(length - offset, 0), p_step) for length in p_lens]
+        if not any(counts):
+            break
+        ids = _pack_rows(prefixes, offset, counts, device)
+        model.extend(ids, cache, counts)
+    # Score candidates in sub-batches so expanded KV cache stays bounded
+    results = []
+    cand_groups = [(row, cands) for row, (_, cands) in enumerate(groups)]
+    max_prefix = max(p_lens)
+    cand_limit = max(1, chunk // max(1, max_prefix))
+    start_g = 0
+    while start_g < len(cand_groups):
+        sel_rows, sel_cands = [], []
+        while start_g < len(cand_groups):
+            row, cands = cand_groups[start_g]
+            if sel_cands and len(sel_cands) + len(cands) > max(cand_limit, len(cands)):
+                break
+            sel_rows.extend([row] * len(cands))
+            sel_cands.extend(cands)
+            start_g += 1
+        cand_cache = cache.select(sel_rows)
+        suffixes = [suffix for _, suffix in sel_cands]
+        s_reads = [len(suffix) - 1 for suffix in suffixes]
+        parts = [[] for _ in sel_cands]
+        s_step = max(1, chunk // len(sel_cands))
+        for offset in range(0, max(s_reads, default=0), s_step):
+            counts = [min(max(read - offset, 0), s_step) for read in s_reads]
+            if not any(counts):
+                break
+            ids = _pack_rows(suffixes, offset, counts, device)
+            scores, _ = model.extend(ids, cand_cache, counts)
+            after_buf = _pack_rows(suffixes, offset + 1, counts, device)
+            for row, count in enumerate(counts):
+                if count:
+                    parts[row].append(_figures(scores[row, :count].float(), after_buf[row, :count]))
+        for (orig_idx, _), found_parts in zip(sel_cands, parts):
+            arr = torch.cat(found_parts).cpu().numpy().astype(np.float32) if found_parts else np.zeros((0, len(MEASURES)), np.float32)
+            results.append((orig_idx, arr))
+    return results
+
+
+@torch.no_grad()
+def suffix_measures(model, windows: list[list[int]], starts: list[int]) -> list[dict]:
+    """For each window i and start = starts[i] (>= 1), {name: array} of MEASURES
+    for tokens starting at index start - 1 (predicting window[start:]), identical
+    to measures(model, windows)[i][name][start - 1:]. Windows sharing the same
+    prefix window[:start - 1] prefill that prefix once via Cache.select."""
+    device = next(model.parameters()).device
+    chunk = _eval_chunk(model, device)
+    empty = np.zeros((0, len(MEASURES)), dtype=np.float32)
+    found = [empty] * len(windows)
+
+    plain_indices, plain_windows = [], []
+    grouped: dict[tuple[int, ...], list[tuple[int, list[int]]]] = {}
+    for idx, (window, start) in enumerate(zip(windows, starts)):
+        start = max(int(start), 1)
+        if len(window) <= start:
+            continue
+        p_len = start - 1
+        if p_len == 0:
+            plain_indices.append(idx)
+            plain_windows.append(window)
+        else:
+            key = tuple(window[:p_len])
+            grouped.setdefault(key, []).append((idx, window[p_len:]))
+
+    if plain_windows:
+        for idx, arr in zip(plain_indices, each_token(model, plain_windows, _figures, np.float32)):
+            found[idx] = arr
+
+    if grouped:
+        items = [(list(prefix), cands) for prefix, cands in grouped.items()]
+        items.sort(key=lambda pair: len(pair[0]))
+        g_batches, cur = [], []
+        for item in items:
+            p_len = len(item[0])
+            if cur and (len(cur) + 1) * p_len > chunk:
+                g_batches.append(cur)
+                cur = []
+            cur.append(item)
+        if cur:
+            g_batches.append(cur)
+        for g_batch in g_batches:
+            batch_out = fitting(lambda part: _run_prefix_group_batch(model, part, chunk, device),
+                                g_batch, len(g_batch), device)
+            for orig_idx, arr in batch_out:
+                found[orig_idx] = arr
+
+    return [_unpack_measures(one) for one in found]
 
 
 def run(spec, link, work: Path) -> int:
@@ -334,6 +474,10 @@ def run(spec, link, work: Path) -> int:
         found = measures(model, windows_of(header, body))
         return {}, b"".join(one[name].astype("<f4").tobytes() for one in found for name in MEASURES)
 
+    def suffix_measured(header, body):
+        found = suffix_measures(model, windows_of(header, body), header["starts"])
+        return {}, b"".join(one[name].astype("<f4").tobytes() for one in found for name in MEASURES)
+
     def healthy(header, body):
         return {"health": inner.health(model, windows_of(header, body))}, b""
 
@@ -342,7 +486,8 @@ def run(spec, link, work: Path) -> int:
 
     with writing(model):
         link.handlers.update({"model.written": answer, "model.losses": scored, "model.ranks": ranked,
-                              "model.measures": measured, "model.health": healthy, "eval.end": end})
+                              "model.measures": measured, "model.suffix_measures": suffix_measured,
+                              "model.health": healthy, "eval.end": end})
         call(link, "ready", device=where)
         link.serve(until=done.is_set)
     return 0

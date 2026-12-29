@@ -758,6 +758,18 @@ def test_a_value_residual_with_its_weights_at_one_and_zero_is_the_model_without_
     mixed(ids).float().logsumexp(-1).mean().backward()
     assert all(p.grad is not None and p.grad.abs().sum() > 0 for n, p in mixed.named_parameters() if n.endswith(".mix"))
 
+    # value_residual also works alongside delta_layers when layer 1 is attention: DeltaNet layers skip mixing
+    # while later attention layers still mix layer 1's values
+    hyb = {**config, "window_layers": 3, "delta_layers": [2]}
+    plain_h = WPT(ModelConfig(**hyb)).eval()
+    mixed_h = WPT(ModelConfig(**hyb, value_residual=True)).eval()
+    assert counts.parameters({**hyb, "value_residual": True}, hyb["vocab_size"])[1] == sum(
+        p.numel() for p in mixed_h.parameters())
+    assert "layers.1.attention.mix" not in dict(mixed_h.named_parameters())  # layer 2 (index 1) is GatedDeltaNet
+    assert any(n.endswith(".mix") for n, _ in mixed_h.named_parameters())
+    with pytest.raises(ValueError, match="layer 1 is in delta_layers"):
+        ModelConfig(**{**hyb, "delta_layers": [1], "value_residual": True})
+
 
 def test_canon_layers_start_as_nothing_and_see_no_later_token(few_chosen):
     # each layer's two Canon convolutions start at zero, so the scores are those of the same weights without them; once

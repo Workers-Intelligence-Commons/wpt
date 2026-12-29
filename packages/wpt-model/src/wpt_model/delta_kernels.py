@@ -125,3 +125,125 @@ def states(M, N, S):
     """The states before each chunk of M, N (B, H, n, c, c) and the state
     after the last one, from the state before the first (B, H, c, c)."""
     return _States.apply(M, N, S)
+
+
+@triton.jit
+def _load16(ptr, base, c, row_off, col_off):
+    r = row_off + tl.arange(0, 16)
+    k = col_off + tl.arange(0, 16)
+    mask = (r[:, None] < c) & (k[None, :] < c)
+    return tl.load(ptr + base + r[:, None] * c + k[None, :], mask=mask, other=0.0).to(tl.float32)
+
+
+@triton.jit
+def _store16(ptr, base, c, row_off, col_off, val):
+    r = row_off + tl.arange(0, 16)
+    k = col_off + tl.arange(0, 16)
+    mask = (r[:, None] < c) & (k[None, :] < c)
+    tl.store(ptr + base + r[:, None] * c + k[None, :], val, mask=mask)
+
+
+@triton.jit
+def _inv16(L_ptr, base, c, row_off):
+    """Exact inverse of the 16x16 unit lower-triangular diagonal block (I + L)
+    starting at (row_off, row_off) of a (c, c) matrix."""
+    r = tl.arange(0, 16)
+    k = tl.arange(0, 16)
+    A = tl.where(r[:, None] == k[None, :], 1.0, 0.0).to(tl.float32)
+    for i in range(1, 16):
+        row_idx = row_off + i
+        col_idx = row_off + k
+        mask = (row_idx < c) & (k < i) & (col_idx < c)
+        l_row = tl.load(L_ptr + base + row_idx * c + col_idx, mask=mask, other=0.0).to(tl.float32)
+        update = -tl.sum(l_row[:, None] * A, axis=0)
+        A = tl.where((r[:, None] == i) & (k[None, :] < i), update[None, :], A)
+    return A
+
+
+@triton.jit
+def _invert_unit_lower_64_kernel(L_ptr, A_ptr, C: tl.constexpr):
+    """Invert (I + L) in SRAM for a (C, C) strictly lower-triangular FP32 matrix
+    with 1 <= C <= 64, writing the full (C, C) inverse into A_ptr."""
+    pid = tl.program_id(0).to(tl.int64)
+    base = pid * C * C
+    zeros = tl.zeros([16, 16], tl.float32)
+
+    A00 = _inv16(L_ptr, base, C, 0)
+    _store16(A_ptr, base, C, 0, 0, A00)
+    if C <= 16:
+        return
+
+    A11 = _inv16(L_ptr, base, C, 16)
+    L10 = _load16(L_ptr, base, C, 16, 0)
+    A10 = -tl.dot(A11, tl.dot(L10, A00, input_precision="ieee"), input_precision="ieee")
+    _store16(A_ptr, base, C, 0, 16, zeros)
+    _store16(A_ptr, base, C, 16, 0, A10)
+    _store16(A_ptr, base, C, 16, 16, A11)
+    if C <= 32:
+        return
+
+    A22 = _inv16(L_ptr, base, C, 32)
+    L20 = _load16(L_ptr, base, C, 32, 0)
+    L21 = _load16(L_ptr, base, C, 32, 16)
+    T20 = tl.dot(L20, A00, input_precision="ieee") + tl.dot(L21, A10, input_precision="ieee")
+    T21 = tl.dot(L21, A11, input_precision="ieee")
+    A20 = -tl.dot(A22, T20, input_precision="ieee")
+    A21 = -tl.dot(A22, T21, input_precision="ieee")
+    _store16(A_ptr, base, C, 0, 32, zeros)
+    _store16(A_ptr, base, C, 16, 32, zeros)
+    _store16(A_ptr, base, C, 32, 0, A20)
+    _store16(A_ptr, base, C, 32, 16, A21)
+    _store16(A_ptr, base, C, 32, 32, A22)
+    if C <= 48:
+        return
+
+    A33 = _inv16(L_ptr, base, C, 48)
+    L32 = _load16(L_ptr, base, C, 48, 32)
+    A32 = -tl.dot(A33, tl.dot(L32, A22, input_precision="ieee"), input_precision="ieee")
+    L30 = _load16(L_ptr, base, C, 48, 0)
+    L31 = _load16(L_ptr, base, C, 48, 16)
+    T30 = tl.dot(L30, A00, input_precision="ieee") + tl.dot(L31, A10, input_precision="ieee")
+    T31 = tl.dot(L31, A11, input_precision="ieee")
+    A30 = -(tl.dot(A32, T20, input_precision="ieee") + tl.dot(A33, T30, input_precision="ieee"))
+    A31 = -(tl.dot(A32, T21, input_precision="ieee") + tl.dot(A33, T31, input_precision="ieee"))
+    _store16(A_ptr, base, C, 0, 48, zeros)
+    _store16(A_ptr, base, C, 16, 48, zeros)
+    _store16(A_ptr, base, C, 32, 48, zeros)
+    _store16(A_ptr, base, C, 48, 0, A30)
+    _store16(A_ptr, base, C, 48, 16, A31)
+    _store16(A_ptr, base, C, 48, 32, A32)
+    _store16(A_ptr, base, C, 48, 48, A33)
+
+
+class _SolveUnitLower(torch.autograd.Function):
+    """Solve (I + lower) @ X = rhs for strictly lower-triangular FP32 lower
+    (..., C, C) with C <= 64 using an in-SRAM Triton inverse and batched
+    matmuls in both forward and backward (no cuBLAS strsmBatched)."""
+
+    @staticmethod
+    def forward(ctx, lower, rhs):
+        lower_c = lower.contiguous()
+        rhs_c = rhs.contiguous()
+        C = lower_c.shape[-1]
+        batch = lower_c.numel() // (C * C)
+        inv = torch.empty_like(lower_c)
+        if batch > 0:
+            _invert_unit_lower_64_kernel[(batch,)](lower_c, inv, C=C, num_warps=4, num_stages=1)
+        out = torch.matmul(inv, rhs_c)
+        ctx.save_for_backward(inv, out)
+        return out
+
+    @staticmethod
+    def backward(ctx, d_out):
+        inv, out = ctx.saved_tensors
+        d_rhs = torch.matmul(inv.transpose(-1, -2), d_out)
+        d_lower = None
+        if ctx.needs_input_grad[0]:
+            d_lower = -torch.matmul(d_rhs, out.transpose(-1, -2)).tril(-1)
+        return d_lower, d_rhs if ctx.needs_input_grad[1] else None
+
+
+def solve_unit_lower(lower, rhs):
+    """Solve (I + lower) @ X = rhs where lower is strictly lower-triangular
+    FP32 (..., C, C) with 1 <= C <= 64 on CUDA."""
+    return _SolveUnitLower.apply(lower, rhs)

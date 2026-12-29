@@ -43,6 +43,7 @@ import sys
 import tarfile
 import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from wic_utils.lines import WARNING
@@ -147,13 +148,17 @@ def pack(files: dict[str, Path], target: Path):
             archive.addfile(info, io.BytesIO(data))
 
 
+UNPACK_WORKERS = 8  # threads unpacking downloaded archives concurrently
+
+
 def unpack(archive_path: Path, folders: dict[str, Path]) -> int:
     """The files of an archive that the folders lack, each written whole
     before it takes its name; a file already there stays as it is. How
     many were added. Members outside the folders, or not plain files, are
     left out. tarfile.TarError or OSError when the archive is damaged:
     the files written before stay, each whole."""
-    added = 0
+    added, seen_dirs = 0, set()
+    suffix = f".{os.getpid()}.{threading.get_ident()}.partial"
     with tarfile.open(archive_path, "r:") as archive:
         for member in archive:
             top, _, rest = member.name.partition("/")
@@ -164,11 +169,14 @@ def unpack(archive_path: Path, folders: dict[str, Path]) -> int:
             target = folders[top].joinpath(*parts)
             if target.exists():
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            partial = target.with_name(f".{target.name}.{os.getpid()}.partial")
+            parent = target.parent
+            if parent not in seen_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                seen_dirs.add(parent)
+            partial = target.with_name(f".{target.name}{suffix}")
             source = archive.extractfile(member)
             with open(partial, "wb") as out:
-                shutil.copyfileobj(source, out)
+                out.write(source.read())
             if member.mode & 0o100:
                 partial.chmod(0o755)
             os.replace(partial, target)
@@ -217,23 +225,53 @@ class Cache:
             added, started, last_log = 0, time.monotonic(), time.monotonic()
             offers = header["archives"]
             pending = [offer for offer in offers if offer["sha256"] not in known]
-            for index, offer in enumerate(pending, 1):
-                path = incoming / f"{offer['sha256']}.tar"
+            done_count = 0
+
+            def _extract(sha: str, path: Path) -> tuple[str, int]:
                 try:
-                    download(link, offer, path)
-                    added += unpack(path, cache.folders)
-                    with open(unpacked, "a", encoding="utf-8", newline="\n") as record:
-                        record.write(offer["sha256"] + "\n")
-                except Exception as error:  # a damaged archive: the files it could not give are compiled
-                    log(f"compile cache: an archive of {cache.key} could not be read ({type(error).__name__}: "
-                        f"{error}); what it lacks is compiled", WARNING)
+                    return sha, unpack(path, cache.folders)
                 finally:
                     path.unlink(missing_ok=True)
+
+            def _collect(completed):
+                nonlocal added, done_count, last_log
+                for fut in completed:
+                    sha = in_flight.pop(fut)
+                    try:
+                        _, count = fut.result()
+                        added += count
+                        with open(unpacked, "a", encoding="utf-8", newline="\n") as record:
+                            record.write(sha + "\n")
+                    except Exception as error:
+                        log(f"compile cache: an archive of {cache.key} could not be read ({type(error).__name__}: "
+                            f"{error}); what it lacks is compiled", WARNING)
+                    done_count += 1
                 now = time.monotonic()
-                if index < len(pending) and now - last_log >= 60.0:
-                    log(f"compile cache: {index} of {len(pending)} archives unpacked ({added:,} files) after "
+                if done_count < len(pending) and now - last_log >= 60.0:
+                    log(f"compile cache: {done_count} of {len(pending)} archives unpacked ({added:,} files) after "
                         f"{now - started:.0f} s")
                     last_log = now
+
+            workers = min(UNPACK_WORKERS, max(1, len(pending)))
+            in_flight = {}
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="wpt-unpack") as pool:
+                for offer in pending:
+                    while len(in_flight) >= workers * 2:
+                        finished, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                        _collect(finished)
+                    path = incoming / f"{offer['sha256']}.tar"
+                    try:
+                        download(link, offer, path)
+                    except Exception as error:
+                        path.unlink(missing_ok=True)
+                        log(f"compile cache: an archive of {cache.key} could not be read ({type(error).__name__}: "
+                            f"{error}); what it lacks is compiled", WARNING)
+                        done_count += 1
+                        continue
+                    in_flight[pool.submit(_extract, offer["sha256"], path)] = offer["sha256"]
+                while in_flight:
+                    finished, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                    _collect(finished)
             shutil.rmtree(incoming, ignore_errors=True)
             if offers:
                 log(f"compile cache: {added:,} files from the dock's {cache.key} ({len(offers)} "

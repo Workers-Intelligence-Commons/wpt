@@ -755,23 +755,25 @@ question; training on this task jumps from chance to exact.
     looped hybrid trailed by only 0.0061 nats and tied on fixed depot
     texts, before jumping by +0.0207 nats on `seed 1` against +0.0075
     for the unlooped anchor ([run-to-run-spread.md](run-to-run-spread.md)).
-  - **Shrinking the looped core behind a Gated DeltaNet prelude weakens
-    DeltaLoop.** At the same 20 tokens per parameter and `seed 0`, moving
-    3 layers out of the 12-layer pure-attention looped core
-    (`loopmoe-deltaloop`, 2.3561 val loss, `distant_fact` 11.7 of 12 with
-    91% at level 12) into a 3-layer Gated DeltaNet prelude leaving only 7
-    looped layers (`H1 nu`, `256-26l-4k-c20-pocket-loop-deltaloop`)
-    degrades validation loss by +0.0178 nats (2.3739), held-out by
-    +0.0079 bpb (0.9896 vs 0.9817), fixed depot by +0.0118 bpb (1.3659
-    vs 1.3541), and `distant_fact` to 10.8 of 12 (31% at level 12).
-    Adding `HelixLoop Local` on top of the 7-layer hybrid recovers
-    -0.0210 nats on `seed 0` (2.3529, held-out 0.9802, `said_once_recall`
-    5.0 vs 4.2), but lands at 2.3736 (held-out 0.9897) on `seed 1`, so
-    the net gain of `HelixLoop Local` over `DeltaLoop` alone stays inside
-    the hybrid's inter-seed spread. **measured here**, one seed for
-    `loopmoe-deltaloop` and `H1 nu`, two seeds for `H1 + HelixLoop`.
-    Confound: the 12-layer pure loop and 7-layer hybrid also differ in
-    Gated DeltaNet and In-Place TTT placement.
+  - **Shrinking and shifting the looped core behind a Gated DeltaNet
+    prelude weakens DeltaLoop.** At the same 20 tokens per parameter,
+    moving from the 8-layer pure-attention looped core starting at layer
+    2 (`loopmoe-deltaloop`, `loop_from=1`, `loop_layers=8`, no Gated
+    DeltaNet or TTT: 2.3561 val loss, `distant_fact` 11.7 of 12 with 91%
+    at level 12, `seed 195936478`) to a 3-layer Gated DeltaNet prelude
+    followed by a 7-layer looped core (`H1 nu`, `loop_from=5`,
+    `loop_layers=7`, `ttt=True`, `seed 0`) degrades validation loss by
+    +0.0178 nats (2.3739), held-out by +0.0079 bpb (0.9896 vs 0.9817),
+    fixed depot by +0.0118 bpb (1.3659 vs 1.3541), and `distant_fact` to
+    10.8 of 12 (31% at level 12). Adding `HelixLoop Local` on top of the
+    7-layer hybrid recovers -0.0210 nats on `seed 0` (2.3529, held-out
+    0.9802, `said_once_recall` 5.0 vs 4.2), but lands at 2.3736
+    (held-out 0.9897) on `seed 1`, so the net gain of `HelixLoop Local`
+    over `DeltaLoop` alone stays inside the hybrid's inter-seed spread.
+    **measured here**, one seed for `loopmoe-deltaloop` and `H1 nu`, two
+    seeds for `H1 + HelixLoop`. Confound: the two layouts also differ in
+    Gated DeltaNet, In-Place TTT, `loop_from` (1 vs 5), and single-seed
+    draw (`195936478` vs `0`).
   - **Unnormalized Looped CED over Gated DeltaNet layers collapses.**
     Looping 10 layers that include all 8 Gated DeltaNet layers under a
     stochastic pass draw of 1 to 7 passes (`loop_draw=[1,1,2,2,2,1,1]`,
@@ -1619,15 +1621,16 @@ so it trained and its input did not vary.
 
 ## Open
 
-- **Pure 12-layer `loopmoe-deltaloop` on a second seed and combined with
-  `HelixLoop Local`.** Shrinking the looped core from 12 pure-attention
-  layers to 7 layers behind a 3-layer Gated DeltaNet prelude degraded
-  both loss (+0.0178 nats on `seed 0`) and distant-fact recall (11.7 to
-  10.8 of 12). Testing `loopmoe-deltaloop` (12 looped layers, no Gated
-  DeltaNet) on `seed 1` and combined with `HelixLoop Local` across two
-  seeds would settle whether a full pure-attention DeltaLoop core beats
-  the 26-layer Gated DeltaNet anchor at equal compute without suffering
-  the 7-layer hybrid's seed spread.
+- **Pure 8-layer `loopmoe-deltaloop` (`loop_from=1`, `loop_layers=8`) on
+  a second seed and combined with `HelixLoop Local` or `loop_mixture=2`.**
+  Shifting the loop behind a 3-layer Gated DeltaNet prelude (`H1`,
+  `loop_from=5`, `loop_layers=7`) degraded both loss (+0.0178 nats) and
+  distant-fact recall (11.7 to 10.8 of 12). Testing `loopmoe-deltaloop`
+  (8 looped pure-attention layers, no Gated DeltaNet) on `seed 1` and
+  combined with `HelixLoop Local` or sequential probability mixture loss
+  (`loop_mixture=2`) across two seeds would settle whether a pure
+  DeltaLoop core beats the 26-layer Gated DeltaNet anchor at equal
+  compute without suffering the 7-layer hybrid's seed spread.
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and

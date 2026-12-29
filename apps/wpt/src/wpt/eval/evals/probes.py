@@ -118,7 +118,7 @@ from dataclasses import replace
 from wpt_inference import TEMPERATURE, TOP_K
 from wpt_tokenizer import Tokenizer
 from wpt.eval import Result
-from wpt.eval.held_out import in_calls
+from wpt.eval.held_out import CALL_TOKENS, in_calls
 from wpt.eval.probes import CHOICE, CONFIDENCE, PAIR, check, encoded, guess, items, judged, windows
 from wpt.eval.probes.families import FAMILIES
 from wpt.eval.scores import from_values, level_reached, uniform_choice
@@ -135,16 +135,55 @@ SEED = 0
 VARIANTS = {"newline": lambda prompt: "\n" + prompt, "lowercase": lambda prompt: prompt[:1].lower() + prompt[1:]}
 
 
+def _suffix_in_calls(call, cuts: list[list[tuple[list[int], int]]], progress) -> list[dict]:
+    """Send probe items' candidate windows in calls bounded by CALL_TOKENS of
+    unique prefix plus suffix tokens, keeping all candidates of each item in
+    the same call so the worker prefills every shared prefix once."""
+    found, batch_w, batch_s, batch_tokens, seen = [], [], [], 0, set()
+    for cut in cuts:
+        item_cost = 0
+        for window, start in cut:
+            p_len = max(start - 1, 0)
+            key = tuple(window[:p_len]) if p_len > 0 else None
+            if key is not None and key not in seen:
+                item_cost += p_len
+            item_cost += max(len(window) - p_len, 0)
+        if batch_w and batch_tokens + item_cost > CALL_TOKENS:
+            found += call(batch_w, batch_s)
+            progress.add(len(batch_w))
+            batch_w, batch_s, batch_tokens, seen = [], [], 0, set()
+        for window, start in cut:
+            p_len = max(start - 1, 0)
+            key = tuple(window[:p_len]) if p_len > 0 else None
+            if key is not None and key not in seen:
+                seen.add(key)
+                batch_tokens += p_len
+            batch_tokens += max(len(window) - p_len, 0)
+            batch_w.append(window)
+            batch_s.append(start)
+    if batch_w:
+        found += call(batch_w, batch_s)
+        progress.add(len(batch_w))
+    return found
+
+
 def measured(context, found: list) -> list[dict]:
     """judged() of every item of found, its windows sent together, with what a model that learned nothing gives
     on it (wpt.eval.scores.uniform_choice)."""
-    spans, every = [], []
+    spans, cuts, every = [], [], []
     for item in found:
         cut = windows(context.tokenizer, item)
         spans.append((len(every), cut))
+        cuts.append(cut)
         every += [window for window, _ in cut]
-    figures = in_calls(context.model.measures, every, progress=Progress(context, "reading windows", len(every)))
     size = math.log(context.model.config.vocab_size)
+    if hasattr(context.model, "suffix_measures"):
+        figures = _suffix_in_calls(context.model.suffix_measures, cuts,
+                                   progress=Progress(context, "reading windows", len(every)))
+        return [{**judged(item, [(1, figures[first + number]) for number in range(len(cut))]),
+                 **chance_of(item, [len(window) - start for window, start in cut], size)}
+                for item, (first, cut) in zip(found, spans)]
+    figures = in_calls(context.model.measures, every, progress=Progress(context, "reading windows", len(every)))
     return [{**judged(item, [(start, figures[first + number]) for number, (_, start) in enumerate(cut)]),
              **chance_of(item, [len(window) - start for window, start in cut], size)}
             for item, (first, cut) in zip(found, spans)]

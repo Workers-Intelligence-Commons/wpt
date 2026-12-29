@@ -149,7 +149,16 @@ def delta_chunks(q, k, v, b, g, S):
     strictly = torch.ones(C, C, dtype=torch.bool, device=q.device).tril(-1)
     lower = (kb @ k.transpose(-1, -2) * decay).masked_fill(~strictly, 0)  # strictly below the diagonal
     rhs = torch.cat([v * b[..., None], kb * g.exp()[..., None]], -1)  # (B, H, n, C, 2c)
-    solved = torch.linalg.solve_triangular(lower, rhs, upper=False, unitriangular=True)
+    solved = None
+    if lower.is_cuda and lower.dtype == torch.float32 and 1 <= C <= 64:
+        try:
+            from .delta_kernels import solve_unit_lower as _solve_unit_lower
+        except ImportError:
+            _solve_unit_lower = None
+        if _solve_unit_lower is not None:
+            solved = _solve_unit_lower(lower, rhs)
+    if solved is None:
+        solved = torch.linalg.solve_triangular(lower, rhs, upper=False, unitriangular=True)
     u, w = solved[..., :q.shape[-1]], solved[..., q.shape[-1]:]
     inner = (q @ k.transpose(-1, -2) * decay).masked_fill(~below, 0)
     outputs, S = _across_chunks(q, k, g, u, w, inner, S)

@@ -197,3 +197,43 @@ def test_a_model_recorded_at_4_bits_is_measured_with_its_weights_at_4_bits(train
         [far] = remote.losses(windows)
     np.testing.assert_allclose(far, coarse.losses(windows)[0], rtol=1e-6)
     assert not np.allclose(far, full.losses(windows)[0])
+
+
+def test_suffix_measures_matches_full_measures_with_shared_prefixes_and_remote(trained, monkeypatch):
+    # shared-prefix suffix scoring (local and over the worker link) matches full measures sliced at [start - 1:]
+    monkeypatch.setattr(evaluation, "LOSS_CHUNK", 24)
+    model = load_model(trained.folder)
+    gen = torch.Generator().manual_seed(7)
+    vocab = model.config.vocab_size
+    p_short = [END] + torch.randint(vocab, (9,), generator=gen).tolist()
+    p_long = [END] + torch.randint(vocab, (45,), generator=gen).tolist()
+    windows = [
+        p_short + [3, 4],
+        p_short + [5, 6, 7],
+        p_long + [8, 9],
+        p_long + [10, 11, 12, 13],
+        [END, 2, 3, 4, 5],  # start == 1 (pair-like, no prefix)
+        [END, 6],  # empty suffix when start == 2
+    ]
+    starts = [len(p_short), len(p_short), len(p_long), len(p_long), 1, 2]
+    full = evaluation.measures(model, windows)
+    got = evaluation.suffix_measures(model, windows, starts)
+    assert len(got) == len(windows)
+    for idx, (f, g, s, w) in enumerate(zip(full, got, starts, windows)):
+        expected_len = max(len(w) - s, 0)
+        for name in evaluation.MEASURES:
+            assert len(g[name]) == expected_len, f"window {idx} {name}"
+            if expected_len:
+                if name == "rank":
+                    assert list(g[name]) == list(f[name][s - 1:])
+                else:
+                    np.testing.assert_allclose(g[name], f[name][s - 1:], atol=1e-4, rtol=1e-4)
+
+    with Remote(trained.folder, dict(os.environ)) as remote:
+        far = remote.suffix_measures(windows, starts)
+    for f, g in zip(got, far):
+        for name in evaluation.MEASURES:
+            if name == "rank":
+                assert list(g[name]) == list(f[name])
+            else:
+                np.testing.assert_allclose(g[name], f[name], atol=1e-5, rtol=1e-5)

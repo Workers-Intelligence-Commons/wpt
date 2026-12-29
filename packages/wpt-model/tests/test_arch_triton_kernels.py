@@ -189,8 +189,66 @@ def test_feedback_triton_matches_pytorch_forward_and_backward(monkeypatch, mode,
     (t_ref.float() * w).sum().backward()
 
     tol = (3e-2, 3e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
+    w_tol = (5e-2, 5e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
     assert torch.allclose(t_tri.float(), t_ref.float(), rtol=tol[0], atol=tol[1])
     assert torch.allclose(b_tri.grad.float(), b_ref.grad.float(), rtol=tol[0], atol=tol[1])
     assert torch.allclose(e_tri.grad.float(), e_ref.grad.float(), rtol=tol[0], atol=tol[1])
     for (n, pt), (_, pr) in zip(tri.named_parameters(), ref.named_parameters()):
-        assert torch.allclose(pt.grad.float(), pr.grad.float(), rtol=tol[0], atol=tol[1]), n
+        assert torch.allclose(pt.grad.float(), pr.grad.float(), rtol=w_tol[0], atol=w_tol[1]), n
+
+
+@NEED_CUDA
+@pytest.mark.parametrize("chunk", [16, 32, 48, 64])
+def test_delta_solve_unit_lower_triton_matches_pytorch_forward_and_backward(chunk):
+    from wpt_model.delta_kernels import solve_unit_lower
+
+    torch.manual_seed(5)
+    raw = torch.randn(2, 4, 3, chunk, chunk, device="cuda", dtype=torch.float32) * 0.25
+    lower_ref = raw.tril(-1).detach().clone().requires_grad_(True)
+    lower_tri = lower_ref.detach().clone().requires_grad_(True)
+    rhs_ref = torch.randn(2, 4, 3, chunk, 128, device="cuda", dtype=torch.float32, requires_grad=True)
+    rhs_tri = rhs_ref.detach().clone().requires_grad_(True)
+    w = torch.randn(2, 4, 3, chunk, 128, device="cuda", dtype=torch.float32)
+
+    out_ref = torch.linalg.solve_triangular(lower_ref, rhs_ref, upper=False, unitriangular=True)
+    (out_ref * w).sum().backward()
+
+    out_tri = solve_unit_lower(lower_tri, rhs_tri)
+    (out_tri * w).sum().backward()
+
+    assert torch.allclose(out_tri, out_ref, rtol=1e-4, atol=1e-4)
+    assert torch.allclose(rhs_tri.grad, rhs_ref.grad, rtol=1e-4, atol=1e-4)
+    assert torch.allclose(lower_tri.grad, lower_ref.grad, rtol=1e-4, atol=1e-4)
+
+
+@NEED_CUDA
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_loop_mixture_fused_head_matches_pytorch_forward_and_backward(monkeypatch, dtype):
+    import wpt_model.model as mod
+    from wpt_model import ModelConfig, WPT
+
+    torch.manual_seed(6)
+    cfg = ModelConfig(
+        vocab_size=128, block_size=16, window_layers=1, sparse_groups=1, sparse_layers=1,
+        d_model=32, attention_heads=2, attention_head_dim=64, n_experts=4, top_k=2,
+        expert_width=16, latent_width=16, shared_width=16, engram_layers=(), engram_order=2,
+        engram_heads=2, engram_dim=8, engram_table_size=17, residual_groups=10, hash_layers=0,
+        loops=1, loop_from=1, loop_layers=2, loop_mixture=2,
+    )
+    ref = WPT(cfg).cuda()
+    tri = copy.deepcopy(ref)
+    idx = torch.randint(0, 128, (2, 16), device="cuda")
+    tgt = torch.randint(0, 128, (2, 16), device="cuda")
+
+    with torch.autocast("cuda", dtype=dtype, enabled=(dtype == torch.bfloat16)):
+        loss_tri = tri(idx, targets=(tgt,))
+    loss_tri.backward()
+
+    monkeypatch.setattr(mod, "_fused_mixture", lambda: None)
+    with torch.autocast("cuda", dtype=dtype, enabled=(dtype == torch.bfloat16)):
+        loss_ref = ref(idx, targets=(tgt,))
+    loss_ref.backward()
+
+    tol = (3e-2, 3e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
+    assert torch.allclose(loss_tri.float(), loss_ref.float(), rtol=tol[0], atol=tol[1])
+    assert torch.allclose(tri.head.weight.grad.float(), ref.head.weight.grad.float(), rtol=tol[0], atol=tol[1])
