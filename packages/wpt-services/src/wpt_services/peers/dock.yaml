@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-dock
-  version: "1"
+  version: "0.1.0"
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The dock keeps what machines made: files, JSON records, results that can be made again, and the logs of runs. It
@@ -12,7 +12,27 @@ info:
     A caller checks what it reads against the sha256 it knows the file by. The dock checks what it receives against
     the sha256 the caller gives.
 
-    The dock compresses an answer with zstd when the request's `Accept-Encoding` allows it, except a range.
+    The dock compresses an answer with zstd when the request's `Accept-Encoding` allows it, except a range. It takes
+    the body of a request as it is: one sent with a `Content-Encoding` is refused with `invalid`.
+
+    **Which version answers.** `GET /v1/health` gives the service's version in `Service-Version`. Below 1.0, two
+    versions agree when their first two numbers are equal. A caller compares it with the `info.version` of the
+    description it was made from before it relies on the service.
+
+    **Limits.** Each is far above what a caller that follows this description sends. Those marked * are settings of the
+    service, given here as they are by default.
+
+    | What | Limit | Past it |
+    | --- | --- | --- |
+    | A record, as the dock stores it: indented JSON | 32 MiB * | `record_too_large` |
+    | A file, a content, a result, a run's file or the lines of one request | 1 TiB * | `file_too_large` |
+    | A key | 700 characters, in names of 200 at most, are always taken | `invalid` for a longer one the store cannot hold |
+    | A request's first line and headers | 64 KiB, and 60 seconds to come in | `headers_too_large`, or the connection is cut |
+    | Requests at once | 512 * | `busy`, with `Retry-After` |
+    | A caller that neither sends a byte of its body nor reads one of its answer | 300 seconds * | the connection is cut |
+
+    A slow caller that goes on sending or reading is never cut. A request that is refused while its body still comes
+    has 60 seconds and 1 GiB to end it.
 servers:
   - url: "{address}"
     description: the dock's address
@@ -34,7 +54,13 @@ paths:
       summary: Whether the dock can answer
       security: []
       responses:
-        "204": {description: "The dock answers, and so does what it keeps its files on"}
+        "204":
+          description: The dock answers, and so does what it keeps its files on
+          headers:
+            Service-Version:
+              description: The version of the service, which its description has as `info.version`
+              required: true
+              schema: {type: string, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/files:
     get:
@@ -90,6 +116,7 @@ paths:
           description: The dock holds it
           headers: {Content-Length: {description: Its length in bytes, schema: {type: integer}}}
         "404": {description: The dock does not hold it}
+        default: {$ref: "#/components/responses/ProblemOfHead"}
     get:
       tags: [files]
       operationId: getFile
@@ -112,6 +139,9 @@ paths:
       description: |
         The file takes its place whole once the dock received all of it. One cut short, or that does not match
         `sha256`, changes nothing, and the caller sends it again.
+
+        One key may be a file and the folder of others: `a` and `a/b` are two files, whichever came first. A key that
+        names a content, `cache/files/` then a sha256, takes only the bytes of that sha256.
       parameters: [{$ref: "#/components/parameters/Sha256"}]
       requestBody: {$ref: "#/components/requestBodies/Bytes"}
       responses:
@@ -138,6 +168,7 @@ paths:
           description: The dock holds it
           headers: {Content-Length: {description: Its length in bytes, schema: {type: integer}}}
         "404": {description: The dock does not hold it}
+        default: {$ref: "#/components/responses/ProblemOfHead"}
     get:
       tags: [contents]
       operationId: getContent
@@ -167,7 +198,9 @@ paths:
       tags: [records]
       operationId: getRecord
       summary: A JSON record
-      description: The dock checks it against its own `check` before it gives it.
+      description: |
+        The dock checks it against its own `check` before it gives it. A file larger than a record may be is refused
+        with `record_too_large` without being read, whatever it holds.
       security: []
       responses:
         "200":
@@ -318,9 +351,16 @@ components:
     Problem:
       description: |
         The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
-        `mixed_record` and `out_of_sequence` 409, `range_not_satisfiable` 416, `digest_mismatch` 422, `corrupt` and
-        `internal` 500, `unavailable` 503. `corrupt` is a stored file that no longer matches what was stored.
+        `mixed_record` and `out_of_sequence` 409, `record_too_large` and `file_too_large` 413,
+        `range_not_satisfiable` 416, `digest_mismatch` 422, `headers_too_large` 431, `corrupt` and `internal` 500,
+        `busy` and `unavailable` 503. `corrupt` is a stored file that no longer matches what was stored. `busy` and
+        `unavailable` pass: the caller asks again later.
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+    ProblemOfHead:
+      description: |
+        The request was not met: 500 for a stored file that no longer matches what was stored, 503 for a dock that is
+        busy or whose files cannot be reached. An answer to `HEAD` has no body, so only its status says so. A `GET`
+        says more.
   schemas:
     Problem:
       type: object
@@ -330,7 +370,7 @@ components:
         code:
           type: string
           description: What a program tells failures apart by
-          enum: [invalid, unauthorized, not_found, mixed_record, out_of_sequence, range_not_satisfiable, digest_mismatch, corrupt, internal, unavailable]
+          enum: [invalid, unauthorized, not_found, mixed_record, out_of_sequence, range_not_satisfiable, digest_mismatch, corrupt, internal, unavailable, record_too_large, file_too_large, headers_too_large, busy]
         detail: {type: string, description: What a person reads}
     Name: {type: string, pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*$"}
     Key: {type: string, description: "Names joined by slashes", pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$", examples: [models/pocket/model.safetensors]}

@@ -60,7 +60,9 @@ def sync_detailed(
 ) -> Response[Problem | Record]:
     """A JSON record
 
-     The dock checks it against its own `check` before it gives it.
+     The dock checks it against its own `check` before it gives it. A file larger than a record may be is
+    refused
+    with `record_too_large` without being read, whatever it holds.
 
     Args:
         key (str): Names joined by slashes
@@ -91,7 +93,9 @@ def sync(
 ) -> Problem | Record | None:
     """A JSON record
 
-     The dock checks it against its own `check` before it gives it.
+     The dock checks it against its own `check` before it gives it. A file larger than a record may be is
+    refused
+    with `record_too_large` without being read, whatever it holds.
 
     Args:
         key (str): Names joined by slashes
@@ -117,7 +121,9 @@ async def asyncio_detailed(
 ) -> Response[Problem | Record]:
     """A JSON record
 
-     The dock checks it against its own `check` before it gives it.
+     The dock checks it against its own `check` before it gives it. A file larger than a record may be is
+    refused
+    with `record_too_large` without being read, whatever it holds.
 
     Args:
         key (str): Names joined by slashes
@@ -146,7 +152,9 @@ async def asyncio(
 ) -> Problem | Record | None:
     """A JSON record
 
-     The dock checks it against its own `check` before it gives it.
+     The dock checks it against its own `check` before it gives it. A file larger than a record may be is
+    refused
+    with `record_too_large` without being read, whatever it holds.
 
     Args:
         key (str): Names joined by slashes

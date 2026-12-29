@@ -8,6 +8,7 @@ import pytest
 import torch
 
 import services
+from scripted import healthy
 from wpt.doctor import main
 from wpt_utils.lines import bare
 
@@ -82,3 +83,16 @@ def test_a_dock_that_does_not_answer_and_a_missing_token_are_each_named(clean, b
         main([])
     printed = bare(capsys.readouterr().out)
     assert f"MISSING  dock: the dock at {built.dock}" in printed and "start the dock" in printed
+
+
+def test_the_version_of_the_dock_is_shown_and_one_wpt_was_not_made_for_is_named_with_both(clean, scripted, monkeypatch,
+                                                                                         capsys):
+    main([])
+    assert "ok  dock: http" in (printed := bare(capsys.readouterr().out)) and ", version 0.1.0" in printed
+    monkeypatch.setenv("DOCK", scripted(lambda method, path: healthy("0.2.0")))
+    monkeypatch.setenv("FREIGHT", scripted(lambda method, path: healthy("0.3.0", {})))
+    with pytest.raises(SystemExit):
+        main([])
+    printed = bare(capsys.readouterr().out)
+    assert "MISSING  dock: " in printed and "its version is 0.2.0, and this WPT was made for 0.1.0" in printed
+    assert "MISSING  freight: " in printed and "its version is 0.3.0, and this WPT was made for 0.1.0" in printed

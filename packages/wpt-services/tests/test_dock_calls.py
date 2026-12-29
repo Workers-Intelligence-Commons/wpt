@@ -5,14 +5,16 @@ stops answering, lines sent again, tokens."""
 import hashlib
 import http.server
 import threading
+import time
 import tracemalloc
 import urllib.request
 
 import pytest
 
 import services
+from scripted import healthy, problem
 from wpt_services import dock as api
-from wpt_services.errors import CorruptFile, DockUnavailable, MissingFile, Unauthorized
+from wpt_services.errors import CorruptFile, DockError, DockUnavailable, DockVersionError, MissingFile, Unauthorized
 
 MIB = 1 << 20
 
@@ -103,7 +105,7 @@ def test_a_file_that_is_not_the_one_of_its_sha256_is_refused_and_the_one_there_s
 
 def test_an_answer_cut_short_is_never_taken_for_the_file(losing, tmp_path):
     data = b"tokens " * 10_000
-    dock = losing(lambda method, path, time: method == "GET" and time <= 2)
+    dock = losing(lambda method, path, time: "corpora" in path and method == "GET" and time <= 2)
     stored = api.put(dock, "corpora/a.parquet", data)
     with pytest.raises(DockUnavailable):  # asked once: nothing here waits
         api.fetch(dock, stored["key"], stored["sha256"])
@@ -151,3 +153,84 @@ def test_reading_needs_no_token_and_a_write_without_one_says_which_setting_holds
     with pytest.raises(Unauthorized, match="DOCK_TOKEN") as refused:
         api.put(dock, "corpora/b", b"b")
     assert "not-the-one" not in str(refused.value)
+
+
+def test_a_run_waits_for_a_busy_dock_as_for_one_that_does_not_answer(scripted):
+    asked = []
+
+    def answers(method, path):
+        if path == "/v1/health":
+            return healthy()
+        asked.append(path)
+        return problem(503, "busy", **{"Retry-After": "0"}) if len(asked) in (2, 3) else (200, {}, b"[]")
+
+    address = scripted(answers)
+    with api.patient(60):
+        api.folders(address, "models/")
+        assert api.folders(address, "models/") == []
+    assert len(asked) == 4
+    asked[:] = [None]
+    with pytest.raises(DockUnavailable):  # and no longer than its caller waits
+        api.folders(address, "models/")
+
+
+@pytest.mark.parametrize("version, suits", [("0.1.9", True), ("0.2.0", False), ("1.1.0", False), (None, False)])
+def test_a_dock_of_a_version_wpt_was_not_made_for_is_refused_before_anything_is_asked(scripted, version, suits):
+    asked = []
+
+    def answers(method, path):
+        asked.append(path)
+        return healthy(version) if path == "/v1/health" else (200, {}, b"[]")
+
+    address = scripted(answers)
+    if suits:
+        api.ready(address)
+        assert api.folders(address, "models/") == []
+        return
+    for call in (api.ready, lambda dock: api.folders(dock, "models/")):
+        with pytest.raises(DockVersionError) as refused:
+            call(address)
+        assert "0.1.0" in str(refused.value) and (version or "no version") in str(refused.value)
+        assert "install" in str(refused.value)  # what to do
+    assert set(asked) == {"/v1/health"}
+
+
+def test_a_dock_that_comes_back_in_another_version_is_refused_too(scripted):
+    state = {"version": "0.1.0", "down": False}
+
+    def answers(method, path):
+        if state["down"]:
+            state.update(down=False, version="0.2.0")
+            return problem(503, "unavailable")
+        return healthy(state["version"]) if path == "/v1/health" else (200, {}, b"[]")
+
+    address = scripted(answers)
+    with api.patient(60):
+        assert api.folders(address, "models/") == []
+        state["down"] = True
+        with pytest.raises(DockVersionError, match="0.2.0"):
+            api.folders(address, "models/")
+
+
+def test_the_patience_counts_from_the_start_of_the_silence_whatever_the_calls_made_meanwhile(dock):
+    api.folders(dock, "models/")
+    services.stop(dock, kill=True)
+    with api.patient(2):
+        with pytest.raises(DockUnavailable):
+            api.folders(dock, "models/")
+        began = time.monotonic()
+        for _ in range(3):  # the silence has already lasted all the time the run waits
+            with pytest.raises(DockUnavailable):
+                api.folders(dock, "models/")
+        assert time.monotonic() - began < 1.5
+        services.start_again(dock)
+        assert api.folders(dock, "models/") == []  # and one try finds it back
+
+
+@pytest.mark.parametrize("code, status, setting", [("record_too_large", 413, "DOCK_MAX_RECORD_BYTES"),
+                                                   ("file_too_large", 413, "DOCK_MAX_FILE_BYTES")])
+def test_a_limit_of_the_dock_is_named_with_the_setting_that_raises_it(scripted, code, status, setting):
+    address = scripted(lambda method, path: healthy() if path == "/v1/health" else problem(status, code))
+    with pytest.raises(DockError, match=setting) as refused:
+        api.put_json(address, "corpora/a.json", {"a": 1})
+    assert refused.value.code == code

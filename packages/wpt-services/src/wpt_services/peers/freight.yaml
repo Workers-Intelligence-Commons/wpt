@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-freight
-  version: "1"
+  version: 0.1.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The freight runs the code a request sends on a snapshot of a depot, in a sandbox with no network, and leaves what
@@ -13,6 +13,13 @@ info:
 
     The files of a delivery are fetched from the dock, by the `key` and the `sha256` its note gives. How the code
     talks to the freight while it runs is not part of this contract.
+
+    A caller compares `Service-Version`, which `GET /v1/health` answers, with the `version` of its own copy of this
+    description before it relies on the freight: below 1.0 the first two numbers are the same, from 1.0 on the first.
+
+    A request says where its body ends by one `Content-Length`; one that says it any other way is `invalid`. It
+    arrives whole within a time and among a number of callers that the freight's administrator sets, 300 seconds and
+    256 callers by default: a slower one is cut off, and one more gets `unavailable`.
 servers:
   - url: "{address}"
     description: the freight's address
@@ -34,6 +41,11 @@ paths:
       responses:
         "200":
           description: "The state of what it needs: a job runs only when all three are true"
+          headers:
+            Service-Version:
+              description: The version of the service, the one `info.version` gives here
+              required: true
+              schema: {type: string}
           content:
             application/json:
               schema:
@@ -41,8 +53,8 @@ paths:
                 required: [sandbox, depot, dock]
                 properties:
                   sandbox: {type: boolean, description: Whether the sandbox runs a program and confines it}
-                  depot: {type: boolean, description: Whether the depot answers}
-                  dock: {type: boolean, description: Whether the dock answers}
+                  depot: {type: boolean, description: "Whether the depot answers, with a version this freight knows"}
+                  dock: {type: boolean, description: "Whether the dock answers, with a version this freight knows"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/resolve:
     post:
@@ -70,6 +82,9 @@ paths:
       tags: [jobs]
       operationId: listJobs
       summary: "The jobs queued or running, then the latest that ended"
+      description: |
+        The freight keeps the last 1,000 jobs that ended; an older one is forgotten, and its delivery stays. Fewer
+        ended jobs than asked are given once their notes hold 64 MiB.
       parameters:
         - {name: limit, in: query, description: The most ended jobs to give, schema: {type: integer, minimum: 0, maximum: 1000, default: 100}}
       responses:
@@ -84,7 +99,8 @@ paths:
       description: |
         A request whose delivery exists already is a job done at once. Refused with `busy` when the same work is
         queued or running, the answer naming that job: a caller that got no answer sends its request again and finds
-        its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+        its job. Refused with `refused` when an erasure reached its delivery or one of its inputs. Refused with
+        `queue_full` when as many jobs wait as the freight's administrator allows, 10,000 by default.
       requestBody: {$ref: "#/components/requestBodies/Request"}
       responses:
         "201":
@@ -126,6 +142,9 @@ paths:
       tags: [deliveries]
       operationId: listDeliveries
       summary: The notes of the deliveries, the last made first
+      description: |
+        A page may hold fewer notes than asked, and ends once they hold 32 MiB. A note the dock cannot read any more
+        is left out.
       security: []
       parameters:
         - {name: after, in: query, description: What the page before gave as `after`, schema: {type: string}}
@@ -184,7 +203,9 @@ paths:
       summary: Apply the erasures the depot carried out since the last check
       description: |
         The freight deletes the files of every delivery whose code read the content of an erased text, and writes the
-        erasure into its note. It also checks by itself before every job.
+        erasure into its note. It also checks by itself before every job. A delivery whose note or read log cannot be
+        read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks at it
+        again at each check, for all the erasures it missed.
       responses:
         "200":
           description: What it found
@@ -197,6 +218,10 @@ paths:
                   mark: {type: integer, description: How far the depot's erasures have been applied}
                   erasures: {type: array, items: {type: string}, description: Their ids}
                   reached: {type: array, items: {$ref: "#/components/schemas/Sha256"}, description: The keys of the deliveries they reached}
+                  unreadable:
+                    type: array
+                    items: {$ref: "#/components/schemas/Sha256"}
+                    description: The keys of the deliveries that may hold an erased text and whose note or read log cannot be read or changed
         default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:
@@ -206,15 +231,18 @@ components:
     Delivery: {name: key, in: path, required: true, schema: {$ref: "#/components/schemas/Sha256"}}
   requestBodies:
     Request:
+      description: 64 MiB at most, `too_large` past it
       required: true
       content: {application/json: {schema: {$ref: "#/components/schemas/Request"}}}
   responses:
     Problem:
       description: |
         The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
-        `busy` and `ended` 409, `refused` 422, `internal` 500, `unavailable` 503. `unavailable` is a depot, a dock or
-        a sandbox that does not answer. `internal` is a fault of the freight or of its settings, such as a token the dock
-        refuses.
+        `busy` and `ended` 409, `too_large` 413, `refused` 422, `queue_full` 429, `internal` 500, `incompatible` 502,
+        `unavailable` 503. `unavailable` is a depot, a dock or a sandbox that does not answer, or a freight that has no
+        room to answer now: the same request may be sent again later. `incompatible` is a depot or a dock whose version
+        this freight was not made for, which its administrator settles. `internal` is a fault of the freight or of its
+        settings, such as a token the dock refuses.
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
   schemas:
     Problem:
@@ -225,7 +253,7 @@ components:
         code:
           type: string
           description: What a program tells failures apart by
-          enum: [invalid, unauthorized, not_found, busy, ended, refused, internal, unavailable]
+          enum: [invalid, unauthorized, not_found, busy, ended, too_large, refused, queue_full, internal, incompatible, unavailable]
         detail: {type: string, description: What a person reads}
         job: {type: string, description: "With `busy`, the job that does this work already"}
     Sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
@@ -274,7 +302,7 @@ components:
           type: object
           description: "Python files, each by its relative path, 8 MiB at most in all"
           additionalProperties: {type: string}
-        entry: {type: string, description: "The function to run, which takes no argument, as `module:function`", examples: ["wpt_corpus.build:corpus"]}
+        entry: {type: string, description: "The function to run, which takes no argument, as `module:function`", examples: ["stories.count:main"]}
         packages:
           type: array
           description: |
@@ -333,6 +361,11 @@ components:
         started: {type: [number, "null"]}
         ended: {type: [number, "null"]}
         restarts: {type: integer, description: How many times it was cut short and resumed}
+        waiting:
+          type: [string, "null"]
+          description: |
+            Why a job that began waits in the queue again: what the depot or the dock did not answer, a full disk, a
+            freight that was stopped. Null for a job that never ran, or that is not queued.
     DeliveredFile:
       type: object
       required: [key, sha256, bytes]

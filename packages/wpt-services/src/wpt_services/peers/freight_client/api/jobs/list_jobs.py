@@ -65,6 +65,10 @@ def sync_detailed(
 ) -> Response[Problem | list[Job]]:
     """The jobs queued or running, then the latest that ended
 
+     The freight keeps the last 1,000 jobs that ended; an older one is forgotten, and its delivery stays.
+    Fewer
+    ended jobs than asked are given once their notes hold 64 MiB.
+
     Args:
         limit (int | Unset):  Default: 100.
 
@@ -94,6 +98,10 @@ def sync(
 ) -> Problem | list[Job] | None:
     """The jobs queued or running, then the latest that ended
 
+     The freight keeps the last 1,000 jobs that ended; an older one is forgotten, and its delivery stays.
+    Fewer
+    ended jobs than asked are given once their notes hold 64 MiB.
+
     Args:
         limit (int | Unset):  Default: 100.
 
@@ -117,6 +125,10 @@ async def asyncio_detailed(
     limit: int | Unset = 100,
 ) -> Response[Problem | list[Job]]:
     """The jobs queued or running, then the latest that ended
+
+     The freight keeps the last 1,000 jobs that ended; an older one is forgotten, and its delivery stays.
+    Fewer
+    ended jobs than asked are given once their notes hold 64 MiB.
 
     Args:
         limit (int | Unset):  Default: 100.
@@ -144,6 +156,10 @@ async def asyncio(
     limit: int | Unset = 100,
 ) -> Problem | list[Job] | None:
     """The jobs queued or running, then the latest that ended
+
+     The freight keeps the last 1,000 jobs that ended; an older one is forgotten, and its delivery stays.
+    Fewer
+    ended jobs than asked are given once their notes hold 64 MiB.
 
     Args:
         limit (int | Unset):  Default: 100.

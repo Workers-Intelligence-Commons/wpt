@@ -3,9 +3,10 @@ is missing and how to fix each thing. It changes nothing and writes no
 record, so it runs on a machine whose dock does not answer; the dock
 check proves the dock answers.
 
-    dock       DOCK gives the address of a dock that answers, and DOCK_TOKEN the token a run
-               writes to it with; whether the dock knows that token shows at the first write
-    freight    FREIGHT, when it is set, gives the address of a freight that can run jobs: only
+    dock       DOCK gives the address of a dock that answers, of a version this WPT was made for,
+               and DOCK_TOKEN the token a run writes to it with; whether the dock knows that token shows at the first write
+    freight    FREIGHT, when it is set, gives the address of a freight that can run jobs, of a
+               version this WPT was made for: only
                wpt build-resources and wpt purity ask it anything
     PyTorch    a build is installed, and a GPU it can use is here; a machine that trains
                through the gpu workers WPT_GPU_WORKERS lists needs none of its own
@@ -29,7 +30,7 @@ import sys
 from wpt_orders import OrderError, Orders
 from wpt_services import dock as dock_api
 from wpt_services import freight as freight_api
-from wpt_services.errors import DockError, DockSettingError, FreightError, FreightSettingError
+from wpt_services.errors import DockError, DockSettingError, FreightError, FreightSettingError, WrongVersion
 from wpt_services.settings import setting, token
 from wpt_utils.env import read_env_file
 from wpt_utils.lines import ERROR, INFO, say
@@ -37,23 +38,26 @@ from wpt_utils.programs import MissingTool, program
 
 MISSING, REFUSED = 1, 2
 SETUP = "run `uv run scripts/setup.py`, which installs the build for this machine's GPU"
+VERSIONS = "run a service and a WPT that go together, as the line says"
 
 
 def check_dock(root, environ) -> tuple[list, object]:
     """(its findings, the dock, None when it does not answer)."""
     try:
         dock = dock_api.url(root / ".env", environ)
-        dock_api.ready(dock)  # a read: the dock has to answer
+        version = dock_api.ready(dock)  # a read: the dock has to answer
     except DockSettingError as error:
         return [(False, f"dock: {error}", "set DOCK, in the environment or in .env, as the line says")], None
+    except WrongVersion as error:
+        return [(False, f"dock: {error}", VERSIONS)], None
     except DockError as error:
         return [(False, f"dock: {error}", "start the dock (`dock serve`), or correct DOCK in the environment or in "
                                           ".env")], None
     if token("DOCK", root / ".env", environ) is None:
-        return [(True, f"dock: {dock}", None),
+        return [(True, f"dock: {dock}, version {version}", None),
                 (False, "dock: DOCK_TOKEN is not set: a run only reads", "put in DOCK_TOKEN the token whose sha256 the "
                  "file the dock's DOCK_TOKENS names holds")], dock
-    return [(True, f"dock: {dock}", None)], dock
+    return [(True, f"dock: {dock}, version {version}", None)], dock
 
 
 def check_freight(root, environ) -> list:
@@ -61,12 +65,14 @@ def check_freight(root, environ) -> list:
         return []
     try:
         freight = freight_api.url(root / ".env", environ)
-        freight_api.ready(freight)
+        version = freight_api.ready(freight)
     except FreightSettingError as error:
         return [(False, f"freight: {error}", "correct FREIGHT, in the environment or in .env, as the line says")]
+    except WrongVersion as error:
+        return [(False, f"freight: {error}", VERSIONS)]
     except FreightError as error:
         return [(False, f"freight: {error}", "start the freight (`freight serve`), or what the line says it lacks")]
-    return [(True, f"freight: {freight}", None)]
+    return [(True, f"freight: {freight}, version {version}", None)]
 
 
 def check_torch(environ) -> tuple[list, object]:

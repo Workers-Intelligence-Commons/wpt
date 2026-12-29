@@ -9,6 +9,10 @@ class Unavailable(Exception):
     """A service did not answer for as long as the caller waits for it: what was asked may be asked again."""
 
 
+class WrongVersion(Exception):
+    """A service answers with a version this WPT was not made for: nothing else is asked of it."""
+
+
 class DockError(Exception):
     """The dock did not do what was asked. code: the one its description gives, None when it named none."""
 
@@ -23,6 +27,10 @@ class DockUnavailable(DockError, Unavailable):
     """The dock did not answer."""
 
     code = "unavailable"
+
+
+class DockVersionError(DockError, WrongVersion):
+    """The dock's version is not one this WPT was made for."""
 
 
 class MissingFile(DockError):
@@ -63,6 +71,10 @@ class FreightUnavailable(FreightError, Unavailable):
     """The freight did not answer, or the depot or the dock it works with did not."""
 
     code = "unavailable"
+
+
+class FreightVersionError(FreightError, WrongVersion):
+    """The freight's version is not one this WPT was made for."""
 
 
 class Refused(FreightError):

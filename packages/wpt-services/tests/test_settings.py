@@ -1,16 +1,9 @@
-"""What the settings naming the services take and refuse, and that WPT's
-copies of the services' descriptions are the ones they publish."""
-
-from importlib.resources import files
-from pathlib import Path
+"""What the settings naming the services take and refuse."""
 
 import pytest
 
 from wpt_services import dock, freight
 from wpt_services.errors import DockSettingError, FreightSettingError
-
-ROOT = Path(__file__).resolve().parents[3]
-PEERS = ROOT / "packages" / "wpt-services" / "src" / "wpt_services" / "peers"
 
 
 @pytest.mark.parametrize("value, says", [
@@ -43,9 +36,3 @@ def test_an_address_comes_from_the_environment_before_the_env_file_and_loses_its
     (tmp_path / ".env").write_text("DOCK=http://127.0.0.1:1\n")
     assert dock.url(tmp_path / ".env", {}) == "http://127.0.0.1:1"
     assert dock.url(tmp_path / ".env", {"DOCK": "https://dock.example/"}) == "https://dock.example"
-
-
-@pytest.mark.parametrize("service", ["dock", "freight"])
-def test_the_copy_a_client_is_generated_from_is_the_description_its_service_publishes(service):
-    assert (PEERS / f"{service}.yaml").read_text() == (files(service) / "openapi.yaml").read_text(), \
-        "copy it again and generate the clients (packages/wpt-services/scripts/clients.py)"

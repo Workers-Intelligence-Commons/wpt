@@ -6,6 +6,8 @@ from typing import Any, Self, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="CheckErasuresResponse200")
 
 
@@ -16,11 +18,14 @@ class CheckErasuresResponse200:
         mark (int): How far the depot's erasures have been applied
         erasures (list[str]): Their ids
         reached (list[str]): The keys of the deliveries they reached
+        unreadable (list[str] | Unset): The keys of the deliveries that may hold an erased text and whose note or read
+            log cannot be read or changed
     """
 
     mark: int
     erasures: list[str]
     reached: list[str]
+    unreadable: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,6 +34,10 @@ class CheckErasuresResponse200:
         erasures = self.erasures
 
         reached = self.reached
+
+        unreadable: list[str] | Unset = UNSET
+        if not isinstance(self.unreadable, Unset):
+            unreadable = self.unreadable
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +48,8 @@ class CheckErasuresResponse200:
                 "reached": reached,
             }
         )
+        if unreadable is not UNSET:
+            field_dict["unreadable"] = unreadable
 
         return field_dict
 
@@ -51,10 +62,13 @@ class CheckErasuresResponse200:
 
         reached = cast(list[str], d.pop("reached"))
 
+        unreadable = cast(list[str], d.pop("unreadable", UNSET))
+
         check_erasures_response_200 = cls(
             mark=mark,
             erasures=erasures,
             reached=reached,
+            unreadable=unreadable,
         )
 
         check_erasures_response_200.additional_properties = d

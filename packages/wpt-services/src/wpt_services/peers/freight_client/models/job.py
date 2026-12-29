@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.job_state import JobState
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.delivery import Delivery
@@ -31,6 +32,9 @@ class Job:
         started (float | None):
         ended (float | None):
         restarts (int): How many times it was cut short and resumed
+        waiting (None | str | Unset): Why a job that began waits in the queue again: what the depot or the dock did not
+            answer, a full disk, a
+            freight that was stopped. Null for a job that never ran, or that is not queued.
     """
 
     id: str
@@ -43,6 +47,7 @@ class Job:
     started: float | None
     ended: float | None
     restarts: int
+    waiting: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +80,12 @@ class Job:
 
         restarts = self.restarts
 
+        waiting: None | str | Unset
+        if isinstance(self.waiting, Unset):
+            waiting = UNSET
+        else:
+            waiting = self.waiting
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -91,6 +102,8 @@ class Job:
                 "restarts": restarts,
             }
         )
+        if waiting is not UNSET:
+            field_dict["waiting"] = waiting
 
         return field_dict
 
@@ -148,6 +161,15 @@ class Job:
 
         restarts = d.pop("restarts")
 
+        def _parse_waiting(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        waiting = _parse_waiting(d.pop("waiting", UNSET))
+
         job = cls(
             id=id,
             key=key,
@@ -159,6 +181,7 @@ class Job:
             started=started,
             ended=ended,
             restarts=restarts,
+            waiting=waiting,
         )
 
         job.additional_properties = d

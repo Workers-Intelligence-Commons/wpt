@@ -3,7 +3,7 @@ the dock by its address, as url() gives it. Bytes of any size are streamed,
 and every file fetched is checked against the sha256 its caller knows it by.
 
     url(env_file, environ)                  the address DOCK gives; the token beside it goes with every later call
-    ready(dock)                             nothing when the dock answers, else why not
+    ready(dock)                             the dock's version when it answers, else why not
     find(dock, prefix), folders(dock, prefix)
                                             the files under a prefix: [{key, bytes}]; the folders right under it
     has(dock, key)                          whether a file is there
@@ -38,12 +38,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import settings
-from .errors import (CorruptFile, DockError, DockSettingError, DockUnavailable, MissingFile, MixedRecord,
-                     Unauthorized)
+from .errors import (CorruptFile, DockError, DockSettingError, DockUnavailable, DockVersionError, MissingFile,
+                     MixedRecord, Unauthorized)
 from .names import NAME, as_record_name, check_name
 from .peers.dock_client import AuthenticatedClient, Client, models
 from .peers.dock_client.api.contents import head_content, put_content as put_content_
-from .peers.dock_client.api.dock import get_health
 from .peers.dock_client.api.files import delete_file, get_file, head_file, list_files, list_folders, put_file
 from .peers.dock_client.api.records import get_record, put_record
 from .peers.dock_client.api.results import get_result as get_result_, put_result as put_result_
@@ -52,11 +51,12 @@ from .peers.dock_client.api.runs import (append_run_lines, end_run, list_run_fil
 from .peers.dock_client.types import UNSET, File
 from .remote import BRISK, PIECE, Remote, nothing, patience, patient, read_bytes, read_json, whole
 
-__all__ = ["NAME", "CorruptFile", "DockError", "DockSettingError", "DockUnavailable", "MissingFile", "MixedRecord",
-           "Unauthorized", "append_record", "as_record_name", "check_name", "content_key", "delete", "end_records",
-           "fetch", "fetch_into", "find", "flush_records", "folders", "get_json", "get_result", "has", "patience", "patient",
-           "put", "put_content", "put_content_from", "put_from", "put_json", "put_result", "read_new", "read_record",
-           "ready", "record_files", "record_folders", "url", "write_record"]
+__all__ = ["NAME", "CorruptFile", "DockError", "DockSettingError", "DockUnavailable", "DockVersionError",
+           "MissingFile", "MixedRecord", "Unauthorized", "append_record", "as_record_name", "check_name",
+           "content_key", "delete", "end_records", "fetch", "fetch_into", "find", "flush_records", "folders",
+           "get_json", "get_result", "has", "patience", "patient", "put", "put_content", "put_content_from",
+           "put_from", "put_json", "put_result", "read_new", "read_record", "ready", "record_files", "record_folders",
+           "url", "write_record"]
 
 PAGE = 10_000  # the files one page of a listing names
 BATCH = 8 << 20  # bytes of lines one request adds, unless one append holds more
@@ -75,8 +75,20 @@ class _Damaged(DockError):
     """The dock received other bytes than those of the sha256 it was given."""
 
 
+def _limit(what: str, to_do: str):
+    """The error of a request past one of the dock's limits, which says what to do."""
+    return lambda said: DockError(f"{said}. {what}: {to_do}")
+
+
 REFUSALS = {None: DockError, "not_found": MissingFile, "corrupt": CorruptFile, "mixed_record": MixedRecord,
-            "unauthorized": _NoToken, "digest_mismatch": _Damaged}
+            "unauthorized": _NoToken, "digest_mismatch": _Damaged,
+            "record_too_large": _limit("It is larger than the records this dock takes", "raise DOCK_MAX_RECORD_BYTES "
+                                       "where the dock runs, and start it again"),
+            "file_too_large": _limit("It is larger than the files this dock takes", "raise DOCK_MAX_FILE_BYTES where "
+                                     "the dock runs, and start it again"),
+            "headers_too_large": _limit("A key or a token is too long for it", "give the run or the model a shorter "
+                                        "name, and check DOCK_TOKEN")}
+PASSING = ("unavailable", "busy")  # what the dock answers when the same request may be sent again later
 _opened = {}  # a dock's address: what this process asks it with
 _tokens = {}  # a dock's address: the token url() found beside it
 _lock = threading.Lock()
@@ -95,7 +107,7 @@ if hasattr(os, "register_at_fork"):
 class _Dock:
     def __init__(self, address: str, token: str | None):
         client = AuthenticatedClient(base_url=address, token=token) if token else Client(base_url=address)
-        self.remote = Remote("dock", client, REFUSALS, DockUnavailable)
+        self.remote = Remote("dock", client, REFUSALS, DockUnavailable, DockVersionError, PASSING)
         self.lines = _Lines(self.remote)
 
 
@@ -128,9 +140,10 @@ def url(env_file=settings.ENV_FILE, environ=None) -> str:
     return address
 
 
-def ready(dock: str):
-    """Nothing when the dock answers, and so does what it keeps its files on; DockUnavailable otherwise."""
-    _remote(dock).call(get_health._get_kwargs, timeout=BRISK)
+def ready(dock: str) -> str:
+    """The version of the dock, when it answers, and so does what it keeps its files on, with a version this WPT was made for;
+    DockUnavailable or DockVersionError otherwise."""
+    return _remote(dock).health()[0]
 
 
 # Finding

@@ -64,7 +64,9 @@ def sync_detailed(
     work is
     queued or running, the answer naming that job: a caller that got no answer sends its request again
     and finds
-    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs. Refused
+    with
+    `queue_full` when as many jobs wait as the freight's administrator allows, 10,000 by default.
 
     Args:
         body (Request):
@@ -99,7 +101,9 @@ def sync(
     work is
     queued or running, the answer naming that job: a caller that got no answer sends its request again
     and finds
-    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs. Refused
+    with
+    `queue_full` when as many jobs wait as the freight's administrator allows, 10,000 by default.
 
     Args:
         body (Request):
@@ -129,7 +133,9 @@ async def asyncio_detailed(
     work is
     queued or running, the answer naming that job: a caller that got no answer sends its request again
     and finds
-    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs. Refused
+    with
+    `queue_full` when as many jobs wait as the freight's administrator allows, 10,000 by default.
 
     Args:
         body (Request):
@@ -162,7 +168,9 @@ async def asyncio(
     work is
     queued or running, the answer naming that job: a caller that got no answer sends its request again
     and finds
-    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs.
+    its job. Refused with `refused` when an erasure reached its delivery or one of its inputs. Refused
+    with
+    `queue_full` when as many jobs wait as the freight's administrator allows, 10,000 by default.
 
     Args:
         body (Request):

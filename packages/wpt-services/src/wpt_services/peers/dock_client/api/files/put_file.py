@@ -75,6 +75,10 @@ def sync_detailed(
     match
     `sha256`, changes nothing, and the caller sends it again.
 
+    One key may be a file and the folder of others: `a` and `a/b` are two files, whichever came first. A
+    key that
+    names a content, `cache/files/` then a sha256, takes only the bytes of that sha256.
+
     Args:
         sha256 (str | Unset):
         key (str): Names joined by slashes
@@ -114,6 +118,10 @@ def sync(
     match
     `sha256`, changes nothing, and the caller sends it again.
 
+    One key may be a file and the folder of others: `a` and `a/b` are two files, whichever came first. A
+    key that
+    names a content, `cache/files/` then a sha256, takes only the bytes of that sha256.
+
     Args:
         sha256 (str | Unset):
         key (str): Names joined by slashes
@@ -147,6 +155,10 @@ async def asyncio_detailed(
      The file takes its place whole once the dock received all of it. One cut short, or that does not
     match
     `sha256`, changes nothing, and the caller sends it again.
+
+    One key may be a file and the folder of others: `a` and `a/b` are two files, whichever came first. A
+    key that
+    names a content, `cache/files/` then a sha256, takes only the bytes of that sha256.
 
     Args:
         sha256 (str | Unset):
@@ -184,6 +196,10 @@ async def asyncio(
      The file takes its place whole once the dock received all of it. One cut short, or that does not
     match
     `sha256`, changes nothing, and the caller sends it again.
+
+    One key may be a file and the folder of others: `a` and `a/b` are two files, whichever came first. A
+    key that
+    names a content, `cache/files/` then a sha256, takes only the bytes of that sha256.
 
     Args:
         sha256 (str | Unset):

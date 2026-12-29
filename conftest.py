@@ -4,9 +4,10 @@ pytest-xdist runs the tests in parallel (ci/tests.py), the `on_the_cpu`
 fixture, whether Docker runs
 on this machine and a Debian-based image the sandbox tests run in, how two
 passes over the same tokens may differ in routing, a dock served for the
-test, which it may write to, every service stopped when the test ends, and a local OpenTelemetry backend. Test files reach them as
+test, which it may write to, a service whose answers the test chooses, every service stopped when the test ends, and a local OpenTelemetry backend. Test files reach them as
 fixtures (they cannot import this file under --import-mode=importlib)."""
 
+import contextlib
 import http.server
 import os
 import shutil
@@ -16,6 +17,7 @@ import threading
 import pytest
 
 import services
+from scripted import serving
 
 NO_GPU = {"CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}  # the settings that hide every GPU from a program
 WITH_GPU = "WPT_TEST_GPU"  # set to 1, a serial run's tests and the programs they start see the machine's GPUs
@@ -69,6 +71,14 @@ def on_the_cpu(monkeypatch):
     theirs."""
     for name, value in NO_GPU.items():
         monkeypatch.setenv(name, value)
+
+
+@pytest.fixture
+def scripted():
+    """scripted(answers): the address of a service whose every answer the test chooses (scripted.serving), stopped
+    when the test ends."""
+    with contextlib.ExitStack() as started:
+        yield lambda answers: started.enter_context(serving(answers))
 
 
 @pytest.fixture(scope="session")

@@ -14,8 +14,8 @@ class GetHealthResponse200:
     """
     Attributes:
         sandbox (bool): Whether the sandbox runs a program and confines it
-        depot (bool): Whether the depot answers
-        dock (bool): Whether the dock answers
+        depot (bool): Whether the depot answers, with a version this freight knows
+        dock (bool): Whether the dock answers, with a version this freight knows
     """
 
     sandbox: bool

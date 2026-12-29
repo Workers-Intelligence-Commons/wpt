@@ -11,6 +11,7 @@ passed, what failed and what was left out, with the time each took. Exits with
 
 import sys
 
+import clients
 import commits
 import data
 import lock
@@ -19,7 +20,7 @@ import tests
 from common import base_of, changed_paths, duration, options, perform
 from wpt_utils.lines import ERROR, INFO, say
 
-PARTS = (lock.PART, tests.PART, rust.PART, data.PART, commits.PART)
+PARTS = (lock.PART, clients.PART, tests.PART, rust.PART, data.PART, commits.PART)
 
 
 def main():

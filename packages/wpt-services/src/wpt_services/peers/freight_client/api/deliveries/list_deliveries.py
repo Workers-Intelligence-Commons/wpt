@@ -64,6 +64,10 @@ def sync_detailed(
 ) -> Response[ListDeliveriesResponse200 | Problem]:
     """The notes of the deliveries, the last made first
 
+     A page may hold fewer notes than asked, and ends once they hold 32 MiB. A note the dock cannot read
+    any more
+    is left out.
+
     Args:
         after (str | Unset):
         limit (int | Unset):  Default: 100.
@@ -96,6 +100,10 @@ def sync(
 ) -> ListDeliveriesResponse200 | Problem | None:
     """The notes of the deliveries, the last made first
 
+     A page may hold fewer notes than asked, and ends once they hold 32 MiB. A note the dock cannot read
+    any more
+    is left out.
+
     Args:
         after (str | Unset):
         limit (int | Unset):  Default: 100.
@@ -122,6 +130,10 @@ async def asyncio_detailed(
     limit: int | Unset = 100,
 ) -> Response[ListDeliveriesResponse200 | Problem]:
     """The notes of the deliveries, the last made first
+
+     A page may hold fewer notes than asked, and ends once they hold 32 MiB. A note the dock cannot read
+    any more
+    is left out.
 
     Args:
         after (str | Unset):
@@ -152,6 +164,10 @@ async def asyncio(
     limit: int | Unset = 100,
 ) -> ListDeliveriesResponse200 | Problem | None:
     """The notes of the deliveries, the last made first
+
+     A page may hold fewer notes than asked, and ends once they hold 32 MiB. A note the dock cannot read
+    any more
+    is left out.
 
     Args:
         after (str | Unset):

@@ -2,7 +2,7 @@
 reads of the deliveries the freight left on the dock.
 
     url(env_file, environ)       the address FREIGHT gives; the token beside it goes with every later call
-    ready(freight)               nothing when the freight can run jobs, else why not
+    ready(freight)               its version when the freight can run jobs, else why not
     resolve(freight, request)    the request with its snapshot's change and digest, read from the depot
     request(freight, request)    ask for the work: its job (done at once when its delivery is on the dock)
     wait(freight, job)           the job once it ended
@@ -25,15 +25,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import dock as docks
 from . import settings
-from .errors import Busy, FreightError, FreightSettingError, FreightUnavailable, Refused
+from .errors import (Busy, FreightError, FreightSettingError, FreightUnavailable, FreightVersionError,
+                     Refused)
 from .peers.freight_client import AuthenticatedClient, Client, models
 from .peers.freight_client.api.erasures import check_erasures
-from .peers.freight_client.api.freight import get_health
 from .peers.freight_client.api.jobs import create_job, get_job, list_jobs, resolve_request
 from .remote import Remote
 
-__all__ = ["Busy", "FreightError", "FreightSettingError", "FreightUnavailable", "Refused", "check", "code_digest",
-           "deliveries_on", "delivery", "jobs", "key", "ready", "request", "resolve", "url", "wait"]
+__all__ = ["Busy", "FreightError", "FreightSettingError", "FreightUnavailable", "FreightVersionError", "Refused",
+           "check", "code_digest", "deliveries_on", "delivery", "jobs", "key", "ready", "request", "resolve", "url",
+           "wait"]
 
 FORMAT = 2  # the version of what the freight makes of what the code does, in every delivery's key
 WAIT = 60  # the most seconds the freight holds its answer until a job ends
@@ -50,7 +51,16 @@ class _NoToken(FreightError):
                          "sha256 being in the file the freight's FREIGHT_TOKENS names")
 
 
-REFUSALS = {None: FreightError, "refused": Refused, "invalid": Refused, "busy": Busy, "unauthorized": _NoToken}
+def _to_do(kind: type[FreightError], what: str):
+    """The error kind, which says what to do after what the freight says."""
+    return lambda said: kind(f"{said}. {what}")
+
+
+REFUSALS = {None: FreightError, "refused": Refused, "invalid": Refused, "busy": Busy, "unauthorized": _NoToken,
+            "too_large": _to_do(Refused, "Send less with the request: fewer files of code, or smaller settings"),
+            "queue_full": _to_do(FreightError, "Ask again once some of its jobs have ended"),
+            "incompatible": _to_do(FreightError, "Whoever runs the freight settles it: it needs a depot and a dock of "
+                                                 "the versions it was made for")}
 _opened, _tokens = {}, {}
 _lock = threading.Lock()
 
@@ -82,18 +92,22 @@ def _remote(address: str) -> Remote:
         if address not in _opened:
             token = _tokens.get(address)
             client = AuthenticatedClient(base_url=address, token=token) if token else Client(base_url=address)
-            _opened[address] = Remote("freight", client, REFUSALS, FreightUnavailable, PATIENCE)
+            _opened[address] = Remote("freight", client, REFUSALS, FreightUnavailable, FreightVersionError,
+                                       patience=PATIENCE)
         return _opened[address]
 
 
-def ready(freight: str):
-    """Nothing when the freight can run jobs; FreightUnavailable says what is missing: the freight itself, its
-    sandbox, its depot or its dock."""
-    state = _remote(freight).json(get_health._get_kwargs)
+def ready(freight: str) -> str:
+    """The version of the freight, when it can run jobs; FreightUnavailable says what is missing: the freight itself, its
+    sandbox, its depot or its dock (which may answer with a version that freight does not know). FreightVersionError
+    when it is not a freight this WPT was made for."""
+    version, state = _remote(freight).health()
     missing = [name for name in ("sandbox", "depot", "dock") if not state[name]]
     if missing:
-        raise FreightUnavailable(f"the freight at {freight} answers, and cannot run a job: "
-                                 + ", ".join(f"its {name} does not work" for name in missing))
+        said = {"sandbox": "does not work"}
+        raise FreightUnavailable(f"the freight at {freight} answers, and cannot run a job: " + ", ".join(
+            f"its {name} {said.get(name, 'does not answer, or has a version it does not know')}" for name in missing))
+    return version
 
 
 def _sent(request: dict) -> models.Request:

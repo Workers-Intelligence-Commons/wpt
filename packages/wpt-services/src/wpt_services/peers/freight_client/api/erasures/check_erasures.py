@@ -51,7 +51,11 @@ def sync_detailed(
 
      The freight deletes the files of every delivery whose code read the content of an erased text, and
     writes the
-    erasure into its note. It also checks by itself before every job.
+    erasure into its note. It also checks by itself before every job. A delivery whose note or read log
+    cannot be
+    read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks
+    at it
+    again at each check, for all the erasures it missed.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -78,7 +82,11 @@ def sync(
 
      The freight deletes the files of every delivery whose code read the content of an erased text, and
     writes the
-    erasure into its note. It also checks by itself before every job.
+    erasure into its note. It also checks by itself before every job. A delivery whose note or read log
+    cannot be
+    read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks
+    at it
+    again at each check, for all the erasures it missed.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -101,7 +109,11 @@ async def asyncio_detailed(
 
      The freight deletes the files of every delivery whose code read the content of an erased text, and
     writes the
-    erasure into its note. It also checks by itself before every job.
+    erasure into its note. It also checks by itself before every job. A delivery whose note or read log
+    cannot be
+    read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks
+    at it
+    again at each check, for all the erasures it missed.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,7 +138,11 @@ async def asyncio(
 
      The freight deletes the files of every delivery whose code read the content of an erased text, and
     writes the
-    erasure into its note. It also checks by itself before every job.
+    erasure into its note. It also checks by itself before every job. A delivery whose note or read log
+    cannot be
+    read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks
+    at it
+    again at each check, for all the erasures it missed.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
