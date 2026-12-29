@@ -3,6 +3,7 @@ and how to fix it."""
 
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 import torch
@@ -96,3 +97,13 @@ def test_the_version_of_the_dock_is_shown_and_one_wpt_was_not_made_for_is_named_
     printed = bare(capsys.readouterr().out)
     assert "MISSING  dock: " in printed and "its version is 0.2.0, and this WPT was made for 0.1.0" in printed
     assert "MISSING  freight: " in printed and "its version is 0.3.0, and this WPT was made for 0.1.0" in printed
+
+
+def test_the_example_settings_as_they_are_name_no_option_of_a_command(tmp_path, monkeypatch):
+    # the quick start copies them: a line left empty gives nothing, where an empty --run would be refused
+    from wpt.train import parse_args, settings
+
+    example = Path(__file__).resolve().parents[4] / ".env.example"
+    (tmp_path / ".env").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert parse_args(["first:128"], settings()).run is None

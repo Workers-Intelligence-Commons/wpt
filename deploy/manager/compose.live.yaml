@@ -12,6 +12,6 @@ include:
 services:
   manager:
     environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${WPT_OTEL_ADDRESS:-127.0.0.1}:4318  # the manager is on this machine's own network
     depends_on:
       - otel-lgtm

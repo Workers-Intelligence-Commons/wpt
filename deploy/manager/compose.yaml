@@ -1,4 +1,4 @@
-# The wpt manager, and a dock beside it: a container that trains the order
+# The wpt manager: a container that trains the order
 # WPT_ORDER names on its corpus, already built on the dock, through
 # a gpu worker (WPT_GPU_WORKERS; with none, a local one in this container),
 # then keeps the model on the dock under the run's name. One command, from
@@ -19,13 +19,11 @@
 #     WPT_RUN               the run's name; unset, the manager makes one and writes it, with the
 #                           lines to copy, into wpt-run.txt at the repository's root
 #     WPT_EVALUATE          a battery of wpt eval (pretraining or assistant): evaluate the model with it at the end; off by default
-#     DOCK, DOCK_TOKEN      the address of a dock already running, and the token it knows the manager
-#                           by; unset, the service dock below. 127.0.0.1 is the manager's own
-#                           container: name another machine, or leave DOCK unset
-#     DOCK_STORE            where the service dock keeps its files; unset, on the volume wpt-store
-#                           (file:///store)
-#     DOCK_FOLDER           a folder of this machine to mount at that same path in the dock's container
-#                           instead of the volume wpt-store (set DOCK_STORE to file:// and the same path)
+#     DOCK, DOCK_TOKEN      the address of the dock, which runs already since it holds the corpus, and
+#                           the token it knows the manager by; both required. The manager's container
+#                           is on this machine's own network, so an address on 127.0.0.1 is the one
+#                           every other command here uses. Docker Desktop has to be told to allow
+#                           that: Settings, Resources, Network, "Enable host networking"
 #     WPT_GPU_WORKERS       the run's gpu workers, one per machine: their keys
 #                           (deploy/gpu-worker/compose.yaml prints one), or how many to rent;
 #                           unset, a local one in this container
@@ -42,8 +40,6 @@
 #     WPT_WORKER_WAIT       seconds a rented worker waits with no manager, then ends and its
 #                           machine is given back (default 3600)
 #     WPT_LINK_CHECKPOINTS  every, or step-ends (the default)
-#     DOCK_STORE_ACCESS_KEY_ID, DOCK_STORE_SECRET_ACCESS_KEY, DOCK_STORE_SESSION_TOKEN,
-#     DOCK_STORE_ENDPOINT_URL, DOCK_STORE_REGION   for a DOCK_STORE in a bucket
 #     DOCKER_HOST           where the sandboxes run; unset, this machine's Docker, through its
 #                           socket, which is mounted here
 #
@@ -51,7 +47,7 @@
 # for the lines above, and the manager reads it again inside the container
 # (/repo/.env) for the rest: wpt train's options (WPT_STRATEGY, WPT_PROCESSES,
 # WPT_MICRO_BATCH and the others) and a provider's keys. Where a setting names
-# a path of this machine and the container has its own (DOCK, the
+# a path of this machine and the container has its own (the
 # manager's folders, HOME, DOCKER_HOST), the container's value wins. SkyPilot
 # reads its clouds' keys from the environment or its own files, which are
 # under HOME, on the volume wpt-manager.
@@ -77,41 +73,6 @@
 # prints the line that copies the model out of the dock into runs/ of the
 # checkout.
 services:
-  # The dock, reached only from this file's containers. It makes the token it knows the manager by, once,
-  # on the volume wpt-dock, where the manager reads it.
-  dock:
-    build: .
-    init: true
-    command:
-      - sh
-      - -c
-      - |
-        umask 077
-        [ -s /dock/token ] || python -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > /dock/token
-        echo "manager $$(sha256sum < /dock/token | cut -d ' ' -f 1)" > /dock/tokens
-        uv sync --frozen --only-group services
-        exec "$$UV_PROJECT_ENVIRONMENT/bin/dock" serve --host 0.0.0.0
-    environment:
-      DOCK_STORE: ${DOCK_STORE:-file:///store}
-      DOCK_TOKENS: /dock/tokens
-      UV_PROJECT_ENVIRONMENT: /dock/venv
-      UV_CACHE_DIR: /dock/uv-cache
-      # passed on only when set
-      DOCK_STORE_ACCESS_KEY_ID:
-      DOCK_STORE_SECRET_ACCESS_KEY:
-      DOCK_STORE_SESSION_TOKEN:
-      DOCK_STORE_ENDPOINT_URL:
-      DOCK_STORE_REGION:
-    volumes:
-      - ../..:/repo
-      - ${DOCK_FOLDER:-wpt-store}:${DOCK_FOLDER:-/store}
-      - wpt-dock:/dock
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/v1/health')"]
-      interval: 5s
-      start_period: 10m  # the first start installs its libraries
-    restart: unless-stopped
-
   manager:
     build: .
     # during scripts/setup.py the first process is otherwise sh, whose SIGTERM the kernel drops, so that
@@ -122,17 +83,16 @@ services:
       - sh
       - -c
       - |
-        [ "$$DOCK" != http://dock:8001 ] || export DOCK_TOKEN="$$(cat /dock/token)"
         uv run scripts/setup.py && exec uv run --frozen --no-sync wpt manager
-    depends_on:
-      dock: {condition: service_healthy}
+    network_mode: host  # DOCK, a gpu worker or a live view on this machine keep the addresses they have outside
     environment:
       PYTHONUNBUFFERED: "1"
       WPT_ORDER: ${WPT_ORDER:?set WPT_ORDER, the order FAMILY:SIZE to train}
       WPT_RUN: ${WPT_RUN:-}
       WPT_CORPUS: ${WPT_CORPUS:-}
       WPT_EVALUATE: ${WPT_EVALUATE:-}
-      DOCK: ${DOCK:-http://dock:8001}
+      DOCK: ${DOCK:?set DOCK, the address of the dock that holds the corpus}
+      DOCK_TOKEN: ${DOCK_TOKEN:?set DOCK_TOKEN, the token the dock knows the manager by}
       WPT_MANAGER_FOLDER: /manager/models
       WPT_MANAGER_STATE: /manager/state
       WPT_MANAGER_CONTAINER: "1"
@@ -152,18 +112,14 @@ services:
       WPT_REPLACEMENTS:
       WPT_WORKER_WAIT:
       WPT_LINK_CHECKPOINTS:
-      DOCK_TOKEN:
       DOCK_RETRY_SECONDS:
       DOCKER_HOST:
     volumes:
       - ../..:/repo
-      - wpt-dock:/dock:ro
       - wpt-manager:/manager
       - /var/run/docker.sock:/var/run/docker.sock  # the sandboxes, on this machine's Docker
     restart: on-failure
     stop_grace_period: 20m  # WPT_STOP_DEADLINE's default, 10 minutes, and 10 to give the machines back
 
 volumes:
-  wpt-store:
-  wpt-dock:
   wpt-manager:
