@@ -12,6 +12,7 @@ their OpenAPI descriptions in src/wpt_services/peers/:
 To follow a new version of one of them, replace its copy first. Nothing in
 the generated folders is changed by hand."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -20,10 +21,18 @@ from pathlib import Path
 PEERS = Path(__file__).resolve().parents[1] / "src" / "wpt_services" / "peers"
 
 
+# the generator's own two, but blind to git's ignore rules: those of one machine would leave files unformatted
+HOOKS = ["ruff check . --fix-only --extend-select=I --no-respect-gitignore", "ruff format . --no-respect-gitignore"]
+
+
 def generate(peer: str, folder: Path):
-    subprocess.run([Path(sys.executable).with_name("openapi-python-client"), "generate", "--path",
-                    PEERS / f"{peer}.yaml", "--meta", "none", "--output-path", folder, "--overwrite"], check=True,
-                   env={"PATH": str(Path(sys.executable).parent), "RUFF_NO_CACHE": "true"}, stdout=sys.stderr)
+    with tempfile.TemporaryDirectory() as scratch:
+        config = Path(scratch) / "config.json"
+        config.write_text(json.dumps({"post_hooks": HOOKS}), encoding="utf-8")
+        subprocess.run([Path(sys.executable).with_name("openapi-python-client"), "generate", "--path",
+                        PEERS / f"{peer}.yaml", "--meta", "none", "--output-path", folder, "--overwrite",
+                        "--config", config], check=True,
+                       env={"PATH": str(Path(sys.executable).parent), "RUFF_NO_CACHE": "true"}, stdout=sys.stderr)
 
 
 def files(folder: Path) -> dict[str, bytes]:

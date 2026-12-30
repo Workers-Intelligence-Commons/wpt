@@ -1,19 +1,13 @@
 from http import HTTPStatus
-from typing import Any, cast
+from io import BytesIO
+from typing import Any
 from urllib.parse import quote
 
 import httpx2
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response, UNSET
-from ... import errors
-
 from ...models.problem import Problem
-from ...types import File, FileTypes
-from ...types import UNSET, Unset
-from io import BytesIO
-from typing import cast
-
+from ...types import UNSET, File, Response, Unset
 
 
 def _get_kwargs(
@@ -21,50 +15,42 @@ def _get_kwargs(
     name: str,
     *,
     cursor: str | Unset = UNSET,
-
 ) -> dict[str, Any]:
-    
-
-    
 
     params: dict[str, Any] = {}
 
     params["cursor"] = cursor
 
-
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
-
 
     _kwargs: dict[str, Any] = {
         "method": "get",
-        "url": "/v1/runs/{run}/files/{name}".format(run=quote(str(run), safe=""),name=quote(str(name), safe=""),),
+        "url": "/v1/runs/{run}/files/{name}".format(
+            run=quote(str(run), safe=""),
+            name=quote(str(name), safe=""),
+        ),
         "params": params,
     }
-
 
     return _kwargs
 
 
-
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> File | Problem:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> File | Problem:
     if response.status_code == 200:
-        response_200 = File(
-             payload = BytesIO(response.content)
-        )
-
-
+        response_200 = File(payload=BytesIO(response.content))
 
         return response_200
 
     response_default = Problem.from_dict(response.json())
 
-
-
     return response_default
 
 
-
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[File | Problem]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Response[File | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -79,9 +65,8 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     cursor: str | Unset = UNSET,
-
 ) -> Response[File | Problem]:
-    """ A run's file, from its start or since the last read
+    """A run's file, from its start or since the last read
 
     Args:
         run (str):
@@ -94,14 +79,12 @@ def sync_detailed(
 
     Returns:
         Response[File | Problem]
-     """
-
+    """
 
     kwargs = _get_kwargs(
         run=run,
-name=name,
-cursor=cursor,
-
+        name=name,
+        cursor=cursor,
     )
 
     response = client.get_httpx_client().request(
@@ -110,15 +93,15 @@ cursor=cursor,
 
     return _build_response(client=client, response=response)
 
+
 def sync(
     run: str,
     name: str,
     *,
     client: AuthenticatedClient | Client,
     cursor: str | Unset = UNSET,
-
 ) -> File | Problem | None:
-    """ A run's file, from its start or since the last read
+    """A run's file, from its start or since the last read
 
     Args:
         run (str):
@@ -131,16 +114,15 @@ def sync(
 
     Returns:
         File | Problem
-     """
-
+    """
 
     return sync_detailed(
         run=run,
-name=name,
-client=client,
-cursor=cursor,
-
+        name=name,
+        client=client,
+        cursor=cursor,
     ).parsed
+
 
 async def asyncio_detailed(
     run: str,
@@ -148,9 +130,8 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     cursor: str | Unset = UNSET,
-
 ) -> Response[File | Problem]:
-    """ A run's file, from its start or since the last read
+    """A run's file, from its start or since the last read
 
     Args:
         run (str):
@@ -163,21 +144,18 @@ async def asyncio_detailed(
 
     Returns:
         Response[File | Problem]
-     """
-
+    """
 
     kwargs = _get_kwargs(
         run=run,
-name=name,
-cursor=cursor,
-
+        name=name,
+        cursor=cursor,
     )
 
-    response = await client.get_async_httpx_client().request(
-        **kwargs
-    )
+    response = await client.get_async_httpx_client().request(**kwargs)
 
     return _build_response(client=client, response=response)
+
 
 async def asyncio(
     run: str,
@@ -185,9 +163,8 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     cursor: str | Unset = UNSET,
-
 ) -> File | Problem | None:
-    """ A run's file, from its start or since the last read
+    """A run's file, from its start or since the last read
 
     Args:
         run (str):
@@ -200,13 +177,13 @@ async def asyncio(
 
     Returns:
         File | Problem
-     """
+    """
 
-
-    return (await asyncio_detailed(
-        run=run,
-name=name,
-client=client,
-cursor=cursor,
-
-    )).parsed
+    return (
+        await asyncio_detailed(
+            run=run,
+            name=name,
+            client=client,
+            cursor=cursor,
+        )
+    ).parsed
