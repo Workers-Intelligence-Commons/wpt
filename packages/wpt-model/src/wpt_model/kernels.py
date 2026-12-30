@@ -53,7 +53,7 @@ from pathlib import Path
 
 import torch
 
-from wic_utils.lines import WARNING, say
+from wpt_utils.lines import WARNING, say
 
 from . import pytorch_kernels, softpick as picked
 from .layers import compute_dtype

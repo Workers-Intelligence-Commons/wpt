@@ -14,7 +14,6 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     env:
-      DOCK: file:///tmp/dock
       WPT_TEST_RECORD: /tmp/wpt-test-record
       BRANCH: ${{ github.head_ref || github.ref_name }}
       COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}

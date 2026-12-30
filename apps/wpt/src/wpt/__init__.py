@@ -22,7 +22,7 @@ it runs, so a light one (`wpt list`) never loads PyTorch.
 import importlib
 import sys
 
-from wic_utils.lines import ERROR, say
+from wpt_utils.lines import ERROR, say
 
 DOCKED = "wpt.docked"  # its main takes the subcommand's name first
 # each subcommand: the module whose main(argv) runs it

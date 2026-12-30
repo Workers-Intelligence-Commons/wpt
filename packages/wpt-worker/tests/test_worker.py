@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import wpt_worker
-from wic_utils.lines import bare
+from wpt_utils.lines import bare
 from wpt_worker import certificate
 from wpt_worker.link import Connection, Key, LinkError, dial, pin, probe, receive, send, server_context
 from wpt_worker.job import TOKENIZER, NoTokenizer, Relay

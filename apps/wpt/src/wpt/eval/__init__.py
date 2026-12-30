@@ -85,14 +85,15 @@ from wpt_model import DrafterMismatch, TokenizerMismatch, check_drafter, load_to
 from wpt_model.kernels import FORMS, named_form
 from wpt_model.notice import EVALS_NAME
 from wpt_model.provenance import corpus_id
-from dock import api as dock_api
-from dock.api import DockError
-from wic_utils.env import read_env_file
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError
+from wpt_services.settings import retry
+from wpt_utils.env import read_env_file
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry, short
 from wpt_tokenizer import Tokenizer
-from wic_utils.files import sha256_file
-from wic_utils.lines import ERROR, say
-from wic_utils.programs import code
+from wpt_utils.files import sha256_file
+from wpt_utils.lines import ERROR, say
+from wpt_utils.programs import code
 from wpt_worker.link import LinkError
 
 from .remote import Remote, WorkerError
@@ -134,7 +135,7 @@ class Context:
     tokenizer: Tokenizer
     device: str  # where the model runs, in words
     provenance: dict
-    dock: str  # the dock's URL, read through dock.api
+    dock: str  # the dock's URL, read through wpt_services.dock
     telemetry: Telemetry = field(default_factory=Telemetry.off)  # the run's record, for a test's own events
     shared: dict = field(default_factory=dict)  # what the tests of one run read once (wpt.eval.held_out)
     name: str = ""  # the result being measured: the test's name
@@ -232,8 +233,8 @@ def open_context(folder, dock, telemetry=None) -> Context:
 
 
 def _setting(parser, name, parse, default):
-    """The default of an option: the environment's name, parsed, else default."""
-    if name not in os.environ:
+    """The default of an option: the environment's name, parsed, else default (as when it is empty)."""
+    if not os.environ.get(name):
         return default
     try:
         return parse(os.environ[name])
@@ -277,7 +278,7 @@ def main(argv=None):
         parser.error("--seeds goes with --reference FOLDER")
     environ = {**read_env_file(Path.cwd() / ".env"), **{key: value for key, value in os.environ.items() if value}}
     try:
-        dock = dock_api.url(Path.cwd() / ".env")
+        dock, patience = dock_api.url(Path.cwd() / ".env"), retry(Path.cwd() / ".env")
     except DockError as error:  # no dock, no record: nothing has started
         sys.exit(f"{type(error).__name__}: {error}")
     evals = args.evals or list(BATTERIES[args.battery])
@@ -286,11 +287,13 @@ def main(argv=None):
     except OSError:  # no model there: open_context names the problem, in the record
         weights = {}
     try:
-        with Telemetry.start(dock, "wpt eval", sys.argv[1:] if argv is None else list(argv),
+        with dock_api.patient(patience) as waiting, \
+                Telemetry.start(dock, "wpt eval", sys.argv[1:] if argv is None else list(argv),
                              short(next(iter(weights.values()), "none")),
                              inputs={"model_folder": args.model, "battery": args.battery, "evals": evals, "kernels": args.kernels,
                                      "held_out_from": args.held_out_from, "reference": None if args.reference is None else str(args.reference)},
                              env_file=Path.cwd() / ".env") as telemetry:
+            waiting.say = telemetry.log
             try:
                 with telemetry.span("inputs"):
                     for eval_ in evals:

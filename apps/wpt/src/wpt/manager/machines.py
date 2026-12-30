@@ -43,8 +43,8 @@ import secrets
 import time
 from pathlib import Path
 
-from wic_utils.files import try_lock_file, unlock_file
-from wic_utils.lines import ERROR, WARNING
+from wpt_utils.files import try_lock_file, unlock_file
+from wpt_utils.lines import ERROR, WARNING
 from wpt_worker.link import Key, probe
 from wpt_worker.manager import WORKERS, keys
 

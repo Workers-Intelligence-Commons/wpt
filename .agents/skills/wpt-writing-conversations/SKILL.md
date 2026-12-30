@@ -7,8 +7,8 @@ description: Use when writing or editing a conversation for the WPT depot, decid
 
 A conversation of the depot stages a user and an assistant inside a given
 harness, and teaches by example how a model should behave. Its format is
-[docs/chat-format.md](../../../docs/chat-format.md), checked by the schema
-[conversation.schema.json](../../../packages/depot/src/depot/kinds/conversation.schema.json).
+[wic-depot's docs/chat-format.md](https://github.com/Workers-Intelligence-Commons/wic-depot/blob/main/docs/chat-format.md),
+and the depot refuses a file that does not follow its schema.
 
 ## Who writes
 
@@ -56,12 +56,19 @@ For Japanese and Korean, pick the politeness level the situation calls for, and 
 
 ## The hard rule: the schema
 
-Every file must pass validation, from the repository's root:
+Every file must be taken by a throwaway depot, from the repository's root. The last command exits with 0 when
+the file passes, and otherwise says where it breaks the schema:
 
 ```
-uv run python -c "import json, sys, jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open('packages/depot/src/depot/kinds/conversation.schema.json')))" FILE
+check=$(mktemp -d)
+DEPOT="$check/check.sqlite" uv run depot new "$check/check.sqlite" --name check --maintainer check --takedown-contact check@example.org
+DEPOT="$check/check.sqlite" uv run depot license add AGPL-3.0-or-later "GNU Affero General Public License v3.0 or later" LICENSE
+DEPOT="$check/check.sqlite" uv run depot add FILE --kind conversation --license AGPL-3.0-or-later --name check --email check@example.org --accept
+rm -r "$check"
 ```
+
+Always give `DEPOT` on the command line as above: without it, `depot` works on the depot the `.env` names.
 
 Schema points not to miss: `tool_call {type, id, name, arguments}` blocks (or `raw` when the arguments could not be parsed), results in `role: "tool"` messages as `tool_result {call, content, error?}`, `end: "tool_calls"` on assistant turns holding calls, `end: "stop"` on the others, `harness {name, version?}` at the top, `tools` at the top when tools are defined from the start, a `tools` block mid-conversation when a tool is introduced along the way, `error: true` on error results, call ids unique per file.
 
-**The tool forms stay free**: text tags, arguments as a JSON string, raw HTML from curl, summarized or raw-excerpt results. The file's `harness` documents the form, not the schema ([docs/chat-format.md](../../../docs/chat-format.md), "Recorded from a harness").
+**The tool forms stay free**: text tags, arguments as a JSON string, raw HTML from curl, summarized or raw-excerpt results. The file's `harness` documents the form, not the schema ([wic-depot's docs/chat-format.md](https://github.com/Workers-Intelligence-Commons/wic-depot/blob/main/docs/chat-format.md), "Recorded from a harness").

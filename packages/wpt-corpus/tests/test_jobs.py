@@ -7,7 +7,8 @@ import json
 
 import numpy as np
 import pyarrow.parquet as pq
-from dock import api
+import services
+from wpt_services import dock as api
 from freight_stand_in import Failed, Snapshot, run
 from wpt_formats import render
 from wpt_tokenizer import Tokenizer
@@ -130,7 +131,7 @@ def test_a_corpus_s_texts_become_the_tokens_render_gives_once_kept_in_the_dock_s
     # every row becomes the ids wpt_formats.render gives its item, in the rows' order, each row's first token
     # over its kind's token files kept in starts; a second reader takes the cache and makes nothing
     done = run(jobs.corpus_job, snapshot(), {"parts": [{"name": "pretrain", "kinds": None}], "shard_bytes": 200})
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     files = [{"path": path, **api.put(dock, f"d/files/{path}", data)} for path, data in done["files"].items()]
     note = {"id": "delivery-1", "key": "k", "files": files, "result": done["result"]}
     (made_part,) = done["result"]["parts"]

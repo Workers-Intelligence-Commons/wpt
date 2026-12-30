@@ -36,7 +36,7 @@ corpus's id (or a start of it), of a corpus delivery (one of texts the
 freight made before its current contract too, read only:
 wpt.old_deliveries) or of a corpus the depot built onto the dock's
 corpora/; without it, the corpus delivery
-whose key the order's data part gives (wpt.resources.corpus_key), and
+the order's data part asks for (wpt.resources.corpus_note), and
 for a vocabulary named by its sha256 without one, the latest corpus the
 depot built from that snapshot with that data part. No depot is read. No
 fresh corpus refuses the run, saying to run `wpt build-resources`. The
@@ -136,7 +136,7 @@ After each step, the dock keeps its result (cache/steps/<fingerprint>): the
 weights and the optimizer's state, under a fingerprint of the step before
 it, the step itself (method, optimizer, environment, settings, locked
 parts), the fingerprint of the part of the corpus it reads, the seed and
-the code (wic_utils.programs.code: its commit and a hash of its
+the code (wpt_utils.programs.code: its commit and a hash of its
 uncommitted changes, so any commit makes every kept result unknown); no
 option is part of it. A run whose first steps
 have a kept result starts from the result of the last of them and runs the
@@ -190,6 +190,13 @@ step, update, evaluation and checkpoint, every step result kept or reused,
 and every file it wrote, one folder over the worker's restarts. When that
 record cannot be written, the run finishes its update unrecorded, saves its
 checkpoint (which the broken record does not name), and stops with code 3.
+
+A dock that stops answering is waited for, DOCK_RETRY_SECONDS from the start
+of its silence (a day by default), while the training goes on. After that,
+or at a second Ctrl+C or SIGTERM, which ends the run at once, the last
+checkpoint the dock did not take is kept in the model folder's checkpoint/,
+from which the same command with --resume and without --run goes on; the
+command says where it is, and how many lines of the run's record are lost.
 
 After the last step, the gpu worker trains the model's drafter for
 speculative decoding against the final weights, the model frozen, with the
@@ -264,10 +271,11 @@ import secrets
 import shutil
 import sys
 import tempfile
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from freight import api as freight
+from wpt_services import freight
 from wpt_inference import COSTS_FILE
 from wpt_inference.drafting import settings as drafter_settings
 from wpt_model import (PARTS, WPT, ModelConfig, canonical_ids, save_drafter, spelling_grams, word_starts, save_model,
@@ -279,10 +287,11 @@ from wpt_corpus import corpora, roles
 from wpt_corpus.files import DockFiles, FileCache, cache_folder
 from wpt_orders import SIZE_OF, OrderError, Orders, counts
 from wpt_orders import family as families
-from dock.api import NAME as DOCK_NAME
-from dock import api as dock_api
-from dock.api import DockError, DockSettingError
-from wic_utils.env import read_env_file
+from wpt_services.names import NAME as DOCK_NAME
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError, DockSettingError
+from wpt_services.settings import on_this_machine, retry
+from wpt_utils.env import read_env_file
 from wpt.models import checkpoint_key, state_key
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry, file_hashes, set_result, short
 from wpt_formats import TURN_END
@@ -292,9 +301,9 @@ from wpt_training import (WINDOWS, Checkpoint, FolderCheckpoint, PluginError, ch
                           load_step, save_state, strategy_plugin, weights)
 from wpt_training.launch import REFUSED, STOPPED
 from wpt_training.plugins import part_view
-from wic_utils.files import sha256_file
-from wic_utils.lines import ERROR, INFO, WARNING, say
-from wic_utils.programs import code, fingerprint, repository
+from wpt_utils.files import sha256_file
+from wpt_utils.lines import ERROR, INFO, WARNING, say
+from wpt_utils.programs import code, fingerprint, repository
 from wpt_worker.link import LinkError
 from wpt_worker.manager import Files, NoCheckout, code_root, keys, machines, run_jobs, start_workers
 from wpt_worker.training import CHECKPOINTS, STEP_ENDS
@@ -302,10 +311,9 @@ from wpt_worker.training import CHECKPOINTS, STEP_ENDS
 from .. import old_deliveries, resources
 from . import start as starts
 from .notice import PLAIN, model_notice, texts, with_start
-from .remote import Training
+from .remote import CHECKPOINT_FOLDER, Training
 
 SIZE_UNITS = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
-CHECKPOINT_FOLDER = "checkpoint"
 POINTS_FOLDER = "points"  # the model folder's points of its steps (--points-every), each a model folder
 LOST = 4  # a gpu worker could not be reached or its link broke: the manager may replace it and resume
 CRASHED = 5  # a training process crashed while the run spans several gpu workers: the manager may resume
@@ -527,7 +535,7 @@ def find_corpus(dock, given, data) -> dict:
     """The record of the corpus given (an id or a start of it: a corpus of
     the dock's corpora/, else a corpus delivery of the dock, by its id or
     its key), or without one the corpus of the order's data part: the
-    corpus delivery whose key the data part gives (wpt.resources.corpus_key),
+    corpus delivery the data part asks for (wpt.resources.corpus_note),
     as wpt.resources.corpus_record gives it, its texts made into tokens of
     the vocabulary the data part names (its delivery
     wpt.resources.vocabulary_key; wpt.resources.corpus_tokens, which
@@ -538,11 +546,10 @@ def find_corpus(dock, given, data) -> dict:
     texts), vocabulary and size. No depot is read. InputError when neither
     is there fresh, saying to run `wpt build-resources`; nothing is built or
     queued. InputError too for a corpus given that was built from a dataset,
-    before snapshots, and when the freight cannot read the dock (a setting
-    it needs is missing)."""
+    before snapshots."""
     try:
         return _find_corpus(dock, given, data)
-    except (freight.SettingMissing, DockSettingError) as error:
+    except DockSettingError as error:
         raise InputError(f"the deliveries of the dock {dock} cannot be read ({type(error).__name__}: "
                          f"{error})") from None
 
@@ -606,8 +613,8 @@ def _snapshot_corpus(dock, data) -> dict:
     # corpus job's code: the run is refused, and the id has to be given. A fix looks among the deliveries of the
     # same snapshot, shares and vocabulary for one that holds at least total_tokens
     named = resources.vocabulary_key(data, dock)
-    key = None if named is None else resources.corpus_key(data, dock, named)
-    note = None if key is None else freight.delivery(key, dock=dock)
+    ratio = None if named is None else resources.bytes_per_token(data, dock, named)
+    note = None if ratio is None else resources.corpus_note(data, dock, ratio)
     if note is not None and not resources.reached(note):
         return _record_of(dock, note, data, named)
     if note is not None:
@@ -624,11 +631,11 @@ def _snapshot_corpus(dock, data) -> dict:
     vocabulary_said = (f"the vocabulary {data['vocabulary']['sha256']}" if resources.vocabulary_named(data)
                        else f"its vocabulary learned on {data['vocabulary']['sample_bytes']:,} bytes")
     if named is None:
-        missing = [f"no vocabulary {data['vocabulary']['sha256']}"]
-    elif key is None:
+        missing = [f"no {vocabulary_said.removeprefix('the ').removeprefix('its ')}"]
+    elif ratio is None:
         missing = ["no measure of the vocabulary's bytes per token, which sizes the corpus"]
     else:
-        missing = [f"no corpus delivery {key}"]
+        missing = ["no corpus delivery of that request"]
     raise InputError(f"no fresh corpus of snapshot {data['snapshot']} of the depot {data['depot']} with "
                      f"{vocabulary_said} at the size {data['total_tokens']:,} in {dock} (the dock holds "
                      f"{' and '.join(missing)}): {BUILD}")
@@ -655,12 +662,12 @@ def _source(record) -> str:
     return f"dataset {record['dataset']['name']!r} of the depot {record['depot']!r}"
 
 
-def _same_build(record, data) -> bool:
+def _same_build(record, data, vocabulary=None) -> bool:
     """Whether a corpus built from a snapshot is one the order's data part
     asks for, its sizes aside: the same snapshot (name, change and digest,
     which names its owner too) and vocabulary, and the same selection. A
     corpus delivery's vocabulary is the delivery the data part names (its
-    sha256, or the key of the vocabulary it learns). A delivery has the
+    sha256, or for one it learns vocabulary, that delivery's key). A delivery has the
     parts of the data part (wpt_corpus.roles.corpus_parts), in order, each
     with the same settings, sizes aside (_cut). A corpus
     the depot built onto corpora/ is all of it the pretraining part: it has
@@ -674,12 +681,12 @@ def _same_build(record, data) -> bool:
         else:
             same_selection = (_cut(record["request"]["settings"]["parts"])
                               == _cut(roles.corpus_parts(data, 1)))  # sizes aside
-    except (freight.Refused, corpora.Refused, roles.Refused, KeyError):
+    except (corpora.Refused, roles.Refused, KeyError):
         return False
     if "delivery" in record:
         same_vocabulary = (record["vocabulary"]["sha256"] == data["vocabulary"]["sha256"]
                            if resources.vocabulary_named(data)
-                           else record["vocabulary_delivery"] == resources.vocabulary_key(data))
+                           else record["vocabulary_delivery"] == vocabulary)
     else:
         same_vocabulary = (resources.vocabulary_named(data)
                            and record["vocabulary"]["sha256"] == data["vocabulary"]["sha256"])
@@ -703,12 +710,13 @@ def load_corpus(dock, record, order):
     The record is one find_corpus gives, of a corpus built from a
     snapshot."""
     data = order["data"]
-    if not _same_build(record, data):
+    learned = None if resources.vocabulary_named(data) else resources.vocabulary_key(data, dock)
+    if not _same_build(record, data, learned):
         raise InputError(f"corpus {record['id']} was built from {_source(record)} with parts, shares or "
                          f"vocabulary other than the order's; this order names snapshot {data['snapshot']} (change "
                          f"{data['change']}, digest {data['digest']}) of the depot {data['depot']}")
     vocabulary = record["tokenizer"]["vocabulary"]
-    return Tokenizer.from_bytes(dock_api.fetch(dock, vocabulary["key"], vocabulary["sha256"]))  # checked by the dock
+    return Tokenizer.from_bytes(dock_api.fetch(dock, vocabulary["key"], vocabulary["sha256"]))
 
 
 def built_for(record, order) -> bool:
@@ -860,7 +868,7 @@ def fingerprints(steps, model_config, record, seed, code, start=None) -> list[st
     of what the corpus holds of each kind of texts it reads, in the order
     it names them (the record's `fingerprints`; InputError for a kind it
     does not record), the order's seed
-    and the code (code, wic_utils.programs.code()). The step's position in the list, which its draws
+    and the code (code, wpt_utils.programs.code()). The step's position in the list, which its draws
     mix into the seed, is the length of the chain before it. No option is
     part of it."""
     if start is not None:
@@ -1001,7 +1009,7 @@ def provenance(args, order, record, model_config, n_params, worker, strategy_fil
         "parameters": n_params,
         **repository(),  # repository_commit, repository_dirty
         "device": worker["device"] + (f", {processes} processes" if processes > 1 else ""),
-        # the code (wic_utils.programs.code), the gpu worker's Python and libraries, which trained it; the
+        # the code (wpt_utils.programs.code), the gpu worker's Python and libraries, which trained it; the
         # tokenizer's compiler is the manager's
         "tools": {"code": code(), **worker["tools"], "rustc": RUSTC_VERSION},
     }
@@ -1098,7 +1106,7 @@ def main(argv=None):
     args = parse_args(argv, environ)
     arguments = sys.argv[1:] if argv is None else list(argv)
     try:
-        dock = dock_api.url(Path.cwd() / ".env")
+        dock, patience = dock_api.url(Path.cwd() / ".env"), retry(Path.cwd() / ".env")
         start = find_start(load_order(args.order), dock, args.start)
         record = find_corpus(dock, args.corpus, load_data(args.order))
         check_record(record, load_order(args.order))
@@ -1108,10 +1116,12 @@ def main(argv=None):
         say(f"{type(error).__name__}: {error}", ERROR)
         sys.exit(REFUSED)
     try:
-        with Telemetry.start(dock, "wpt train", arguments, short(record["id"]),
+        with dock_api.patient(patience) as waiting, \
+                Telemetry.start(dock, "wpt train", arguments, short(record["id"]),
                              inputs={"order": args.order, **named(args.order), "corpus": record["id"],
                                      **({"start": start.sha256} if start else {})},
                              env_file=Path.cwd() / ".env") as telemetry:
+            waiting.say = telemetry.log
             code = _run(args, record, dock, telemetry, environ, start)
             if code == RECORD_FAILED:  # the gpu worker's lines of the record could not be written
                 raise RecordError("the dock refused a line of this run's record that the gpu worker sent")
@@ -1119,7 +1129,21 @@ def main(argv=None):
                 sys.exit(code)
     except RecordError as error:
         say(f"RecordError: {error}; stopped, nothing more was recorded", ERROR)
-        sys.exit(RECORD_FAILED)
+        _leave(RECORD_FAILED, waiting)
+    except KeyboardInterrupt:
+        say("stopped", ERROR)
+        _leave(STOPPED, waiting)
+
+
+def _leave(code, waiting):
+    """Exit with code. A run stopped at once does not stay for a thread that still copies a file from a dock that
+    does not answer: Python would wait for it."""
+    if waiting.stopped and any(not thread.daemon for thread in threading.enumerate()
+                               if thread is not threading.main_thread()):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    sys.exit(code)
 
 
 def find_start(order, dock, folder=None) -> starts.Start | None:
@@ -1342,9 +1366,14 @@ class _Run:
     setup: dict | None = None  # what the pass times are measured on, once the job is ready
     parameters: int | None = None
 
-    def fingerprints(self, code) -> list[str]:
-        return fingerprints(self.steps, self.model_config, self.record, self.order["seed"], code,
+    def fingerprints(self, code, steps=None) -> list[str]:
+        """Each step's fingerprint under that code; steps: the run's as that code had them (None: as they are)."""
+        return fingerprints(self.steps if steps is None else steps, self.model_config, self.record, self.order["seed"], code,
                             None if self.start is None else self.start.sha256)
+
+    def fetched(self, state: dict, only) -> dict:
+        """What a state file of the dock holds under the names only; its copy stays for the job that continues it."""
+        return load_state(self.files.path(state), only=only)
 
     def checkpoint_state(self) -> dict | None:
         """With a dock checkpoint, the reference of its saved state's file
@@ -1408,10 +1437,9 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     out = Path(args.out)
     out_was_there = out.exists()  # a failed step then leaves the target as it was
     mode = link_checkpoints(environ)
-    # a remote dock's shards stay on this machine for later runs; a local dock's are on its disk already
-    # (a dock's URL is file:// or s3://, dock.api.url)
-    cache = (FileCache(cache_folder(environ), args.shard_cache) if args.shard_cache and not dock.startswith("file:")
-             else None)
+    # the shards of a dock on another machine stay on this one for later runs; a dock here has them on its disk
+    cache = FileCache(cache_folder(environ), args.shard_cache) if args.shard_cache and not on_this_machine(dock) \
+        else None
     corpus_files = DockFiles(dock, work, cache)
     try:
         with telemetry.span("inputs.corpus", corpus=record["id"], stream=args.stream) as span:
@@ -1475,13 +1503,15 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
     # /tmp in memory) cannot do: they arrive in a folder of work
     answers = Training(run, workers, Files(Path(tempfile.mkdtemp(prefix="link-", dir=work))), Refused,
                        end=functools.partial(end_reads, dock, record, start))
+    code = None
     try:
         with telemetry.span("gpu_worker.checkout", workers=len(workers)):
             for worker in workers:
                 worker.send_checkout(Orders(checkout_root).data_folder(), checkout_root)
         with telemetry.span("gpu_worker.job", checkpoints=mode, workers=len(workers),
                             transport=placed[0]["transport"]), telemetry.relay():
-            code = run_jobs(workers, [{**spec, "machines": where} for where in placed], answers.handlers)
+            code = run_jobs(workers, [{**spec, "machines": where} for where in placed], answers.handlers,
+                            at_once=dock_api.stop_waiting)
         if len(workers) > 1 and code not in (0, REFUSED, RECORD_FAILED, STOPPED):
             code = _crashed(code, len(workers), telemetry)
         if code == 0:
@@ -1489,7 +1519,13 @@ def _train_in(args, record, order, strategy_file, steps, context, dock, telemetr
                     telemetry, log)
     except LinkError as error:
         code = _lost(error, telemetry)
+    except KeyboardInterrupt:
+        say("stopped at once: what the gpu worker learned since the last checkpoint it sent is lost", WARNING)
+        raise
     finally:
+        if code != 0 and answers.points:
+            say(f"the run stops before it writes its model folder: its {len(answers.points)} points (--points-every) "
+                "are lost", WARNING)
         answers.close()
         shutil.rmtree(answers.files.folder, ignore_errors=True)
         for worker in workers:
@@ -1635,6 +1671,9 @@ def _finish(args, order, record, model_config, drafter_config, answers, tokenize
                 f"{staging}; move it to {out} by hand", ERROR)
         else:
             shutil.rmtree(staging, ignore_errors=True)
+            if isinstance(error, (RecordError, DockError, KeyboardInterrupt)):
+                say(f"{out} was not written. The steps' results are on the dock: the same command with --resume writes "
+                    "it from them" + (", and trains its drafter again" if drafter is not None else ""), ERROR)
         raise
     checkpoint.remove()  # a checkpoint left by a step this run reused
     log(f"saved {out} (licenses and the texts it learned from: {out / 'NOTICE'})")

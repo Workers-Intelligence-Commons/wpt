@@ -4,7 +4,7 @@ __pycache__/
 # machine-specific settings (see .env.example)
 .env
 # trained models: weights stay out of the repository
-runs/
+/runs/
 # the run name the wpt manager made (`wpt manager`)
 wpt-run.txt
 *.pt
@@ -15,4 +15,4 @@ target/
 *.pyd
 # the web interface's packages and build (`depot web` builds them when it starts)
 node_modules/
-apps/depot/ui/dist/
+.testmondata

@@ -2,7 +2,7 @@
 it, the place that does not named exactly.
 
 The depot checks an item against its kind's JSON Schema when it is added
-(packages/depot/src/depot/kinds); a conversation the depot holds therefore
+(wic-depot, src/depot/kinds); a conversation the depot holds therefore
 passes, and check adds what writing it as tokens needs besides: a tool
 call's name and its arguments' keys hold no `>` and no line break (the
 reply format closes them with `>` and a line break), and an assistant

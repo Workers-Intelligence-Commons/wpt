@@ -16,7 +16,7 @@ import torch
 
 from wpt_observe import observe
 from wpt_telemetry import RecordError, Telemetry
-from wic_utils.lines import WARNING, say
+from wpt_utils.lines import WARNING, say
 
 from . import energy as energy_meters
 from . import memory

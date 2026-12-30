@@ -50,7 +50,7 @@ from wpt_model import WPT, ModelConfig, precision
 from wpt_model.kernels import KernelUnavailable, kernels
 from wpt_training.launch import REFUSED
 from wpt_utils.device import describe, keep_to_gpu_memory, select_device
-from wic_utils.lines import ERROR, say
+from wpt_utils.lines import ERROR, say
 
 from . import health as inner
 from .job import call, download

@@ -20,15 +20,12 @@ so that a model of any size can be set by reasoning.
 ## The parts
 
 Four parts make a model. Three of them, the depot, the freight and the
-dock, will each become a repository of its own. They are written now as if
-they already were:
+dock, are repositories of their own, wic-depot, wic-freight and wic-dock:
 
-- each is a separate program with its own packages and its own command;
-- none of them knows WPT;
-- even among themselves, they talk only through an API: each offers one
-  module, `api`, and calls nothing else of the others. Its calls carry only
-  JSON values and bytes, so a REST API can replace it without its callers
-  changing.
+- each is a service with its own code and its own command;
+- none of them knows WPT, and none shares code with another or with WPT;
+- they talk only over HTTP: each is described by its `openapi.yaml`, and its
+  callers use a client generated from a copy of that description.
 
 What each is responsible for:
 
@@ -48,8 +45,8 @@ training, generation, evaluation and agentic tasks.
 
 This file only gives the overall picture. How to work on each part lives
 in its own skill, so that working on one part never means reading about
-the others: work on the depot does not need the model's architecture, and
-work on evaluations does not need the depot.
+the others: work on evaluations does not need the network's code. The
+skills of the depot, the freight and the dock are in their repositories.
 
 Load the skill of every part your work touches, and any other skill whose
 description may apply. Mix and match them freely, even where they overlap:

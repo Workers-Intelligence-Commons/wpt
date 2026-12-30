@@ -26,7 +26,7 @@ import sys
 from dataclasses import dataclass
 
 from wpt_orders import OrderError, Orders
-from wic_utils.lines import WARNING, say
+from wpt_utils.lines import WARNING, say
 
 from . import images
 from .check import CORRECT, score

@@ -10,7 +10,7 @@ folder: {"sha256", "size"}}}, which every read checks against.
     model_file(dock, name, path)      one file's bytes, None when it holds no such file
     copy_out(dock, name, target)      the folder into target (a new folder), each file checked
 
-dock is the dock's URL, read and written through dock.api.
+dock is the dock's URL, read and written through wpt_services.dock.
 
 A named run's checkpoint lies beside them until the model is kept: CHECKPOINT,
 a record that names the state's file, which lies in the same folder
@@ -26,8 +26,9 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dock import api
-from dock.api import CorruptFile, MissingFile, check_name
+from wpt_services import dock as api
+from wpt_services.errors import CorruptFile, MissingFile
+from wpt_services.names import check_name
 
 MODELS = "models"  # the dock's folder of models
 FILES = "files.json"  # the file of models/<name>/ that names the others (a model folder holds no file of that name)

@@ -55,29 +55,76 @@ What holds for every model:
 
 ## Quick start
 
-Requirements: [uv](https://docs.astral.sh/uv/), git and a Rust toolchain
-(the tokenizer is built from source).
+Requirements: Linux, [uv](https://docs.astral.sh/uv/), git, a Rust
+toolchain (the tokenizer is built from source), and
+[bubblewrap](https://github.com/containers/bubblewrap), which the freight
+runs code in.
+
+First the settings, and one token for the two services that ask for one:
 
 ```sh
-uv run scripts/setup.py                    # the PyTorch build for this machine's GPU
-echo "DOCK=file://$HOME/dock" >> .env      # where deliveries, models and runs live
-echo "DEPOT=$HOME/depot.sqlite" >> .env    # the depot the depot commands work on
-echo "FREIGHT_HOME=$HOME/freight" >> .env  # the freight's queue and the work of its jobs
-uv run wpt doctor                          # what this machine still lacks, and how to fix it
+uv run scripts/setup.py                    # the PyTorch build for this machine's GPU; export what it asks to
+mkdir -p "$HOME/wpt/dock" "$HOME/wpt/freight"
+token=$(openssl rand -hex 32)
+(umask 077
+ echo "me $(printf %s "$token" | sha256sum | cut -d ' ' -f 1)" | tee "$HOME/wpt/dock-tokens" > "$HOME/wpt/freight-tokens"
+ sed -e "s|/home/user|$HOME/wpt|" -e "s|^DOCK_TOKEN=.*|DOCK_TOKEN=$token|" \
+     -e "s|^FREIGHT_TOKEN=.*|FREIGHT_TOKEN=$token|" .env.example > .env)
+```
 
-uv run depot snapshot new                  # the data admitted now
-cp data/orders/test.json data/orders/first.json
-uv run depot web                           # the snapshot's page gives its name, change and digest
-# put them in the "data" of data/orders/first.json, then commit the file
+A depot of your own, with a few texts to train on. Here they are this
+repository's documents; the name and email of whoever adds and admits a
+text are public:
+
+```sh
+me=(--name "Your name" --email you@example.org --accept)
+uv run depot new "$HOME/wpt/depot.sqlite" --name first --maintainer "Your name" --takedown-contact you@example.org
+uv run depot license add AGPL-3.0-or-later "GNU Affero General Public License v3.0 or later" LICENSE
+for text in README.md docs/*.md docs/knowledge/*.md; do
+  uv run depot add "$text" --license AGPL-3.0-or-later "${me[@]}"
+done
+uv run depot decide admit "1=1" "${me[@]}"
+uv run depot snapshot new                  # its last line gives the snapshot's name, change and digest
+```
+
+The three services, each in a terminal of its own:
+
+```sh
+uv run depot serve                                # the texts
+uv run dock serve                                 # keeps deliveries, models and runs
+DEPOT=http://127.0.0.1:8000 uv run freight serve  # prepares vocabularies and corpora
+```
+
+Copy `data/orders/test.json`, a small family of one size, to
+`data/orders/first.json`, and replace its `data` by this, with the
+snapshot's own name, change and digest:
+
+```json
+"data": {
+  "depot": "first",
+  "snapshot": "2026-12-30T09-00-00Z",
+  "change": 40,
+  "digest": "the 64 characters of the snapshot's digest",
+  "roles": ["pretrain"],
+  "total_tokens": 100000,
+  "vocabulary": {"size": 2048, "sample_bytes": 400000}
+},
+```
+
+Then:
+
+```sh
+uv run wpt doctor                          # what this machine still lacks, and how to fix it
 uv run wpt build-resources first:128       # its vocabulary and corpus, from the freight, on the dock
 scripts/detach.sh uv run wpt train first:128 --stream --out runs/first
 uv run wpt eval runs/first --battery pretraining  # the tests, into runs/first/evals
 uv run wpt chat runs/first                 # continue text with the model
 ```
 
-`test` is a small family of one size, enough to see every step work on
-one machine. Like every family of the repository, it names a snapshot of
-the public depot, https://depot.workers-intelligence-commons.org.
+It shows every step work, on too little text to learn much. The families of
+the repository name snapshots of the public depot,
+https://depot.workers-intelligence-commons.org. `wpt doctor` says that the
+checkout has an uncommitted file until `first.json` is committed.
 
 Each part has its own command, `wpt`, `depot`, `freight` and `dock`, and
 `--help` lists their subcommands and options. Every option also comes
@@ -91,15 +138,15 @@ checkpoint, and the same command with `--resume` goes on.
 
 | To | Use |
 | --- | --- |
-| share data and runs between machines | `DOCK=s3://bucket/prefix` |
+| share data and runs between machines | one `dock serve` all of them reach by its address, `DOCK`; its files may be in a bucket (`DOCK_STORE=s3://bucket/prefix`) |
 | move a run to another machine | `--run NAME`, then `--run NAME --resume` there |
 | use several GPUs | `--strategy ddp --processes N` |
 | train on another machine's GPUs | a gpu worker there (`deploy/gpu-worker/`), named in `WPT_GPU_WORKERS` |
 | rent GPUs | `wpt manager`, with `WPT_GPU_WORKERS=N` and `WPT_RENTAL_GPUS` |
-| train in one command | `docker compose up` with `deploy/manager/compose.yaml` |
+| train in one command | `docker compose up` with `deploy/manager/compose.yaml`, once the order's corpus is on the dock |
 | teach the model to chat | an order whose `steps` add `answer-as-assistant` |
 | teach the model to finish tasks as an agent | an order whose `steps` add `finish-tasks` (needs Docker) |
-| work on a depot in a browser | `depot web` (needs Bun and `git submodule update --init`) |
+| work on a depot in a browser | [wic-depot](https://github.com/Workers-Intelligence-Commons/wic-depot), whose clone builds the pages |
 
 ## Contributing
 
@@ -117,8 +164,7 @@ the checks your change touches before you push; see
 - [Knowledge](docs/knowledge/): what sizes a model, the evidence and what is open
 - [Output notice and attribution](docs/output-notice.md)
 - [Publishing models](docs/publishing.md)
-- The APIs of the [depot](packages/depot/docs/api.md), the [freight](docs/api/freight.md) and the [dock](docs/api/dock.md)
-- [The public depot's web app](docs/depot-web.md)
+- The services WPT works with: [wic-depot](https://github.com/Workers-Intelligence-Commons/wic-depot), [wic-freight](https://github.com/Workers-Intelligence-Commons/wic-freight) and [wic-dock](https://github.com/Workers-Intelligence-Commons/wic-dock)
 
 ## License
 

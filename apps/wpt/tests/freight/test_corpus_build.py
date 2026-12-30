@@ -1,28 +1,32 @@
+"""The corpus build the tests keep as a reference (support/corpus_build.py),
+over depots and docks that run as they do for a user: what a corpus takes of
+its snapshot, what it records, and how a build cut short goes on. Every text
+is made up."""
+
 import base64
 import hashlib
 import json
+import random
 import sqlite3
 
 import pytest
 
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import read_verified
 from wpt_formats import render, show
 from wpt_tokenizer import END, Tokenizer
-from depot import About, Depot, NewText, clone, ids, pull, snapshots
-from depot import order, pieces
+import depots
+import services
+from depots import Depot, NewText
 import corpus_marks as corpora
 from corpus_marks import mark_stale, records
 from wpt_corpus.corpora import find, fresh
 from wpt_corpus.corpora import rows as corpus_rows
-from corpus_build import build, build_key, census, task_text
+from corpus_build import Refused, _Encoder, build, build_key, census, task_text
 from corpus_room import Room, TooBig
 import corpus_room
-from depot.errors import Refused
-from depot.ids import export_key
 from wpt.train.notice import model_notice
-from depot.parts import Parted
 import dock_files
 
 TOKENIZER = Tokenizer.train([b"the quick brown fox jumps over the lazy dog"] * 4, vocab_size=560)
@@ -31,6 +35,7 @@ CONVERSATION = {"messages": [{"role": "user", "content": [{"type": "text", "text
                              {"role": "assistant", "content": [{"type": "text", "text": "Hello."}]}]}
 
 
+PIECE = 1 << 20  # the length past which the depot gives a plain text as pieces (its listing-size says it)
 HERE = "https://depot.example"  # the public address of the depot the order names
 
 
@@ -99,7 +104,7 @@ def test_a_corpus_holds_its_snapshot_s_texts_tokenized_with_their_credits_and_a_
     depot.decide("admitted", f"id <> '{waiting}'", me)
     snapshot = depot.create_snapshot()
     depot.retag([first, talk], ["later"], ["en"], me)  # after the snapshot: its corpus keeps the tags it read
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, code_commit="abc123", order="first")
 
@@ -155,7 +160,7 @@ def test_a_order_s_kinds_keep_only_those_kinds_and_the_others_are_counted(make_d
     [plain] = depot.add([NewText(text="the fox", licenses=("CC0-1.0",), tags=("en",))], me)
     talk, task = depot.add([item("conversation", CONVERSATION, "en"), item("task", TASK, "en")], me)
     depot.decide("admitted", "true", me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, kinds=["plain", "task"])
 
@@ -185,9 +190,9 @@ def test_a_conversation_comes_with_the_passages_it_quotes_and_only_when_the_corp
                                     me)
     kept, left_out, unmatched = depot.add([quoting(fox, "brown fox", "quick "), quoting(outside, "lazy dog"),
                                            quoting(twice, "dog")], me)
-    depot.change_content(twice, "a dog and a dog", None, me)  # its quote now finds two places
+    depot.change_content(twice, "a dog and a dog", me)  # its quote now finds two places
     depot.decide("admitted", f"id <> '{outside}'", me)  # the quoted text left out of the snapshot
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock)
 
@@ -229,9 +234,9 @@ def test_a_build_of_quoting_conversations_cut_short_anywhere_goes_on_to_the_same
                        for n in range(6)], me)
     depot.add([quoting(text, f"number {n}") for n, text in enumerate(texts)], me)
     depot.decide("admitted", f"id <> '{texts[0]}'", me)
-    whole = make(depot, (tmp_path / "whole").as_uri(), shard_tokens=20)
+    whole = make(depot, services.dock(tmp_path / "whole"), shard_tokens=20)
     saved = []
-    make(depot, (tmp_path / "count").as_uri(), shard_tokens=20, save=saved.append)
+    make(depot, services.dock(tmp_path / "count"), shard_tokens=20, save=saved.append)
     assert (whole["conversations"], whole["left_out"]["quoted text left out"]) == (5, 1) and len(saved) > 4
 
     for stop in range(1, len(saved)):
@@ -241,7 +246,7 @@ def test_a_build_of_quoting_conversations_cut_short_anywhere_goes_on_to_the_same
             kept.append(state)
             if len(kept) == stop:
                 raise KeyboardInterrupt
-        dock, work = (tmp_path / f"dock{stop}").as_uri(), tmp_path / f"work{stop}"
+        dock, work = services.dock(tmp_path / f"dock{stop}"), tmp_path / f"work{stop}"
         with pytest.raises(KeyboardInterrupt):
             make(depot, dock, work=work, save=stopping, shard_tokens=20)
 
@@ -259,9 +264,9 @@ def test_quoting_conversations_read_on_workers_page_by_page_make_the_corpus_one_
                           for words in ("the dog runs and the dog sleeps", "the cat sits")], me)
     depot.add([quoting(dog, "runs"), quoting(cat, "cat"), quoting(dog, "sleeps", "dog "), quoting(cat, "sits"),
                quoting(dog, "runs")], me)
-    depot.change_content(dog, "the dog sleeps and the dog sleeps", None, me)  # "runs" gone, "dog sleeps" twice
+    depot.change_content(dog, "the dog sleeps and the dog sleeps", me)  # "runs" gone, "dog sleeps" twice
     depot.decide("admitted", "true", me)
-    alone = make(depot, (tmp_path / "alone").as_uri())
+    alone = make(depot, services.dock(tmp_path / "alone"))
     monkeypatch.setattr("corpus_build.IN_PROCESS", 0)
     monkeypatch.setattr("corpus_build.HELD_PAGE", 2)
     import corpus_build as corpus
@@ -272,7 +277,7 @@ def test_quoting_conversations_read_on_workers_page_by_page_make_the_corpus_one_
         return run(work, *rest, **options)
     monkeypatch.setattr(corpus, "in_order", watched)
 
-    spread = make(depot, (tmp_path / "spread").as_uri())
+    spread = make(depot, services.dock(tmp_path / "spread"))
 
     assert {"_conversations", "_matched"} <= set(ran)
     assert (alone["conversations"], alone["left_out"]["quote unmatched"]) == (2, 3)
@@ -288,7 +293,7 @@ def repository(files: int, file_characters: int) -> str:
 
 
 def long_depot(make_depot, me, *more):
-    """A depot of 200 short texts and a repository about 3.4 times pieces.LENGTH long, cut into 4 pieces, and the
+    """A depot of 200 short texts and a repository about 3.4 times PIECE long, cut into 4 pieces, and the
     texts more, all admitted: (the depot, the short texts' ids, the repository's, the ids of more)."""
     depot = make_depot()
     [repo] = depot.add([NewText(text=repository(12, 300_000), licenses=("CC0-1.0",), title="A repository",
@@ -301,18 +306,10 @@ def long_depot(make_depot, me, *more):
 
 def test_a_quote_of_a_long_text_needs_the_pieces_its_passage_lies_in(make_depot, me, tmp_path):
     depot, _, repo, _ = long_depot(make_depot, me)
-    text = depot.content(repo)
-    held = Parted(depot.reader(), repo, depot.listed_text(repo, 1)["parts"])
-    starts = [0]
-    for n in range(pieces.count(len(text))):
-        starts.append(starts[-1] + len(pieces.read(held, n)))
-    for start, end in ((0, 1), (starts[1] - 1, starts[1] + 1), (starts[2], starts[3] + 5), (len(text) - 1, len(text))):
-        assert pieces.holding(held, start, end) == [n for n in range(len(starts) - 1)
-                                                    if starts[n] < end and starts[n + 1] > start]
     [talk] = depot.add([quoting(repo, "=== src/file7.c")], me)
     depot.decide("admitted", [talk], me)
 
-    record = make(depot, (tmp_path / "dock").as_uri())
+    record = make(depot, services.dock(tmp_path / "dock"))
 
     assert record["conversations"] == 1 and record["pieces"] == 4
 
@@ -332,7 +329,7 @@ def shared_depot(make_depot, me, english, french):
 def test_shares_trim_to_their_proportions_keeping_the_scarcest_whole_and_a_seeded_subset_of_the_others(
         make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=12, french=3)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     shares = [("en", 0.5), ("fr", 0.5)]
 
     record = make(depot, dock, shares=shares)
@@ -349,22 +346,23 @@ def test_shares_trim_to_their_proportions_keeping_the_scarcest_whole_and_a_seede
                                        {"tag": "fr", "tokens": tokens, "groups": alone}]
     assert record["left_out"]["no share"] == 1 and record["left_out"]["trimmed"] == 9
     assert record["conversations"] == 1  # an item is no plain text: shares leave it whole
-    again = make(depot, (tmp_path / "other").as_uri(), shares=shares)
+    again = make(depot, services.dock(tmp_path / "other"), shares=shares)
     assert again["id"] == record["id"]  # the order makes the same subset
 
 
 def test_shares_naming_a_tag_no_text_has_refuse_the_build(make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=2, french=0)
+    dock = services.dock(tmp_path / "dock")
 
     with pytest.raises(Refused, match="tag fr"):
-        make(depot, (tmp_path / "dock").as_uri(), shares=[("en", 0.5), ("fr", 0.5)])
+        make(depot, dock, shares=[("en", 0.5), ("fr", 0.5)])
 
-    assert records((tmp_path / "dock").as_uri()) == []
+    assert records(dock) == []
 
 
 def test_an_erasure_marks_stale_every_corpus_holding_its_text_and_a_new_build_is_fresh(make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=2, french=2)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     record = make(depot, dock)
     [text] = [row["id"] for row in depot.sql("SELECT id FROM texts WHERE EXISTS (SELECT 1 FROM json_each(tags) "
                                              "WHERE value = 'de')")]
@@ -382,14 +380,14 @@ def test_a_snapshot_builds_the_same_corpus_whatever_its_texts_did_since(make_dep
                                NewText(text="the dog", licenses=("CC0-1.0",))], me)
     depot.decide("admitted", [first], me)
     snapshot = depot.create_snapshot()
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     before = make(depot, dock, snapshot)
     depot.decide("admitted", [second], me)
     depot.edit_credits(first, {"title": "The fox"}, me)
     depot.decide("refused", [first], me)
     depot.add([NewText(text="a new text", licenses=("CC0-1.0",))], me)
 
-    again = make(depot, (tmp_path / "other").as_uri(), snapshot)
+    again = make(depot, services.dock(tmp_path / "other"), snapshot)
 
     assert again["id"] == before["id"] and again["build_key"] == before["build_key"]
     assert [(one["id"], one["title"]) for one in corpus_rows(dock, again, "texts")] == [(first, "Fox")]
@@ -400,12 +398,12 @@ def test_a_corpus_copies_each_text_s_scores_with_their_content_versions_and_choo
     depot = make_depot()
     scored, unscored = depot.add([NewText(text="the fox", licenses=("CC0-1.0",)),
                                   NewText(text="the dog", licenses=("CC0-1.0",))], me)
-    depot.change_content(scored, "the quick fox", None, me)
+    depot.change_content(scored, "the quick fox", me)
     depot.edit_scores(list([{"id": scored, "scores": [{"name": "rank", "value": -1.5, "content_version": 1},
                                                        {"name": "machine-made", "value": 0.03,
                                                         "content_version": 2}]}]), me)
     depot.decide("admitted", "true", me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock)
 
@@ -418,7 +416,7 @@ def test_an_erasure_carried_out_while_a_corpus_is_built_makes_it_stale_once_writ
         make_depot, me, tmp_path):
     # the erasure's own marking reads only the records that exist, and the build's record does not exist yet
     depot = shared_depot(make_depot, me, english=2, french=0)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     older = make(depot, dock)
     [text] = [row["id"] for row in depot.sql("SELECT id FROM texts WHERE EXISTS (SELECT 1 FROM json_each(tags) "
                                              "WHERE value = 'de')")]
@@ -427,7 +425,7 @@ def test_an_erasure_carried_out_while_a_corpus_is_built_makes_it_stale_once_writ
     def erase_while_finishing(state):
         if state["stage"] == "finishing":
             asked.append(depot.ask_erasure("a dog", [(text, 4, 7)], me))
-            assert depot.decide_erasure(asked[0], "admitted", me) is True
+            depot.decide_erasure(asked[0], "admitted", me)
 
     record = make(depot, dock, total_tokens=1000, progress=erase_while_finishing)
 
@@ -437,22 +435,27 @@ def test_an_erasure_carried_out_while_a_corpus_is_built_makes_it_stale_once_writ
     assert fresh(kept[older["id"]])  # nothing deletes another key's corpus
 
 
-def test_a_corpus_takes_its_texts_in_the_order_of_the_export_keys_each_once_and_a_smaller_size_takes_that_order(
+def in_order(depot) -> list[str]:
+    """The names of the texts and pieces of the depot's last snapshot, in the order the depot lists them."""
+    return [one["name"] for one in depots.listing(depot.address, snapshot_of(depot)["id"])]
+
+
+def test_a_corpus_takes_its_texts_in_the_order_of_the_listing_each_once_and_a_smaller_size_takes_that_order(
         make_depot, me, tmp_path, monkeypatch):
-    # the walk reads the order a page at a time: with pages of 3 texts, the 20 texts come in the order of their
-    # export keys, each once, and a smaller size takes the start of what a larger one takes, leaving out only what
+    # the walk reads the order a page at a time: with pages of 3 texts, the 20 texts come in the order the
+    # depot lists them, each once, and a smaller size takes the start of what a larger one takes, leaving out only what
     # does not fit
-    monkeypatch.setattr(order, "PAGE", 3)
+    monkeypatch.setattr(depots, "PAGE", 3)
     depot = make_depot()
     added = depot.add([NewText(text=f"text {'n' * (n % 5)} {n}", licenses=("CC0-1.0",), tags=("en",))
                        for n in range(20)], me)
     depot.decide("admitted", "true", me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock)
 
     taken = documents(dock, record)
-    assert taken == sorted(added, key=export_key)
+    assert taken == in_order(depot) and sorted(taken) == sorted(added)
     for size in (record["total_tokens"] // 2, record["total_tokens"] // 3):
         smaller = make(depot, dock, total_tokens=size)
         cut = documents(dock, smaller)
@@ -474,7 +477,7 @@ def test_the_census_comes_from_the_summary_equals_a_count_of_the_texts_and_stays
     shares = [{"tag": "fr", "share": 0.4}, {"tag": "en", "share": 0.6}]
 
     def recount(kinds=None) -> dict:
-        texts = depot.snapshot_texts(snapshot["id"], limit=10_000)["texts"]
+        texts = list(depots.listing(depot.address, snapshot["id"]))
         pool_bytes, pool_texts, no_share = {0: 0, 1: 0}, {0: 0, 1: 0}, 0
         for one in texts:
             if one["kind"] != "plain" or (kinds and "plain" not in kinds):
@@ -499,7 +502,6 @@ def test_the_census_comes_from_the_summary_equals_a_count_of_the_texts_and_stays
     # an erasure removes a text whole: the snapshot's census, from its summary, is the same as before
     erased = depot.ask_erasure("whole", [(added[1], None, None)], me)
     depot.decide_erasure(erased, "admitted", me)
-    assert depot.snapshot_texts(snapshot["id"], limit=10_000)["erased"] == 1
     assert census(depot.snapshot(snapshot["name"])["summary"], shares) == found
 
 
@@ -510,7 +512,7 @@ def test_a_text_that_would_pass_the_size_is_left_out_and_the_texts_after_it_fill
                                 tags=("en",))], me)
     short = depot.add([NewText(text=f"the dog {n}", licenses=("CC0-1.0",), tags=("en",)) for n in range(10)], me)
     depot.decide("admitted", "true", me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     whole = make(depot, dock)
     rows = [(document, len(tokens)) for shard in whole["shards"]["plain"] for tokens, _, document, _, _ in
             read_verified(reader(dock), shard)]
@@ -547,15 +549,14 @@ def corpus_tokens(dock, record) -> int:
 
 def items_part(depot, limit: int) -> int:
     """The items' share of a size: their part of the UTF-8 bytes of every text of the depot, of limit."""
-    rows = depot.rows("SELECT c.kind, c.bytes AS size FROM texts t JOIN content_lists c "
-                      "ON c.id = t.id AND c.version = t.content_version")
-    items = sum(row["size"] for row in rows if row["kind"] != "plain")
-    return limit * items // sum(row["size"] for row in rows)
+    rows = list(depots.listing(depot.address, snapshot_of(depot)["id"]))
+    items = sum(row["bytes"] for row in rows if row["kind"] != "plain")
+    return limit * items // sum(row["bytes"] for row in rows)
 
 
 def test_a_size_gives_the_items_their_natural_share_and_the_plain_texts_the_rest(make_depot, me, tmp_path):
     depot, conversation, task = items_depot(make_depot, me, plain=300)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     every = make(depot, dock)
     limit = every["items_tokens"]  # the items' share of it leaves some of them out, the plain texts' part fills
     part = items_part(depot, limit)
@@ -571,7 +572,7 @@ def test_a_size_gives_the_items_their_natural_share_and_the_plain_texts_the_rest
     assert record["items_tokens"] == corpus_tokens(dock, record) - record["total_tokens"]
     assert limit - record["items_tokens"] - 3 < record["total_tokens"] <= limit - record["items_tokens"]
     # the same snapshot, data section and vocabulary build the same corpus into the same folder
-    again = make(depot, (tmp_path / "again").as_uri(), total_tokens=limit)
+    again = make(depot, services.dock(tmp_path / "again"), total_tokens=limit)
     assert (again["id"], again["folder"]) == (record["id"], record["folder"])
 
 
@@ -584,7 +585,7 @@ def test_with_shares_the_items_have_their_share_of_the_corpus_of_every_token(mak
     shares = [("en", 0.5), ("fr", 0.5)]
     conversation = len(render(TOKENIZER, CONVERSATION).ids)
     items = 6 * len(json.dumps(CONVERSATION).encode("utf-8"))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     every = make(depot, dock, shares=shares)
     limit = every["items_tokens"]
     part = limit * items // (items + 2 * 10 * 7)  # without a size, en keeps as many bytes as fr: 10 texts of 7
@@ -601,7 +602,7 @@ def test_the_item_share_stops_at_its_first_item_that_would_pass_its_part(make_de
     limit = 3 * 3 + conversation + task  # the items hold nearly all the bytes: their part is most of the size
     part = items_part(depot, limit)
     assert part < 2 * conversation + task  # so not every item fits
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=limit)
 
@@ -619,7 +620,7 @@ def test_conversations_and_tasks_are_one_share_where_an_item_that_does_not_fit_l
     depot.decide("admitted", "true", me)
     conversation = len(render(TOKENIZER, CONVERSATION).ids)
     task = len(TOKENIZER.encode(task_text(TASK).encode("utf-8")))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     every = make(depot, dock)
     kinds = [one["kind"] for one in corpus_rows(dock, every, "texts") if one["kind"] != "plain"]
     assert task > conversation
@@ -627,7 +628,7 @@ def test_conversations_and_tasks_are_one_share_where_an_item_that_does_not_fit_l
         pytest.skip("this order puts no conversation after the first task")
     before = kinds.index("task")  # the conversations the corpus's order puts before the first task
     # the smallest size whose item part fits every conversation before the first task and one more, not the task
-    limit = next(size for size in range(1, 100_000) if items_part(depot, size) >= (before + 1) * conversation)
+    limit = next(size for size in range(1, 100_000) if size * items_part(depot, 10**9) // 10**9 >= (before + 1) * conversation)
     part = items_part(depot, limit)
     assert part < before * conversation + task
 
@@ -643,7 +644,7 @@ def test_conversations_and_tasks_are_one_share_where_an_item_that_does_not_fit_l
 def test_a_snapshot_of_items_alone_fills_its_size_with_them(make_depot, me, tmp_path):
     depot, conversation, task = items_depot(make_depot, me, plain=0)
     limit = 2 * conversation + task - 1  # every item but the last in order fits
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=limit)
 
@@ -662,27 +663,28 @@ def same_files(one: dict, other: dict) -> bool:
 
 def test_a_depot_moved_to_another_file_builds_the_same_corpus(make_depot, me, tmp_path):
     depot, _, _ = items_depot(make_depot, me, plain=4)
-    first = make(depot, (tmp_path / "first").as_uri())
+    first = make(depot, services.dock(tmp_path / "first"))
     moved = tmp_path / "elsewhere" / "moved.sqlite"
     moved.parent.mkdir()
-    with sqlite3.connect(depot.address) as source, sqlite3.connect(moved) as target:
+    with sqlite3.connect(tmp_path / "depot.sqlite") as source, sqlite3.connect(moved) as target:
         source.backup(target)
 
-    second = make(Depot.view(str(moved)), (tmp_path / "second").as_uri(), snapshot_of(depot))
+    second = make(Depot.open(moved), services.dock(tmp_path / "second"), snapshot_of(depot))
 
     assert second["id"] == first["id"] and second["folder"] == first["folder"] and same_files(first, second)
 
 
-def test_a_clone_holding_its_upstream_s_snapshot_builds_the_same_corpus_under_the_same_key(make_depot, me, tmp_path,
-                                                                                           serve):
+def test_a_clone_holding_its_upstream_s_snapshot_builds_the_same_corpus_under_the_same_key(make_depot, me, tmp_path):
     upstream, _, _ = items_depot(make_depot, me, plain=4)
-    address = serve(upstream)
-    follower = clone(address, str(tmp_path / "follower.sqlite"), About("follower", "Grace Hopper", "grace@example.org"))
+    file = tmp_path / "follower.sqlite"
+    services.depot_command(["clone", upstream.address, str(file), "--name", "follower", "--maintainer", "Grace Hopper",
+                            "--takedown-contact", "grace@example.org"], tmp_path)
     made = upstream.create_snapshot()
-    pull(follower)
-    built = make(upstream, (tmp_path / "upstream").as_uri(), made)
+    services.depot_command(["pull"], tmp_path, DEPOT=str(file))
+    follower = Depot.open(file)
+    built = make(upstream, services.dock(tmp_path / "upstream"), made)
 
-    again = build(follower, made["id"], section(made), (tmp_path / "follower").as_uri(), TOKENIZER,
+    again = build(follower, made["id"], section(made), services.dock(tmp_path / "follower"), TOKENIZER,
                   address="https://a-clone.example", log=lambda *_: None)
 
     assert again["build_key"] == built["build_key"] and again["id"] == built["id"] and same_files(built, again)
@@ -691,7 +693,7 @@ def test_a_clone_holding_its_upstream_s_snapshot_builds_the_same_corpus_under_th
 
 def test_a_build_cut_short_goes_on_from_its_last_token_file_and_writes_the_same_corpus(make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=40, french=0)
-    whole = make(depot, (tmp_path / "whole").as_uri(), shard_tokens=20)
+    whole = make(depot, services.dock(tmp_path / "whole"), shard_tokens=20)
     saved = []
 
     def stop_after_two(state):
@@ -699,7 +701,7 @@ def test_a_build_cut_short_goes_on_from_its_last_token_file_and_writes_the_same_
         if len(saved) == 2:
             raise KeyboardInterrupt
 
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(KeyboardInterrupt):
         make(depot, dock, work=tmp_path / "work", save=stop_after_two, shard_tokens=20)
     assert records(dock) == []  # no record until the build is whole
@@ -709,7 +711,7 @@ def test_a_build_cut_short_goes_on_from_its_last_token_file_and_writes_the_same_
 
     assert resumed["id"] == whole["id"] and same_files(resumed, whole)
     # a state of another build starts nothing of it: this one starts over
-    other = make(depot, (tmp_path / "other").as_uri(), total_tokens=30, work=tmp_path / "work2",
+    other = make(depot, services.dock(tmp_path / "other"), total_tokens=30, work=tmp_path / "work2",
                  checkpoint=saved[-1], shard_tokens=20)
     assert other["build_key"] != whole["build_key"] and other["total_tokens"] <= 30
 
@@ -723,7 +725,7 @@ def test_a_build_stopped_before_an_erasure_that_reached_its_snapshot_starts_over
         if len(saved) == 2:
             raise KeyboardInterrupt
 
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(KeyboardInterrupt):
         make(depot, dock, work=tmp_path / "work", save=stop_after_two, shard_tokens=20)
     [text] = [row["id"] for row in depot.sql("SELECT id FROM texts WHERE EXISTS (SELECT 1 FROM json_each(tags) "
@@ -735,14 +737,14 @@ def test_a_build_stopped_before_an_erasure_that_reached_its_snapshot_starts_over
     resumed = make(depot, dock, work=tmp_path / "work", checkpoint=saved[-1], shard_tokens=20, log=lines.append)
 
     assert any("starts over" in line for line in lines)
-    assert resumed["id"] == make(depot, (tmp_path / "fresh").as_uri(), shard_tokens=20)["id"]
+    assert resumed["id"] == make(depot, services.dock(tmp_path / "fresh"), shard_tokens=20)["id"]
     assert resumed["erasures"] == [erased]
 
 
 def test_a_snapshot_change_digest_or_vocabulary_other_than_the_order_s_is_refused(make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=2, french=0)
     snapshot = snapshot_of(depot)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     def refused(data, tokenizer=TOKENIZER, match=None):
         with pytest.raises(Refused, match=match):
@@ -765,13 +767,13 @@ def test_a_snapshot_change_digest_or_vocabulary_other_than_the_order_s_is_refuse
 def test_a_cap_deletes_the_corpus_downloaded_least_recently_and_refuses_a_corpus_bigger_than_itself(
         make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=3, french=3)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     english = make(depot, dock, shares=[("en", 1.0)])
     french = make(depot, dock, shares=[("fr", 1.0)])
     size = sum(one["bytes"] for one in corpora.files(english))
     downloaded = {english["id"]: 2.0, french["id"]: 1.0}  # french was downloaded least recently
     cap = 2 * size + size // 2
-    whole = make(depot, (tmp_path / "alone").as_uri())
+    whole = make(depot, services.dock(tmp_path / "alone"))
     whole_size = sum(one["bytes"] for one in corpora.files(whole))
     # what the cap would delete, told before the build: the corpus it then deletes, nothing deleted yet
     foretold = Room(dock, cap, "corpora/next", downloaded.get, set).evicted(whole_size)
@@ -796,9 +798,9 @@ def test_a_cap_weighs_only_the_items_the_size_keeps(make_depot, me, tmp_path):
     depot.decide("admitted", "true", me)
     conversation = len(render(TOKENIZER, CONVERSATION).ids)
     limit = 2 * conversation + conversation // 2  # the conversations' part holds two of them
-    alone = make(depot, (tmp_path / "alone").as_uri(), total_tokens=limit, shard_tokens=6)
+    alone = make(depot, services.dock(tmp_path / "alone"), total_tokens=limit, shard_tokens=6)
     size = sum(one["bytes"] for one in corpora.files(alone))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     # the 198 conversations the limit leaves out take no room in the estimate a cap of ten times the size checks
     record = make(depot, dock, total_tokens=limit, shard_tokens=6, room=lambda folder: Room(dock, 10 * size, folder))
@@ -808,9 +810,9 @@ def test_a_cap_weighs_only_the_items_the_size_keeps(make_depot, me, tmp_path):
 
 def test_a_corpus_bigger_than_the_cap_is_refused_before_any_other_corpus_is_deleted_for_it(make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=40, french=2)
-    whole = make(depot, (tmp_path / "whole").as_uri(), shard_tokens=20)
+    whole = make(depot, services.dock(tmp_path / "whole"), shard_tokens=20)
     size = sum(one["bytes"] for one in corpora.files(whole))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     french = make(depot, dock, shares=[("fr", 1.0)])
 
     with pytest.raises(TooBig, match="no corpus was deleted"):
@@ -822,8 +824,8 @@ def test_a_corpus_bigger_than_the_cap_is_refused_before_any_other_corpus_is_dele
 def test_a_cap_deletes_the_files_a_build_left_without_a_record_and_that_build_started_again_starts_over(
         make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=40, french=0)
-    whole = make(depot, (tmp_path / "whole").as_uri(), shard_tokens=20)
-    dock = (tmp_path / "dock").as_uri()
+    whole = make(depot, services.dock(tmp_path / "whole"), shard_tokens=20)
+    dock = services.dock(tmp_path / "dock")
     saved = []
 
     def stop_after_five(state):
@@ -837,7 +839,7 @@ def test_a_cap_deletes_the_files_a_build_left_without_a_record_and_that_build_st
     left_bytes = sum(one["bytes"] for one in dock_api.find(dock, left))
 
     # another key: a new folder, in one token file, whose first upload is all of it (its estimate is its size)
-    other = make(depot, (tmp_path / "other").as_uri(), total_tokens=10**6, shard_tokens=1_000)
+    other = make(depot, services.dock(tmp_path / "other"), total_tokens=10**6, shard_tokens=1_000)
     other_size = sum(one["bytes"] for one in corpora.files(other))
     record = make(depot, dock, total_tokens=10**6, shard_tokens=1_000,
                   room=lambda folder: Room(dock, other_size + left_bytes - 1, folder))
@@ -852,11 +854,11 @@ def test_an_erasure_of_a_text_the_snapshot_does_not_hold_leaves_its_corpus_s_fol
         make_depot, me, tmp_path):
     depot = shared_depot(make_depot, me, english=3, french=0)
     [outside] = depot.add([NewText(text="the cat", licenses=("CC0-1.0",))], me)  # under review: not in the snapshot
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     first = make(depot, dock)
     corpus_room.delete(dock, first, "a test deleted it")
     request = depot.ask_erasure("a cat", [(outside, 4, 7)], me)
-    assert depot.decide_erasure(request, "admitted", me) is True
+    depot.decide_erasure(request, "admitted", me)
 
     again = make(depot, dock)
 
@@ -865,78 +867,29 @@ def test_an_erasure_of_a_text_the_snapshot_does_not_hold_leaves_its_corpus_s_fol
     assert find(dock, first["id"])["id"] == first["id"]  # one record of that id
 
 
-def two_parts(depot, parts):
-    """Write the snapshot "two" of depot with those sets (part, owner, bound, bitmap), as an upgrade writes the
-    snapshot of a dataset reading several libraries: a part per library."""
-    late = max(bound for _, _, bound, _ in parts)
-    summary = depot.create_snapshot()["summary"]
-    with depot.db.write("snapshot") as (con, number):
-        made = depot._id(depot._take(con, "snapshots"))
-        con.execute(f"INSERT INTO snapshots ({snapshots.COLUMNS}) VALUES (?, ?, 'two', ?, 'now', ?, NULL, "
-                    "2, 0, 0, ?, ?)", (made, number, late, json.dumps({"kind": "made"}),
-                                       snapshots.digest_of(parts, late), json.dumps(summary)))
-        con.executemany("INSERT INTO snapshot_sets (snapshot, part, owner, bound, bitmap, texts) "
-                        "VALUES (?, ?, ?, ?, ?, 1)", [(made, p, o, b, m.serialize()) for p, o, b, m in parts])
-
-
-def test_a_number_two_parts_hold_is_built_once_at_its_first_part_s_bound(make_depot, me, tmp_path):
-    # a snapshot an upgrade makes from a dataset has a part per library, each read at its own change
-    depot = make_depot()
-    first, second = depot.add([NewText(text=f"text {n}", licenses=("CC0-1.0",)) for n in range(2)], me)
-    depot.decide("admitted", [first, second], me)
-    early = depot.change()
-    depot.change_content(first, "text zero, later", None, me)
-    depot.decide("admitted", [first], me)
-    late = depot.change()
-    two_parts(depot, [(0, "depot", early, snapshots.BitMap([ids.number(first)])),
-                      (1, "depot", late, snapshots.BitMap([ids.number(first), ids.number(second)]))])
-    dock = (tmp_path / "dock").as_uri()
-
-    record = make(depot, dock, depot.snapshot("two"))
-
-    texts = {one["id"]: one["revision"] for one in corpus_rows(dock, record, "texts")}
-    assert texts == {first: 1, second: 1}  # first read at the bound of part 0, before its change
-    [row] = [row for shard in record["shards"]["plain"] for row in read_verified(reader(dock), shard) if row[2] == first]
-    assert list(row[0]) == [*TOKENIZER.encode(b"text 0"), END]
-
-
-def test_an_erasure_of_a_text_only_an_earlier_part_holds_is_one_the_corpus_lists(make_depot, me, tmp_path):
-    # the parts of one owner hold different texts: an erasure counts when any of them holds its text
-    depot = make_depot()
-    first, second = depot.add([NewText(text=f"text {n}", licenses=("CC0-1.0",)) for n in range(2)], me)
-    depot.decide("admitted", [first, second], me)
-    at = depot.change()
-    two_parts(depot, [(0, "depot", at, snapshots.BitMap([ids.number(first)])),
-                      (1, "depot", at, snapshots.BitMap([ids.number(second)]))])
-    request = depot.ask_erasure("a word", [(first, 0, 4)], me)
-    assert depot.decide_erasure(request, "admitted", me) is True
-
-    record = make(depot, (tmp_path / "dock").as_uri(), depot.snapshot("two"))
-
-    assert record["erasures"] == [request]
+def piece(depot, text: str, number: int) -> str:
+    return b"".join(depots.content(depot.address, text, 1, piece=number)).decode("utf-8")
 
 
 def test_a_long_text_comes_as_pieces_cut_between_files_each_at_its_own_place_of_the_order(make_depot, me, tmp_path):
     depot, short, repo, _ = long_depot(make_depot, me)
     text = depot.content(repo)
-    assert pieces.count(len(text)) == 4
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock)
 
     rows = [(document, list(tokens)) for shard in record["shards"]["plain"] for tokens, _, document, _, _ in
             read_verified(reader(dock), shard)]
-    names = [pieces.name(repo, n) for n in range(4)]
+    names = [f"{repo}#{n}" for n in range(4)]
     taken = [document for document, _ in rows]
-    # each piece at the export key of its name, among the other texts, never one after the other
-    assert taken == sorted([*short, *names], key=export_key)
+    # each piece at its own place of the depot's order, among the other texts, never one after the other
+    assert taken == in_order(depot) and sorted(taken) == sorted([*short, *names])
     places = sorted(taken.index(name) for name in names)
     assert all(later - earlier > 1 for earlier, later in zip(places, places[1:]))
     # the pieces are the whole text cut at the start of a file's line, each encoded as a text of its own
-    held = Parted(depot.reader(), repo, depot.listed_text(repo, 1)["parts"])
-    cut = [pieces.read(held, n) for n in range(4)]
+    cut = [piece(depot, repo, n) for n in range(4)]
     assert "".join(cut) == text and all(one.startswith("=== src/") for one in cut)
-    assert all(abs(len(one) - pieces.LENGTH) < 300_100 for one in cut[:3])
+    assert all(abs(len(one) - PIECE) < 300_100 for one in cut[:3])
     assert all(dict(rows)[name] == [*TOKENIZER.encode(one.encode()), END] for name, one in zip(names, cut))
     # each piece has its row, with its number and its text's credits; the text counts once
     table = [one for one in corpus_rows(dock, record, "texts") if one["id"] == repo]
@@ -947,7 +900,7 @@ def test_a_long_text_comes_as_pieces_cut_between_files_each_at_its_own_place_of_
     assert [line for line in model_notice(dock, record).split("\n\n")[0].splitlines()
             if line.startswith(f"depot {repo}:")] == [f"depot {repo}: A repository; CC0-1.0"]
     # the same snapshot builds the same bytes
-    again = make(depot, (tmp_path / "again").as_uri())
+    again = make(depot, services.dock(tmp_path / "again"))
     assert again["id"] == record["id"] and again["shards"]["plain"] == record["shards"]["plain"]
 
 
@@ -960,73 +913,73 @@ def test_a_long_text_no_longer_ends_a_corpus_smaller_than_it_which_takes_the_pie
                                 tags=("code",))], me)
     short = depot.add([NewText(text=f"the dog {n}", licenses=("CC0-1.0",), tags=("code",)) for n in range(200)], me)
     depot.decide("admitted", "true", me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     whole = make(depot, dock)
     tokens = {document: len(row) for shard in whole["shards"]["plain"] for row, _, document, _, _ in
               read_verified(reader(dock), shard)}
     short_tokens = sum(tokens[one] for one in short)
-    smallest = min(range(4), key=lambda n: tokens[pieces.name(repo, n)])
-    others = [tokens[pieces.name(repo, n)] for n in range(4) if n != smallest]
-    limit = short_tokens + tokens[pieces.name(repo, smallest)] + 10_000  # a thousandth of it is under 10,000
+    smallest = min(range(4), key=lambda n: tokens[f"{repo}#{n}"])
+    others = [tokens[f"{repo}#{n}"] for n in range(4) if n != smallest]
+    limit = short_tokens + tokens[f"{repo}#{smallest}"] + 10_000  # a thousandth of it is under 10,000
     assert min(others) > limit  # room for the smallest piece alone
 
     record = make(depot, dock, total_tokens=limit)
 
     taken = documents(dock, record)
-    assert sorted(taken) == sorted([*short, pieces.name(repo, smallest)])
+    assert sorted(taken) == sorted([*short, f"{repo}#{smallest}"])
     assert record["total_tokens"] <= limit and record["left_out"]["trimmed"] == 0
+
+
+def test_a_long_text_no_longer_than_a_piece_is_one_row_of_the_tokens_of_the_whole_text(make_depot, me, tmp_path):
+    # it is encoded a stretch at a time: never cut where a stretch ends
+    text = "".join(f"line {n}: {hashlib.sha256(str(n).encode()).hexdigest()}\n" for n in range(12_000))
+    assert 800_000 < len(text) < PIECE  # long, and still one text of the corpus
+    depot = make_depot()
+    [one] = depot.add([NewText(text=text, licenses=("CC0-1.0",))], me)
+    depot.decide("admitted", "true", me)
+    dock = services.dock(tmp_path / "dock")
+
+    record = make(depot, dock)
+
+    [(tokens, _, document, _, _)] = [row for shard in record["shards"]["plain"]
+                                     for row in read_verified(reader(dock), shard)]
+    assert document == one
+    assert list(tokens) == [*TOKENIZER.encode(text.encode()), END]
+
+
+def test_a_text_fed_to_the_corpus_encoder_in_pieces_gives_the_tokens_of_the_whole_text_and_holds_little():
+    # indented JSON and one long line: no line starts with a byte that is not whitespace
+    rng = random.Random(5)
+    words = ["the", "quick", "fox", "{", "}", '"key":', "1,", "\u00e9t\u00e9", "\u4e2d"]
+    spaces = [" ", "  ", "\t", "\n    ", "\r\n  ", "\x0b", "\x0c", "\n\n   "]
+    for _ in range(200):
+        text = "".join(rng.choice(words) + rng.choice(spaces) for _ in range(rng.randint(0, 300)))
+        text = rng.choice(["", " ", "  "]) + text
+        bounds = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randint(0, 40)))) if len(text) > 1 else []
+        encoder, held = _Encoder(TOKENIZER), 0
+        for start, end in zip([0, *bounds], [*bounds, len(text)]):
+            encoder.feed(text[start:end])
+            held = max(held, sum(map(len, encoder.pending)) - len(text[start:end].encode()))
+        assert list(encoder.finish()) == TOKENIZER.encode(text.encode())
+        assert held <= 2 * max(map(len, words + spaces)) * 4  # never more than the last chunk or two before a piece
 
 
 def test_a_piece_is_cut_at_a_line_start_without_a_file_in_reach_and_at_its_place_without_a_line(make_depot, me):
     depot = make_depot()
     one_file = "=== big.txt\n" + "a line of a very long file\n" * 100_000  # longer than a piece: no file in reach
-    no_line = "x" * (3 * pieces.LENGTH)
+    no_line = "x" * (3 * PIECE)
     texts = depot.add([NewText(text=one, licenses=("CC0-1.0",)) for one in (one_file, no_line)], me)
+    depot.decide("admitted", "true", me)
+    listed = list(depots.listing(depot.address, snapshot_of(depot)["id"]))
 
     for text, content in zip(texts, (one_file, no_line)):
-        held = Parted(depot.reader(), text, depot.listed_text(text, 1)["parts"])
-        cut = [pieces.read(held, n) for n in range(pieces.count(len(content)))]
-        assert "".join(cut) == content
+        cut = [piece(depot, text, n) for n in range(sum(one["id"] == text for one in listed))]
+        assert len(cut) > 1 and "".join(cut) == content
         starts = [sum(map(len, cut[:n])) for n in range(1, len(cut))]
         if content is one_file:  # the first line start from each multiple on
-            assert all(content[at - 1] == "\n" and 0 <= at - n * pieces.LENGTH < 28 for n, at in enumerate(starts, 1))
+            assert all(content[at - 1] == "\n" and 0 <= at - n * PIECE < 28 for n, at in enumerate(starts, 1))
         else:
-            assert starts == [pieces.LENGTH, 2 * pieces.LENGTH]
-
-
-def test_a_text_of_more_pieces_than_a_16_bit_number_holds_comes_as_every_one_of_its_pieces(make_depot, me, tmp_path,
-                                                                                           monkeypatch):
-    # pieces of 16 characters cut a text a little over schema.LONG long into more than 32,767 pieces, as pieces
-    # of pieces.LENGTH cut a text of more than 32 billion characters
-    depot = make_depot()
-    content = "a line\n" * 160_000
-    [text] = depot.add([NewText(text=content, licenses=("CC0-1.0",))], me)
-    depot.decide("admitted", "true", me)
-    monkeypatch.setattr(pieces, "LENGTH", 16)
-    count = pieces.count(len(content))
-    assert count > 1 << 16
-    snapshot = snapshot_of(depot)
-
-    made = order.of(depot, snapshot["id"])
-
-    assert sorted(made.piece.tolist()) == list(range(count))
-    assert [made.place(at) for at in range(len(made))] == sorted(made.place(at) for at in range(len(made)))
-    # a walk goes on right after the place of a piece numbered past any 16-bit number
-    at = made.piece.tolist().index(count - 1)
-    assert made.start(list(made.place(at)[:1]) + ["depot", *made.place(at)[2:]]) == at + 1
-    dock = (tmp_path / "dock").as_uri()
-    record = make(depot, dock, total_tokens=20_000)  # the first pieces of the order, most numbered past 32,767
-    taken = documents(dock, record)
-    numbers = [int(name.rpartition("#")[2]) for name in taken]
-    assert record["pieces"] == len(taken) and max(numbers) > 1 << 15
-    assert taken == sorted(taken, key=export_key)
-    table = {one["piece"] for one in corpus_rows(dock, record, "texts")}
-    assert table == set(numbers)
-    held = Parted(depot.reader(), text, depot.listed_text(text, 1)["parts"])
-    rows = {document: list(tokens) for shard in record["shards"]["plain"]
-            for tokens, _, document, _, _ in read_verified(reader(dock), shard)}
-    for name, number in zip(taken[:50], numbers):
-        assert rows[name] == [*TOKENIZER.encode(pieces.read(held, number).encode()), END]
+            assert starts == [PIECE, 2 * PIECE]
 
 
 def test_a_text_long_at_the_snapshot_s_bound_comes_as_pieces_even_once_it_is_short(make_depot, me, tmp_path):
@@ -1035,45 +988,27 @@ def test_a_text_long_at_the_snapshot_s_bound_comes_as_pieces_even_once_it_is_sho
     [text] = depot.add([NewText(text=repository(4, 300_000), licenses=("CC0-1.0",))], me)
     depot.decide("admitted", "true", me)
     snapshot = depot.create_snapshot()
-    depot.change_content(text, "a short text now", None, me)
+    depot.change_content(text, "a short text now", me)
     depot.decide("admitted", [text], me)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     then = make(depot, dock, snapshot)
     now = make(depot, dock, depot.create_snapshot())
 
-    assert sorted(documents(dock, then)) == sorted(pieces.name(text, n) for n in range(2))
+    assert sorted(documents(dock, then)) == sorted(f"{text}#{n}" for n in range(2))
     assert documents(dock, now) == [text]
-
-
-def test_the_long_texts_are_found_from_the_long_contents_never_from_every_text(make_depot, me):
-    # the real depot holds tens of millions of texts: the order finds the long ones before it walks, through the
-    # index of long content versions, each read at its bound
-    depot, _, repo, _ = long_depot(make_depot, me)
-    snapshot = snapshot_of(depot)
-    reader = depot.db.reader()
-    traced = []
-    reader.exec_trace = lambda cursor, sql, bindings: traced.append((sql, bindings)) or True
-
-    made = order.of(depot, snapshot["id"])
-
-    reader.exec_trace = None
-    assert [ids.make("depot", number) for _, number in made.long] == [repo]
-    [(sql, bindings)] = [one for one in traced if "content_lists_long" in one[0]]
-    plan = [row[3] for row in reader.execute(f"EXPLAIN QUERY PLAN {sql}", bindings or ())]
-    assert any(one.startswith("SCAN content_lists USING") and "content_lists_long" in one for one in plan), plan
 
 
 def test_a_build_cut_short_right_after_a_piece_goes_on_and_writes_the_same_corpus(make_depot, me, tmp_path):
     # a token file closes after each piece here, so the state that resumes names a piece's place, and the size
     # leaves one piece out, so what each part took and left out is part of that state
     depot, short, repo, _ = long_depot(make_depot, me)
-    dock = (tmp_path / "whole").as_uri()
+    dock = services.dock(tmp_path / "whole")
     whole = make(depot, dock)
     tokens = {document: len(row) for shard in whole["shards"]["plain"] for row, _, document, _, _ in
               read_verified(reader(dock), shard)}
-    limit = whole["total_tokens"] - max(tokens[pieces.name(repo, n)] for n in range(4))
-    straight = make(depot, (tmp_path / "straight").as_uri(), total_tokens=limit, shard_tokens=5_000)
+    limit = whole["total_tokens"] - max(tokens[f"{repo}#{n}"] for n in range(4))
+    straight = make(depot, services.dock(tmp_path / "straight"), total_tokens=limit, shard_tokens=5_000)
     saved = []
 
     def stop_after_a_piece(state):
@@ -1081,7 +1016,7 @@ def test_a_build_cut_short_right_after_a_piece_goes_on_and_writes_the_same_corpu
         if state["after"][3] >= 0:
             raise KeyboardInterrupt
 
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(KeyboardInterrupt):
         make(depot, dock, total_tokens=limit, work=tmp_path / "work", save=stop_after_a_piece, shard_tokens=5_000)
 
@@ -1119,7 +1054,7 @@ def groups_taken(record) -> dict:
 def test_a_share_balances_its_part_over_its_texts_tags_by_their_tokens_raised_to_alpha(make_depot, me, tmp_path,
                                                                                         alpha, expected):
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 80, SMALL), (("en", "b"), 20, SMALL))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=36, shares=[("en", 1.0)], alpha=alpha)
 
@@ -1131,7 +1066,7 @@ def test_a_small_tag_set_gives_all_it_has_and_the_others_share_what_it_leaves(ma
     # hold alike, split the rest evenly, whatever the order of their texts
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 20, SMALL), (("en", "b"), 20, SMALL),
                             (("en", "c"), 2, SMALL))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=30, shares=[("en", 1.0)], alpha=0.0)
 
@@ -1142,9 +1077,9 @@ def test_a_small_tag_set_gives_all_it_has_and_the_others_share_what_it_leaves(ma
 def test_counting_the_tag_sets_on_worker_processes_chooses_the_texts_one_process_chooses(make_depot, me, tmp_path,
                                                                                          monkeypatch):
     depot, _ = tagged_depot(make_depot, me, *((("en", tag), 30, SMALL) for tag in "abcdefgh"))
-    here = make(depot, (tmp_path / "here").as_uri(), total_tokens=90, shares=[("en", 1.0)])
+    here = make(depot, services.dock(tmp_path / "here"), total_tokens=90, shares=[("en", 1.0)])
     monkeypatch.setattr("corpus_build.IN_PROCESS", 0)  # count in worker processes, as a big build does
-    workers = make(depot, (tmp_path / "workers").as_uri(), total_tokens=90, shares=[("en", 1.0)])
+    workers = make(depot, services.dock(tmp_path / "workers"), total_tokens=90, shares=[("en", 1.0)])
 
     assert [one["sha256"] for one in workers["shards"]["plain"]] == [one["sha256"] for one in here["shards"]["plain"]]
     assert groups_taken(workers) == groups_taken(here) and len(groups_taken(here)) == 8
@@ -1154,7 +1089,7 @@ def test_a_text_of_two_tags_counts_for_both_and_is_taken_once(make_depot, me, tm
     # 24 tokens are 8 texts: a lies inside b (the same texts), so the texts tagged a and b and those tagged c aim
     # at 12 tokens each
     depot, _ = tagged_depot(make_depot, me, (("en", "a", "b"), 10, SMALL), (("en", "c"), 10, SMALL))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=24, shares=[("en", 1.0)])
 
@@ -1168,7 +1103,7 @@ def test_a_text_that_does_not_fit_what_its_tag_set_has_left_is_left_out_and_its_
     big = "the quick brown fox jumps over the lazy dog " * 4
     depot, added = tagged_depot(make_depot, me, (("en", "a"), 1, big), (("en", "a"), 16, SMALL),
                                 (("en", "b"), 4, SMALL))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     record = make(depot, dock, total_tokens=18, shares=[("en", 1.0)])
 
@@ -1180,7 +1115,7 @@ def test_a_text_that_does_not_fit_what_its_tag_set_has_left_is_left_out_and_its_
 def test_a_share_of_one_tag_set_takes_its_texts_in_the_order_as_a_order_without_shares_does(make_depot, me,
                                                                                              tmp_path):
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 12, SMALL))
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     shared = make(depot, dock, total_tokens=15, shares=[("en", 1.0)])
     plain = make(depot, dock, total_tokens=15)
@@ -1193,10 +1128,10 @@ def test_a_build_of_a_share_balanced_by_tag_cut_short_goes_on_to_the_same_bytes(
     depot, _ = tagged_depot(make_depot, me, (("en", "a"), 40, SMALL), (("en", "b"), 40, SMALL),
                             (("en", "c"), 5, SMALL))
     shares = [("en", 1.0)]
-    whole = make(depot, (tmp_path / "whole").as_uri(), total_tokens=150, shares=shares, shard_tokens=20)
-    again = make(depot, (tmp_path / "again").as_uri(), total_tokens=150, shares=shares, shard_tokens=20)
+    whole = make(depot, services.dock(tmp_path / "whole"), total_tokens=150, shares=shares, shard_tokens=20)
+    again = make(depot, services.dock(tmp_path / "again"), total_tokens=150, shares=shares, shard_tokens=20)
     assert again["id"] == whole["id"] and groups_taken(whole)["c"] == (5, 15)
-    dock, work, saved = (tmp_path / "dock").as_uri(), tmp_path / "work", []
+    dock, work, saved = services.dock(tmp_path / "dock"), tmp_path / "work", []
 
     def stop_after(count):
         def save(state):
@@ -1216,25 +1151,3 @@ def test_a_build_of_a_share_balanced_by_tag_cut_short_goes_on_to_the_same_bytes(
     assert resumed["id"] == whole["id"]
     assert [one["sha256"] for one in resumed["shards"]["plain"]] == [one["sha256"] for one in whole["shards"]["plain"]]
     assert resumed["shares_tokens"] == whole["shares_tokens"]
-
-
-def test_the_order_sorts_by_key_owner_number_and_piece_whatever_the_key_bits_its_sort_shares(make_depot, me,
-                                                                                            monkeypatch):
-    # the sort keeps a key's high bits beside an entry's position, and puts in order the entries whose high bits
-    # are the same; with two high bits left, nearly every entry ties, and the order is still the one of the keys
-    depot, short, repo, _ = long_depot(make_depot, me)
-    snapshot = snapshot_of(depot)
-
-    def listed(made):
-        return [(made.text(at), int(made.piece[at])) for at in range(len(made))]
-    usual = order.of(depot, snapshot["id"])
-    monkeypatch.setattr(order, "LOW_BITS", 62)
-    tied = order.of(depot, snapshot["id"])
-
-    names = [(text, order.WHOLE) for text in short] + [(repo, n) for n in range(4)]
-    wanted = sorted(names, key=lambda one: (export_key(one[0] if one[1] < 0 else pieces.name(*one)),
-                                            one[0].encode(), ids.number(one[0]), one[1]))
-    assert listed(usual) == listed(tied) == wanted
-    # each place found again by its key alone: a walk goes on right after it
-    assert all(usual.start(list(usual.place(at)[:1]) + ["depot", *usual.place(at)[2:]]) == at + 1
-               for at in range(len(usual)))

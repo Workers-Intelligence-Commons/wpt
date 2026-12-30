@@ -36,11 +36,11 @@ a text it held) is not read: wpt.resources.reached names those erasures.
 
 import hashlib
 
-from dock import api as dock_api
-from freight import api as freight
 from wpt_corpus import jobs, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus import vocabulary as learning
+from wpt_services import dock as dock_api
+from wpt_services import freight
 from wpt_tokenizer import Tokenizer
 
 from . import resources
@@ -143,7 +143,7 @@ def _vocabulary_of(dock: str, note: dict, tokenizer: Tokenizer) -> Tokenizer:
     (file,) = [one for one in vocabulary.get("files") or [] if one.get("path") == learning.FILE]
     if file["sha256"] == _sha256(tokenizer):
         return tokenizer
-    return Tokenizer.from_bytes(dock_api.fetch(dock, file["key"], file["sha256"]))  # checked by the dock
+    return Tokenizer.from_bytes(dock_api.fetch(dock, file["key"], file["sha256"]))
 
 
 def corpus_record(dock: str, note: dict, vocabulary: dict, log=lambda _: None) -> dict:

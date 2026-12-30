@@ -27,7 +27,7 @@ read again.
 
 import hashlib
 
-from freight import api as freight
+from wpt_services import freight
 from wpt_corpus import roles
 from wpt_corpus import tokens as tokenized
 from wpt_model.provenance import corpus_label, deliveries, lineage

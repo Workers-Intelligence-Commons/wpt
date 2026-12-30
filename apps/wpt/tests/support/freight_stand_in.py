@@ -1,43 +1,37 @@
-"""A stand-in of the freight for the tests, built to its contract
-(docs/api/freight.md), so WPT's side of it runs for real while the freight
-itself is out of reach of the tests: the exchange with a job, and the calls
-of freight.api WPT makes.
+"""The freight's side of the exchange with a job (docs/api/freight.md, "The
+exchange with the code"), for a test that runs a job inside its own process
+and looks at each message; a test of what a request gives runs the real
+freight (services.py).
 
     Snapshot(texts, owner)                 a snapshot of those texts held in memory, in that order
-    DepotSnapshot.of(address, name)        a snapshot of a depot, read through depot.api
+    DepotSnapshot.of(address, name)        a snapshot of the depot served at address
     run(job, snapshot, settings, inputs)   a job of wpt_corpus.jobs run in a thread against either: {result,
                                            files, calls, log}, or Failed
-    StandIn()                              freight.api's request, wait, jobs, key, delivery and deliveries_on,
-                                           each job's code run in a process of its own on a depot's snapshot
-    install(monkeypatch)                   freight.api's calls answered by a new StandIn
+    elsewhere(sha256)                      the key of the delivery of a vocabulary made elsewhere
     deliver(dock, key, files, result)      a delivery made elsewhere put on the dock, as a vocabulary the dock
                                            holds already
 
 Only what the contract fixes is checked here; what it leaves to the
-freight's own choice is read as wpt_corpus.exchange reads it. The stand-in
-keeps no queue: a request runs at once, and its job's state is done or
-failed when request answers. It writes no real read log, and finds no
-erasure: a delivery an erasure reached is one a test marks so itself.
-"""
+freight's own choice is read as wpt_corpus.exchange reads it."""
 
 import hashlib
 import io
-import itertools
 import json
 import os
 import queue
 import re
-import subprocess
-import sys
-import tempfile
 import threading
+from compression import zstd
 from datetime import UTC, datetime
-from pathlib import Path
 
-from dock import api as dock_api
+import depots
 from wpt_corpus import exchange
+from wpt_services import dock as dock_api
 
-FORMAT = "stand-in-1"  # the version of what the stand-in makes of what the code does
+# the read log of a delivery that read no text (docs/api/freight.md, "The read log")
+NOTHING_READ = zstd.compress(b'{"flags":["listed","held","content","places","quotes","credits"],"format":1,'
+                             b'"sections":[]}\n')
+FORMAT = "elsewhere-1"  # what a delivery made elsewhere says of its making, unlike any the freight writes
 
 
 class Failed(Exception):
@@ -247,181 +241,68 @@ def run(job, snapshot, settings: dict, inputs: dict | None = None) -> dict:
 
 
 class DepotSnapshot:
-    """A snapshot of a depot, its read calls answered through depot.api."""
+    """A snapshot of the depot served at address, its read calls answered by that depot over HTTP (depots.py)."""
 
     def __init__(self, address: str, row: dict):
-        from depot import api as depot_api
-        self.api, self.address, self.id, self.row = depot_api, address, row["id"], row
+        self.address, self.id, self.row = address, row["id"], row
 
     @classmethod
-    def of(cls, address: str, name: str, owner: str | None = None) -> "DepotSnapshot":
-        from depot import api as depot_api
-        return cls(address, depot_api.snapshot(address, name=name, owner=owner))
+    def of(cls, address: str, name: str) -> "DepotSnapshot":
+        return cls(address, depots.Depot(address).snapshot(name))
 
     def start(self) -> dict:
         """The snapshot as the freight's start gives it."""
-        row = self.row
-        return {"name": row["name"], "owner": row["owner"], "at_change": row["at_change"], "digest": row["digest"],
-                "summary": row["summary"]}
+        return {name: self.row[name] for name in ("name", "owner", "at_change", "digest", "summary")}
 
     def answer(self, call: str, args: dict) -> tuple:
-        api, depot, snapshot = self.api, self.address, self.id
+        depot, snapshot = self.address, self.id
         if call == "listing":
-            entries = list(itertools.islice(api.listing(depot, snapshot, args.get("after")), args["limit"]))
-            last = entries[-1] if len(entries) == args["limit"] else None
-            place = None if last is None else [last["key"], last["owner"], last["number"],
-                                               -1 if last["piece"] is None else last["piece"]]
-            return {"entries": entries, "after": place}, None
+            return depots.listing_page(depot, snapshot, args.get("after"), args["limit"]), None
         if call == "contents":
-            found = list(api.contents(depot, args["asked"]))
+            found = list(depots.contents(depot, args["asked"]))
             return [len(one) for one in found], b"".join(found)
         if call == "content":
-            return None, b"".join(api.content(depot, args["text"], args["revision"], args.get("piece"),
-                                              args.get("span")))
+            return None, b"".join(depots.content(depot, args["text"], args["revision"], args.get("piece"),
+                                                 args.get("span")))
         if call in ("texts", "holds"):
-            return getattr(api, call)(depot, snapshot, args["texts"]), None
+            return getattr(depots, call)(depot, snapshot, args["texts"]), None
         if call == "listing_size":
-            return api.listing_size(depot, snapshot), None
+            return depots.listing_size(depot, snapshot), None
         if call == "sampled":
-            return list(api.sampled(depot, snapshot, args["points"])), None
+            return depots.sampled(depot, snapshot, args["points"]), None
         if call == "matched":
-            return api.matched(depot, args["text"], args["revision"], args["selectors"], args.get("pieced", False)), None
+            return depots.matched(depot, args["text"], args["revision"], args["selectors"],
+                                  args.get("pieced", False)), None
         if call == "quoted":
-            return api.quoted(depot, args["text"], args["revision"]), None
+            return depots.quoted(depot, args["text"], args["revision"]), None
         if call == "credits":
-            return api.credits(depot, args["texts"]), None
+            return depots.credits(depot, args["texts"]), None
         if call in ("licenses", "notices"):
-            return getattr(api, call)(depot, args["named"]), None
+            return getattr(depots, call)(depot, args["named"]), None
         raise AssertionError(f"no read call {call}")
 
 
-def _canonical(value) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def _hash(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()
 
 
-def code_sha256(code: dict) -> str:
-    return hashlib.sha256(_canonical({"entry": code["entry"], "files": code["files"]})).hexdigest()
-
-
-def key(request: dict) -> str:
-    """The delivery key of a request, as the contract says what it covers."""
-    snapshot = request["snapshot"]
-    return hashlib.sha256(_canonical({"code": code_sha256(request["code"]), "settings": request.get("settings") or {},
-                                      "change": snapshot["change"], "digest": snapshot["digest"],
-                                      "inputs": request.get("inputs") or {}, "format": FORMAT})).hexdigest()
-
-
-def _folder(key: str) -> str:
-    return f"deliveries/{key}"
-
-
-def delivery(key: str, dock: str | None = None) -> dict | None:
-    return dock_api.get_json(dock or os.environ["DOCK"], f"{_folder(key)}/delivery.json")
-
-
-def deliveries_on(dock: str | None = None) -> list[dict]:
-    dock = dock or os.environ["DOCK"]
-    found = [note for name in dock_api.folders(dock, "deliveries/")
-             if (note := dock_api.get_json(dock, f"deliveries/{name}/delivery.json")) is not None]
-    return sorted(found, key=lambda note: note["made_at"], reverse=True)
-
-
-def _note(dock: str, key: str, files: dict, result: dict, request: dict, snapshot: dict) -> dict:
-    """Put the files and the note of a delivery on the dock: the note."""
-    placed = [{"path": path, **dock_api.put(dock, f"{_folder(key)}/files/{path}", data)}
-              for path, data in sorted(files.items())]
-    reads = dock_api.put(dock, f"{_folder(key)}/reads", b"the stand-in's read log holds nothing")
-    shown = {**{name: value for name, value in request.items() if name != "origin"},
-             "code": {"sha256": code_sha256(request["code"]), "entry": request["code"]["entry"]}}
-    note = {"key": key, "depot": request.get("depot"), "request": shown, "origin": request.get("origin"),
-            "snapshot": snapshot, "inputs": request.get("inputs") or {}, "result": result, "files": placed,
-            "reads": {**reads, "revisions": 0}, "erasures": [], "made_at": datetime.now(UTC).isoformat(),
-            "format": FORMAT}
-    note["id"] = hashlib.sha256(_canonical([key, [[one["path"], one["sha256"]] for one in placed],
-                                            reads["sha256"]])).hexdigest()
-    return dock_api.put_json(dock, f"{_folder(key)}/delivery.json", note)
+def elsewhere(sha256: str) -> str:
+    """The key the tests give the delivery of a vocabulary made elsewhere: a sha256, as every delivery's key is."""
+    return hashlib.sha256(f"vocabulary {sha256}".encode()).hexdigest()
 
 
 def deliver(dock: str, key: str, files: dict, result: dict) -> dict:
     """Put a delivery made elsewhere on the dock under key, with those files ({path: bytes}) and result, as one the
     freight made from no code: its note."""
-    request = {"depot": None, "snapshot": {}, "code": {"files": {}, "entry": "elsewhere:made"}, "settings": {},
-               "inputs": {}}
-    return _note(dock, key, files, result, request, {})
-
-
-class StandIn:
-    """freight.api's calls WPT makes, each request run at once: its job's code in a process of its own (the code's
-    files first on its path, as the freight runs it), on the snapshot of the depot DEPOT names, its delivery left
-    on the dock DOCK names, as the contract lays it out."""
-
-    def __init__(self):
-        self.states = {}
-
-    def request(self, request: dict, home=None, depot=None, dock=None) -> dict:
-        from freight import api
-        depot, dock = depot or os.environ["DEPOT"], dock or os.environ["DOCK"]
-        made = key(request)
-        held = delivery(made, dock)
-        if held is not None and held["erasures"]:
-            raise api.Refused(f"an erasure reached the delivery {made}")
-        done = ({"state": "done", "answer": held, "problem": None} if held is not None
-                else self._made(request, made, depot, dock))
-        state = {"id": f"job-{len(self.states) + 1}", "key": made, "request": request, **done, "restarts": 0}
-        self.states[state["id"]] = state
-        return state
-
-    def _made(self, request: dict, made: str, depot: str, dock: str) -> dict:
-        from depot import api as depot_api
-        from freight import api
-        asked = request["snapshot"]
-        row = depot_api.snapshot(depot, name=asked["name"], owner=asked.get("owner"))
-        if (row["at_change"], row["digest"]) != (asked["change"], asked["digest"]):
-            raise api.Refused(f"the snapshot {asked['name']} is at change {row['at_change']}, digest {row['digest']}")
-        inputs = {}
-        for name, one in (request.get("inputs") or {}).items():
-            note = delivery(one, dock)
-            if note is None or note["erasures"] or "reads" not in note:
-                raise api.Refused(f"the input {name} names the delivery {one}, which cannot be an input")
-            inputs[name] = {"key": one, "files": {file["path"]: dock_api.fetch(dock, file["key"], file["sha256"])
-                                                  for file in note["files"]}}
-        snapshot = DepotSnapshot(depot, row)
-        module, _, function = request["code"]["entry"].partition(":")
-        with tempfile.TemporaryDirectory(prefix="freight-stand-in-") as folder:
-            for path, text in request["code"]["files"].items():
-                (Path(folder) / path).parent.mkdir(parents=True, exist_ok=True)
-                (Path(folder) / path).write_text(text, encoding="utf-8")
-            program = subprocess.Popen(
-                [sys.executable, "-c", f"import sys; sys.path.insert(0, {folder!r}); import {module}; "
-                                       f"{module}.{function}()"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=folder, env={"PATH": os.environ.get("PATH", "")})
-            try:
-                done = _talk(program.stdin, program.stdout,
-                             _start(request.get("settings") or {}, snapshot.start(), inputs), snapshot.answer,
-                             lambda name, path: inputs[name]["files"][path])
-            except Failed as error:
-                return {"state": "failed", "answer": None, "problem": str(error)}
-            finally:
-                program.stdin.close()
-                program.wait(60)
-                program.stdout.close()
-        shown = {"id": row["id"], "name": row["name"], "owner": row["owner"], "change": row["at_change"],
-                 "digest": row["digest"]}
-        return {"state": "done", "answer": _note(dock, made, done["files"], done["result"], request, shown),
-                "problem": None}
-
-    def wait(self, job: str, home=None, seconds=None) -> dict:
-        return self.states[job]
-
-    def jobs(self, limit=None) -> list[dict]:
-        return list(self.states.values())
-
-
-def install(monkeypatch) -> StandIn:
-    """Answer freight.api's request, wait, jobs, key, delivery and deliveries_on with a new StandIn: it."""
-    from freight import api
-    stand = StandIn()
-    for name, value in (("request", stand.request), ("wait", stand.wait), ("jobs", stand.jobs), ("key", key),
-                        ("delivery", delivery), ("deliveries_on", deliveries_on)):
-        monkeypatch.setattr(api, name, value)
-    return stand
+    folder = f"deliveries/{key}"
+    placed = [{"path": path, **dock_api.put(dock, f"{folder}/files/{path}", data)} for path, data in
+              sorted(files.items())]
+    reads = dock_api.put(dock, f"{folder}/reads", NOTHING_READ)
+    note = {"key": key, "depot": None, "origin": None, "snapshot": {}, "inputs": {}, "result": result,
+            "request": {"depot": None, "snapshot": {}, "settings": {}, "inputs": {},
+                        "code": {"sha256": _hash({"entry": "elsewhere:made", "files": {}}), "entry": "elsewhere:made"}},
+            "files": placed, "reads": {**reads, "revisions": 0}, "erasures": [],
+            "made_at": datetime.now(UTC).isoformat(), "format": FORMAT}
+    note["id"] = _hash([key, [[one["path"], one["sha256"]] for one in placed], reads["sha256"]])
+    return dock_api.put_json(dock, f"{folder}/delivery.json", note)

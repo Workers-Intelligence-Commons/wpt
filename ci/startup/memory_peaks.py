@@ -1,7 +1,7 @@
 """A pytest plugin that measures each test's peak memory: the most the test's
 process and every program it starts held at once, from the test's setup to
 its teardown, read every POLL seconds and at the test's end by
-wic_utils.parallel.resident (what they share counted once where the system
+wpt_utils.parallel.resident (what they share counted once where the system
 says how). Its process's memory before the test counts too, as a worker holds
 it while the test runs.
 
@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from wic_utils.parallel import resident
+from wpt_utils.parallel import resident
 
 POLL = 0.5  # seconds between two readings of the memory, on top of one at each test's end
 

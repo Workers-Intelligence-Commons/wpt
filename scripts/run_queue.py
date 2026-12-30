@@ -51,7 +51,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wic_utils.lines import INFO, WARNING, say
+from wpt_utils.lines import INFO, WARNING, say
 
 ROOT = Path(__file__).resolve().parent.parent
 SILENCE = 20  # minutes without a new byte in the log before a run is asked to stop; more than a healthy run stays silent

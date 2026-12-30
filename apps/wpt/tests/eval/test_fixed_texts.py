@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 from wpt_model import load_tokenizer
 from wpt_tokenizer import Tokenizer
 from wpt.eval import NotMeasured, held_out, main, open_context

@@ -3,15 +3,18 @@ is missing and how to fix each thing. It changes nothing and writes no
 record, so it runs on a machine whose dock does not answer; the dock
 check proves the dock answers.
 
-    dock       DOCK names a dock, and it answers with these credentials; a file:// dock's
-               folder exists: opening a dock creates what it lacks, so a mistyped path would pass
+    dock       DOCK gives the address of a dock that answers, of a version this WPT was made for,
+               and DOCK_TOKEN the token a run writes to it with; whether the dock knows that token shows at the first write
+    freight    FREIGHT, when it is set, gives the address of a freight that can run jobs, of a
+               version this WPT was made for: only
+               wpt build-resources and wpt purity ask it anything
     PyTorch    a build is installed, and a GPU it can use is here; a machine that trains
                through the gpu workers WPT_GPU_WORKERS lists needs none of its own
     attention  what computes the attention here (wpt_model.kernels; WPT_KERNELS names it), and
                the CUDA compiler TileLang's kernels need, on an NVIDIA GPU; nothing to check when
                WPT_GPU_WORKERS lists the gpu workers, where it is decided
     Rust       rustc and cargo, which build the tokenizer
-    disk       the free space of the dock's local folder: a fact, with no verdict
+    disk       the free space of the repository's disk: a fact, with no verdict
     checkout   no uncommitted or untracked files, which change every key on the code
 
 Exit codes: 0 nothing is missing, 1 something is, 2 refused: not in a checkout of
@@ -25,26 +28,51 @@ import subprocess
 import sys
 
 from wpt_orders import OrderError, Orders
-from dock import api as dock_api
-from wic_utils.env import read_env_file
-from wic_utils.lines import ERROR, INFO, say
-from wic_utils.programs import MissingTool, program
+from wpt_services import dock as dock_api
+from wpt_services import freight as freight_api
+from wpt_services.errors import DockError, DockSettingError, FreightError, FreightSettingError, WrongVersion
+from wpt_services.settings import setting, token
+from wpt_utils.env import read_env_file
+from wpt_utils.lines import ERROR, INFO, say
+from wpt_utils.programs import MissingTool, program
 
 MISSING, REFUSED = 1, 2
 SETUP = "run `uv run scripts/setup.py`, which installs the build for this machine's GPU"
+VERSIONS = "run a service and a WPT that go together, as the line says"
 
 
 def check_dock(root, environ) -> tuple[list, object]:
     """(its findings, the dock, None when it does not answer)."""
     try:
         dock = dock_api.url(root / ".env", environ)
-        dock_api.ready(dock)  # a read: the dock has to answer
-    except dock_api.NoDockFolder as error:
-        return [(False, f"dock: {error}", "correct DOCK, or create that folder for a new dock")], None
-    except Exception as error:  # noqa: BLE001: whatever the dock fails with is what this command reports
-        return [(False, f"dock: {type(error).__name__}: {error}",
-                 "set DOCK and its keys (DOCK_*) in the environment or in .env")], None
-    return [(True, f"dock: {dock}", None)], dock
+        version = dock_api.ready(dock)  # a read: the dock has to answer
+    except DockSettingError as error:
+        return [(False, f"dock: {error}", "set DOCK, in the environment or in .env, as the line says")], None
+    except WrongVersion as error:
+        return [(False, f"dock: {error}", VERSIONS)], None
+    except DockError as error:
+        return [(False, f"dock: {error}", "start the dock (`dock serve`), or correct DOCK in the environment or in "
+                                          ".env")], None
+    if token("DOCK", root / ".env", environ) is None:
+        return [(True, f"dock: {dock}, version {version}", None),
+                (False, "dock: DOCK_TOKEN is not set: a run only reads", "put in DOCK_TOKEN the token whose sha256 the "
+                 "file the dock's DOCK_TOKENS names holds")], dock
+    return [(True, f"dock: {dock}, version {version}", None)], dock
+
+
+def check_freight(root, environ) -> list:
+    if setting("FREIGHT", root / ".env", environ) is None:
+        return []
+    try:
+        freight = freight_api.url(root / ".env", environ)
+        version = freight_api.ready(freight)
+    except FreightSettingError as error:
+        return [(False, f"freight: {error}", "correct FREIGHT, in the environment or in .env, as the line says")]
+    except WrongVersion as error:
+        return [(False, f"freight: {error}", VERSIONS)]
+    except FreightError as error:
+        return [(False, f"freight: {error}", "start the freight (`freight serve`), or what the line says it lacks")]
+    return [(True, f"freight: {freight}, version {version}", None)]
 
 
 def check_torch(environ) -> tuple[list, object]:
@@ -136,7 +164,8 @@ def _main(argv) -> int:
         say(f"{type(error).__name__}: {error}", ERROR)
         return REFUSED
     environ = {**read_env_file(root / ".env"), **{key: value for key, value in os.environ.items() if value}}
-    found, dock = check_dock(root, environ)
+    found, _ = check_dock(root, environ)
+    found += check_freight(root, environ)
     torch_found, device = check_torch(environ)
     found += torch_found
     if device is not None and not environ.get("WPT_GPU_WORKERS"):

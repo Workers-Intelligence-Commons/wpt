@@ -20,12 +20,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from dock import api as dock_api
-from dock.api import DockError
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError
 from wpt_corpus import corpora
 from wpt.models import copy_out, names
 from wpt_telemetry import runs
-from wic_utils.lines import ERROR, say
+from wpt_utils.lines import ERROR, say
 
 
 def cmd_list(args, dock):

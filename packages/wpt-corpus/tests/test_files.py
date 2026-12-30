@@ -1,7 +1,8 @@
 import hashlib
 import os
 
-from dock import api
+import services
+from wpt_services import dock as api
 from wpt_corpus.files import DockFiles, FileCache, cache_folder
 
 
@@ -14,13 +15,13 @@ def test_a_file_kept_in_the_cache_is_given_to_a_later_reader_without_fetching_it
     # the first reader fetches the file and keeps it; a later one, in a folder of its own, takes the kept copy,
     # checked against its sha256, and fetches nothing; a kept copy that no longer matches is fetched again and
     # kept anew; a file asked for without keep never reaches the cache
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     reference = {key: value for key, value in stored(dock, b"tokens " * 1000).items() if key in ("key", "sha256")}
     cache = FileCache(tmp_path / "cache", 10**6)
     fetched = []
     real = api.fetch_into
 
-    def fetch_into(dock, key, path, sha256=None):
+    def fetch_into(dock, key, path, sha256):
         fetched.append(key)
         return real(dock, key, path, sha256)
 

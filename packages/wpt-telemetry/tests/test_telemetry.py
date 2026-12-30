@@ -14,9 +14,10 @@ from opentelemetry._logs import SeverityNumber
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
 import wpt_telemetry
-from dock import api as dock_api
+import services
+from wpt_services import dock as dock_api
 from wpt_telemetry import ENDPOINT, FLUSH_THREAD, RELAY_THREAD, RecordError, Telemetry, runs
-from wic_utils.lines import ERROR, WARNING, bare
+from wpt_utils.lines import ERROR, WARNING, bare
 
 # Seconds a test gives what it waits for, far more than a loaded machine holds a thread back: it
 # costs nothing, since the wait ends when the thing happens; only a test that fails waits them out.
@@ -52,22 +53,8 @@ def a_short_run(dock, tmp_path, environ):
     return telemetry.folder
 
 
-def test_a_local_record_holds_its_events_as_one_compressed_part_once_the_run_ended(tmp_path):
-    dock = (tmp_path / "dock").as_uri()
-    with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
-        telemetry.event("one")
-        # while the run goes, its events are in the plain file, whole after a crash
-        assert any(key.endswith("events.jsonl.open") for key in keys(dock, _run(telemetry.folder)))
-        assert [e["name"] for e in events(dock, telemetry.folder) if e.get("kind") == "event"] == ["one"]
-    stored = keys(dock, _run(telemetry.folder))
-    assert not any(key.endswith(".open") for key in stored)
-    assert len([key for key in stored if f"/events.jsonl/" in key]) == 1
-    assert record(dock, telemetry.folder, "end.json")["status"] == "succeeded"
-    assert [e["name"] for e in events(dock, telemetry.folder) if e.get("kind") == "event"] == ["one"]
-
-
 def test_a_result_is_found_from_its_fingerprint(tmp_path):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
         assert wpt_telemetry.get_result(dock, "stage", "abc", telemetry) is None
         wpt_telemetry.set_result(dock, "stage", "abc", b"what the stage gave\n", telemetry)
@@ -82,7 +69,7 @@ def test_a_backend_that_cannot_be_reached_gets_one_warning_and_the_run_goes_on(t
     with socket.socket() as probe:  # a port nothing listens on
         probe.bind(("127.0.0.1", 0))
         closed = probe.getsockname()[1]
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     folder = a_short_run(dock, tmp_path, {ENDPOINT: f"http://127.0.0.1:{closed}"})
 
     assert capsys.readouterr().err.count("warning: the OpenTelemetry backend") == 1
@@ -92,7 +79,7 @@ def test_a_backend_that_cannot_be_reached_gets_one_warning_and_the_run_goes_on(t
 
 
 def test_a_level_reaches_the_printed_line_the_record_and_opentelemetry(tmp_path, capfd):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     sent = InMemoryLogRecordExporter()
     with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env",
                          environ={ENDPOINT: "http://127.0.0.1:9"}) as telemetry:
@@ -126,7 +113,7 @@ def test_the_exporters_own_messages_are_silenced_only_while_wpt_sends(tmp_path, 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         closed = probe.getsockname()[1]
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with caplog.at_level(logging.WARNING, logger="opentelemetry.exporter.otlp"):
         a_short_run(dock, tmp_path, {ENDPOINT: f"http://127.0.0.1:{closed}"})
         assert [r for r in caplog.records if r.name.startswith("opentelemetry.exporter.otlp")] == []
@@ -158,7 +145,7 @@ def test_the_backend_named_in_dot_env_receives_the_spans_logs_and_values(tmp_pat
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Collector)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     (tmp_path / ".env").write_text(f"{ENDPOINT}=http://127.0.0.1:{server.server_address[1]}\n")
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     try:
         a_short_run(dock, tmp_path, {})
     finally:
@@ -187,7 +174,7 @@ def test_after_a_backend_failure_the_live_data_is_still_sent(tmp_path, capsys):
     Collector.received = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FailsFirst)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     try:
         a_short_run(dock, tmp_path, {ENDPOINT: f"http://127.0.0.1:{server.server_address[1]}"})
     finally:
@@ -231,7 +218,7 @@ def joined_to(run, dock, tmp_path):
 
 def test_a_relay_sends_a_joined_process_s_lines_as_it_would_have_and_ends_with_the_block(tmp_path, otlp_backend,
                                                                                          quick_relay, capsys):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env", environ={ENDPOINT: otlp_backend.endpoint},
                          echo=lambda *_: None) as run:
         run.log("from this side")
@@ -284,7 +271,7 @@ def test_a_relay_sends_a_joined_process_s_lines_as_it_would_have_and_ends_with_t
 
 
 def test_a_stopped_run_s_relay_sends_the_last_lines_and_ends(tmp_path, otlp_backend, quick_relay):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(KeyboardInterrupt):
         with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env",
                              environ={ENDPOINT: otlp_backend.endpoint}, echo=lambda *_: None) as run:
@@ -298,46 +285,37 @@ def test_a_stopped_run_s_relay_sends_the_last_lines_and_ends(tmp_path, otlp_back
 
 def test_a_record_that_cannot_be_read_gets_one_warning_and_its_lines_go_once_it_can(tmp_path, monkeypatch, otlp_backend,
                                                                                     quick_relay):
-    import boto3
-    from moto import mock_aws
 
-    for name, value in {"DOCK_ACCESS_KEY_ID": "test", "DOCK_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
-                        "XDG_CACHE_HOME": str(tmp_path / "cache"), "LOCALAPPDATA": str(tmp_path / "cache")}.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-    monkeypatch.delenv("AWS_PROFILE", raising=False)
     printed = []
-    with mock_aws():
-        boto3.client("s3").create_bucket(Bucket="wpt-test")
-        dock = "s3://wpt-test/records"
-        read_new, refused = dock_api.read_new, []
+    dock = services.dock(tmp_path / "dock")
+    read_new, refused = dock_api.read_new, []
 
-        def failing(dock, folder, name, cursor=None):
-            data, after = read_new(dock, folder, name, cursor)
-            if name == "events.jsonl" and b'"kept"' in data and len(refused) < 3:  # the line was there to read
-                refused.append(name)
-                raise OSError("the bucket did not answer")
-            return data, after
+    def failing(dock, folder, name, cursor=None):
+        data, after = read_new(dock, folder, name, cursor)
+        if name == "events.jsonl" and b'"kept"' in data and len(refused) < 3:  # the line was there to read
+            refused.append(name)
+            raise OSError("the dock did not answer")
+        return data, after
 
-        # in place before the relay starts: a read already under way when it is swapped in would bring the line
-        # unrefused
-        monkeypatch.setattr(dock_api, "read_new", failing)
-        with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env",
-                             environ={ENDPOINT: otlp_backend.endpoint},
-                             echo=lambda text, level: printed.append((text, level))) as run:
-            with run.relay(), joined_to(run, dock, tmp_path) as joined:
-                joined.log("kept")
-                joined.irreversible("sent")  # the dock's lines reach the bucket
-                wait_for(lambda: len(refused) == 3)  # the run goes on, and each read is tried again
-                wait_for(lambda: any(log.body.string_value == "kept" for _, log in otlp_backend.logs()))
+    # in place before the relay starts: a read already under way when it is swapped in would bring the line
+    # unrefused
+    monkeypatch.setattr(dock_api, "read_new", failing)
+    with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env",
+                         environ={ENDPOINT: otlp_backend.endpoint},
+                         echo=lambda text, level: printed.append((text, level))) as run:
+        with run.relay(), joined_to(run, dock, tmp_path) as joined:
+            joined.log("kept")
+            joined.irreversible("sent")  # the lines reach the dock
+            wait_for(lambda: len(refused) == 3)  # the run goes on, and each read is tried again
+            wait_for(lambda: any(log.body.string_value == "kept" for _, log in otlp_backend.logs()))
 
     warnings = [text for text, level in printed if level == WARNING]
-    assert len(warnings) == 1 and "the bucket did not answer" in warnings[0]
+    assert len(warnings) == 1 and "the dock did not answer" in warnings[0]
     assert [log.body.string_value for _, log in otlp_backend.logs()].count("kept") == 1
 
 
 def test_a_read_of_a_long_backlog_sends_every_line(tmp_path, otlp_backend):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env",
                          environ={ENDPOINT: otlp_backend.endpoint}, echo=lambda *_: None) as run:
         with run.relay(), joined_to(run, dock, tmp_path) as joined:  # the relay's one read comes at the end
@@ -361,7 +339,7 @@ def relay_listing(dock, monkeypatch, listed):
 def test_a_dock_that_stops_answering_does_not_hold_up_the_end_of_a_relay(tmp_path, monkeypatch, otlp_backend,
                                                                           quick_relay):
     monkeypatch.setattr(wpt_telemetry, "RELAY_END_SECONDS", 0.01)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     answers = threading.Event()
     relay_listing(dock, monkeypatch, lambda: answers.wait(PATIENCE))
     printed = []
@@ -377,11 +355,11 @@ def test_a_dock_that_stops_answering_does_not_hold_up_the_end_of_a_relay(tmp_pat
 
 
 def test_a_relay_whose_record_broke_ends_without_a_last_read(tmp_path, monkeypatch, otlp_backend):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     reads = []
     relay_listing(dock, monkeypatch, lambda: reads.append(1))
 
-    def refuse(self):
+    def refuse(dock, once=False):
         raise OSError(28, "No space left on device")
 
     with pytest.raises(RecordError):
@@ -393,7 +371,7 @@ def test_a_relay_whose_record_broke_ends_without_a_last_read(tmp_path, monkeypat
 
 
 def test_a_relay_without_a_backend_starts_nothing(tmp_path):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt train", [], "d", env_file=tmp_path / ".env", environ={},
                          echo=lambda *_: None) as run, run.relay():
         assert relay_threads() == []
@@ -401,7 +379,7 @@ def test_a_relay_without_a_backend_starts_nothing(tmp_path):
 
 def test_a_failure_is_recorded_with_its_traceback(tmp_path):
     # afterwards one must see where a failed run broke, not only its message
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
 
     def load_the_order():
         raise ValueError("no order named d")
@@ -422,7 +400,7 @@ def test_a_failure_is_recorded_with_its_traceback(tmp_path):
 def test_each_thread_records_under_its_own_spans(tmp_path):
     # work run on other threads at once must land under its own item's span, never under whatever span another
     # thread has open; a span begun on a worker can be ended by the thread that puts the results together
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt-example", ["d"], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
         with telemetry.span("documents"):
             parent, begun, ready = telemetry.current(), {}, threading.Barrier(3)
@@ -464,11 +442,11 @@ def test_each_thread_records_under_its_own_spans(tmp_path):
 def test_a_launcher_never_writes_back_an_older_copy_of_the_ids(tmp_path):
     # wpt train's launcher opens the record, its training process joins it and
     # adds the ids it wrote; whatever the launcher adds later keeps them
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt train", [], "d", inputs={"order": "d"}, env_file=tmp_path / ".env",
                          environ={}) as launcher:
         environment = launcher.child_environment()
-        with Telemetry.join((tmp_path / "dock").as_uri(), "wpt train", environment,
+        with Telemetry.join(dock, "wpt train", environment,
                             env_file=tmp_path / ".env") as child:
             child.output(weights={"model.safetensors": "ab" * 32})
         launcher.input(restarts=0)
@@ -479,7 +457,7 @@ def test_a_launcher_never_writes_back_an_older_copy_of_the_ids(tmp_path):
 
 
 def test_a_command_is_recorded_as_typed_and_its_folder_is_named_with_hyphens(tmp_path):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt build-resources", ["small"], "small", env_file=tmp_path / ".env",
                          environ={}) as run:
         pass
@@ -487,38 +465,64 @@ def test_a_command_is_recorded_as_typed_and_its_folder_is_named_with_hyphens(tmp
     assert record(dock, run.folder, "start.json")["command"] == "wpt build-resources"
 
 
-def test_on_s3_lines_go_in_groups_and_a_refused_send_stops_the_run(tmp_path, monkeypatch):
-    # an S3 dock sends lines in groups: a span's end sends nothing, a step that
-    # cannot be undone sends every line before it, and a group the bucket
+def test_lines_go_in_groups_and_a_refused_send_stops_the_run(tmp_path, monkeypatch):
+    # lines are sent in groups: a span's end sends nothing, a step that
+    # cannot be undone sends every line before it, and a group the dock
     # refuses must stop the run like any other part of the record
-    import boto3
-    from moto import mock_aws
 
-    for name, value in {"DOCK_ACCESS_KEY_ID": "test", "DOCK_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
-                        "XDG_CACHE_HOME": str(tmp_path / "cache"), "LOCALAPPDATA": str(tmp_path / "cache")}.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-    monkeypatch.delenv("AWS_PROFILE", raising=False)
-    with mock_aws():
-        boto3.client("s3").create_bucket(Bucket="wpt-test")
-        dock = "s3://wpt-test/records"
-        with pytest.raises(RecordError):
-            with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
-                with telemetry.span("training"):
-                    telemetry.event("training.step", values={"train_loss": 2.0}, step=1)
-                assert "events.jsonl" not in dock_api.record_files("s3://wpt-test/records", telemetry.folder)
-                telemetry.irreversible("model.folder_replaced")
-                ended = [e["kind"] for e in events("s3://wpt-test/records", telemetry.folder)]
-                assert ended[-4:] == ["span_start", "event", "span_end", "event"]
+    dock = services.dock(tmp_path / "dock")
+    with pytest.raises(RecordError):
+        with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
+            with telemetry.span("training"):
+                telemetry.event("training.step", values={"train_loss": 2.0}, step=1)
+            assert "events.jsonl" not in dock_api.record_files(dock, telemetry.folder)
+            telemetry.irreversible("model.folder_replaced")
+            ended = [e["kind"] for e in events(dock, telemetry.folder)]
+            assert ended[-4:] == ["span_start", "event", "span_end", "event"]
 
-                def refused(*arguments):
-                    raise OSError("the bucket refused the request")
+            def refused(*arguments):
+                raise OSError("the dock refused the request")
 
-                for call in ("write_record", "flush_records", "put_json"):  # every write the record makes
-                    monkeypatch.setattr(dock_api, call, refused)
-                telemetry.irreversible("model.folder_replaced")
-                telemetry.log("never reached")
-        assert "end.json" not in dock_api.record_files(dock, telemetry.folder)
+            for call in ("write_record", "flush_records", "put_json"):  # every write the record makes
+                monkeypatch.setattr(dock_api, call, refused)
+            telemetry.irreversible("model.folder_replaced")
+            telemetry.log("never reached")
+    assert "end.json" not in dock_api.record_files(dock, telemetry.folder)
+
+
+def test_lines_added_while_the_dock_is_silent_are_kept_and_each_arrives_once_when_it_answers(tmp_path, monkeypatch):
+    # the run goes on recording, a step that cannot be undone waits for the dock, and nothing is lost or doubled
+    monkeypatch.setattr(wpt_telemetry, "FLUSH_SECONDS", 0.05)
+    dock = services.dock(tmp_path / "dock")
+    said = []
+    with dock_api.patient(PATIENCE) as waiting:
+        waiting.say = lambda text, *level: said.append(text)
+        with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
+            telemetry.log("before")
+            telemetry.irreversible("sent")
+            services.stop(dock, kill=True)
+            for number in range(20):
+                telemetry.log(f"during {number}")
+                time.sleep(0.02)  # the flush thread meets the silence meanwhile
+            back = threading.Timer(1, services.start_again, [dock])
+            back.start()
+            telemetry.irreversible("model.folder_replaced")
+            back.join()
+            texts = [e["text"] for e in events(dock, telemetry.folder) if e["kind"] == "log"]
+            assert [text for text in texts if text.startswith(("before", "during"))] == [
+                "before", *(f"during {number}" for number in range(20))]
+    assert record(dock, telemetry.folder, "end.json")["status"] == "succeeded"
+    assert any("does not answer" in text for text in said)  # the wait is said, not silent
+
+
+def test_a_dock_silent_for_longer_than_the_run_waits_breaks_its_record(tmp_path):
+    dock = services.dock(tmp_path / "dock")
+    with pytest.raises(RecordError, match="does not answer"):
+        with dock_api.patient(1), Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env",
+                                                  environ={}) as telemetry:
+            services.stop(dock)
+            telemetry.irreversible("model.folder_replaced")
+            pytest.fail("the step was taken without its record")
 
 
 def refused_in_the_background(monkeypatch):
@@ -526,10 +530,10 @@ def refused_in_the_background(monkeypatch):
     tries every few hundredths of a second; the command's own sends pass."""
     real = dock_api.flush_records
 
-    def refuse(dock):
+    def refuse(dock, once=False):
         if threading.current_thread().name == FLUSH_THREAD:
             raise OSError(28, "No space left on device")
-        real(dock)
+        real(dock, once)
 
     monkeypatch.setattr(wpt_telemetry, "FLUSH_SECONDS", 0.02)
     monkeypatch.setattr(dock_api, "flush_records", refuse)
@@ -540,7 +544,7 @@ def test_a_record_that_broke_in_the_background_ends_the_run_in_record_error(tmp_
     # block then ends without an error, the run must end in RecordError (exit
     # code 3), never as a run that succeeded without its end.json
     refused_in_the_background(monkeypatch)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         with pytest.raises(RecordError, match="No space left on device"):
@@ -555,7 +559,7 @@ def test_a_send_refused_in_the_background_interrupts_the_run_before_its_next_rec
     # the run must stop when the send fails, not at its next record call,
     # and as a record failure, not as a stop the user asked for
     refused_in_the_background(monkeypatch)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     finished = False
     with pytest.raises(RecordError, match="No space left on device"):
         with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}):
@@ -575,7 +579,7 @@ def test_a_send_refused_in_the_background_ends_a_wait_of_the_main_thread(tmp_pat
     import sys
 
     refused_in_the_background(monkeypatch)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     finished = False
     with pytest.raises(RecordError, match="No space left on device"):
         with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}):
@@ -594,7 +598,7 @@ def test_a_send_refused_in_the_background_ends_a_wait_of_the_main_thread(tmp_pat
 def test_a_ctrl_c_while_a_broken_record_closes_still_ends_in_record_error(tmp_path, monkeypatch):
     # a record that broke must end the command with code 3 even when a stop
     # asked by the user reaches it while the record closes: never with 130
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     real = dock_api.append_record
 
     def disk_full(dock, folder, name, data):
@@ -620,7 +624,7 @@ def test_a_ctrl_c_while_a_broken_record_closes_still_ends_in_record_error(tmp_pa
 def test_an_interruption_that_left_the_lock_taken_does_not_stop_the_record_from_closing(tmp_path):
     # an interruption can land just after the main thread took the lock and
     # leave it taken; close() must still return, not wait for that hold
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     closed = threading.Event()
 
     def run():  # stands for the main thread; a daemon, so that a hang cannot hold the tests
@@ -644,7 +648,7 @@ def test_a_record_failure_while_the_record_starts_ends_in_record_error_not_a_sto
         real(dock, folder, name, data)
 
     monkeypatch.setattr(dock_api, "write_record", slow)
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(RecordError, match="No space left on device"):
         with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
             telemetry._flusher.join(PATIENCE)  # it ends once a send failed
@@ -653,9 +657,9 @@ def test_a_record_failure_while_the_record_starts_ends_in_record_error_not_a_sto
 def test_a_bad_file_name_or_a_mixed_file_is_the_callers_error_and_the_record_goes_on(tmp_path):
     # a step or a test that names a file wrongly made a mistake; the record
     # itself is fine and the run must still end with its end.json
-    from dock.api import MixedRecord
+    from wpt_services.errors import MixedRecord
 
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
         for name in ("results/a.json", ".hidden", "été.json"):
             with pytest.raises(ValueError, match="letters, digits"):
@@ -670,45 +674,29 @@ def test_a_bad_file_name_or_a_mixed_file_is_the_callers_error_and_the_record_goe
 
 def test_ctrl_c_still_ends_the_run_with_code_130(tmp_path):
     # a stop the user asked for is recorded as such, unlike a record failure
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(KeyboardInterrupt):
         with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
             raise KeyboardInterrupt
     assert record(dock, telemetry.folder, "end.json")["exit_code"] == 130
 
 
-@pytest.mark.parametrize("where", ["local", "s3"])
-def test_after_the_run_ends_every_recording_call_is_refused(tmp_path, monkeypatch, where):
+def test_after_the_run_ends_every_recording_call_is_refused(tmp_path):
     # a call made after the record is closed would be lost without a word:
-    # it is a mistake in the command, and must fail loudly on either dock
-    with contextlib.ExitStack() as stack:
-        if where == "s3":
-            import boto3
-            from moto import mock_aws
+    # it is a mistake in the command, and must fail loudly
+    dock = services.dock(tmp_path / "dock")
+    with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
+        telemetry.log("during the run")
+    written = dock_api.read_record(dock, telemetry.folder, "events.jsonl")
 
-            for name, value in {"DOCK_ACCESS_KEY_ID": "test", "DOCK_SECRET_ACCESS_KEY": "test",
-                                "AWS_DEFAULT_REGION": "us-east-1", "XDG_CACHE_HOME": str(tmp_path / "cache"),
-                                "LOCALAPPDATA": str(tmp_path / "cache")}.items():
-                monkeypatch.setenv(name, value)
-            monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-            monkeypatch.delenv("AWS_PROFILE", raising=False)
-            stack.enter_context(mock_aws())
-            boto3.client("s3").create_bucket(Bucket="wpt-test")
-            dock = "s3://wpt-test/records"
-        else:
-            dock = (tmp_path / "dock").as_uri()
-        with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env", environ={}) as telemetry:
-            telemetry.log("during the run")
-        written = dock_api.read_record(dock, telemetry.folder, "events.jsonl")
-
-        calls = [lambda: telemetry.log("late"), lambda: telemetry.event("late"), lambda: telemetry.input(late=1),
-                 lambda: telemetry.output(late=1), lambda: telemetry.span("late").__enter__(),
-                 lambda: telemetry.write_file("late.json", b"{}\n"), lambda: telemetry.append_file("late.jsonl", b"\n"),
-                 lambda: telemetry.irreversible("late"), telemetry.child_environment]
-        for call in calls:
-            with pytest.raises(RuntimeError, match="is closed"):
-                call()
-        assert dock_api.read_record(dock, telemetry.folder, "events.jsonl") == written
+    calls = [lambda: telemetry.log("late"), lambda: telemetry.event("late"), lambda: telemetry.input(late=1),
+             lambda: telemetry.output(late=1), lambda: telemetry.span("late").__enter__(),
+             lambda: telemetry.write_file("late.json", b"{}\n"), lambda: telemetry.append_file("late.jsonl", b"\n"),
+             lambda: telemetry.irreversible("late"), telemetry.child_environment]
+    for call in calls:
+        with pytest.raises(RuntimeError, match="is closed"):
+            call()
+    assert dock_api.read_record(dock, telemetry.folder, "events.jsonl") == written
 
 
 def test_the_end_of_a_run_waits_about_one_timeout_per_kind_for_a_backend_that_never_answers(tmp_path, monkeypatch):
@@ -732,7 +720,7 @@ def test_the_end_of_a_run_waits_about_one_timeout_per_kind_for_a_backend_that_ne
     silent = socket.socket()
     silent.bind(("127.0.0.1", 0))
     silent.listen(64)  # the system accepts the connections; nothing ever answers
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     try:
         with Telemetry.start(dock, "wpt-example", [], "d", env_file=tmp_path / ".env",
                              environ={ENDPOINT: f"http://127.0.0.1:{silent.getsockname()[1]}"}) as telemetry:
@@ -747,7 +735,7 @@ def test_the_end_of_a_run_waits_about_one_timeout_per_kind_for_a_backend_that_ne
 
 
 def test_a_run_is_listed_shown_and_followed_from_its_record(tmp_path):
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     with pytest.raises(ValueError, match="boom"):
         with Telemetry.start(dock, "wpt dataset build", ["small"], "small", env_file=tmp_path / ".env", environ={},
                              echo=lambda *_: None) as telemetry:
@@ -761,11 +749,14 @@ def test_a_run_is_listed_shown_and_followed_from_its_record(tmp_path):
     going = Telemetry.start(dock, "wpt train", [], "going", env_file=tmp_path / ".env", environ={},
                             echo=lambda *_: None)
     with going.span("step"):
-        going.log("update 1")
         reader = wpt_telemetry.NewLines(dock, going.folder, "events.jsonl")
+        assert reader.read() == b""  # its first lines are held here for a few seconds: nothing yet, and no error
+        going.log("update 1")
+        dock_api.flush_records(dock)
         assert b"update 1" in reader.read()
         assert reader.read() == b""  # only what is new
         going.log("update 2")
+        dock_api.flush_records(dock)
         assert b"update 2" in reader.read() and b"update 1" not in reader.read()
         [ended, running] = runs.runs(dock)
         assert (ended.command, ended.status, running.status) == ("wpt dataset build", "failed", "no end")
@@ -794,7 +785,7 @@ def test_a_run_is_listed_shown_and_followed_from_its_record(tmp_path):
 def test_a_record_written_with_the_older_names_reads_under_the_current_ones(tmp_path):
     # the events store.model_kept and store.result_set, the span inputs.recipe and the
     # attribute recipe, as a record written before the current names holds them
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     old = [{"kind": "span_start", "span": "a", "parent": None, "name": "wpt train", "attributes": {}},
            {"kind": "span_start", "span": "b", "parent": "a", "name": "inputs.recipe", "attributes": {"recipe": "d"}},
            {"kind": "span_end", "span": "b", "name": "inputs.recipe", "status": "ok"},

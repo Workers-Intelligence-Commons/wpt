@@ -16,7 +16,7 @@ import wpt_agent
 import wpt.eval
 import wpt.train
 from wpt_agent import images, played
-from depot import NewText
+from depots import NewText
 from wpt_corpus import corpora
 from wpt_model import PARTS
 from wpt_telemetry import RECORD_FAILED, Telemetry
@@ -24,7 +24,7 @@ from wpt_formats import TURN_END
 from wpt_training import Context, Data, Strategy, in_process, load_step, step_seed
 from wpt_training import agentic
 from wpt.train import main as train
-from dock import api as dock_api
+from wpt_services import dock as dock_api
 import dock_files
 from wpt_corpus.files import DockFiles
 

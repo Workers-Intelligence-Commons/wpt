@@ -91,7 +91,7 @@ from wpt_inference.drafting import settings as drafter_settings
 from wpt_model import PARTS, WPT, ModelConfig
 from wpt_model.kernels import KernelUnavailable, kernels
 from wpt_model.model import compile_failure, fused_loss_failure
-from dock.api import DockError
+from wpt_services.errors import DockError
 from wpt_corpus.shards import documents, prefix_shards
 from wpt_telemetry import RECORD_FAILED, RecordError, Telemetry
 from wpt_training import (SENT, WINDOWS, Checkpoint, Data, FolderCheckpoint, Interrupted, Limit, Options, PluginError,
@@ -101,7 +101,7 @@ from wpt_training.launch import REFUSED, STOPPED, launch
 from wpt_training.plugins import part_view
 from wpt_utils import build_tools
 from wpt_utils.device import describe, gpu_count, keep_to_gpu_memory, train_in_tf32, train_repeatably
-from wic_utils.lines import ERROR, WARNING, say
+from wpt_utils.lines import ERROR, WARNING, say
 
 from .compile_cache import folder_of as cache_folder_of
 from .compile_cache import Cache
@@ -118,7 +118,7 @@ NCCL, LINK = "nccl", "link"  # spec["machines"]["transport"]: how a run's gpu wo
 ONE_MACHINE = {"index": 0, "count": 1, "transport": None}
 BRIDGED = "WPT_BRIDGED"  # set for the processes of a run across places: their strategy is wpt_worker.peers.Bridged
 # the outside libraries the gpu worker trains with, whose versions the model's provenance names; a step's
-# fingerprint holds the code instead (wic_utils.programs.code, on the manager, whose checkout the worker runs)
+# fingerprint holds the code instead (wpt_utils.programs.code, on the manager, whose checkout the worker runs)
 LIBRARIES = ("torch", "numpy", "pyarrow")
 
 

@@ -1,4 +1,4 @@
-# The wpt manager: one container that trains the order
+# The wpt manager: a container that trains the order
 # WPT_ORDER names on its corpus, already built on the dock, through
 # a gpu worker (WPT_GPU_WORKERS; with none, a local one in this container),
 # then keeps the model on the dock under the run's name. One command, from
@@ -19,12 +19,11 @@
 #     WPT_RUN               the run's name; unset, the manager makes one and writes it, with the
 #                           lines to copy, into wpt-run.txt at the repository's root
 #     WPT_EVALUATE          a battery of wpt eval (pretraining or assistant): evaluate the model with it at the end; off by default
-#     DOCK                  the dock; unset, a folder on the volume wpt-store (file:///store).
-#                           A file:// dock must name a folder on a volume or a mounted folder:
-#                           the manager refuses one in this container's own files, which go
-#                           with the container
-#     DOCK_FOLDER           a folder of this machine to mount at that same path in the container
-#                           instead of the volume wpt-store (set DOCK to file:// and the same path)
+#     DOCK, DOCK_TOKEN      the address of the dock, which runs already since it holds the corpus, and
+#                           the token it knows the manager by; both required. The manager's container
+#                           is on this machine's own network, so an address on 127.0.0.1 is the one
+#                           every other command here uses. Docker Desktop has to be told to allow
+#                           that: Settings, Resources, Network, "Enable host networking"
 #     WPT_GPU_WORKERS       the run's gpu workers, one per machine: their keys
 #                           (deploy/gpu-worker/compose.yaml prints one), or how many to rent;
 #                           unset, a local one in this container
@@ -41,8 +40,6 @@
 #     WPT_WORKER_WAIT       seconds a rented worker waits with no manager, then ends and its
 #                           machine is given back (default 3600)
 #     WPT_LINK_CHECKPOINTS  every, or step-ends (the default)
-#     DOCK_ACCESS_KEY_ID, DOCK_SECRET_ACCESS_KEY, DOCK_SESSION_TOKEN,
-#     DOCK_ENDPOINT_URL, DOCK_REGION   for an S3 dock (the dock reads no AWS_* setting)
 #     DOCKER_HOST           where the sandboxes run; unset, this machine's Docker, through its
 #                           socket, which is mounted here
 #
@@ -50,7 +47,7 @@
 # for the lines above, and the manager reads it again inside the container
 # (/repo/.env) for the rest: wpt train's options (WPT_STRATEGY, WPT_PROCESSES,
 # WPT_MICRO_BATCH and the others) and a provider's keys. Where a setting names
-# a path of this machine and the container has its own (DOCK, the
+# a path of this machine and the container has its own (the
 # manager's folders, HOME, DOCKER_HOST), the container's value wins. SkyPilot
 # reads its clouds' keys from the environment or its own files, which are
 # under HOME, on the volume wpt-manager.
@@ -82,14 +79,20 @@ services:
     # `docker compose stop` would be lost and the manager would start anyway
     init: true
     # the PyTorch build for this machine's GPU (scripts/setup.py), then the run
-    command: ["sh", "-c", "uv run scripts/setup.py && exec uv run --frozen --no-sync wpt manager"]
+    command:
+      - sh
+      - -c
+      - |
+        uv run scripts/setup.py && exec uv run --frozen --no-sync wpt manager
+    network_mode: host  # DOCK, a gpu worker or a live view on this machine keep the addresses they have outside
     environment:
       PYTHONUNBUFFERED: "1"
       WPT_ORDER: ${WPT_ORDER:?set WPT_ORDER, the order FAMILY:SIZE to train}
       WPT_RUN: ${WPT_RUN:-}
       WPT_CORPUS: ${WPT_CORPUS:-}
       WPT_EVALUATE: ${WPT_EVALUATE:-}
-      DOCK: ${DOCK:-file:///store}
+      DOCK: ${DOCK:?set DOCK, the address of the dock that holds the corpus}
+      DOCK_TOKEN: ${DOCK_TOKEN:?set DOCK_TOKEN, the token the dock knows the manager by}
       WPT_MANAGER_FOLDER: /manager/models
       WPT_MANAGER_STATE: /manager/state
       WPT_MANAGER_CONTAINER: "1"
@@ -109,20 +112,14 @@ services:
       WPT_REPLACEMENTS:
       WPT_WORKER_WAIT:
       WPT_LINK_CHECKPOINTS:
-      DOCK_ACCESS_KEY_ID:
-      DOCK_SECRET_ACCESS_KEY:
-      DOCK_SESSION_TOKEN:
-      DOCK_ENDPOINT_URL:
-      DOCK_REGION:
+      DOCK_RETRY_SECONDS:
       DOCKER_HOST:
     volumes:
       - ../..:/repo
-      - ${DOCK_FOLDER:-wpt-store}:${DOCK_FOLDER:-/store}
       - wpt-manager:/manager
       - /var/run/docker.sock:/var/run/docker.sock  # the sandboxes, on this machine's Docker
     restart: on-failure
     stop_grace_period: 20m  # WPT_STOP_DEADLINE's default, 10 minutes, and 10 to give the machines back
 
 volumes:
-  wpt-store:
   wpt-manager:

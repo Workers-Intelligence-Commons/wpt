@@ -6,7 +6,7 @@ and print what stays of each genre.
 
 SNAPSHOT is the name of a snapshot of the depot the freight reads; without
 it, the snapshot the depot made last. The freight resolves it once into
-its change and digest (freight.api.resolve), and every request of the run
+its change and digest (wpt_services.freight.resolve), and every request of the run
 names those, so a snapshot made during a run never mixes into it. The
 command reads the part F (1 by default; 0.001 for a sample of about a
 thousandth of the texts) of the snapshot's listing, cut into N slices of
@@ -30,29 +30,32 @@ delivery's key, the dock's key of samples.md, then the tables.
 A freight runs one job at a time. With --share K/M, the command makes
 only the slices whose number (from 1) leaves K when divided by M, the
 remainder M counted as 0, and no groups job: so M commands run at once,
-each against a freight home of its own (FREIGHT_HOME) and the same
-snapshot, named, and dock, share the slices. The same command without
+each asking a freight of its own (FREIGHT) that reads the same depot and
+delivers on the same dock, on the same snapshot, named, share the slices. The same command without
 --share then finds every slice on the dock and runs the groups job.
 
 A slice the dock holds already is not made again, and a job a stopped run
 left queued or running is the one waited for, so running the same command
 again resumes a long run where it stopped.
 
-FREIGHT_HOME, DEPOT and DOCK are the freight's own settings. Exit codes:
-0 done, 1 refused or failed.
+FREIGHT and DOCK are the addresses of the two services, FREIGHT_TOKEN and
+DOCK_TOKEN the tokens they know this caller by, and DEPOT_URL, or DEPOT
+without it, the address of the depot that freight reads. Exit codes: 0
+done, 1 refused or failed.
 """
 
 import argparse
 import sys
 
-from dock import api as dock_api
-from freight import api
-from wic_utils.lines import ERROR, say
+from wpt_services import dock as dock_api
+from wpt_services import freight as api
+from wpt_services import settings
+from wpt_utils.lines import ERROR, say
 from wpt_corpus import jobs
 from wpt_corpus.code import code
 from wpt_corpus.duplicates.paragraphs import RUN_WORDS
 from wpt_corpus.purity_groups_job import SAMPLES_TABLE, TABLE
-from .resources import asked
+from . import deliveries
 
 
 def slices(part: float, count: int) -> list[list[float]]:
@@ -60,13 +63,14 @@ def slices(part: float, count: int) -> list[list[float]]:
     return [[part * at / count, part * (at + 1) / count] for at in range(count)]
 
 
-def requests(snapshot: str | None, part: float, count: int, run_words: int = RUN_WORDS) -> list[dict]:
+def requests(freight: str, snapshot: str | None, part: float, count: int, run_words: int = RUN_WORDS) -> list[dict]:
     """The purity job's request for each slice, on the snapshot called snapshot (None: the depot's latest),
     resolved once by the freight."""
-    sliced = [{"depot": api.settings_depot(None), "snapshot": None if snapshot is None else {"name": snapshot},
+    depot = settings.setting("DEPOT_URL") or settings.address("DEPOT")
+    sliced = [{"depot": depot, "snapshot": None if snapshot is None else {"name": snapshot},
                "code": code(jobs.PURITY), "settings": {"slice": one, "run_words": run_words}, "inputs": {}}
               for one in slices(part, count)]
-    resolved = api.resolve(sliced[0])["snapshot"]
+    resolved = api.resolve(freight, sliced[0])["snapshot"]
     return [{**one, "snapshot": resolved} for one in sliced]
 
 
@@ -85,25 +89,26 @@ def run(snapshot: str | None, part: float, count: int, run_words: int = RUN_WORD
         raise ValueError(f"--part is above 0 and at most 1, --slices 1 at least: {part}, {count}")
     if share is not None and not 1 <= share[0] <= share[1]:
         raise ValueError(f"--share K/M names K from 1 to M: {share[0]}/{share[1]}")
-    made = []
-    sent = requests(snapshot, part, count, run_words)
+    dock, freight, made = dock_api.url(), api.url(), []
+    sent = requests(freight, snapshot, part, count, run_words)
     said = sent[0]["snapshot"]
     say(f"snapshot {said['name']}: change {said['change']}, digest {said['digest']}")
+    api.check(freight)
+    notes = api.deliveries_on(dock=dock)
     for at, request in enumerate(sent):
         if share is not None and (at + 1 - share[0]) % share[1]:
             continue
-        note = asked(request, api.key(request), f"slice {at + 1} of {count} {request['settings']['slice']}")
+        note = deliveries.ask(request, f"slice {at + 1} of {count} {request['settings']['slice']}", dock, freight, notes)
         say(f"slice {at + 1} of {count}: delivery {note['key']}")
         made.append((request, note))
     if share is not None:
         return f"share {share[0]}/{share[1]}: {len(made)} slices made; run the command without --share for the groups"
-    request = groups_request(made)
-    note = asked(request, api.key(request), "groups")
+    note = deliveries.ask(groups_request(made), "groups", dock, freight, notes)
     say(f"groups: delivery {note['key']}")
     (samples,) = [one for one in note["files"] if one["path"] == SAMPLES_TABLE]
     say(f"samples to read: {samples['key']}")
     (table,) = [one for one in note["files"] if one["path"] == TABLE]
-    return dock_api.fetch(api.settings_dock(None), table["key"], table["sha256"]).decode("utf-8")
+    return dock_api.fetch(dock, table["key"], table["sha256"]).decode("utf-8")
 
 
 def _share(given: str) -> tuple[int, int]:

@@ -226,11 +226,11 @@ def test_the_audit_hook_follows_links_and_counts_only_the_project_s_own_tests(tm
 
 
 def test_the_checkout_s_hash_reads_an_untracked_file_under_data_through_git(tmp_path):
-    # wic_utils.programs.code() hashes every untracked file git does not ignore; under data/ the audit hook
+    # wpt_utils.programs.code() hashes every untracked file git does not ignore; under data/ the audit hook
     # refuses a read by that code, so git reads the file, and the hash still follows the file
     import subprocess
 
-    from wic_utils.programs import _changes
+    from wpt_utils.programs import _changes
 
     root = tmp_path / "wpt"
     families = root / "data" / "orders"

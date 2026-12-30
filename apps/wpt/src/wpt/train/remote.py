@@ -7,7 +7,7 @@ answers are the same for every worker, and only the run's main process
 
     ready             the job's device, processes, libraries' versions and pass-time setup; answered
                       with the plan: each step's fingerprint (on this side's code,
-                      wic_utils.programs.code: the checkout the worker runs), the steps reused, the state the
+                      wpt_utils.programs.code: the checkout the worker runs), the steps reused, the state the
                       run starts from (the last reused step's), or with none reused the weights of the
                       order's start model, the scheduler's pass times to replay
     file.offer        a file of the run's corpus or of a state it starts from; a shard's offer
@@ -35,17 +35,25 @@ import collections
 import concurrent.futures
 import functools
 import json
+import os
 import threading
 from dataclasses import asdict
 from pathlib import Path
 
 from wpt_inference import replayed_costs
-from dock import api as dock_api
-from wpt_training import Context, load_state
-from wic_utils.programs import code
+from wpt_services import dock as dock_api
+from wpt_telemetry import RecordError
+from wpt_training import Context, FolderCheckpoint, load_state
+from wpt_utils.lines import ERROR, say
+from wpt_utils.programs import code
 from wpt_worker.writing import RemoteWriter
 
 from .compile_cache import CompileCaches
+from .unfinished import as_left
+
+
+CHECKPOINT_FOLDER = "checkpoint"  # the folder of the model folder an unfinished step's checkpoint lies in
+
 
 def _reference(value: dict) -> dict:
     return {"key": value["key"], "sha256": value["sha256"]}
@@ -104,6 +112,7 @@ class Training:
         self.ahead = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="wpt-train-ahead")
         self.started = set()  # sha256 of the files whose copy is started (or done)
         self.compiled = CompileCaches(run.dock, files, Path(files.folder) / "compile-cache", run.log)
+        self.kept_here = False  # whether _keep_here kept a state the dock did not take
         self.points = []  # the state file of each point the job sent, in the order they came
 
     def handlers(self, worker) -> dict:
@@ -117,7 +126,8 @@ class Training:
                 "finished": self._finished, **self.compiled.handlers(), **self.files.handlers()}
 
     def close(self):
-        self.ahead.shutdown(wait=True, cancel_futures=True)  # a copy under way ends before its file is released
+        # a copy under way ends before its file is released, unless the run ends at once: its folder goes anyway
+        self.ahead.shutdown(wait=not dock_api.stopped(), cancel_futures=True)
         if self.ending is not None:
             self.ending.shutdown(wait=False, cancel_futures=True)
         for file in self.offered.values():
@@ -177,12 +187,12 @@ class Training:
         run.setup, run.parameters = header["setup"], header["parameters"]
         processes = header["processes"]
         run.log(f"device: {header['device']}" + (f", {processes} processes" if processes > 1 else ""))
-        marks = run.fingerprints(code())  # the checkout this side sent the worker
+        trained_by, marks = as_left(run, code())  # the checkout this side sent the worker, or the one it continues
         telemetry.event("training.settings", order=run.order, model=asdict(run.model_config),
                         parameters=run.parameters, device=header["device"], processes=processes,
                         strategy={"name": run.strategy_file.name, "file_sha256": run.strategy_file.sha256},
                         steps=[{**step.record(), "fingerprint": mark} for step, mark in zip(run.steps, marks)],
-                        resume=run.args.resume, checkpoint=str(run.checkpoint))
+                        resume=run.args.resume, checkpoint=str(run.checkpoint), fingerprints_of=trained_by)
         kept = [run.results.found(mark) for mark in marks]
         reused = max((number for number, result in enumerate(kept, 1) if result), default=0)
         state = None
@@ -256,8 +266,32 @@ class Training:
         path = self.files.received(header["upload"])
         try:
             self.run.checkpoint.save_file(path)
+        except RecordError:  # saved all the same (Checkpoint.save)
+            raise
+        except BaseException:
+            self._keep_here(path)
+            raise
         finally:
             path.unlink(missing_ok=True)
+
+    def _keep_here(self, path: Path):
+        """The dock did not take the state at path, the furthest the run got: it becomes the checkpoint of the model
+        folder, which the same command continues from without --run. One already there, of another run, stays, and
+        the state goes beside the model folder."""
+        out = Path(self.run.args.out)
+        kept, named = FolderCheckpoint(out / CHECKPOINT_FOLDER), isinstance(self.run.checkpoint, FolderCheckpoint)
+        if kept.exists() and not named and not self.kept_here:
+            target = out.with_name(f"{out.name}-checkpoint-{path.name.lstrip('.')}.safetensors")
+            how = (f"to go on from it, move it to {kept.path} once the checkpoint there is no longer needed, then run "
+                   "the same command without --run and with --resume")
+        else:
+            target = kept.path
+            how = ("the same command with --resume goes on from it" if named else
+                   "the same command without --run and with --resume goes on from it")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(path, target)  # the folder of the files sent is beside the model folder, on the same disk
+        self.kept_here = True
+        say(f"the dock did not take the run's last checkpoint: it is kept in {target}; {how}", ERROR)
 
     def _point(self, header, body):
         path = self.files.received(header["upload"])
@@ -304,23 +338,31 @@ class Training:
         step, mark = run.steps[number - 1], self.marks[number - 1]
         kept = {"number": number, **step.record(), "fingerprint": mark, **about["reached"],
                 "learned": about["learned"]}
-        with run.telemetry.span("training.step_kept", step=step.name, number=number, fingerprint=mark) as span:
-            if header.get("state") is not None:  # the job sent the step's last checkpoint with its end
-                path = self.files.received(header["state"])
-                try:
-                    stored = dock_api.put_content_from(run.dock, path)
-                    state = _reference(stored)
+        # the job sent the step's last checkpoint with its end, unless the manager's checkpoint holds it
+        path, state = (self.files.received(header["state"]) if header.get("state") is not None else None), None
+        try:
+            with run.telemetry.span("training.step_kept", step=step.name, number=number, fingerprint=mark) as span:
+                if path is not None:
+                    state = _reference(dock_api.put_content_from(run.dock, path))
                     # kept as its local copy: the model folder is written from the last one without fetching it
                     run.files.keep(state, path)
-                finally:
-                    path.unlink(missing_ok=True)
+                else:
+                    state = run.kept_state()
+                if self.last_state is not None and self.last_state["sha256"] != state["sha256"]:
+                    run.files.release(self.last_state)  # the state of the step before: no longer the folder's
+                sha = run.results.keep(mark, state, kept)
+                span.set(result=sha)
+        except BaseException:
+            if path is None:
+                say(f"the dock did not take the result of step {number}; its last checkpoint stays in "
+                    f"{run.checkpoint}, which the same command with --resume goes on from", ERROR)
             else:
-                state = run.kept_state()
-            if self.last_state is not None and self.last_state["sha256"] != state["sha256"]:
-                run.files.release(self.last_state)  # the state of the step before: no longer the folder's
-            sha = run.results.keep(mark, state, kept)
-            run.kept_states.add(state["key"])  # the checkpoint's record goes, its file stays as the step's state
-            span.set(result=sha)
+                self._keep_here(path if path.exists() else run.files.path(state))
+            raise
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+        run.kept_states.add(state["key"])  # the checkpoint's record goes, its file stays as the step's state
         self.outputs[mark] = sha
         run.telemetry.output(step_results=self.outputs)
         self.done.append({**kept, "result": sha, "reused": False})

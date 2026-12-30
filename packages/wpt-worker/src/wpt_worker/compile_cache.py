@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-from wic_utils.lines import WARNING
+from wpt_utils.lines import WARNING
 
 TRITON, INDUCTOR = "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR"
 QUIET = 30.0  # seconds with no file added after which the files added are sent while the job goes on

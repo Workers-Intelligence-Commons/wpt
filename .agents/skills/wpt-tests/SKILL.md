@@ -30,8 +30,15 @@ provider or a GPU it needs to pass. Fakes and shared setups already exist
 in the `conftest.py` files: use them before writing your own, and keep
 their interface when you change one.
 
-A test never writes into the real dock, cache or user settings: it points
-them at its own folder.
+The depot, the dock and the freight are not faked: a test runs the real
+services, each started by its command on a free port, in the test's own
+folder (`packages/wpt-services/tests/support/services.py`), and reaches them
+over HTTP or by their commands. Never import a module of theirs. The one
+download is the wheels the freight's jobs install, fetched once per machine
+and kept in the user's cache folder.
+
+A test never writes into the real dock or user settings: it points them at
+its own folder.
 
 ## Small and fast
 

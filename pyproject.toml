@@ -1,5 +1,5 @@
-# Workspace root: holds no code. Libraries live in packages/, the apps in apps/: wpt (the wpt command), depot (the
-# depot command and its web app), freight (the freight command) and dock (the dock command).
+# Workspace root: holds no code. WPT's libraries live in packages/, and its command in apps/wpt. The three services
+# WPT works with, wic-depot, wic-dock and wic-freight, are repositories of their own and share no code with it.
 # Never built itself; it exists to carry the groups below.
 [project]
 name = "wpt-workspace"
@@ -18,10 +18,13 @@ members = ["packages/*", "apps/*"]
 exclude = ["packages/__pycache__", "apps/__pycache__"]  # the pattern above matches them, and uv refuses a member with no project
 
 [dependency-groups]
-# `uv sync` installs the apps, and through them every library (but not torch).
+# `uv sync` installs the wpt command, and through it every library (but not torch), and the three services: WPT's
+# tests run them, and a machine that runs WPT alone uses the same commands.
 # pytest-testmon and pytest-xdist are pinned exactly: ci/startup/child_files.py and heavy_lanes.py extend one of
 # their internals each.
-dev = ["wpt", "depot-app", "freight-app", "dock-app", "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
+# the three services, at the versions WPT is checked with
+services = ["wic-depot", "wic-dock", "wic-freight"]
+dev = ["wpt", {include-group = "services"}, "pytest>=8", "pytest-xdist==3.8.0", "pytest-testmon==2.3.0", "moto[s3]>=5",
        "jinja2>=3.1.6"]  # jinja2: wpt-formats' checks render the exported chat template as a server would
 cpu = ["torch>=2.14"]
 # NVIDIA, CUDA 13.0: needs driver 580 or newer. The attention kernels: TileLang under Linux (DeepSeek's
@@ -37,21 +40,18 @@ xpu = ["torch>=2.14", "triton-xpu"]
 [tool.uv.sources]
 wpt-tokenizer = { workspace = true }
 wpt-formats = { workspace = true }
-dock = { workspace = true }
-dock-app = { workspace = true }
+wic-dock = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock", tag = "v0.1.0" }
 wpt-corpus = { workspace = true }
-freight = { workspace = true }
-freight-app = { workspace = true }
+wic-freight = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight", tag = "v0.1.1" }
 wpt-telemetry = { workspace = true }
-depot = { workspace = true }
-depot-app = { workspace = true }
+wic-depot = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot", tag = "v0.1.0" }
 wpt-orders = { workspace = true }
 wpt-model = { workspace = true }
 wpt-observe = { workspace = true }
 wpt-inference = { workspace = true }
 wpt-training = { workspace = true }
 wpt-utils = { workspace = true }
-wic-utils = { workspace = true }
+wpt-services = { workspace = true }
 wpt-agent = { workspace = true }
 wpt-worker = { workspace = true }
 wpt = { workspace = true }
@@ -88,9 +88,9 @@ explicit = true
 testpaths = ["packages", "apps"]
 # test files in different members may share a name
 addopts = "--import-mode=importlib"
-# the corpus build of before the freight, which the tests build their corpora under corpora/ with and compare the
-# freight's deliveries against: test code, so no part's library holds it
-pythonpath = ["apps/wpt/tests/support"]
+# test code several files share: the corpus build of before the freight, which the tests build their corpora under
+# corpora/ with and compare the freight's deliveries against, and the three services started and asked by the tests
+pythonpath = ["apps/wpt/tests/support", "packages/wpt-services/tests/support"]
 # ci/tests.py runs image_build beside the others, and only when a change touches image code, and alone after the
 # others, one at a time
 markers = ["image_build: locks and builds a real image with Docker",

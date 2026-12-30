@@ -6,7 +6,7 @@ import sys
 import torch
 
 import wpt_utils.device
-import wic_utils.programs
+import wpt_utils.programs
 from wpt_utils.device import (cpuinfo_name, gpu_count, keep_to_gpu_memory, processor_name, select_device,
                               train_in_tf32)
 
@@ -65,13 +65,13 @@ def test_without_a_model_name_or_codes_the_name_is_left_to_the_architecture():
 def test_a_missing_sysctl_on_macos_names_the_architecture(monkeypatch):
     # a missing sysctl never stops a run
     def missing(name):
-        raise wic_utils.programs.MissingTool(f"{name} is not installed (or not on the search path)")
+        raise wpt_utils.programs.MissingTool(f"{name} is not installed (or not on the search path)")
 
     def never(*args, **kwargs):
         raise AssertionError("sysctl was started")
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(wic_utils.programs, "program", missing)
+    monkeypatch.setattr(wpt_utils.programs, "program", missing)
     monkeypatch.setattr(subprocess, "run", never)
     assert processor_name() == platform.machine()
 

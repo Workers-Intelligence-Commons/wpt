@@ -1,17 +1,19 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["wic-utils"]
+# dependencies = ["wpt-utils"]
 #
 # [tool.uv.sources]
-# wic-utils = { path = "../packages/wic-utils", editable = true }
+# wpt-utils = { path = "../packages/wpt-utils", editable = true }
 # ///
-"""The tests of every package, chosen by what changed. Options: common.py.
+"""The tests of every package of WPT, chosen by what changed. Options: common.py.
 
 pytest-testmon keeps a record of the source lines each test ran and runs a test
 again only when one of them changed since, or when it failed;
 ci/startup/ adds what the programs a test starts load. Coverage sees only
-Python, and not ci/startup/ itself, so a change to any other file under
-packages/ or apps/, to any file of ci/startup/, to pyproject.toml or to uv.lock runs every test, and so does a missing record: the
+Python, and neither ci/startup/ itself nor the services the tests run (the
+depot, the dock and the freight, whose versions uv.lock names), so a
+change to any other file under packages/ or apps/, to any file of ci/startup/, to
+pyproject.toml or to uv.lock runs every test, and so does a missing record: the
 hashes of those files stay beside the record, written by a run that passed.
 
 The record stays outside the checkout: inside, its changes would change the
@@ -49,8 +51,8 @@ import tempfile
 from pathlib import Path
 
 from common import ENVIRON, ROOT, UV, Part, always, base_of, changed_paths, execute, main
-from wic_utils.lines import ERROR, INFO, line, say
-from wic_utils.parallel import SHARE, Machine, limit
+from wpt_utils.lines import ERROR, INFO, line, say
+from wpt_utils.parallel import SHARE, Machine, limit
 
 SAMPLE_EVERY = 40  # every this many-th test never measured is in the sample measured before the others run
 SLOWEST = 20  # how many of the slowest tests a run lists
@@ -99,7 +101,8 @@ def others() -> dict[str, str]:
                             "pyproject.toml", "uv.lock", STARTUP_FOLDER], cwd=ROOT, capture_output=True, text=True, check=True)
     return {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             for path in sorted(set(found.stdout.splitlines()))
-            if (not path.endswith(".py") or path.startswith(f"{STARTUP_FOLDER}/")) and (ROOT / path).is_file()}
+            if (not path.endswith(".py") or path.startswith(f"{STARTUP_FOLDER}/"))
+            and (ROOT / path).is_file()}
 
 
 def selection(data, kept, now, everything) -> tuple[list[str], str]:
@@ -199,7 +202,7 @@ def read_peaks(folder) -> dict[str, int]:
 def plan(test_ids, recorded, machine) -> tuple[int, dict[str, str], str]:
     """(how many test processes, {test id: lane} for the heavy tests, the
     line that says why), from recorded ({test id: peak bytes}) and machine
-    (a wic_utils.parallel.Machine). A heavy test held more than HEAVY. The
+    (a wpt_utils.parallel.Machine). A heavy test held more than HEAVY. The
     heavy tests share as many lanes as 75% of the available memory holds at
     the most one of them held, never more than there are heavy tests or 75%
     of the cores, and each lane runs one of them at a time. The other

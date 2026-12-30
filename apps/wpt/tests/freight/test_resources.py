@@ -12,16 +12,18 @@ import json
 
 import pytest
 
-from dock import api as dock_api
-from freight import api
+from wpt_services import dock as dock_api
 from wpt import resources
 from wpt.resources import main as build_resources
 from wpt.train import main as train
 from wpt_corpus import jobs
 from wpt_model import load_tokenizer
-from wic_utils.lines import bare
-from wic_utils.programs import repository
+from wpt_services import freight as api
+from wpt_utils.lines import bare
+from wpt_utils.programs import repository
 import freight_stand_in
+from wpt import wheels
+from wpt_corpus.code import code, imported
 from before_contract import as_texts
 
 
@@ -55,17 +57,20 @@ def test_a_model_trains_from_an_order_whose_vocabulary_is_named_by_its_sha256_or
     data = order(tmp_path)["data"]
     vocabulary, corpus = trained.notes["vocabulary"], trained.notes["corpus"]
     # the keys come from the order and the dock's notes (the vocabulary named by its sha256, the measure)
-    assert vocabulary["key"] == resources.vocabulary_key(data)
-    assert corpus["key"] == resources.corpus_key(data)
+    assert vocabulary["key"] == resources.vocabulary_key(data, trained.dock)
+    assert corpus["key"] == resources.corpus_note(data, trained.dock, resources.bytes_per_token(data, trained.dock))["key"]
+    # the wheels the freight installed for each job are on the dock, and no other package of WPT goes with it
+    kept = json.loads(dock_api.fetch(trained.dock, corpus["code"]["key"], corpus["code"]["sha256"]))
+    assert kept["packages"] == wheels.named(imported(code(jobs.CORPUS)), trained.dock)
     assert corpus["request"]["code"]["entry"] == jobs.CORPUS and corpus["inputs"] == {}  # no vocabulary
     # each note the command's requests made says the checkout they were sent from
     assert corpus["origin"] == repository() and corpus["origin"]["repository_commit"] is not None
     # the corpus is sized at the bytes per token of the vocabulary: its own measure when the freight learned it,
     # else the measure the freight made of it on the snapshot's plain texts
-    ratio = resources.bytes_per_token(data)
+    ratio = resources.bytes_per_token(data, trained.dock)
     if "sha256" in data["vocabulary"]:
         measure = trained.notes["measure"]
-        assert measure["inputs"] == {"vocabulary": vocabulary["key"]} and vocabulary["key"] == f"vocabulary-{trained.vocabulary}"
+        assert measure["inputs"] == {"vocabulary": vocabulary["key"]} and vocabulary["key"] == freight_stand_in.elsewhere(trained.vocabulary)
         assert ratio == measure["result"]["bytes_per_token"] and measure["result"]["sha256"] == trained.vocabulary
     else:  # learned from every story, as the order's sample of bytes allows
         assert "measure" not in trained.notes and ratio == vocabulary["result"]["bytes_per_token"]
@@ -92,7 +97,7 @@ def test_a_corpus_delivery_an_erasure_reached_is_refused_and_says_to_build_on_a_
     # the freight writes the erasure into the note and deletes the delivery's files; training reads none of it
     corpus = trained.notes["corpus"]
     assert tokens_of(trained.dock, corpus)  # training made its tokens
-    note = api.delivery(corpus["key"])
+    note = api.delivery(corpus["key"], dock=trained.dock)
     dock_api.put_json(trained.dock, f"deliveries/{corpus['key']}/delivery.json",
                       {**note, "erasures": [{"id": "erasure-1", "found": "2026-12-02T00:00:00+00:00"}]})
     capsys.readouterr()
@@ -105,12 +110,11 @@ def test_a_corpus_delivery_an_erasure_reached_is_refused_and_says_to_build_on_a_
     assert tokens_of(trained.dock, corpus) == []  # its tokens hold its texts: they go too
 
 
-def test_an_order_naming_a_vocabulary_the_dock_does_not_hold_makes_no_request(built, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
+def test_an_order_naming_a_vocabulary_the_dock_does_not_hold_makes_no_request(built, freight, capsys):
     assert build_resources(["d:s"]) == 1
     said = bare(capsys.readouterr().err)
     assert f"the dock holds no vocabulary {built.vocabulary}" in said and "let the order learn" in said
-    assert api.jobs() == []
+    assert api.jobs(freight) == []
     with pytest.raises(SystemExit) as refused:  # the corpus the depot built of every token is not of its size
         train(["d:s", "--out", "model"])
     said = bare(capsys.readouterr().err)
@@ -155,49 +159,74 @@ def test_wpt_train_reads_a_corpus_of_texts_made_before_the_freight_s_contract_re
     assert not (tmp_path / "stale").exists()
 
 
-def test_wpt_build_resources_waits_for_a_job_of_its_key_already_queued(built, tmp_path, monkeypatch, freight,
-                                                                        capsys):
-    # a run stopped while its job was queued or running leaves that job; the next run is refused for that key
-    # (Busy), and waits for the job left instead
-    monkeypatch.setenv("FREIGHT_HOME", str(tmp_path / "freight"))
-    data = learn(tmp_path)
-    key = resources.vocabulary_key(data)
-    asked = freight.request
-
-    def busy_once(request, **where):
-        if api.key(request) == key and not freight.states:
-            left = {"id": "left", "key": key, "state": "queued"}
-            freight.states["left"] = left
-            raise api.Busy(f"a job of the key {key} is queued")
-        return asked(request, **where)
-
-    monkeypatch.setattr(api, "request", busy_once)
-    monkeypatch.setattr(api, "wait", lambda job, **_: asked(resources.vocabulary_request(data)) if job == "left"
-                        else freight.wait(job))
+def test_wpt_build_resources_waits_for_a_job_of_its_key_already_queued(built, freight, tmp_path, capsys):
+    # a run stopped while its job was queued or running leaves that job; the freight refuses the next run's request
+    # for that key (Busy), which waits for the job left instead
+    request = resources.vocabulary_request(learn(tmp_path))
+    packages = wheels.made(imported(request["code"]), built.dock)
+    left = api.request(freight, {**request, "code": {**request["code"], "packages": packages}})
+    assert left["state"] in ("queued", "running")
     assert build_resources(["d:s"]) == 0
     said = capsys.readouterr()
-    assert printed_notes(said.out)["vocabulary"]["key"] == key and "vocabulary: job left queued" in bare(said.out)
+    assert printed_notes(said.out)["vocabulary"]["key"] == left["key"]
+    assert f"vocabulary: job {left['id']} " in bare(said.out)
+    assert sum(one["key"] == left["key"] for one in api.jobs(freight)) == 1
+
+
+def as_before_the_wheels(dock: str, note: dict) -> str:
+    """The delivery of that note put back as the freight of before wrote it, which a job named no wheel to: under the
+    key of then, its code.json without packages. Its key."""
+    held = json.loads(dock_api.fetch(dock, note["code"]["key"], note["code"]["sha256"]))
+    held.pop("packages", None)
+    asked = {**note["request"], "code": held}
+    key = api.key(asked)
+    code_file = dock_api.put(dock, f"deliveries/{key}/code.json", json.dumps(held).encode())
+    dock_api.put_json(dock, f"deliveries/{key}/delivery.json",
+                      {**{name: value for name, value in note.items() if name != "record_sha256"}, "key": key,
+                       "code": code_file, "request": {**note["request"], "code": {
+                           "entry": held["entry"], "sha256": api.code_digest(held)}}})
+    dock_api.delete(dock, f"deliveries/{note['key']}/delivery.json")
+    return key
+
+
+@pytest.mark.parametrize("trained", ["learned"], indirect=True)
+def test_the_vocabulary_and_the_corpus_made_before_requests_named_wheels_are_found_and_trained_on(
+        trained, serve_freight, tmp_path, capsys):
+    vocabulary, corpus = (as_before_the_wheels(trained.dock, trained.notes[one]) for one in ("vocabulary", "corpus"))
+    assert vocabulary != trained.notes["vocabulary"]["key"] and corpus != trained.notes["corpus"]["key"]
+    # training needs no freight to find them
+    train(["d:s", "--out", "again"])
+    provenance = json.loads((tmp_path / "again" / "provenance.json").read_text())
+    assert {role: one["key"] for role, one in provenance["deliveries"].items()} == {
+        "vocabulary": vocabulary, "corpus": corpus}
+    # and asking for them again makes nothing
+    freight = serve_freight(tmp_path / "freight-again")
+    capsys.readouterr()
+    assert build_resources(["d:s"]) == 0
+    notes = printed_notes(capsys.readouterr().out)
+    assert (notes["vocabulary"]["key"], notes["corpus"]["key"]) == (vocabulary, corpus)
+    assert api.jobs(freight) == []
 
 
 def test_a_vocabulary_named_by_its_sha256_is_a_delivery_of_it_one_with_a_read_log_first(built, tmp_path):
     data = order(tmp_path)["data"]
-    assert resources.vocabulary_key(data) is None
+    assert resources.vocabulary_key(data, built.dock) is None
     file = {"vocabulary.json": built.tokenizer.to_bytes()}
     result = {"sha256": built.vocabulary, "size": built.tokenizer.vocab_size}
     made = freight_stand_in.deliver(built.dock, "b-made", file, result)
     old = {**made, "key": "a-old", "id": "old"}
     old.pop("reads")  # a delivery made before the freight kept read logs
     dock_api.put_json(built.dock, "deliveries/a-old/delivery.json", old)
-    assert resources.vocabulary_key(data) == "b-made"
+    assert resources.vocabulary_key(data, built.dock) == "b-made"
     reached = {**made, "erasures": [{"id": "erasure-1"}]}
     dock_api.put_json(built.dock, "deliveries/b-made/delivery.json", reached)
-    assert resources.vocabulary_key(data) == "a-old"  # the only one no erasure reached
+    assert resources.vocabulary_key(data, built.dock) == "a-old"  # the only one no erasure reached
     assert resources.label(made).startswith(f"vocabulary {built.tokenizer.vocab_size:,}")
     # before the contract, a note's erasures were those carried out before it was made; stale or deleted marked
     # the ones an erasure reached
     dock_api.put_json(built.dock, "deliveries/a-old/delivery.json", {**old, "erasures": ["e-before"]})
-    assert resources.vocabulary_key(data) == "a-old"
+    assert resources.vocabulary_key(data, built.dock) == "a-old"
     for mark, said in (("stale", {"erasures": ["e-2"]}), ("deleted", {"at": "2026-01-01"})):
         dock_api.put_json(built.dock, "deliveries/a-old/delivery.json", {**old, mark: said})
-        assert resources.vocabulary_key(data) is None
+        assert resources.vocabulary_key(data, built.dock) is None
         assert resources.reached({**old, mark: said}) == (["e-2"] if mark == "stale" else ["deleted"])

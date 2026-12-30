@@ -1,7 +1,8 @@
 import pytest
 import torch
 
-from dock import api
+import services
+from wpt_services import dock as api
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import write_shard
 
@@ -10,7 +11,7 @@ from wpt_corpus.shards import write_shard
 def dataset(tmp_path):
     """A dock with 2 token files of 300 random tokens, as training reads its
     files (wpt_corpus.files); and the corpus's record."""
-    dock = (tmp_path / "dock").as_uri()
+    dock = services.dock(tmp_path / "dock")
     generator = torch.Generator().manual_seed(0)
 
     def shard(name, part):

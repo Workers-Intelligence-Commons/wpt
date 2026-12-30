@@ -81,11 +81,8 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "packages" / "wic-utils" / "src"))  # no library here
-from wic_utils.lines import ERROR, INFO, WARNING, say  # noqa: E402
-SOURCES = ["apps/wpt/src", *[f"packages/{name}/src" for name in (
-    "wpt-model", "wpt-observe", "wpt-training", "wpt-utils", "wic-utils", "dock", "wpt-telemetry", "wpt-orders", "wpt-tokenizer",
-    "wpt-inference", "depot", "wpt-worker", "wpt-agent")]]
+sys.path.insert(0, str(ROOT / "packages" / "wpt-utils" / "src"))  # no library here
+from wpt_utils.lines import ERROR, INFO, WARNING, say  # noqa: E402
 CHECKS = ["packages/wpt-model/tests/test_kernels.py", "packages/wpt-model/tests/test_triton_kernels.py",
           "packages/wpt-model/tests/test_tilelang_kernels.py",
           "packages/wpt-model/tests/test_residuals.py", "packages/wpt-model/tests/test_model.py",
@@ -95,6 +92,12 @@ WIDTHS = (256, 512)
 WINDOWS = (2048, 8192, 32768)
 PASS_TOKENS = 32768
 WARMUP, TIMED = 3, 4  # updates before the timed ones (the first among them timed apart), and timed updates
+
+
+def sources(root) -> list[str]:
+    """The folders the code of the revision extracted at root is imported from: every package it has, whatever their
+    names then."""
+    return [str(path) for part in ("apps", "packages") for path in sorted(Path(root, part).glob("*/src"))]
 
 
 def shape(width, vocab=65536):
@@ -119,7 +122,7 @@ SMALL = dict(vocab_size=512, block_size=512, window_layers=2, sparse_groups=1, s
 def child(spec):
     """Runs spec, printing one JSON line per speed measure as it ends, and
     returns the last line's object."""
-    sys.path[:0] = [str(Path(spec["root"]) / source) for source in SOURCES]
+    sys.path[:0] = sources(spec["root"])
     import torch
     if spec["kind"] == "facts":
         from wpt_model.model import compile_failure
@@ -470,8 +473,7 @@ class Battery:
         if not hasattr(self, "_gpu"):
             probe = ("import sys; sys.path[:0] = sys.argv[1:]; from wpt_utils.device import select_device; "
                      "print(select_device().type)")
-            found = subprocess.run([sys.executable, "-c", probe, str(ROOT / "packages/wpt-utils/src"),
-                                    str(ROOT / "packages/wic-utils/src")],
+            found = subprocess.run([sys.executable, "-c", probe, str(ROOT / "packages/wpt-utils/src")],
                                    capture_output=True, text=True)
             self._gpu = found.stdout.strip() == "cuda"
         return self._gpu

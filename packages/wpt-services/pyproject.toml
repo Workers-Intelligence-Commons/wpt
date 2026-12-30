@@ -1,0 +1,11 @@
+[project]
+name = "wpt-services"
+version = "0.1.0"
+description = "WPT's side of the two services it asks over HTTP, the dock and the freight: the copies of their OpenAPI descriptions, the clients generated from them, and the calls WPT makes"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.14"
+dependencies = ["wpt-utils", "attrs>=26.1", "httpx2>=2.18"]  # attrs, httpx2: what the generated clients are written with
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"

@@ -68,7 +68,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from wic_utils.files import sha256_file
+from wpt_utils.files import sha256_file
 from wpt_utils.settings import typed
 from wpt_orders import counts
 

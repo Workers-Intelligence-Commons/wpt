@@ -34,19 +34,21 @@ code of one job of wpt_corpus.jobs with its settings:
   alone: training turns them into tokens with the order's vocabulary
   (corpus_tokens, wpt_corpus.tokens).
 
-Each delivery key is worked out from the order, the code of this checkout
-and the vocabulary's delivery on the dock (freight.api.key), with no depot
-and no freight at hand, which is how `wpt train` finds its corpus: a
-vocabulary named by its sha256 is a delivery of that vocabulary the dock
-holds, found by its note, and the corpus's key covers the bytes per token
-that delivery, or its measure's, gives.
-The command sends the requests one after the other, waits for each job
-(running the freight's queue here while no other process does; a job of
-the same delivery already queued or running, such as one a stopped run
-left, is waited for, and the freight resumes it), and prints the notes,
+Each delivery is found on the dock from the order and the code of this
+checkout (wpt.deliveries), with no depot and no freight at hand, which is
+how `wpt train` finds its corpus: a vocabulary named by its sha256 is a
+delivery of that vocabulary the dock holds, found by its note, and the
+corpus's request covers the bytes per token that delivery, or its
+measure's, gives. One made before requests named their packages, or with
+other versions of them, is found too, and is not made again.
+The command asks for what the dock does not hold, one request after the
+other, waits for each job (one already queued or running, such as one a
+stopped run left, is the one waited for), and prints the notes,
 `{"vocabulary": ..., "corpus": ...}`, as JSON (with `"measure"` when one
-was asked for). Settings (environment or .env): FREIGHT_HOME, DEPOT and
-DOCK, as the freight reads them. Exit codes: 0 done, 1 refused or failed.
+was asked for). Settings (environment or .env): FREIGHT and DOCK, the
+addresses of the two services, and FREIGHT_TOKEN and DOCK_TOKEN, the
+tokens they know this caller by; the freight must deliver on that dock.
+Exit codes: 0 done, 1 refused or failed.
 
 A delivery an erasure reached has its files deleted from the dock
 (docs/api/freight.md, "Erasures"): none is read here, and the request on a
@@ -62,19 +64,16 @@ an input.
     vocabulary_request(data)            the vocabulary's request, None for a vocabulary named by its sha256
     measure_request(data, vocabulary)   the request that measures a vocabulary delivery's bytes per token
     corpus_request(data, bytes_per_token)   the corpus's request, its sizes at that measure
-    vocabulary_key(data, dock)          the key of the vocabulary's delivery; None when the dock holds none of a sha256
+    vocabulary_key(data, dock)          the key of the vocabulary's delivery; None when the dock holds none
     bytes_per_token(data, dock)         the measure of the vocabulary's bytes per token; None when the dock holds none
-    corpus_key(data, dock)              the key of the corpus's delivery; None without that measure
+    corpus_note(data, dock)             the note of the corpus's delivery; None when the dock holds none
     vocabulary_named(data)              whether the section names its vocabulary by its sha256
     vocabulary_result(note)             what the vocabulary job answered for a vocabulary delivery
-    reached(note)                       the ids of the erasures that reached a delivery, whose files are deleted
-    before_contract(note)               whether a delivery was made before the freight's current contract
     forget_reached(dock, notes)         the token files of the corpus deliveries an erasure reached deleted
     label(note)                         a delivery shown by what made it
     corpus_tokens(dock, corpus, vocabulary)   each part of a corpus delivery as tokens of the vocabulary's
     corpus_record(corpus, vocabulary, tokens)  a corpus delivery as training reads a corpus, part by part
     held_out(corpus, tokens)            the held-out part of a corpus delivery, None without one
-    asked(request, key, what)           the delivery note of a request, its job run to its end (wpt purity too)
 """
 
 import argparse
@@ -82,20 +81,18 @@ import hashlib
 import json
 import sys
 
-from dock import api as dock_api
-from freight import api
 from wpt_corpus import jobs, roles
 from wpt_corpus import tokens as tokenized
 from wpt_corpus import vocabulary as learning
 from wpt_corpus.code import code
 from wpt_tokenizer import Tokenizer
 from wpt_orders import Orders
-from wic_utils.lines import ERROR, say
-from wic_utils.programs import repository
+from wpt_services import dock as dock_api
+from wpt_services import freight as api
+from wpt_utils.lines import ERROR, say
 
-
-class Unanswered(Exception):
-    """The freight did not deliver what the order asks: the reason."""
+from . import deliveries
+from .deliveries import Unanswered, before_contract, reached
 
 
 def vocabulary_named(data: dict) -> bool:
@@ -136,24 +133,7 @@ def measured(note: dict) -> float:
     return note["result"]["bytes_per_token"]
 
 
-def before_contract(note: dict) -> bool:
-    """Whether a delivery was made before the freight's current contract: its note has no read log, and its
-    `erasures` and `parts` mean what the freight of then wrote there (docs/api/freight.md, "A delivery on the
-    dock")."""
-    return not isinstance(note.get("reads"), dict)
-
-
-def reached(note: dict) -> list[str]:
-    """The ids of the erasures that reached a delivery, whose files the freight deleted ([]: none). A delivery made
-    before the contract (before_contract) was reached when its note is marked `stale` or `deleted`: the ids of the
-    erasures that mark names, else the mark's name; its `erasures` were those carried out before it was made."""
-    if before_contract(note):
-        return [str(one) for mark in ("stale", "deleted") if mark in note
-                for one in ((note[mark] or {}).get("erasures") if isinstance(note[mark], dict) else None) or [mark]]
-    return [one["id"] for one in note.get("erasures") or []]
-
-
-def bytes_per_token(data: dict, dock: str | None = None, key: str | None = None) -> float | None:
+def bytes_per_token(data: dict, dock: str, key: str | None = None) -> float | None:
     """How many bytes of plain text a token of the data section's vocabulary stands for: what its delivery
     measured, else the delivery of its measure_request on the dock, when no erasure reached it. None when the dock
     holds neither, or not the vocabulary. key: the vocabulary's, when vocabulary_key already found it."""
@@ -164,7 +144,7 @@ def bytes_per_token(data: dict, dock: str | None = None, key: str | None = None)
     own = vocabulary_result(vocabulary).get("bytes_per_token")
     if own is not None or before_contract(vocabulary):  # one made before the contract is no measure's input
         return own
-    note = api.delivery(api.key(measure_request(data, vocabulary)), dock=dock)
+    note = deliveries.find(measure_request(data, vocabulary), dock)
     return measured(note) if note is not None and not reached(note) else None
 
 
@@ -179,15 +159,17 @@ def _is_vocabulary(note: dict) -> bool:
             and isinstance((note.get("result") or {}).get("sha256"), str))
 
 
-def vocabulary_key(data: dict, dock: str | None = None, notes: list[dict] | None = None) -> str | None:
-    """The key of the delivery of a data section's vocabulary. A learned
-    one's is worked out from the section alone. One named by its sha256 is
-    a delivery of that vocabulary the dock holds that no erasure reached:
-    one with a read log first, which a measure can take as its input, then
-    the one whose key comes first; None when the dock holds none. notes: the
-    dock's deliveries, when the caller has listed them (None: listed here)."""
+def vocabulary_key(data: dict, dock: str, notes: list[dict] | None = None) -> str | None:
+    """The key of the delivery of a data section's vocabulary, None when the
+    dock holds none. A learned one's is found from the section alone
+    (deliveries.find). One named by its sha256 is a delivery of that
+    vocabulary that no erasure reached: one with a read log first, which a
+    measure can take as its input, then the one whose key comes first.
+    notes: the dock's deliveries, when the caller has listed them (None:
+    listed here)."""
     if not vocabulary_named(data):
-        return api.key(vocabulary_request(data))
+        note = deliveries.find(vocabulary_request(data), dock, notes)
+        return None if note is None else note["key"]
     sha256 = data["vocabulary"]["sha256"]
     found = sorted((("reads" not in note), note["key"])
                    for note in (api.deliveries_on(dock=dock) if notes is None else notes)
@@ -195,12 +177,10 @@ def vocabulary_key(data: dict, dock: str | None = None, notes: list[dict] | None
     return found[0][1] if found else None
 
 
-def corpus_key(data: dict, dock: str | None = None, vocabulary: str | None = None) -> str | None:
-    """The key of the delivery of a data section's corpus, its sizes at the bytes per token of its vocabulary
-    (bytes_per_token); None when the dock holds no such measure. vocabulary:
-    that vocabulary's key, when vocabulary_key already found it."""
-    found = bytes_per_token(data, dock, vocabulary)
-    return None if found is None else api.key(corpus_request(data, found))
+def corpus_note(data: dict, dock: str, bytes_per_token: float) -> dict | None:
+    """The note of the delivery of a data section's corpus, its sizes at that measure of its vocabulary's bytes per
+    token; None when the dock holds none."""
+    return deliveries.find(corpus_request(data, bytes_per_token), dock)
 
 
 def _entry(note: dict) -> str | None:
@@ -352,11 +332,10 @@ def _together(fingerprints: list[str]) -> str:
     return fingerprints[0] if len(fingerprints) == 1 else hashlib.sha256(json.dumps(fingerprints).encode()).hexdigest()
 
 
-def forget_reached(dock: str | None = None, notes: list[dict] | None = None) -> list[str]:
+def forget_reached(dock: str, notes: list[dict] | None = None) -> list[str]:
     """Delete the token files made of every corpus delivery an erasure reached (wpt_corpus.tokens.forget): the
     freight deleted the delivery's files, and its tokens hold the same texts. notes: the deliveries looked at (None:
     every one on the dock). The cache folders emptied."""
-    dock = api.settings_dock(dock)
     return [folder for note in (api.deliveries_on(dock=dock) if notes is None else notes)
             if is_corpus(note) and reached(note) for folder in tokenized.forget(dock, note)]
 
@@ -387,34 +366,8 @@ def _named(note: dict) -> dict:
     return {"key": note["key"], "id": note["id"], "code": request.get("code"), "settings": request.get("settings")}
 
 
-def asked(request: dict, key: str, what: str) -> dict:
-    """The delivery note of the request, whose delivery key is key, its job
-    run to its end. A job of that key already queued or running, such as
-    one a stopped run of this command left, is the one waited for. The
-    request goes with its origin, the commit of this checkout and whether
-    it has uncommitted changes (wic_utils.programs.repository), which the
-    note of a delivery it makes records and the key leaves out. Unanswered
-    when the job did not end done."""
-    request = {**request, "origin": repository()}
-    try:
-        state = api.request(request)
-    except api.Busy:
-        state = next((job for job in api.jobs() if job["key"] == key and job["state"] in ("queued", "running")),
-                     None)
-        if state is None:  # it ended meanwhile: ask again, which answers its delivery at once
-            state = api.request(request)
-    if state["state"] not in ("queued", "running", "done"):
-        raise Unanswered(f"the {what}'s request was {state['state']}: {state.get('problem')}")
-    say(f"{what}: job {state['id']} {state['state']}")
-    if state["state"] != "done":
-        state = api.wait(state["id"])
-    if state["state"] != "done":
-        raise Unanswered(f"the {what}'s job {state['id']} ended {state['state']}: {state.get('problem')}")
-    return state["answer"]
-
-
-def build(data: dict) -> dict:
-    """Send a data section's requests to the freight, the vocabulary first
+def build(data: dict, dock: str, freight: str) -> dict:
+    """Ask the freight for what a data section needs and the dock does not hold, the vocabulary first
     when it is learned, then its measure when it holds none, then the
     corpus: {"vocabulary": its note, "measure": its note (when asked for),
     "corpus": its note}. roles.Refused, before any request, for parts no
@@ -423,14 +376,14 @@ def build(data: dict) -> dict:
     roles.names(data)
     asking = vocabulary_request(data)
     if asking is None:
-        key = vocabulary_key(data)
+        key = vocabulary_key(data, dock)
         if key is None:
             raise Unanswered(f"the dock holds no vocabulary {data['vocabulary']['sha256']}: name one the dock holds, "
                              "or let the order learn its vocabulary, {\"size\", \"sample_bytes\"}")
-        vocabulary = api.delivery(key)
+        vocabulary = api.delivery(key, dock=dock)
         say(f"vocabulary: delivery {key}, already on the dock")
     else:
-        vocabulary = asked(asking, vocabulary_key(data), "vocabulary")
+        vocabulary = deliveries.ask(asking, "vocabulary", dock, freight)
     say(f"vocabulary {vocabulary_result(vocabulary)['sha256']}: {label(vocabulary)}")
     notes = {"vocabulary": vocabulary}
     ratio = vocabulary_result(vocabulary).get("bytes_per_token")
@@ -442,13 +395,11 @@ def build(data: dict) -> dict:
                          "Learn it again with an order whose vocabulary is {\"size\", \"sample_bytes\"}, then name "
                          "the new vocabulary by its sha256")
     if ratio is None:
-        asking = measure_request(data, vocabulary)
-        notes["measure"] = asked(asking, api.key(asking), "measure")
+        notes["measure"] = deliveries.ask(measure_request(data, vocabulary), "measure", dock, freight)
         ratio = measured(notes["measure"])
     say(f"bytes per token of the vocabulary: {ratio}")
-    asking = corpus_request(data, ratio)
-    corpus = notes["corpus"] = asked(asking, api.key(asking), "corpus")
-    for folder in forget_reached():  # the requests looked for erasures first
+    corpus = notes["corpus"] = deliveries.ask(corpus_request(data, ratio), "corpus", dock, freight)
+    for folder in forget_reached(dock):  # the requests looked for erasures first
         say(f"{folder}: token files of a corpus delivery an erasure reached, deleted")
     say(f"corpus {corpus['id']} (delivery {corpus['key']}): {label(corpus)}; "
         + ", ".join(f"{one['name']}: {one['plain_bytes']:,} bytes of plain text, "
@@ -463,7 +414,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         data = Orders.find().data_part(args.order)
-        notes = build(data)
+        notes = build(data, dock_api.url(), api.url())
     except Exception as error:  # noqa: BLE001 a refusal of the order, the freight or the dock, said once
         say(f"wpt build-resources {args.order}: {type(error).__name__}: {error}", ERROR)
         return 1

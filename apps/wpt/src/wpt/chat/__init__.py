@@ -47,12 +47,12 @@ from wpt_inference import COSTS_FILE, costs_setup, measure_costs, next_message, 
 from wpt_model import TokenizerMismatch, check_drafter, load_drafter, load_model, load_tokenizer
 from wpt_model.kernels import FORMS, KernelUnavailable, kernels, named_form
 from wpt_model.notice import LICENSE, NOTICE_NAME, OUTPUT_LICENSE, REPOSITORY
-from dock import api as dock_api
-from dock.api import DockError
+from wpt_services import dock as dock_api
+from wpt_services.errors import DockError
 from wpt_formats import DEFAULT_EFFORT, level, read, show
 from wpt_tokenizer import Tokenizer
 from wpt_utils.device import describe, select_device
-from wic_utils.lines import say
+from wpt_utils.lines import say
 
 MAX_NEW_TOKENS = 200
 
@@ -122,7 +122,7 @@ def main(argv=None):
                         help="read the drafter scheduler's pass times that a run recorded on the same setup: the name "
                              f"of its record folder on the dock, which holds {COSTS_FILE} (default: measure them)")
     try:
-        default = named_form(os.environ["WPT_KERNELS"]) if "WPT_KERNELS" in os.environ else None
+        default = named_form(os.environ["WPT_KERNELS"]) if os.environ.get("WPT_KERNELS") else None
     except argparse.ArgumentTypeError as error:
         parser.error(f"WPT_KERNELS={os.environ['WPT_KERNELS']!r}: {error}")
     parser.add_argument("--kernels", type=named_form, default=default, metavar="FORM",

@@ -33,7 +33,7 @@ from pathlib import Path
 
 import torch
 
-from wic_utils.lines import say
+from wpt_utils.lines import say
 
 TEXTS = [
     "The river rose through the night, and by morning the lower fields were under water. The farmers moved "

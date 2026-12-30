@@ -19,13 +19,13 @@ files are gone (when, and why). A deleted corpus keeps its record.
     mark_stale(dock, texts, erasures)    mark every corpus that holds one of these texts stale
     holds(dock, record, texts)           whether a corpus holds one of these texts
 
-The dock is named by its URL, and read and written through dock.api.
+The dock is named by its URL, and read and written through wpt_services.dock.
 """
 
 import io
 
 import pyarrow.parquet as pq
-from dock import api
+from wpt_services import dock as api
 
 FOLDER = "corpora"
 RECORD = "corpus.json"

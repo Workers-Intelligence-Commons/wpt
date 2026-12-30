@@ -7,7 +7,7 @@ import torch
 
 from wpt.train import DockCheckpoint
 from wpt.train.remote import named_files
-from depot import NewText
+from depots import NewText
 from wpt_corpus import corpora
 from wpt_corpus.files import DockFiles
 from wpt_corpus.shards import documents, read_verified

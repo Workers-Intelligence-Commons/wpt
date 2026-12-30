@@ -10,7 +10,7 @@ part by tag as the part code wpt_corpus.parts sends does, written apart from it
 compares a delivery with this build of the same snapshot. The parts of a
 delivery are checked in freight/test_parts.py.
 
-A build reads one snapshot of a depot (depot.snapshots), each text at
+A build reads one snapshot of a depot, each text at
 its revision as of its bound, and a data section of the shape of the
 corpus it builds (not that of an order, which names roles): the kinds
 it takes (kinds; none named: every kind), its shares by tag (shares, [{tag,
@@ -21,16 +21,16 @@ may also name the snapshot's change and digest, as an order does; a build
 refuses a snapshot that reads another change or holds other texts than the
 section says, and a vocabulary of another sha256 or size (check).
 
-A build reads the depot only through depot.api, by the depot's address: the snapshot's row,
+A build reads the depot only over HTTP (depots.py), by the depot's address: the snapshot's row,
 its listing, each text's content and credits, where a quote matches, the
-licenses and notices, and the erasures carried out (packages/depot/docs/api.md).
+licenses and notices, and the erasures carried out (wic-depot's openapi.yaml).
 
 The build is a stream. It walks the snapshot's listing, its texts in the
-order of their export keys (depot.api.listing, depot.order: every
+order of their export keys (depots.listing: every
 text of the snapshot, a long plain text as its pieces, choosing nothing by
 score), each under the data section's shares and kinds (walk, Entry),
 reading only the texts it reaches, tokenizes them in worker processes
-(wic_utils.parallel), and takes their results in that order. With
+(wpt_utils.parallel), and takes their results in that order. With
 total_tokens, a first pass walks the order before it to count the tokens
 of each tag set of the shares whose texts carry several (below), reading
 and tokenizing only those texts. A token file (wpt_corpus.shards) is uploaded to
@@ -70,14 +70,13 @@ from the summary's plain tag sets, without total_tokens, and tokens, from
 the first pass, with it. Items of a kind
 other than conversation and task are no training data and are left out,
 and so is every text of a kind the data section does not name. A
-plain text longer than depot.pieces.LENGTH characters is taken as its
-pieces (depot.pieces), each at its own place of the order and counted
+plain text longer than the depot's piece length is taken as its
+pieces, each at its own place of the order and counted
 as a text of its own by every rule below, so a long text, such as a
 repository the depot holds as one text, spreads over the corpus, and a
 corpus of any size takes about its share of it. An item is never cut.
 
-A conversation depends on every text its excerpts quote
-(depot.quotes), which nobody declares: the corpus takes it only when
+A conversation depends on every text its excerpts quote, which nobody declares: the corpus takes it only when
 it takes each quoted text, a plain text of the snapshot,
 and, of a text taken as pieces, every piece the passage lies in, and only
 when each excerpt's selector matches exactly one place of the content
@@ -90,7 +89,7 @@ read each quoted content version once for all the excerpts of the page
 that quote it, as its parts, never whole. Every
 rule reads the snapshot alone, so the same snapshot builds the same corpus.
 
-Every limit below is filled the same way (depot.fill.Fill), a pool for
+Every limit below is filled the same way (Fill), a pool for
 each tag set of each share: the texts come in order, a text that fits what
 is left of its pool is taken, and one that would pass it is left out while
 the walk goes on with the next. A pool closes once what is left of it is
@@ -130,15 +129,15 @@ texts go in order, a share at a time:
 - with shares, the scarcest share (the one with the
   fewest UTF-8 bytes relative to its proportion) takes every text, and
   each other share fills its proportion of the scarcest share's bytes, a
-  piece counting for its share of its text's bytes (depot.order);
+  piece counting for its share of its text's bytes;
 - with neither, every plain text.
 
-A text is read from its parts (depot.parts), so a text bigger than
+A text is read from its parts, so a text bigger than
 memory is read as a stream: a plain text is encoded a block at a time, each
 block ending right before a line's first byte that is not whitespace, a
 place where the tokenizer's chunks always break, so its tokens are those
 of the whole text; only its tokens are held whole. A piece is read from its
-own characters alone (depot.pieces.read) and encoded as a text of its
+own characters alone and encoded as a text of its
 own. A plain text or a piece becomes tokens followed by END; a
 conversation becomes the tokens of the chat format (wpt_formats.render),
 which start with END and mark nothing: what the assistant wrote is told by
@@ -147,7 +146,7 @@ it quotes. Both go into token files in WPT's shard format (wpt_corpus.shards), k
 kind (TOKEN_KINDS: plain and conversation), each token file holding texts
 of one kind, each row one text or one piece, its `source` the name of the
 depot that made the snapshot (its owner), its `document`
-the text's id or the piece's name (depot.pieces.name), its
+the text's id or the piece's name, its
 `pool` the share's tag (empty without shares) and its `pass` 0. A
 token file closes once it holds SHARD_TOKENS tokens, and closes the other
 kind's with it. A task, of kind task, is kept as one JSON line of
@@ -155,7 +154,7 @@ tasks.jsonl, never tokenized.
 
 The corpus's tables are Parquet files (CORPUS_SCHEMAS): every
 text taken with its revision, its credits, its tags as of the snapshot
-(those the walk read at its bound, depot.order) and its scores (each
+(those the walk read at its bound) and its scores (each
 with the content version it was made from) copied, `piece` (null for a
 whole text) and `tokens`, the
 position of its first token over the token files of its own kind in order
@@ -235,6 +234,7 @@ import collections
 import hashlib
 import itertools
 import json
+import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import ExitStack
@@ -242,26 +242,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-import apsw
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from depot import api, counts, quotes
-from depot.depot import Depot
-from depot.errors import Refused
-from depot.fill import Fill
-from depot.kinds import PLAIN
-from dock import api as dock_api
 import corpus_marks as corpora
 import corpus_room
+import depots
+from depots import Depot
 from wpt_corpus.corpora import RULES as CORPUS_RULES
 from wpt_corpus.corpora import fresh
-from wic_utils.lines import say
-from wic_utils.parallel import Sizing, in_order, process_pool
+from wpt_utils.lines import say
+from wpt_utils.parallel import Sizing, in_order, process_pool
 from wpt_corpus.shards import write_shard
-from wpt_formats import render, show
+from wpt_formats import render
+from wpt_services import dock as dock_api
 from wpt_tokenizer import END, Tokenizer
 
+PLAIN = "plain"  # the kind of a plain text
 SHARD_TOKENS = 1 << 26  # about 64M tokens (256 MB of uint32) per token file
 WHITESPACE = b" \t\n\r\x0b\x0c"  # the bytes the tokenizer's chunks treat as whitespace (wpt_tokenizer)
 WHITESPACE_BYTES = np.frombuffer(WHITESPACE, np.uint8)
@@ -293,6 +290,78 @@ TOKEN_KINDS = (PLAIN, "conversation")
 TRAINING_KINDS = ("conversation", "task")  # the kinds beside plain a corpus takes
 REBUILT = "built again over its stale record"  # why the files of a record a build replaces are deleted
 INTERNED = 10_000  # lists of tags kept with what they give, at most
+
+
+class Refused(Exception):
+    """The build cannot be made as asked."""
+
+
+def _among(kinds: dict, chosen: Iterable[str]) -> dict:
+    """{texts, characters, bytes} of the kinds chosen of kinds ({kind: {texts, characters, bytes}}) together."""
+    chosen = set(chosen)
+    return {key: sum(sized[key] for kind, sized in kinds.items() if kind in chosen)
+            for key in ("texts", "characters", "bytes")}
+
+
+def _excerpts(conversation: dict) -> Iterator[dict]:
+    """Every excerpt block of the conversation (docs/chat-format.md, "Excerpts"), in order."""
+    for message in conversation.get("messages", []):
+        for block in message.get("content", []):
+            if block.get("type") == "excerpt":
+                yield block
+            elif block.get("type") == "tool_result":
+                yield from (inner for inner in block.get("content", []) if inner.get("type") == "excerpt")
+
+
+FULL = 1000  # a pool closes once what is left of its budget is at most this fraction of it (1 / FULL)
+SKIPS = 1000  # or once this many of its texts in a row did not fit
+
+
+class Fill:
+    """What each pool takes of its budget ({pool: the most it takes, None
+    for no limit}), a text at a time in the corpus's order: a text that
+    fits what is left of its pool is taken, one that would pass it is left
+    out, and the next is tried. A pool closes, taking nothing more, once
+    what is left of it is at most a FULL-th of its budget (at once for a
+    budget of 0), or once SKIPS of its texts in a row did not fit; a pool
+    of no limit never closes. state() is what a Fill is made again from."""
+
+    def __init__(self, budget: dict, state: dict | None = None):
+        state = state or {}
+        self.budget = budget
+        self.used = {pool: state.get("used", {}).get(str(pool), 0) for pool in budget}
+        self.run = {pool: state.get("run", {}).get(str(pool), 0) for pool in budget}
+        self.closed = set(state.get("closed", [])) | {pool for pool in budget if self._full(pool)}
+
+    def _full(self, pool) -> bool:
+        limit = self.budget[pool]
+        return limit is not None and limit - self.used[pool] <= limit // FULL
+
+    def take(self, pool, size: int) -> bool:
+        """Whether the pool takes a text of that size, which counts it in."""
+        if pool in self.closed:
+            return False
+        if self.budget[pool] is not None and self.used[pool] + size > self.budget[pool]:
+            self.run[pool] += 1
+            if self.run[pool] >= SKIPS:
+                self.closed.add(pool)
+            return False
+        self.used[pool] += size
+        self.run[pool] = 0
+        if self._full(pool):
+            self.closed.add(pool)
+        return True
+
+    def done(self) -> bool:
+        """Whether every pool is closed."""
+        return len(self.closed) == len(self.budget)
+
+    def state(self) -> dict:
+        return {"used": {str(pool): value for pool, value in self.used.items()},
+                "run": {str(pool): value for pool, value in self.run.items()}, "closed": sorted(self.closed)}
+
+    def copy(self) -> "Fill":
+        return Fill(self.budget, self.state())
 
 
 def build(depot: Depot, snapshot: str, data: dict, dock, tokenizer: Tokenizer, *, address: str | None = None,
@@ -374,7 +443,7 @@ def check(depot: Depot, snapshot: str, data: dict, tokenizer: Tokenizer) -> dict
     it names them, must be the snapshot's, and its vocabulary's sha256 and
     size those of tokenizer. Refused otherwise, saying both; NotFound
     without such a snapshot."""
-    row = api.snapshot(depot.address, snapshot)
+    row = depots.snapshot(depot.address, snapshot)
     change, digest = data.get("change"), data.get("digest")
     if (change is not None and change != row["at_change"]) or (digest is not None and digest != row["digest"]):
         raise Refused(f"snapshot {row['name']} of depot {row['owner']} reads change {row['at_change']} with digest "
@@ -395,13 +464,13 @@ def _erasures(source: str, snapshot: str) -> list[str]:
     erasure of a text it does not hold changes nothing of its corpus. A
     text counts when any part of the snapshot holds it, not only the last
     part of its owner."""
-    found = api.erasures(source)["erasures"]
-    held = set(api.holds(source, snapshot, sorted({text for one in found for text in one["texts"]})))
+    found = depots.erasures(source)["erasures"]
+    held = set(depots.holds(source, snapshot, sorted({text for one in found for text in one["texts"]})))
     return [one["id"] for one in found if any(text in held for text in one["texts"])]
 
 
 class Entry(NamedTuple):
-    """A text or a piece of a snapshot's listing (depot.api.listing)
+    """A text or a piece of a snapshot's listing (depots.listing)
     under a data section: its key (as an int, which orders places), owner,
     number, id, piece (None for a whole text), revision, kind, bytes, tags
     (as JSON text) and name (the text's id or the piece's name), and pool
@@ -462,7 +531,7 @@ def _tags_text(tags: list[str]) -> str:
 
 def entries(listed: Iterable[dict], shares: Sequence[str] | None, kinds: Sequence[str] | None = None
             ) -> Iterator[Entry]:
-    """The entries of a listing (depot.api.listing), each as Entry
+    """The entries of a listing (depots.listing), each as Entry
     under the tags of a data section's shares (None without shares) and the
     kinds it names (None or empty: every kind)."""
     for one in listed:
@@ -473,13 +542,12 @@ def entries(listed: Iterable[dict], shares: Sequence[str] | None, kinds: Sequenc
 
 
 def walk(source: str, snapshot: str, shares: Sequence[str] | None, kinds: Sequence[str] | None = None,
-         after: Sequence | None = None, spread: int | None = None) -> Iterator[Entry]:
+         after: Sequence | None = None) -> Iterator[Entry]:
     """The listing of the snapshot whose id is snapshot of the depot at the
-    address source, from the place after on, as entries (Entry); spread:
-    only that many places of it, spread evenly (depot.api.listing)."""
+    address source, from the place after on, as entries (Entry)."""
     if after is not None:
         after = [str(after[0]), *after[1:]]
-    return entries(api.listing(source, snapshot, after, spread), shares, kinds)
+    return entries(depots.listing(source, snapshot, after), shares, kinds)
 
 
 def _proportions(shares: list[dict] | None, total: int) -> dict[int, int]:
@@ -503,10 +571,10 @@ def _tags(shares: list[dict] | None) -> list[str] | None:
 
 def census(summary: dict, shares: list[dict] | None, kinds: list[str] | None = None) -> dict:
     """What a corpus of a snapshot whose summary is summary
-    (depot.snapshots) may take whatever its size, under the shares
+    may take whatever its size, under the shares
     ([{tag, share}] in order, none: every plain text) and kinds (none:
     every kind) of a data section: {pool_bytes: {pool: the bytes of the
-    plain texts of that pool (depot.order)}, pool_texts: {pool: how
+    plain texts of that pool}, pool_texts: {pool: how
     many such texts}, plain: how many in all, item_bytes and items: the
     bytes and number of the conversations and tasks (TRAINING_KINDS) the
     kinds name, task_bytes: the tasks' bytes, no_share: the plain texts no
@@ -648,7 +716,7 @@ def split_budget(sets: dict, limit: int, alpha: float) -> dict:
     return given
 
 
-# What one worker of the build holds: the vocabulary (a worker reads the depot through depot.api, which opens it
+# What one worker of the build holds: the vocabulary (a worker reads the depot through the depot's service, which opens it
 # once in each process)
 _HELD = {}
 
@@ -701,7 +769,7 @@ def _tokenized(batch: list[tuple]) -> list[tuple]:
     batch: (its credits row, its tokens as an array, or a task's content
     as UTF-8 bytes, or None when read is False and it is not read), in
     order; a piece (its number, None for a whole text) read and encoded
-    alone (depot.pieces). The depot is read through depot.api."""
+    alone. The depot is read through depots."""
     tokenizer = _HELD["tokenizer"]
     asked = [(address, text, revision, piece) for address, text, revision, _, read, piece in batch if read]
     read_ones = _read(asked)
@@ -725,13 +793,13 @@ def _tokenized(batch: list[tuple]) -> list[tuple]:
 
 def _read(asked: list[tuple]) -> Iterator[tuple[dict, bytes]]:
     """For each (its depot's address, id, revision, piece) of asked, in
-    order: (its credits, depot.api.credits; its content as UTF-8
-    bytes, depot.api.contents), each depot asked once for the credits
+    order: (its credits, depots.credits; its content as UTF-8
+    bytes, depots.contents), each depot asked once for the credits
     and once for the contents of a run of entries of the same address."""
     for address, run in itertools.groupby(asked, key=lambda one: one[0]):
         run = [one[1:] for one in run]
-        rows = api.credits(address, [(text, revision) for text, revision, _ in run])
-        yield from zip(rows, api.contents(address, run))
+        rows = depots.credits(address, [(text, revision) for text, revision, _ in run])
+        yield from zip(rows, depots.contents(address, run))
 
 
 def _conversations(batch: list[tuple]) -> list[tuple]:
@@ -742,7 +810,7 @@ def _conversations(batch: list[tuple]) -> list[tuple]:
     for row, value in _read([(address, text, revision, None) for address, text, revision in batch]):
         conversation = json.loads(value)
         data = np.asarray(render(_HELD["tokenizer"], conversation).ids, np.uint32)
-        found.append((row, data, [(block["source"], block["selector"]) for block in quotes.excerpts(conversation)]))
+        found.append((row, data, [(block["source"], block["selector"]) for block in _excerpts(conversation)]))
     return found
 
 
@@ -751,8 +819,8 @@ def _matched(batch: list[tuple]) -> list[list]:
     it as pieces, selectors) of a quoted plain text of batch: for each
     selector, in order, None when it matches no place or several of that
     content version, else the pieces its passage lies in (none for a text
-    taken whole), as depot.api.matched finds them."""
-    return [api.matched(address, text, revision, selectors, pieced)
+    taken whole), as depots.matched finds them."""
+    return [depots.matched(address, text, revision, selectors, pieced)
             for address, text, revision, pieced, selectors in batch]
 
 
@@ -832,12 +900,12 @@ def mixed(found: dict, shares: list[dict]) -> dict:
              "kept_characters": round(one["characters"] * kept[at] / one["bytes"]) if one["bytes"] else 0,
              "limits": at in scarcest} for at, one in enumerate(found["shares"])]
     plain = sum(one["kept_bytes"] for one in rows)
-    items = counts.among(found["kinds"], TRAINING_KINDS)["bytes"]
+    items = _among(found["kinds"], TRAINING_KINDS)["bytes"]
     whole = items + plain
     return {**found, "shares": rows, "mix": {
         "kept_bytes": plain, "kept_characters": sum(one["kept_characters"] for one in rows),
         "items_share": items / whole if whole else 0,
-        "kind_shares": {kind: counts.among(found["kinds"], [kind])["bytes"] / whole if whole else 0
+        "kind_shares": {kind: _among(found["kinds"], [kind])["bytes"] / whole if whole else 0
                         for kind in TRAINING_KINDS}}}
 
 
@@ -873,13 +941,13 @@ class _Build:
         self.replaced = known
         self.census = census(self.snapshot["summary"], self.shares, self.kinds)
         self.progress({"stage": "ordering", "texts": self.snapshot["texts"]})
-        size = api.listing_size(self.source, self.snapshot["id"])
+        size = depots.listing_size(self.source, self.snapshot["id"])
         self.walked = size["entries"]  # what the walk gives, a piece counting once
         if size["long_texts"]:
             self.log(f"{size['long_texts']:,} plain texts of snapshot {self.snapshot['name']} are longer than "
                      f"{size['piece_characters']:,} characters: each comes as its pieces, {size['pieces']:,} in all")
         self.work.mkdir(parents=True, exist_ok=True)
-        named = apsw.Connection(str(self.work / "named.sqlite"))
+        named = sqlite3.connect(self.work / "named.sqlite", isolation_level=None)
         try:
             named.execute("CREATE TABLE IF NOT EXISTS named (kind TEXT NOT NULL, id TEXT NOT NULL, "
                           "PRIMARY KEY (kind, id)) WITHOUT ROWID")
@@ -1177,7 +1245,7 @@ class _Build:
         work folder's table taken). Each excerpt's text must be a plain text
         the corpus took from the same depot, and its selector must match
         exactly one place of the content version the corpus took
-        (depot.quotes); of a text taken as pieces, the corpus must hold
+       ; of a text taken as pieces, the corpus must hold
         each piece the passage lies in. Otherwise it is left out, for its
         first excerpt that fails: LEFT_OUT, or UNMATCHED for a selector that
         matches no place or several. spread runs the reading on the
@@ -1361,8 +1429,8 @@ class _Build:
         built_at = datetime.now(UTC)
         named = {kind: [one for (one,) in named_file.execute("SELECT id FROM named WHERE kind = ? ORDER BY id",
                                                              (kind,))] for kind in ("license", "notice")}
-        license_rows = api.licenses(self.source, named["license"])
-        notice_rows = api.notices(self.source, named["notice"])
+        license_rows = depots.licenses(self.source, named["license"])
+        notice_rows = depots.notices(self.source, named["notice"])
         tasks_sha256 = _sha256_file(tasks_path)
         long_taken = next(named_file.execute("SELECT count(*) FROM named WHERE kind = 'long text'"))[0]
         plain_taken = state["whole"] + long_taken  # a text taken as pieces counts once
@@ -1474,7 +1542,7 @@ class _Build:
         of those not in before that reached a text the corpus holds)."""
         now = _erasures(self.source, self.snapshot["id"])
         new = set(now) - set(before)
-        hit = [one["id"] for one in api.erasures(self.source)["erasures"] if one["id"] in new
+        hit = [one["id"] for one in depots.erasures(self.source)["erasures"] if one["id"] in new
                and corpora.holds(self.dock, record, set(one["texts"]))]
         return now, sorted(hit)
 

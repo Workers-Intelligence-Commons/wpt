@@ -1,11 +1,12 @@
-"""What the tests read of a dock, named by its URL, through dock.api, a
-file named by a record's reference to it ({key, sha256}); and the folder
-of a local dock, for a test that damages or removes its files itself."""
+"""What the tests read of a dock, named by its address, a file named by a
+record's reference to it ({key, sha256}); and the folder a dock started by
+the tests (services.py) keeps its files in, for a test that damages or removes
+them itself."""
 
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
-from dock import api
+import services
+from wpt_services import dock as api
 
 
 def fetch(dock: str, reference: dict) -> bytes:
@@ -25,5 +26,5 @@ def into(dock: str, reference: dict, path) -> Path:
 
 
 def folder(dock: str) -> Path:
-    """The folder of a local dock's file:// URL."""
-    return Path(unquote(urlparse(dock).path))
+    """The folder of a dock the tests started."""
+    return services.folder(dock)
