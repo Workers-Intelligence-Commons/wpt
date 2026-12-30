@@ -69,7 +69,7 @@ def test_a_change_is_what_differs_from_the_base_committed_or_not(ci, clone, monk
     ("packages/wpt-tokenizer/rust/src/lib.rs", {"rust"}),
     ("packages/wpt-tokenizer/rust-toolchain.toml", {"rust"}),
     ("packages/wpt-model/pyproject.toml", {"lock"}),
-    ("uv.lock", {"lock", "data"}),
+    ("uv.lock", {"lock", "data", "clients"}),
     ("data/orders/one.json", {"data"}),
     ("data/images/agent/Dockerfile", {"data"}),
     ("packages/wpt-orders/src/wpt_orders/orders.py", {"data"}),
@@ -77,7 +77,8 @@ def test_a_change_is_what_differs_from_the_base_committed_or_not(ci, clone, monk
     ("apps/wpt/src/wpt/__init__.py", set()),
     ("packages/wpt-model/src/wpt_model/attention.py", set()),
     ("docs/tokenizer.md", set()),
-    ("ci/common.py", {"lock", "rust", "data"}),
+    ("packages/wpt-services/src/wpt_services/peers/dock.yaml", {"clients"}),
+    ("ci/common.py", {"lock", "rust", "data", "clients"}),
     ("ci/rust.py", {"rust"}),
 ])
 def test_a_changed_path_runs_the_parts_it_touches_and_tests_and_commits_always_run(ci, path, parts):
