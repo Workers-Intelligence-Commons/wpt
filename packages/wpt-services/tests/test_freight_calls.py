@@ -42,7 +42,7 @@ def test_the_same_work_already_asked_for_is_said_at_once_and_never_waited_for(sc
 
 
 def test_a_freight_of_another_version_is_refused_and_one_whose_depot_is_says_so(scripted):
-    with pytest.raises(FreightVersionError, match="0.3.0.*0.1.0"):
+    with pytest.raises(FreightVersionError, match="0.3.0.*0.1.1"):
         api.ready(scripted(lambda method, path: healthy("0.3.0", WORKS)))
     with pytest.raises(FreightUnavailable, match="its depot .*version"):
         api.ready(scripted(lambda method, path: healthy(state={**WORKS, "depot": False})))

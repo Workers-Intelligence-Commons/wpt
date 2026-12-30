@@ -42,7 +42,7 @@ wpt-tokenizer = { workspace = true }
 wpt-formats = { workspace = true }
 wic-dock = { git = "https://github.com/Workers-Intelligence-Commons/wic-dock", tag = "v0.1.0" }
 wpt-corpus = { workspace = true }
-wic-freight = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight", tag = "v0.1.0" }
+wic-freight = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight", tag = "v0.1.1" }
 wpt-telemetry = { workspace = true }
 wic-depot = { git = "https://github.com/Workers-Intelligence-Commons/wic-depot", tag = "v0.1.0" }
 wpt-orders = { workspace = true }

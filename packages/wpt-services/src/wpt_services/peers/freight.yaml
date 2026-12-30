@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-freight
-  version: 0.1.0
+  version: 0.1.1
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The freight runs the code a request sends on a snapshot of a depot, in a sandbox with no network, and leaves what

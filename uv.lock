@@ -2329,8 +2329,8 @@ dependencies = [
 
 [[package]]
 name = "wic-freight"
-version = "0.1.0"
-source = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0#f7b1cd109a2a7d97a855d169255638683f9505c7" }
+version = "0.1.1"
+source = { git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.1#0fb96d6e222d9c376058bede489cc7dddadef949" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
@@ -2661,7 +2661,7 @@ dev = [
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "wic-depot", git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0" },
     { name = "wic-dock", git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0" },
-    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0" },
+    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.1" },
     { name = "wpt", editable = "apps/wpt" },
 ]
 rocm = [
@@ -2671,7 +2671,7 @@ rocm = [
 services = [
     { name = "wic-depot", git = "https://github.com/Workers-Intelligence-Commons/wic-depot?tag=v0.1.0" },
     { name = "wic-dock", git = "https://github.com/Workers-Intelligence-Commons/wic-dock?tag=v0.1.0" },
-    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.0" },
+    { name = "wic-freight", git = "https://github.com/Workers-Intelligence-Commons/wic-freight?tag=v0.1.1" },
 ]
 xpu = [
     { name = "torch", specifier = ">=2.14", index = "https://download.pytorch.org/whl/xpu", conflict = { package = "wpt-workspace", group = "xpu" } },
