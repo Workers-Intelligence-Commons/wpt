@@ -13,7 +13,9 @@ that tells the service it was already done.
 
 Before the first call, and again after every silence, the service's version
 is compared with the one of the description this WPT was made from: one that
-does not suit is refused, and nothing else is asked of it.
+does not suit is refused, and nothing else is asked of it. An answer that
+came over a new connection may come from another process at the same
+address, so the version is asked again before that answer is used.
 
 Patience is none by default, so a command whose dock is not started says so
 at once. A run that must outlive a dock's outage works inside patient(), and
@@ -170,7 +172,11 @@ class Remote:
         def asked(brief):
             if not self._known:
                 self._ask(HEALTH, self._version, brief or BRISK)
-            return self._ask(request(), read, brief or timeout)
+            opened = []
+            found = self._ask(request(), read, brief or timeout, opened)
+            if opened:
+                self._ask(HEALTH, self._version, brief or BRISK)
+            return found
         return self._insist(asked, once)
 
     def health(self) -> tuple[str, dict | None]:
@@ -207,8 +213,15 @@ class Remote:
                 raise self.unavailable(f"the {self.name} at {self._http.base_url} does not answer: {why}")
             wait = min(2 * wait, LONGEST)
 
-    def _ask(self, request: dict, read: Callable, timeout: httpx2.Timeout):
-        with self._http.stream(**{**request, "timeout": timeout}) as answer:
+    def _ask(self, request: dict, read: Callable, timeout: httpx2.Timeout, opened: list | None = None):
+        """What read makes of the answer to request. opened, when given, gets an item when the request opened a new
+        connection."""
+        def traced(event, info):
+            if event.endswith("connect_tcp.complete"):
+                opened.append(event)
+
+        extensions = {} if opened is None else {"extensions": {"trace": traced}}
+        with self._http.stream(**{**request, "timeout": timeout, **extensions}) as answer:
             if not answer.is_success:
                 self._refused(answer)
             return read(answer)

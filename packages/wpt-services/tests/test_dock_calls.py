@@ -212,6 +212,23 @@ def test_a_dock_that_comes_back_in_another_version_is_refused_too(scripted):
             api.folders(address, "models/")
 
 
+def test_a_dock_replaced_between_two_calls_by_another_version_is_refused_before_its_answer_is_used(scripted):
+    # the dock closes the connection after its answer, then another version answers at the same address: no call
+    # meets a silence on the way
+    state = {"version": "0.1.0"}
+
+    def answers(method, path):
+        if path == "/v1/health":
+            return healthy(state["version"])
+        return 200, {"Connection": "close"}, b'["models/old/"]' if state["version"] == "0.1.0" else b"[]"
+
+    address = scripted(answers)
+    assert api.folders(address, "models/") == ["models/old/"]
+    state["version"] = "0.2.0"
+    with pytest.raises(DockVersionError, match="0.2.0"):
+        api.folders(address, "models/")
+
+
 def test_the_patience_counts_from_the_start_of_the_silence_whatever_the_calls_made_meanwhile(dock):
     api.folders(dock, "models/")
     services.stop(dock, kill=True)
