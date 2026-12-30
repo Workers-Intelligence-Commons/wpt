@@ -233,8 +233,8 @@ def open_context(folder, dock, telemetry=None) -> Context:
 
 
 def _setting(parser, name, parse, default):
-    """The default of an option: the environment's name, parsed, else default."""
-    if name not in os.environ:
+    """The default of an option: the environment's name, parsed, else default (as when it is empty)."""
+    if not os.environ.get(name):
         return default
     try:
         return parse(os.environ[name])

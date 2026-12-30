@@ -122,7 +122,7 @@ def main(argv=None):
                         help="read the drafter scheduler's pass times that a run recorded on the same setup: the name "
                              f"of its record folder on the dock, which holds {COSTS_FILE} (default: measure them)")
     try:
-        default = named_form(os.environ["WPT_KERNELS"]) if "WPT_KERNELS" in os.environ else None
+        default = named_form(os.environ["WPT_KERNELS"]) if os.environ.get("WPT_KERNELS") else None
     except argparse.ArgumentTypeError as error:
         parser.error(f"WPT_KERNELS={os.environ['WPT_KERNELS']!r}: {error}")
     parser.add_argument("--kernels", type=named_form, default=default, metavar="FORM",

@@ -107,3 +107,14 @@ def test_the_example_settings_as_they_are_name_no_option_of_a_command(tmp_path, 
     (tmp_path / ".env").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert parse_args(["first:128"], settings()).run is None
+
+
+@pytest.mark.parametrize("command", ["wpt.eval", "wpt.chat"])
+def test_a_setting_left_empty_in_the_environment_is_one_left_unset(command, monkeypatch):
+    # a Compose file passes a setting it was given no value for as an empty variable
+    import importlib
+
+    monkeypatch.setenv("WPT_KERNELS", "")
+    with pytest.raises(SystemExit) as ended:
+        importlib.import_module(command).main(["--help"])
+    assert ended.value.code == 0
