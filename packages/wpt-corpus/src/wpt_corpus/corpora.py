@@ -25,7 +25,7 @@ has no build key, and no order trains on it.
     size(record)                         the size a corpus was built at
     rows(dock, record, table)            the rows of one of a corpus's tables, of the parts it trains on
 
-dock is the dock's URL, read through dock.api.
+dock is the dock's URL, read through wpt_services.dock.
 """
 
 import io

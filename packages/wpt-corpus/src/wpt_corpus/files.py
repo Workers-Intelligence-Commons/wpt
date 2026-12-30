@@ -117,7 +117,7 @@ def _place(source: Path, target: Path):
 
 
 class DockFiles:
-    """The files of the dock named by its URL (dock.api), local copies in
+    """The files of the dock named by its URL (wpt_services.dock), local copies in
     folder/files and files made from them in folder/scratch: folder is the
     caller's own, and removing it removes every copy. cache, a FileCache:
     path(reference, keep=True) takes the file from it, or keeps it there

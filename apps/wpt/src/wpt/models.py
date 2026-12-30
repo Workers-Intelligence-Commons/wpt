@@ -10,7 +10,7 @@ folder: {"sha256", "size"}}}, which every read checks against.
     model_file(dock, name, path)      one file's bytes, None when it holds no such file
     copy_out(dock, name, target)      the folder into target (a new folder), each file checked
 
-dock is the dock's URL, read and written through dock.api.
+dock is the dock's URL, read and written through wpt_services.dock.
 
 A named run's checkpoint lies beside them until the model is kept: CHECKPOINT,
 a record that names the state's file, which lies in the same folder

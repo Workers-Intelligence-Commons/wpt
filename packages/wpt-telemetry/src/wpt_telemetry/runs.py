@@ -8,7 +8,7 @@
     follow(dock, folder)   the lines of a run as they reach the dock, until
                            its end.json is there
 
-dock is the dock's URL, read through dock.api.
+dock is the dock's URL, read through wpt_services.dock.
 
 Each line read back for people is its text and the level of wpt_utils.lines
 it prints at (described).
