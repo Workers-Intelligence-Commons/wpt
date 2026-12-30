@@ -22,7 +22,9 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
               "loop_blocks": False, "loop_normed": False, "loop_draw": None, "loop_anchor": False,
               "loop_streams": False, "loop_history": False, "loop_halt": False, "loop_halt_weight": 0.01,
               "loop_halt_prior": 0.3, "loop_schedule": None, "loop_groups": 1, "loop_lora": 0, "delta_loop": 0,
-              "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0}
+              "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0,
+              "loop_mixture_coda": "each", "loop_own_router": False, "loop_clr": False,
+              "loop_fern_anchor": False, "loop_srp": False}
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
@@ -206,6 +208,17 @@ class ModelConfig:
                                    # boundary transition block revising pass blocks and trajectory summary; "none": off
     loop_mixture: int = 0  # Sequential probability mixture loss (Polyphase Eq. 5, arXiv 2612.39608): >= 2 decodes
                            # the last K passes through the output head and trains on -log((1/K) sum_k p_k(y)); 0: off
+    loop_mixture_coda: str = "each"  # With loop_mixture >= 2 or loop_losses and a coda: "each" runs the coda on
+                                     # every weighed pass (default); "last" runs the coda on the final pass only,
+                                     # reading earlier weighed passes straight from the looped core
+    loop_own_router: bool = False  # LOOM (arXiv 2610.01153): each pass of a looped routed-MoE layer has its own
+                                   # router, Quantile Balancing biases and histograms; experts stay shared
+    loop_clr: bool = False  # OmegaLoop Cross-Loop Residual (arXiv 2612.35519, Eqs. 3-4): pre-norm additive
+                            # cross-loop residual s^(k) = s^(k-1) + F(N(s^(k-1))) with one shared RMSNorm N
+    loop_fern_anchor: bool = False  # FERN Zero-Homogeneous State Anchor (Eq. 1): pass k >= 1 reads
+                                    # x0 + sg(RMS(x0)) * W_h(h_prev / RMS(h_prev)) with detached RMS(x0)
+    loop_srp: bool = False  # OmegaLoop Shift-Residual Parallel (arXiv 2612.35519, Eqs. 10-11): core pass k reads
+                            # N_in(unit_rms(h_in_t) + [k>1,t>0] unit_rms(s_{t-1}^(k-1))) with same-position residual
     sentinels: int = 0  # rows the embedding reads beyond the vocabulary, ids vocab_size to vocab_size + sentinels
                         # - 1, which no score predicts: the sentinels of denoised windows (text-windows'
                         # denoising); 0: none, the embedding is the vocabulary's alone
@@ -278,7 +291,7 @@ class ModelConfig:
         object.__setattr__(self, "loglinear_layers", tuple(self.loglinear_layers))
         object.__setattr__(self, "table_bands", tuple(self.table_bands))
         if self.loop_losses is not None:
-            object.__setattr__(self, "loop_losses", tuple(self.loop_losses))
+            object.__setattr__(self, "loop_losses", tuple(self.loop_losses) or None)
         if self.loop_draw is not None:
             object.__setattr__(self, "loop_draw", tuple(self.loop_draw) or None)
         if self.loop_schedule is not None:
@@ -784,6 +797,37 @@ class ModelConfig:
                                 "cross-entropies: leave one out")
             if self.loop_halt or self.loop_kv or self.loop_groups > 1:
                 problems.append("loop_mixture cannot be combined with loop_halt, loop_kv or loop_groups > 1")
+        if self.loop_mixture_coda not in ("each", "last"):
+            problems.append(f"loop_mixture_coda {self.loop_mixture_coda!r}: each or last")
+        elif self.loop_mixture_coda == "last" and self.loop_mixture < 2 and self.loop_losses is None:
+            problems.append("loop_mixture_coda last applies only with loop_mixture >= 2 or loop_losses")
+        if type(self.loop_own_router) is not bool:
+            problems.append("loop_own_router must be true or false")
+        elif self.loop_own_router and self.loop_kv:
+            problems.append("loop_own_router gives each pass its own router, incompatible with loop_kv: leave one out")
+        for flag in ("loop_clr", "loop_fern_anchor", "loop_srp"):
+            if type(getattr(self, flag)) is not bool:
+                problems.append(f"{flag} must be true or false")
+        active_transitions = [f for f in ("loop_clr", "loop_fern_anchor", "loop_srp") if getattr(self, f)]
+        if len(active_transitions) > 1:
+            problems.append(f"{', '.join(active_transitions)} each define the cross-loop state update: pick at most one")
+        for flag in active_transitions:
+            for other in ("loop_kv", "loop_anchor", "loop_streams"):
+                if getattr(self, other):
+                    problems.append(f"{flag} cannot be combined with {other}: leave one out")
+            if self.loop_message:
+                problems.append(f"{flag} cannot be combined with loop_message: leave one out")
+            if self.loop_decay is not None:
+                problems.append(f"{flag} cannot be combined with loop_decay: leave one out")
+            if self.loop_groups > 1:
+                problems.append(f"{flag} applies to one shared loop core: leave loop_groups at 1")
+        if self.loop_srp:
+            if self.delta_loop > 0:
+                problems.append("loop_srp shifts cross-loop states by one token, incompatible with delta_loop "
+                                "(same-position pre-W_O cache): leave one out")
+            if self.loop_reads > 0:
+                problems.append("loop_srp shifts cross-loop states by one token, incompatible with loop_reads: "
+                                "leave one out")
         return problems
 
     def _halt_problems(self):

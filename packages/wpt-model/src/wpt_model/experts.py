@@ -215,11 +215,19 @@ class Experts(nn.Module):
                 self.w_down = nn.Parameter(torch.empty(G * n, S, E).uniform_(-E ** -0.5, E ** -0.5))
             self.multipliers = _routed_multipliers(config, self)
             _scales(self, config, G * n)
+        self.own_router = bool(looped and config.loop_own_router and not hashed)
         if not hashed:
-            with drawn_as("router"):
-                self.router = nn.Linear(D, G * self.slots, bias=False)
-            self.register_buffer("bias", torch.zeros(G * self.slots))  # Quantile Balancing's b; saved, frozen for inference
-            self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
+            if self.own_router:
+                P = config.most_passes
+                with drawn_as("router"):
+                    self.routers = nn.ModuleList(nn.Linear(D, G * self.slots, bias=False) for _ in range(P))
+                self.register_buffer("bias", torch.zeros(P, G * self.slots))  # per-pass Quantile Balancing's b
+                self.histograms = [None] * P  # per-pass counts so far; not a buffer
+            else:
+                with drawn_as("router"):
+                    self.router = nn.Linear(D, G * self.slots, bias=False)
+                self.register_buffer("bias", torch.zeros(G * self.slots))  # Quantile Balancing's b; saved, frozen for inference
+                self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
         # with context_routing, the router reads its input less the token's normalized embedding, scaled per
         # dimension: what the context added, so that the choice is not the token's alone
         self.token_norm = nn.RMSNorm(D, eps=EPS) if config.context_routing and not hashed else None
@@ -258,45 +266,64 @@ class Experts(nn.Module):
             h = ((ids[:, None] + torch.arange(G, device=ids.device)) * HASH_MULTIPLIER) % 2**32 % n
             spread = torch.arange(k, device=ids.device) * n // k
             return (h.reshape(-1, 1) + spread) % n + start, torch.full((len(ids) * G, k), 1 / k, device=ids.device)
+        router = self.routers[loop] if self.own_router else self.router
+        bias_row = self.bias[loop] if self.own_router else self.bias
         with torch.autocast(x.device.type, enabled=False):
-            s = torch.sigmoid(self.router(x.float())).view(-1, n)  # routing scores in FP32, a row per slice
+            s = torch.sigmoid(router(x.float())).view(-1, n)  # routing scores in FP32, a row per slice
             tap(self, "scores", s)
             if replay is not None:
                 chosen = replay.replay((self, loop), len(x) * G).to(x.device)
                 weights = s.gather(1, chosen - start)
                 return chosen, weights / weights.sum(-1, keepdim=True)
-            bias = self.bias.view(G, n).repeat(len(x), 1)
+            bias = bias_row.view(G, n).repeat(len(x), 1)
             top = torch.topk(s + bias, k + 1)
             chosen = top.indices[:, :k]
             weights = s.gather(1, chosen)
             if self.training and collect:
-                self._count(s.detach(), top.values[:, k].detach(), bias, start)
+                self._count(s.detach(), top.values[:, k].detach(), bias, start, loop)
             chosen = chosen + start
             if record is not None and collect:
                 record.record((self, loop), chosen)
             return chosen, weights / weights.sum(-1, keepdim=True)
 
-    def _count(self, s, cutoff, bias, start):
+    def _count(self, s, cutoff, bias, start, loop=0):
         """Add this batch's s_j - alpha_i to each expert's histogram, whose
         bins are centred on the previous quantile -b_j; alpha_i is row i's
         (k+1)-th largest biased score. s, bias: (rows, per), a row per
         token's slice; start: each row's group's first expert."""
-        if self.histogram is None:
-            self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
+        if self.own_router:
+            if self.histograms[loop] is None:
+                self.histograms[loop] = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
+            hist = self.histograms[loop]
+        else:
+            if self.histogram is None:
+                self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
+            hist = self.histogram
         if s.is_cuda:
             try:
                 from .count_kernel import count as _count_kernel
             except ImportError:
                 pass
             else:
-                _count_kernel(s, cutoff, bias, start, self.histogram, BINS, WINDOW)
+                _count_kernel(s, cutoff, bias, start, hist, BINS, WINDOW)
                 return
         offset = s - cutoff[:, None] + bias  # s_j - alpha_i minus the previous quantile -b_j
         bins = ((offset + WINDOW) * (BINS / (2 * WINDOW))).floor().long().clamp(0, BINS - 1)
         flat = (bins + (start + torch.arange(self.slots, device=s.device)) * BINS).reshape(-1)
         # added up in place into the step's histogram (a CUDA graph's replay adds into the one it was recorded
         # with: model.py), with no size for the host to read (as torch.bincount's)
-        self.histogram.view(-1).index_add_(0, flat, torch.ones_like(flat))
+        hist.view(-1).index_add_(0, flat, torch.ones_like(flat))
+
+    def _apply_balance(self, hist, bias_row, reduce):
+        counts = reduce(hist, "sum").double()
+        below = counts.cumsum(-1)
+        target = (1 - self.k / self.slots) * below[:, -1:]
+        index = (below < target).sum(-1, keepdim=True).clamp(max=BINS - 1)
+        before = torch.where(index > 0, below.gather(1, (index - 1).clamp(min=0)), 0.0)
+        inside = (target - before) / counts.gather(1, index).clamp(min=1)
+        quantile = -bias_row + (-WINDOW + (index + inside.clamp(0, 1)) * (2 * WINDOW / BINS)).squeeze(1)
+        bias = -quantile.view(self.groups, self.slots)
+        bias_row.copy_((bias - bias.mean(1, keepdim=True)).view(-1))
 
     @torch.no_grad()
     def balance(self, reduce):
@@ -306,18 +333,19 @@ class Experts(nn.Module):
         mean 0. They route
         the next step."""
         self._balance_depth(reduce)
-        if self.hashed or self.histogram is None:
+        if self.hashed:
             return
-        counts = reduce(self.histogram, "sum").double()
+        if self.own_router:
+            for p, hist in enumerate(self.histograms):
+                if hist is not None:
+                    self.histograms[p] = None
+                    self._apply_balance(hist, self.bias[p], reduce)
+            return
+        if self.histogram is None:
+            return
+        hist = self.histogram
         self.histogram = None
-        below = counts.cumsum(-1)
-        target = (1 - self.k / self.slots) * below[:, -1:]
-        index = (below < target).sum(-1, keepdim=True).clamp(max=BINS - 1)
-        before = torch.where(index > 0, below.gather(1, (index - 1).clamp(min=0)), 0.0)
-        inside = (target - before) / counts.gather(1, index).clamp(min=1)
-        quantile = -self.bias + (-WINDOW + (index + inside.clamp(0, 1)) * (2 * WINDOW / BINS)).squeeze(1)
-        bias = -quantile.view(self.groups, self.slots)
-        self.bias.copy_((bias - bias.mean(1, keepdim=True)).view(-1))
+        self._apply_balance(hist, self.bias, reduce)
 
     @torch.no_grad()
     def _balance_depth(self, reduce):
@@ -334,7 +362,11 @@ class Experts(nn.Module):
 
     def drop(self):
         """Forgets the step's statistics without balancing."""
-        self.histogram = self.passing = None
+        if self.own_router:
+            self.histograms = [None] * len(self.routers)
+        else:
+            self.histogram = None
+        self.passing = None
 
     def _passes(self, flat, collect):
         """Each token's weight on the shared experts' output (m,): its

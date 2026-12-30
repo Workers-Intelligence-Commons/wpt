@@ -36,7 +36,9 @@ def models():
 OPTIONS = {"rebalance": False, "multipliers": "none", "residual_streams": 0, "future_summary": 0, "latent_steps": 0,
            "attention_start": "plain", "branches": 1, "feedback": False, "parallax": [], "window_memory": 0,
            "loglinear_layers": [], "depth_memory": "none", "loop_groups": 1, "loop_lora": 0, "delta_loop": 0,
-           "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0, "loop_draw": []}
+           "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0, "loop_draw": [],
+           "loop_mixture_coda": "each", "loop_own_router": False, "loop_clr": False,
+           "loop_fern_anchor": False, "loop_srp": False, "loop_losses": []}
 
 
 OWN = ("forget_gate", "softpick", "parallax", "mixed_activations")  # options a size may hold that refuse or repeat

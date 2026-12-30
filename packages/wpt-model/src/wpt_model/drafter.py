@@ -90,9 +90,18 @@ def default_markov_rank(width):
     return max(1, MARKOV_RANK * width // MARKOV_WIDTH)
 
 
+def _valid_feature(n: int, model_config: ModelConfig) -> bool:
+    """Whether feature index `n` is valid for `model_config`: a 1-indexed layer
+    number (1..n_layer), or a negative earlier-pass offset (-1..-(loop_mixture-1))
+    when `model_config.loop_mixture >= 2`."""
+    if 1 <= n <= model_config.n_layer:
+        return True
+    return model_config.loop_mixture >= 2 and -(model_config.loop_mixture - 1) <= n <= -1
+
+
 @dataclass(frozen=True)
 class DrafterConfig:
-    features: tuple            # target layers whose hidden states the drafter reads
+    features: tuple            # target layers (1..n_layer) or earlier mix pass exits (-1..-k) the drafter reads
     layers: int = LAYERS
     block: int = BLOCK
     markov_rank: int = MARKOV_RANK
@@ -103,15 +112,21 @@ class DrafterConfig:
             raise ValueError("drafter config: features, layers, block and markov_rank must each be at least 1")
 
     @classmethod
-    def for_model(cls, config: ModelConfig, features=None, layers=LAYERS, block=BLOCK, markov_rank=None):
+    def for_model(cls, config: ModelConfig, features=None, layers=LAYERS, block=BLOCK, markov_rank=None,
+                  mix_passes: bool = False):
         """The drafter of a model of that config, with the shape the model
         order's `drafter` section gives (what it leaves out: the feature
         layers of feature_layers, LAYERS, BLOCK, the Markov rank of the
-        model's width). ValueError when a feature layer is not one of the
-        model's (numbered from 1 to n_layer), so a run refuses it before it
-        trains anything."""
-        features = tuple(features) if features is not None else feature_layers(config.n_layer)
-        outside = [n for n in features if not 1 <= n <= config.n_layer]
+        model's width). With mix_passes=True and config.loop_mixture >= 2,
+        default features also include the earlier mixed passes (-1..-k).
+        ValueError when a feature index is invalid for the model."""
+        if features is not None:
+            features = tuple(features)
+        else:
+            base = feature_layers(config.n_layer)
+            extra = tuple(-k for k in range(config.loop_mixture - 1, 0, -1)) if (mix_passes and config.loop_mixture >= 2) else ()
+            features = base + extra
+        outside = [n for n in features if not _valid_feature(n, config)]
         if outside:
             raise ValueError(f"drafter config: features {list(features)}: {', '.join(map(str, outside))} "
                              f"{'is not a layer' if len(outside) == 1 else 'are not layers'} of a "
@@ -160,7 +175,7 @@ class Drafter(nn.Module):
     def __init__(self, model_config: ModelConfig, config: DrafterConfig):
         super().__init__()
         D, V = model_config.d_model, model_config.vocab_size
-        if not all(1 <= n <= model_config.n_layer for n in config.features):
+        if not all(_valid_feature(n, model_config) for n in config.features):
             raise ValueError(f"drafter config: features {config.features} are not layers of a "
                              f"{model_config.n_layer}-layer model")
         if model_config.head_facets > 1:  # its scores read the head's table of rows as one softmax

@@ -264,6 +264,11 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
             count += model.get("window_memory", 0) * c
         if model.get("loop_own_mix") and _looped(model, number):  # each later pass's own two sums, read by its
             count += (_most_passes(model) - 1) * (2 * mix + gates)  # tokens (the compute counts each pass's as all's)
+        if (model.get("loop_own_router") and _looped(model, number)
+                and number > model.get("hash_layers", HASH_LAYERS)):
+            chosen = model["n_experts"] * model.get("expert_pool", 1)
+            nulls = model.get("null_experts", 0)
+            count += (_most_passes(model) - 1) * D * (chosen + nulls) * model.get("expert_groups", 1)
         if model.get("loop_reads") and _looped(model, number):  # its two sublayers' reads of the pass before: each a
             # gate (two norms, P 2D -> b, F and G b -> D) and with loop_blocks its reader's query (wpt_model.loop_reads)
             count += 2 * (2 * D + 4 * D * model["loop_reads"] + (D if model.get("loop_blocks") else 0))
@@ -316,8 +321,11 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     scorer = 0 if active else scorer_parameters(model)
     dm_extra = depth_memory_instances(model) * dm_step if dm_step else 0
     transitions = helix_transition_parameters(model)
+    loop_ops = ((D if model.get("loop_clr") else 0)
+                + (D * D if model.get("loop_fern_anchor") else 0)
+                + (D if model.get("loop_srp") else 0))
     return layers, (norm + multi_token + summary + facets + memory_head + spelling + gates + router + fusion(model)
-            + feedback_parameters(model) + scorer + band_projections(model) + dm_extra + transitions)
+            + feedback_parameters(model) + scorer + band_projections(model) + dm_extra + transitions + loop_ops)
 
 
 def helix_transition_parameters(model: dict) -> int:
@@ -485,7 +493,7 @@ def weighed_passes(model: dict) -> int:
     if mix >= 2:
         return min(mix, model.get("loops", 0) + 1)
     weights = model.get("loop_losses")
-    return 1 if weights is None else sum(1 for weight in weights if weight > 0)
+    return 1 if not weights else sum(1 for weight in weights if weight > 0)
 
 
 def compute_per_token(model: dict, vocab_size: int, block_size: int, passes: int = 1) -> int:
@@ -586,8 +594,9 @@ def layers_compute_per_token(model: dict, block_size: int) -> int:
     start = model.get("loop_from", 0)
     end = start + looped
     coda = range(end + 1, len(layers) + 1)
+    extra_coda = 0 if model.get("loop_mixture_coda", "each") == "last" else weighed_passes(model) - 1
     return (work(every, sum(layers)) + round((eff_passes - 1) * work(range(start + 1, end + 1), sum(layers[start:end])))
-            + (weighed_passes(model) - 1) * work(coda, sum(layers[end:])))
+            + extra_coda * work(coda, sum(layers[end:])))
 
 
 def loglinear_levels(block_size: int) -> int:

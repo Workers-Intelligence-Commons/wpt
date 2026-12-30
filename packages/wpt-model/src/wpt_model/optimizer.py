@@ -71,6 +71,7 @@ from .helix_loop import HelixLocal
 from .key_memory import KeyMemory
 from .layers import Multipliers
 from .loop_lora import LoopLoRA
+from .loop_ops import FernAnchor
 from .spelling import Spelling
 from .window_memory import Scorer
 
@@ -125,7 +126,7 @@ def roles(module: nn.Module, vectors=()):
             chosen.update(id(p) for p in part.parameters())
         elif isinstance(part, DepthMemory):  # skinny addressing projections and per-group gains/logits: AdamW
             chosen.update(id(p) for p in part.parameters())
-        elif isinstance(part, (DeltaLoop, LoopLoRA)):  # low-rank write controllers and loop LoRA adapters: AdamW
+        elif isinstance(part, (DeltaLoop, LoopLoRA, FernAnchor)):  # low-rank write controllers, loop LoRA and FERN anchor: AdamW
             chosen.update(id(p) for p in part.parameters())
         elif isinstance(part, HelixLocal):  # skinny 64-dim / rank-68 transition projections: AdamW; full-width: NorMuon
             chosen.update(id(p) for p in part.skinny_parameters())

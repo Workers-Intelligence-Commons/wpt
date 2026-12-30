@@ -850,11 +850,23 @@ question; training on this task jumps from chance to exact.
     heads across all 18 layers on both seeds. It trains 8% to 13%
     faster (~3 h 25 and 3 h 40 vs 3 h 59) with 31% fewer stored
     layers. **measured here**, two seeds (`195936478` and `1`).
-    Confound: the mixture both supervises pass 1 directly and
-    ensembles two exit distributions (adding one vocabulary projection
-    at inference); a control separating those two effects and a
-    decode-time latency check at `pocket` vocabulary 65,536 remain
-    open.
+    Confounds: (1) under the default coda rule
+    (`loop_mixture_coda="each"`), running the mixture over the two
+    passes executes the 9-layer coda (layers 10 to 18) twice, for 35
+    total layer applications (1 + 2 x 17) and 8 exact KV caches instead
+    of 26 layer applications (717.0 vs 555.3 MFLOP/tok at 4k; still 8%
+    to 13% faster in wall time than the 26-layer Gated DeltaNet + TTT
+    anchor, but +35% more layer applications than pure 26-layer
+    `DeltaLoop`, which explains the +32% wall-time increase from 2 h 41
+    to 3 h 25–3 h 40); (2) the mixture both supervises pass 1 directly
+    and ensembles two exit distributions (adding one vocabulary
+    projection at inference); (3) `hash_layers=3` with `loop_from=1`
+    kept routed experts fixed by token hash on looped layers 2 and 3
+    across passes. Setting `loop_mixture_coda="last"` (true 26-layer
+    iso-compute), comparing against `loop_losses=[0.5, 0.5]` with
+    `loop_mixture_coda="last"` (pass-1 supervision without probability
+    ensembling), and measuring decode latency at `pocket` vocabulary
+    65,536 settle these confounds.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -918,6 +930,58 @@ question; training on this task jumps from chance to exact.
   FLOPs (full BPTT vs TBPTT=4), and 1.30x KV cache (*Polyphase*, 2026,
   arXiv 2612.39608). **published, one source**; compute mismatch
   **proved** by counting.
+- **Additional loop mechanisms audited from full PDFs (8-paper second
+  audit: `LOOM`, `OmegaLoop`, `FERN`, `Floodgates`, `LoopD`, `LoopFold`,
+  `FlashLoop`, `Fixed-Point Self-Attention`).**
+  - **Per-pass MoE routers (`loop_own_router`) decouple expert choice
+    across passes without duplicating expert weights.** In a looped
+    MoE, giving each pass its own linear router and Quantile Balancing
+    biases while sharing the routed experts lets the same token route
+    to different experts across passes for under 0.1% extra parameters
+    (*LOOM*, 2026, arXiv 2610.01153; its headline gain is confounded by
+    1.7x more tokens and uncompared compute, so only the per-pass
+    router isolation is retained as a clean hypothesis). **published,
+    one source**, **hypothesis** for iso-compute gain in WPT.
+  - **Pre-norm Cross-Loop Residual (`loop_clr`) and Shift-Residual
+    Parallel (`loop_srp`).** Wrapping the shared looped core in a
+    pre-norm additive residual stream $s^{(k)} = s^{(k-1)} +
+    F_\theta(\mathrm{RMSNorm}(s^{(k-1)}))$ preserves an identity
+    gradient path from every pass readout back to the prelude and
+    earlier passes for $+D$ parameters, beating gated step rules at
+    100B tokens; replacing same-position cross-loop dependence with a
+    1-token shifted state $s_{t-1}^{(k-1)}$ while keeping the
+    same-position residual ($s_t^{(k)} = s_t^{(k-1)} + r_t^{(k)}$)
+    enables constant-latency parallel decoding across $K$ passes
+    (2.84x faster decode at $K=4$, batch 1) at the cost of forbidding
+    same-position cross-loop state such as `DeltaLoop` (*OmegaLoop*,
+    2026, arXiv 2612.35519; its Stochastic Loop Training loses +0.0194
+    NLL at $K=2$ at iso-FLOPs and its ASD early-exit drafting is
+    redundant with a dedicated drafter). **published, one source**.
+  - **Zero-homogeneous state anchoring (`loop_fern_anchor`) removes
+    implicit norm clocks at $K > 2$ passes.** Feeding pass $k \ge 1$
+    with $x_0 + \mathrm{sg}(\mathrm{RMS}(x_0)) W_h(h_{k-1} /
+    \mathrm{RMS}(h_{k-1}))$ makes the transition invariant to any
+    positive rescaling $\alpha h_{k-1}$, eliminating runaway norm drift
+    past the training depth (0.0000 NLL drift from $T=4$ to $T=64$ and
+    $T=32,768$ at 125M, vs +0.16 nats drift in Ouro), whereas its
+    dual-bank $-\ln 2$ KV cache yields marginal memory savings under
+    sliding-window hybrid attention (*FERN*, 2026 preprint; note that
+    FERN Bare trails iso-FLOP dense 125M by 0.61 points on AVG-6, so
+    the anchor targets multi-pass stability at $K \ge 3$ rather than
+    free perplexity at $K = 2$). **published, one source**.
+  - **Wrong turns refuted on direct PDF audit (no code added).**
+    *Floodgates* (2026, arXiv 2611.33896): token-wise halting on
+    post-trained LoRA models without pretraining from scratch and with
+    dense batch-padding inefficiency. *LoopD* (2026, arXiv 2612.03418):
+    uncontrolled extra compute and architectural differences confound
+    its depth-vs-loop comparison. *LoopFold* (2026, arXiv 2610.35556):
+    inapplicable at $R=2$ and clashes with `DeltaLoop`'s same-position
+    cache. *FlashLoop* (2026, arXiv 2609.29812): training-free
+    inference pruning leaves passes 1 and 2 fully dense, so it saves
+    nothing at $R=2$. *Fixed-Point Self-Attention* (2026, arXiv
+    2611.40535): no autoregressive pretraining (BERT + 7B LoRA only),
+    2.7x throughput drop, incompatible with causal FlashAttention and
+    KV caching. **published, one source** each.
 - **Wrong turns refuted on direct PDF audit (no code added).**
   *Final-Loop Mixtures* (2026, arXiv 2612.04683): equal-FLOP in-distribution
   gain shrinks to -0.01% at 500M / 15L, $K \ge 3$ worsens ID (+0.62%,
@@ -1724,18 +1788,27 @@ so it trained and its input did not vary.
 
 ## Open
 
-- **Mechanism and decode-latency check for `loopmoe-deltaloop` with
-  `loop_mixture=2`.** Confirmed across two seeds (`195936478` and `1`),
-  `loop_mixture=2` on the pure 8-layer `DeltaLoop` core beat the
+- **Mechanism, coda-compute control, and Wave-4 loop ablations on
+  `loopmoe-deltaloop`.** Confirmed across two seeds (`195936478` and
+  `1`), `loop_mixture=2` on the pure 8-layer `DeltaLoop` core beat the
   26-layer Gated DeltaNet + TTT anchor by -0.0372 nats in mean
   validation loss (2.3134 vs 2.3506) and won on every bits-per-byte
-  and recall probe while training 8% to 13% faster. Two follow-ups
-  would separate its cause and cost: (1) testing whether the gain
-  comes from ensembling two exit distributions (vs training pass 1
-  with direct loss, or applying a two-facet mixture head to an
-  unlooped model), and (2) measuring the real decode-time cost of the
-  second vocabulary projection at larger vocabularies (65,536 in
-  `pocket`).
+  and recall probe while training 8% to 13% faster, but ran the 9-layer
+  coda twice (35 layer applications and 717.0 MFLOP/tok instead of 26
+  and 555.3 MFLOP/tok). Seven controlled Wave-4 orders in `cobaye.json`
+  separate the remaining effects: (1) `loop_mixture_coda="last"` (true
+  26-layer iso-compute `mix2`), (2) `loop_losses=[0.5, 0.5]` with
+  `loop_mixture_coda="last"` (pass-1 supervision alone without
+  probability ensembling), (3) `loop_own_router=True` with
+  `hash_layers=1` (per-pass LOOM MoE routing on all 8 looped layers),
+  (4) `loop_clr=True` (OmegaLoop pre-norm cross-loop residual) alone
+  and combined with `loop_own_router=True`, (5) 3-pass `DeltaLoop` with
+  `loop_fern_anchor=True` (testing whether zero-homogeneous anchoring
+  makes $K=3$ beat $K=2$ at 34 layer applications / 707.1 MFLOP/tok),
+  (6) `loop_srp=True` (constant-latency parallel decoding without
+  `DeltaLoop`), plus measuring real decode latency of the second head
+  projection and multi-pass drafter context (`mix_passes=True`) at
+  `pocket` vocabulary 65,536.
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and

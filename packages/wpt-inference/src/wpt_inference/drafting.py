@@ -99,7 +99,7 @@ class Settings:
     seed: int = 0               # the drafter's starting weights, the prompts and their split, the anchors, the answers
 
 
-SHAPE = ("features", "layers", "block", "markov_rank")  # the order's drafter settings that are DrafterConfig's
+SHAPE = ("features", "layers", "block", "markov_rank", "mix_passes")  # the order's drafter settings that are DrafterConfig's
 
 
 def settings(model_config, section) -> tuple[DrafterConfig, Settings]:

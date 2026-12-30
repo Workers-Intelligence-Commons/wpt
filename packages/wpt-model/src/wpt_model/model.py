@@ -230,6 +230,7 @@ from .loglinear import LogLinearDeltaNet
 from .key_memory import KeyMemory
 from .latent import Router, Stepped, Thoughts, exits, mixture
 from .loop_halt import Pondering, penalty
+from .loop_ops import CrossLoopResidual, FernAnchor, ShiftResidualParallel
 from .loop_reads import LoopGate, LoopRead, Passes, Reader, anchored, draw, joined, scheduled
 from .spelling import Spelled, Spelling
 from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
@@ -277,12 +278,13 @@ PARTS = (EMBEDDING, ATTENTION, ROUTERS, BALANCING, EXPERTS, ENGRAM, RESIDUALS, F
 _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDICTION), (("embedding",), EMBEDDING), (("sentinels",), EMBEDDING), (("head",), OUTPUT_HEAD),
             (("final_norm",), FINAL_NORM),
             (("attention",), ATTENTION), (("attention_norm",), ATTENTION), (("memory_scorer",), ATTENTION),
-            (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS),
+            (("attention_canon",), ATTENTION), (("experts", "router"), ROUTERS), (("experts", "routers"), ROUTERS),
             (("experts", "depth"), ROUTERS), (("latent_router",), ROUTERS), (("loop_router",), ROUTERS), (("pools",), EXPERTS),
             (("experts",), EXPERTS), (("experts_norm",), EXPERTS), (("experts_canon",), EXPERTS), (("engram",), ENGRAM), (("memory_head",), ENGRAM), (("key_memory",), ENGRAM), (("spelling",), ENGRAM),
             (("residuals",), RESIDUALS), (("coda_residuals",), RESIDUALS), (("prelude_residuals",), RESIDUALS),
             (("pass_residuals",), RESIDUALS), (("group_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
             (("loop_readers",), RESIDUALS), (("loop_reads",), RESIDUALS), (("loop_transitions",), RESIDUALS),
+            (("loop_clr",), RESIDUALS), (("loop_fern",), RESIDUALS), (("loop_srp",), RESIDUALS),
             (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS), (("feedback",), FEEDBACK))
 
 
@@ -807,6 +809,18 @@ class WPT(nn.Module):
         if config.loop_transition == "local":  # HelixLoop Local pass-exit transition block per pass
             with drawn_as("loop-transitions"):
                 self.loop_transitions = nn.ModuleList(HelixLocal(config.d_model) for _ in range(config.most_passes))
+        self.loop_clr = None
+        if config.loop_clr:  # OmegaLoop Cross-Loop Residual: shared pre-core RMSNorm
+            with drawn_as("loop-clr"):
+                self.loop_clr = CrossLoopResidual(config.d_model)
+        self.loop_fern = None
+        if config.loop_fern_anchor:  # FERN Zero-Homogeneous State Anchor
+            with drawn_as("loop-fern"):
+                self.loop_fern = FernAnchor(config.d_model)
+        self.loop_srp = None
+        if config.loop_srp:  # OmegaLoop Shift-Residual Parallel: shared input RMSNorm + Tail(1)
+            with drawn_as("loop-srp"):
+                self.loop_srp = ShiftResidualParallel(config.d_model, config.most_passes)
         if config.loop_draw is not None or config.loop_schedule is not None:  # training's updates so far, whose
             # number gives each one's passes
             self.register_buffer("loop_updates", torch.zeros((), dtype=torch.long))
@@ -987,6 +1001,8 @@ class WPT(nn.Module):
                            or self.config.depth_memory != "none" or self.config.loop_groups > 1
                            or self.config.loop_lora or self.config.delta_loop or self.config.loop_tbptt
                            or self.config.loop_transition != "none" or self.config.loop_mixture >= 2
+                           or self.config.loop_mixture_coda != "each" or self.config.loop_own_router
+                           or self.config.loop_clr or self.config.loop_fern_anchor or self.config.loop_srp
                            or self.config.feedback_mode != "single" or self.config.feedback_loss != "all"
                            or reads else WindowGraphs(self))
 
@@ -1588,6 +1604,9 @@ class WPT(nn.Module):
             return hidden, torch.cat([found[number] for number in features], -1) if features else None, None
         delta_cache = {} if self.config.delta_loop else None
         s_prev = start if self.config.loop_transition == "local" else None
+        clr_state = first if self.config.loop_clr else None
+        clr_in = None
+        srp_state = start if self.config.loop_srp else None
         for loop in range(last + 1):
             place = (sequence if not self.config.loops else
                      (sequence.shared(loop == last) if self.config.loop_last_kv else sequence.at(loop)))
@@ -1597,17 +1616,44 @@ class WPT(nn.Module):
                 given, made = _detach_tree(given), _detach_tree(made)
                 delta_cache = _detach_tree(delta_cache)
                 s_prev = _detach_tree(s_prev)
+                clr_state = _detach_tree(clr_state)
+                clr_in = None
+                srp_state = _detach_tree(srp_state)
                 if passes is not None:
                     passes.before = _detach_tree(passes.before)
                     passes.earlier = _detach_tree(passes.earlier)
-            tap(self, "pass_in", first)
             with torch.set_grad_enabled(not no_grad_pass and torch.is_grad_enabled()):
-                out, found, bridge, handoff = self._pass(first, idx, canonical, embedding, record, replay, place, loop,
+                if self.config.loop_clr:
+                    core_in = self.loop_clr.norm(clr_state) if clr_in is None else clr_in
+                elif self.config.loop_srp:
+                    if loop == 0:
+                        core_in = self.loop_srp.fuse(start)
+                    else:
+                        b_prev, has_prev = self.loop_srp.shift(sequence, loop - 1, srp_state)
+                        core_in = self.loop_srp.fuse(start, b_prev, has_prev)
+                else:
+                    core_in = first
+                tap(self, "pass_in", core_in)
+                out, found, bridge, handoff = self._pass(core_in, idx, canonical, embedding, record, replay, place, loop,
                                                          features if loop == last else (), given, handoff=made,
                                                          delta_cache=delta_cache, **kept)
+                if self.config.loop_clr:
+                    if loop < last and self.config.loop_transition == "none":
+                        clr_state, clr_in = self.loop_clr.add_and_norm(clr_state, out)
+                    else:
+                        clr_state = (clr_state.float() + out.float()).to(out.dtype)
+                        clr_in = None
+                    out = clr_state
+                elif self.config.loop_srp:
+                    srp_state = (srp_state.float() + out.float()).to(out.dtype)
+                    out = srp_state
                 if self.config.loop_transition == "local":
                     out, g_r, u_r = self.loop_transitions[loop](s_prev, out - s_prev)
                     s_prev = out
+                    if self.config.loop_clr:
+                        clr_state = out
+                    elif self.config.loop_srp:
+                        srp_state = out
                     if passes is not None:
                         passes.revise(g_r, u_r)
                 tap(self, "pass_out", out)
@@ -1623,7 +1669,8 @@ class WPT(nn.Module):
                         tap(self, "pass_halt", gates[-1])
                     else:
                         hidden = mixture(states, gates)
-                if coda and (loop == last or weighed):  # the layers after the loop, once for each pass the head reads
+                run_coda = coda and (loop == last or (weighed and self.config.loop_mixture_coda == "each"))
+                if run_coda:  # the layers after the loop, on the final pass (and earlier weighed passes under "each")
                     hidden, after, _, _ = self._pass(hidden, idx, canonical, embedding, record, replay, place, loop,
                                                      features if loop == last else (), bridge, coda=True,
                                                      handoff=handoff, **kept)
@@ -1638,14 +1685,23 @@ class WPT(nn.Module):
                 tap(self, "pass_read", read)
                 if weighed:
                     exited.append(hidden)
-                if self.config.loop_message and loop < last:  # each pass after the first from h0 through a gate
-                    first = self._message(loop, start, out, sources)
-                elif self.config.loop_anchor:  # the pass before reaches the next through the loop's reads alone
-                    first = start
-                else:
-                    first = follows
+                if loop < last:
+                    if self.config.loop_fern_anchor:
+                        first = self.loop_fern(start, out)
+                    elif self.config.loop_clr or self.config.loop_srp:
+                        pass
+                    elif self.config.loop_message:  # each pass after the first from h0 through a gate
+                        first = self._message(loop, start, out, sources)
+                    elif self.config.loop_anchor:  # the pass before reaches the next through the loop's reads alone
+                        first = start
+                    else:
+                        first = follows
         if len(self.layers) in features:
             found[len(self.layers)] = hidden.float()
+        if exited is not None and not isinstance(exited, (Thoughts, Pondering)):
+            for number in features:
+                if number < 0:
+                    found[number] = exited[number - 1].float()
         if halting and exits:
             exited = Pondering(gates)
         return hidden, torch.cat([found[number] for number in features], -1) if features else None, exited

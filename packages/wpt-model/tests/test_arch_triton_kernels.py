@@ -17,6 +17,7 @@ from wpt_model.delta_loop import DeltaLoop
 from wpt_model.depth_memory import DepthMemory
 from wpt_model.feedback import Feedback
 from wpt_model.helix_loop import HelixLocal
+from wpt_model.loop_ops import CrossLoopResidual, FernAnchor, ShiftResidualParallel
 
 CUDA_OK = os.environ.get("WPT_TEST_GPU") == "1" and torch.cuda.is_available()
 NEED_CUDA = pytest.mark.skipif(not CUDA_OK, reason="needs a CUDA GPU and WPT_TEST_GPU=1")
@@ -55,6 +56,27 @@ def test_triton_kernel_modules_syntax_and_cpu_fallback():
         out = fb(b, e, plain)
         (out[1].sum() if mode == "asymmetric" else out.sum()).backward()
         assert b.grad is not None and e.grad is not None
+
+    clr = CrossLoopResidual(width=32)
+    s = torch.randn(2, 8, 32, requires_grad=True)
+    r = torch.randn(2, 8, 32, requires_grad=True)
+    s_hat0 = clr.norm(s)
+    s1, s_hat1 = clr.add_and_norm(s, r)
+    (s_hat0.sum() + s1.sum() + s_hat1.sum()).backward()
+    assert s.grad is not None and r.grad is not None and clr.weight.grad is not None
+
+    fern = FernAnchor(width=32)
+    x0 = torch.randn(2, 8, 32, requires_grad=True)
+    hp = torch.randn(2, 8, 32, requires_grad=True)
+    fern(x0, hp).sum().backward()
+    assert x0.grad is not None and hp.grad is not None and fern.proj.weight.grad is not None
+
+    srp = ShiftResidualParallel(width=32, most_passes=3)
+    hi = torch.randn(2, 8, 32, requires_grad=True)
+    bp = torch.randn(2, 8, 32, requires_grad=True)
+    has_p = torch.tensor([False] + [True] * 7)
+    (srp.fuse(hi).sum() + srp.fuse(hi, bp, has_p).sum()).backward()
+    assert hi.grad is not None and bp.grad is not None and srp.weight.grad is not None
 
 
 @NEED_CUDA
@@ -254,3 +276,103 @@ def test_loop_mixture_fused_head_matches_pytorch_forward_and_backward(monkeypatc
     tol = (3e-2, 3e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
     assert torch.allclose(loss_tri.float(), loss_ref.float(), rtol=tol[0], atol=tol[1])
     assert torch.allclose(tri.head.weight.grad.float(), ref.head.weight.grad.float(), rtol=tol[0], atol=tol[1])
+
+
+@NEED_CUDA
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_clr_triton_matches_pytorch_forward_and_backward(monkeypatch, dtype):
+    import wpt_model.loop_ops as mod
+
+    torch.manual_seed(7)
+    ref = CrossLoopResidual(width=256).cuda()
+    with torch.no_grad():
+        ref.weight.uniform_(0.5, 1.5)
+    tri = copy.deepcopy(ref)
+
+    s_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    r_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    s_tri = s_ref.detach().clone().requires_grad_(True)
+    r_tri = r_ref.detach().clone().requires_grad_(True)
+    w0 = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+    w1 = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+    w2 = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+
+    h0_tri = tri.norm(s_tri)
+    sn_tri, sh_tri = tri.add_and_norm(s_tri, r_tri)
+    ((h0_tri.float() * w0).sum() + (sn_tri.float() * w1).sum() + (sh_tri.float() * w2).sum()).backward()
+
+    monkeypatch.setattr(mod, "_triton_kernels", lambda: None)
+    h0_ref = ref.norm(s_ref)
+    sn_ref, sh_ref = ref.add_and_norm(s_ref, r_ref)
+    ((h0_ref.float() * w0).sum() + (sn_ref.float() * w1).sum() + (sh_ref.float() * w2).sum()).backward()
+
+    tol = (2e-2, 2e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
+    for a, b in ((h0_tri, h0_ref), (sn_tri, sn_ref), (sh_tri, sh_ref),
+                 (s_tri.grad, s_ref.grad), (r_tri.grad, r_ref.grad), (tri.weight.grad, ref.weight.grad)):
+        assert torch.allclose(a.float(), b.float(), rtol=tol[0], atol=tol[1])
+
+
+@NEED_CUDA
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_fern_anchor_triton_matches_pytorch_forward_and_backward(monkeypatch, dtype):
+    import wpt_model.loop_ops as mod
+
+    torch.manual_seed(8)
+    ref = FernAnchor(width=256).cuda()
+    tri = copy.deepcopy(ref)
+
+    x0_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    h_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    x0_tri = x0_ref.detach().clone().requires_grad_(True)
+    h_tri = h_ref.detach().clone().requires_grad_(True)
+    w = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+
+    out_tri = tri(x0_tri, h_tri)
+    (out_tri.float() * w).sum().backward()
+
+    monkeypatch.setattr(mod, "_triton_kernels", lambda: None)
+    out_ref = ref(x0_ref, h_ref)
+    (out_ref.float() * w).sum().backward()
+
+    tol = (3e-2, 3e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
+    for a, b in ((out_tri, out_ref), (x0_tri.grad, x0_ref.grad), (h_tri.grad, h_ref.grad),
+                 (tri.proj.weight.grad, ref.proj.weight.grad)):
+        assert torch.allclose(a.float(), b.float(), rtol=tol[0], atol=tol[1])
+
+
+@NEED_CUDA
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("mask_2d", [False, True])
+def test_srp_triton_matches_pytorch_forward_and_backward(monkeypatch, dtype, mask_2d):
+    import wpt_model.loop_ops as mod
+
+    torch.manual_seed(9)
+    ref = ShiftResidualParallel(width=256, most_passes=3).cuda()
+    with torch.no_grad():
+        ref.weight.uniform_(0.5, 1.5)
+    tri = copy.deepcopy(ref)
+
+    h_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    b_ref = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
+    h_tri = h_ref.detach().clone().requires_grad_(True)
+    b_tri = b_ref.detach().clone().requires_grad_(True)
+    if mask_2d:
+        has_prev = torch.tensor([[False] + [True] * 15, [False, False] + [True] * 14], device="cuda")
+    else:
+        has_prev = torch.tensor([False] + [True] * 15, device="cuda")
+    w0 = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+    w1 = torch.randn(2, 16, 256, device="cuda", dtype=torch.float32)
+
+    o0_tri = tri.fuse(h_tri)
+    o1_tri = tri.fuse(h_tri, b_tri, has_prev)
+    ((o0_tri.float() * w0).sum() + (o1_tri.float() * w1).sum()).backward()
+
+    monkeypatch.setattr(mod, "_triton_kernels", lambda: None)
+    o0_ref = ref.fuse(h_ref)
+    o1_ref = ref.fuse(h_ref, b_ref, has_prev)
+    ((o0_ref.float() * w0).sum() + (o1_ref.float() * w1).sum()).backward()
+
+    tol = (3e-2, 3e-2) if dtype == torch.bfloat16 else (1e-4, 1e-4)
+    for a, b in ((o0_tri, o0_ref), (o1_tri, o1_ref), (h_tri.grad, h_ref.grad),
+                 (b_tri.grad, b_ref.grad), (tri.weight.grad, ref.weight.grad)):
+        assert torch.allclose(a.float(), b.float(), rtol=tol[0], atol=tol[1])
