@@ -443,6 +443,23 @@ working assumption below: the noise is too large to rank them.
   lower the loss by 0.013 and a gate after the attention, which changes
   what the layer computes, by 0.002. **published, one source**,
   **unchecked**
+- **Value Residual Learning (`value_residual`) degrades a 26-layer
+  hybrid that already uses Full Attention Residuals and Gated
+  DeltaNet.** At 60.5M body parameters and 20 tokens per parameter
+  (windows 128 to 4,096, `seed 0`), mixing layer 1's attention values
+  into all later non-DeltaNet attention layers (`256-26l-4k-c20-vres`)
+  worsens every metric against the identical 26-layer anchor:
+  validation loss +0.0136 nats (2.3604 vs 2.3468), held-out +0.0062
+  bpb (0.9837 vs 0.9775), fixed depot +0.0078 bpb (1.3606 vs 1.3528),
+  fixed written +0.0092 bpb (1.6651 vs 1.6559), `distant_fact` 10.5 vs
+  11.7 of 12 (41% vs 81% at level 12), `said_once_recall` 3.0 vs 4.8,
+  `contradiction` 3.1 vs 3.6, `hidden_keys` 2.3 vs 2.6, and
+  `language_fidelity` 0.7 vs 1.5. **measured here**, one seed
+  (`seed 0`, commit `d50ae1a7e1`). **hypothesis**: Full Attention
+  Residuals (52 groups) already give every layer direct learned access
+  to the embedding and first layer's representations, so a separate
+  value-mixing skip across alternating Gated DeltaNet and attention
+  layers adds interference rather than recovering lost token identity.
 - **Linear Depth Memory (LDM) replaces the growing depth cache of
   Attention Residuals with a fixed-size associative matrix along depth.**
   Maintaining a residual stream $x_l$ alongside a grouped linear memory
@@ -470,14 +487,21 @@ working assumption below: the noise is too large to rank them.
     26-layer hybrid where attention, Gated DeltaNet and MoE sublayers
     alternate.
   - **Linear Depth Memory** beats Full Attention Residuals slightly in
-    both delta-rule (`ldm-delta`, -0.0070 nats at update 4,618: 2.8642
-    vs 2.8712; 2.7484 at 5,120) and exact Sherman-Morrison RLS forms
-    (`ldm-rls`, -0.0046 nats at 4,618: 2.8666), with the simpler
-    delta-rule form ahead of RLS. **measured here**, one seed each; the
-    margin is small enough to need a second seed, and without a fused
-    backward Triton kernel the plain PyTorch form needs 4 micro-passes
-    and runs ~2x slower, which is a fault of the form rather than the
-    idea.
+    both delta-rule (`ldm-delta`, -0.0070 nats at update 4,618 in Wave
+    1: 2.8642 vs 2.8712; 2.7484 at 5,120) and exact Sherman-Morrison
+    RLS forms (`ldm-rls`, -0.0046 nats at 4,618: 2.8666), with the
+    simpler delta-rule form ahead of RLS. Re-tested in Wave 3 with its
+    fused forward/backward Triton kernel (`depth_memory_kernels.py`,
+    commit `ef2d2b991d`, `WPT_REPEAT=0`, `seed 0`, up to budget stop at
+    update 8,595), `ldm-delta` cuts wall-time overhead from ~2x to +39%
+    (still forced to 4 micro-passes of 32k tokens on 80 GiB by per-layer
+    depth-memory activations), trails Full Attention Residuals by
+    +0.004 to +0.011 nats on shorter windows (stages 1 to 4, 128 to
+    1,024 tokens), and crosses ahead on long windows (stages 5 and 6,
+    2,048 and 4,096 tokens: -0.0051 to -0.0079 nats from update 7,168
+    to 8,448, reaching 2.3681 vs 2.3746 at 8,448). **measured here**,
+    one seed (`seed 0`, two builds); the gain remains near one
+    inter-seed spread (0.0075 nats) while paying +39% wall-clock time.
 
 ## Evidence
 
@@ -548,6 +572,25 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
   3.0787 at 3,080, 2.8666 at 4,618. Block Attention Residuals (`blk8`,
   `residual_groups=8`): 3.5159 at 1,540, 3.1352 at 3,080, 2.9251 at
   4,618, 2.8089 at 5,376, 2.7841 at 6,156.
+- Wave-3 `cobaye:256-26l-4k-c20` layer trials (60.5M body, 1.21B
+  tokens, windows 128 to 4,096, `seed 195936478`, A100-80GB-SXM,
+  `WPT_DRAFTER=0`, `WPT_REPEAT=0`): `256-26l-4k-c20-vres`
+  (`value_residual=True`, skipping `delta_layers`, commit `d50ae1a7e1`)
+  finished in 12,483 s (13% faster than Wave-2 `Ancre A` thanks to
+  `WPT_REPEAT=0` and the Triton `solve_unit_lower` kernel) with val
+  loss 3.4691 at 1,540, 3.0867 at 3,080, 2.8771 at 4,618, 2.7416 at
+  6,156, 2.4958 at 7,694, and final 2.3604 at 9,232 (vs 2.3468 for the
+  anchor), held-out 0.9837 ± 0.0197 bpb, fixed depot 1.3606 ± 0.0319
+  bpb, fixed written 1.6651 ± 0.0154 bpb, `distant_fact` 10.5 ± 0.2
+  (90%, 41% at level 12, written 88%), `said_once_recall` 3.0 ± 0.4,
+  `contradiction` 3.1 ± 0.2, `hidden_keys` 2.3 ± 0.4, and
+  `language_fidelity` 0.7 ± 0.1. `256-26l-4k-c20-ldm-delta` with its
+  fused Triton kernel (`depth_memory_kernels.py`, commit `ef2d2b991d`,
+  32,768 tokens/pass) reached val loss 3.4763 at 1,540, 3.0872 at
+  3,080, 2.8761 at 4,618, 2.7448 at 5,632, 2.6091 at 7,168 (vs 2.6142
+  anchor), 2.4769 at 7,694 (vs 2.4832), 2.3985 at 8,192 (vs 2.4064),
+  and 2.3681 at 8,448 (vs 2.3746) before stopping at its budget cap on
+  update 8,595 (18,165 s at 8,448 vs 12,988 s anchor, +39.9%).
 
 ### Measured on larger models only
 
@@ -733,13 +776,15 @@ against `64-lr3.2e-2` at the same seed; one seed shows a gap past about
   change what a layer reads of the layers before it. Whether their gains
   add is an interaction nothing read measures: one order with neither,
   each alone, and both.
-- **Linear Depth Memory (`ldm-delta`) on a second seed with its fused
-  Triton kernel.** A fused forward and backward Triton kernel
-  (`depth_memory_kernels.py`, commit `215a64ef0d`, FP32/BF16 parity
-  checked on A100-80GB-SXM) is now in place; a full 20-TPP run on two
-  seeds would settle whether its -0.007 nat edge over Full Attention
-  Residuals holds past seed noise and extends to long-context recall, and
-  how much of its ~2x wall-time overhead the fused kernel removes.
+- **Linear Depth Memory (`ldm-delta`) activation footprint and second
+  seed.** Even with its fused forward/backward Triton kernel
+  (`depth_memory_kernels.py`), `ldm-delta` stays +39% slower than Full
+  Attention Residuals on 80 GiB because per-layer depth-memory
+  activations halve the micro-batch size (32k vs 64k tokens), while its
+  long-window edge (-0.0065 to -0.0079 nats at 2k and 4k up to update
+  8,595) stays near one inter-seed spread (0.0075 nats). Worth a full
+  two-seed test only if activation recomputation or checkpointing inside
+  `DepthMemory` closes the +39% speed gap.
 - **Why the gain of removing the token's own value grows with the size**,
   unlike the gains that a fixed factor of parameters gives: nothing in
   this file explains it.
