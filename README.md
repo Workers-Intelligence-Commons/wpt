@@ -63,7 +63,7 @@ runs code in.
 First the settings, and one token for the two services that ask for one:
 
 ```sh
-uv run scripts/setup.py                    # the PyTorch build for this machine's GPU
+uv run scripts/setup.py                    # the PyTorch build for this machine's GPU; export what it asks to
 mkdir -p "$HOME/wpt/dock" "$HOME/wpt/freight"
 token=$(openssl rand -hex 32)
 (umask 077
