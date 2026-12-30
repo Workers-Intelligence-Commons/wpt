@@ -400,7 +400,16 @@ and which gap between two models one run of each can show.
   depot, 0.0030 fixed written), matching the 26-layer unlooped anchor.
   **measured here**, two seeds (confound: `seed 195936478` ran with
   `WPT_REPEAT=1` on `d93789601f`, `seed 1` with `WPT_REPEAT=0` on
-  `d50ae1a7e1`). On `seed 0` alone the looped hybrid and unlooped anchor
+  `d50ae1a7e1`). Adding two-pass probability mixture (`loop_mixture=2`,
+  `loopmoe-deltaloop-mix2`) on the same 8-layer pure `DeltaLoop` core
+  stayed tightly repeatable too, moving only 0.0003 nats between two
+  seeds (2.3132 vs 2.3135, 0.0006 bpb held-out, 0.0016 fixed depot,
+  0.0012 fixed written; both `WPT_REPEAT=0`, commits `6ac87db975` and
+  `8c4462bdd5`). One pair cannot pin down how far its true standard
+  deviation lies below 0.007, but it confirms that neither pure
+  `DeltaLoop` nor `loop_mixture=2` inherits the 2.8x wider spread of
+  the recurrent-prelude hybrid. On `seed 0` alone the looped hybrid
+  and unlooped anchor
   sat 0.0061 nats apart and tied on fixed depot texts, while the two-seed
   mean opened to 0.0127 nats in favor of the unlooped hybrid: another
   case where a single-seed margin under 0.01 nats cannot be trusted.
@@ -676,7 +685,13 @@ bpb, fixed written 1.6609 and 1.6749 bpb, and `distant_fact` 10.8 and
 59.42M body), `seed 195936478` and `seed 1` reached final validation
 loss 2.3561 and 2.3628, held-out 0.9817 and 0.9852 bpb, fixed depot
 1.3541 and 1.3641 bpb, fixed written 1.6646 and 1.6676 bpb, and
-`distant_fact` 11.7 and 11.2 of 12.
+`distant_fact` 11.7 and 11.2 of 12. With `loop_mixture=2` added
+(`cobaye:256-26l-4k-c20-loopmoe-deltaloop-mix2` on `6ac87db975` and
+`-seed1` on `8c4462bdd5`, both `WPT_REPEAT=0`), `seed 195936478` and
+`seed 1` reached final validation loss 2.3132 and 2.3135, held-out
+0.9628 and 0.9634 bpb, fixed depot 1.3276 and 1.3292 bpb, fixed
+written 1.6364 and 1.6376 bpb, and `distant_fact` 11.5 and 11.6 of
+12.
 
 ### Repeatable runs and seeds under 10M parameters
 
@@ -872,6 +887,7 @@ leads are runs `0216` and `0220` (four facets), `0221` (memory), `0240`
   spread** as a plain one under 100M. At 191M, two seeds find a looped
   model's spread no larger; at 60M body parameters here, pure 8-layer
   `DeltaLoop` matches the 26-layer unlooped hybrid (0.0067 vs 0.0075
-  nats), whereas the 7-layer looped hybrid behind a 3-layer Gated
-  DeltaNet prelude spreads 2.8x wider (0.0207 nats). A third seed of
-  each would bound that difference.
+  nats) and `loopmoe-deltaloop-mix2` stays tighter still across two
+  seeds (0.0003 nats), whereas the 7-layer looped hybrid behind a
+  3-layer Gated DeltaNet prelude spreads 2.8x wider (0.0207 nats). A
+  third seed of each would bound that difference.

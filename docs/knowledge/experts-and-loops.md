@@ -799,11 +799,12 @@ question; training on this task jumps from chance to exact.
     below the published 400M / 84B-token (~210 TPP) regime.
 - **Wave-3 pure-loop follow-up on the 8-layer `DeltaLoop` core (60M
   body parameters, 20 tokens per parameter, windows 128 to 4,096,
-  commits `d50ae1a7e1` and `6ac87db975`, `WPT_REPEAT=0`): pure
-  `DeltaLoop` matches the 26-layer anchor's seed stability while
-  running 33% faster, and adding sequential two-pass probability
-  mixture (`loop_mixture=2`) beats the 26-layer Gated DeltaNet + TTT
-  anchor on every modeling and recall metric on `seed 0`.**
+  commits `d50ae1a7e1`, `6ac87db975`, and `8c4462bdd5`,
+  `WPT_REPEAT=0`): pure `DeltaLoop` matches the 26-layer anchor's seed
+  stability while running 33% faster, and adding sequential two-pass
+  probability mixture (`loop_mixture=2`) beats the 26-layer Gated
+  DeltaNet + TTT anchor on every modeling and recall metric across two
+  seeds.**
   - **Pure 8-layer `DeltaLoop` across two seeds.** On `seed 1`, the
     18-layer pure-attention looped model (`loop_from=1`,
     `loop_layers=8`, `loops=1`, `delta_loop=16`, 52 experts, no Gated
@@ -822,24 +823,38 @@ question; training on this task jumps from chance to exact.
     `d93789601f` and `seed 1` with `WPT_REPEAT=0` on `d50ae1a7e1`.
   - **Two-pass sequential probability mixture (`loop_mixture=2`) on
     pure 8-layer `DeltaLoop` beats the 26-layer anchor across the
-    board.** Training and evaluating the same 18-layer pure `DeltaLoop`
-    model with a uniform probability mixture over the two loop passes
-    (`-log(0.5*(p_1 + p_2))`, Polyphase Eq. 5, fused into a single
-    Triton head pass via `head_loss.mixture_loss`) drops `seed 0`
-    (`195936478`) validation loss to 2.3132 nats: -0.0336 nats below
-    the 26-layer Gated DeltaNet + TTT anchor on the same seed (2.3468,
-    4.5x the anchor's inter-seed spread) and -0.0429 nats below pure
-    `DeltaLoop` without the mixture (2.3561). Every evaluation metric
-    follows: held-out 0.9628 vs 0.9775 bpb (-0.0147), fixed depot
-    1.3276 vs 1.3528 bpb (-0.0252), fixed written 1.6364 vs 1.6559 bpb
-    (-0.0195), `said_once_recall` 5.1 vs 4.8, `contradiction` 4.2 vs
-    3.6, and `hidden_keys` 3.0 vs 2.6, with `distant_fact` 11.5 of 12
-    (81% at level 12, 94% written) and 0 collapsed heads, while
-    training ~13% faster (~3 h 25 vs 3 h 59) with 31% fewer stored
-    layers. **measured here**, one seed (`195936478`). Needs a second
-    seed (`seed 1`) to confirm beyond seed spread, and a control
-    separating multi-pass probability ensembling (which also adds one
-    head projection at inference) from deeper supervision of pass 1.
+    board on two seeds.** Training and evaluating the same 18-layer
+    pure `DeltaLoop` model with a uniform probability mixture over the
+    two loop passes (`-log(0.5*(p_1 + p_2))`, Polyphase Eq. 5, fused
+    into a single Triton head pass via `head_loss.mixture_loss`) drops
+    validation loss to 2.3132 on `seed 0` (`195936478`) and 2.3135 on
+    `seed 1`, a two-seed mean of 2.3134 nats (inter-seed spread 0.0003
+    nats). That beats the 26-layer Gated DeltaNet + TTT anchor's
+    two-seed mean (2.3506 nats, spread 0.0075) by -0.0372 nats
+    (-0.0336 on `seed 0`, -0.0408 on `seed 1`, 5.0x the anchor's
+    inter-seed spread) and pure `DeltaLoop` without the mixture
+    (2.3595 nats) by -0.0461 nats. Every bits-per-byte measure beats
+    the 26-layer anchor on both seeds, and every memory and reasoning
+    probe leads on the two-seed mean (two-seed means against the
+    26-layer anchor): held-out
+    0.9631 vs 0.9792 bpb (-0.0161, 4.9x anchor spread), fixed depot
+    1.3284 vs 1.3537 bpb (-0.0253, 14x anchor spread), fixed written
+    1.6370 vs 1.6577 bpb (-0.0207, 5.8x anchor spread), `distant_fact`
+    11.55 vs 11.30 of 12 (82.5% vs 56% at level 12, 94% written on
+    both seeds), `said_once_recall` 5.05 vs 4.55 (5.1 and 5.0 vs 4.8
+    and 4.3), `contradiction` 4.00 vs 3.45 (4.2 and 3.8 vs 3.6 and
+    3.3), and `hidden_keys` 3.20 vs 2.60 (3.0 and 3.4 vs 2.6 and 2.6,
+    beating the recurrent+TTT anchor without any Gated DeltaNet or
+    In-Place TTT layer), with `language_fidelity` 0.95 vs 1.15 (within
+    inter-seed spread: 1.0 and 0.9 vs 1.5 and 0.8) and 0 collapsed
+    heads across all 18 layers on both seeds. It trains 8% to 13%
+    faster (~3 h 25 and 3 h 40 vs 3 h 59) with 31% fewer stored
+    layers. **measured here**, two seeds (`195936478` and `1`).
+    Confound: the mixture both supervises pass 1 directly and
+    ensembles two exit distributions (adding one vocabulary projection
+    at inference); a control separating those two effects and a
+    decode-time latency check at `pocket` vocabulary 65,536 remain
+    open.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -1697,21 +1712,30 @@ so it trained and its input did not vary.
   written 94%), `said_once_recall` 5.1 ± 0.4 (57%), `contradiction`
   4.2 ± 0.2 (64%), `hidden_keys` 3.0 ± 0.4 (38%), and
   `language_fidelity` 1.0 ± 0.1 (13%).
+  `loopmoe-deltaloop-mix2-seed1` (`seed 1`, commit `8c4462bdd5`)
+  finished in 13,210 s (full eval in 31 min) with val loss 3.4535 at
+  1,540, 3.0636 at 3,080, 2.8593 at 4,618, 2.7039 at 6,156, 2.4496 at
+  7,694, and final 2.3135 at 9,232, with held-out 0.9634 ± 0.0196 bpb
+  (2.2751 ± 0.0319 nats/token), fixed depot 1.3292 ± 0.0321 bpb, fixed
+  written 1.6376 ± 0.0153 bpb, `distant_fact` 11.6 ± 0.1 (98%, 84% at
+  level 12, written 94%), `said_once_recall` 5.0 ± 0.4 (56%),
+  `contradiction` 3.8 ± 0.2 (53%), `hidden_keys` 3.4 ± 0.4 (40%,
+  written 56%), and `language_fidelity` 0.9 ± 0.1 (11%).
 
 ## Open
 
-- **Second seed (`seed 1`) and mechanism check for `loopmoe-deltaloop`
-  with `loop_mixture=2`.** On `seed 195936478`, `loop_mixture=2` on
-  the pure 8-layer `DeltaLoop` core beat the 26-layer Gated DeltaNet +
-  TTT anchor by -0.0336 nats (2.3132 vs 2.3468) and won on every
-  bits-per-byte and recall probe while training ~13% faster. Running
-  `256-26l-4k-c20-loopmoe-deltaloop-mix2-seed1` will confirm the gain
-  across two seeds. Two follow-ups would then separate its cause and
-  cost: (1) testing whether the gain comes from ensembling two exit
-  distributions (vs training pass 1 with direct loss, or applying a
-  two-facet mixture head to an unlooped model), and (2) measuring the
-  real decode-time cost of the second vocabulary projection at larger
-  vocabularies (65,536 in `pocket`).
+- **Mechanism and decode-latency check for `loopmoe-deltaloop` with
+  `loop_mixture=2`.** Confirmed across two seeds (`195936478` and `1`),
+  `loop_mixture=2` on the pure 8-layer `DeltaLoop` core beat the
+  26-layer Gated DeltaNet + TTT anchor by -0.0372 nats in mean
+  validation loss (2.3134 vs 2.3506) and won on every bits-per-byte
+  and recall probe while training 8% to 13% faster. Two follow-ups
+  would separate its cause and cost: (1) testing whether the gain
+  comes from ensembling two exit distributions (vs training pass 1
+  with direct loss, or applying a two-facet mixture head to an
+  unlooped model), and (2) measuring the real decode-time cost of the
+  second vocabulary projection at larger vocabularies (65,536 in
+  `pocket`).
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and
