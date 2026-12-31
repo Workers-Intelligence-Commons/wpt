@@ -929,6 +929,72 @@ question; training on this task jumps from chance to exact.
       looped core in a second outer `s + F(RMSNorm(s))` skip
       double-counts the identity path and interferes with `DeltaLoop`'s
       write control.
+  - **Palier 4B clean ablations without `coda-last` or `CLR` (60M body,
+    20 tokens per parameter, `seed 195936478`): `LOOM + hash_layers=1`
+    costs +0.014 to +0.018 nats across both 26L and 35L while setting
+    long-range recall records on `mix2`, 3-pass `FERN` loses to 2-pass
+    `mix2` at matched compute, and parallel-decoding `SRP` ties
+    `DeltaLoop` within one seed spread in loss while trading long-range
+    exact lookup.**
+    - **Per-pass MoE routers (`loop_own_router=True`, *LOOM*) paired
+      with `hash_layers=1` improve expert load balance but degrade
+      language-modeling loss by +0.014 to +0.018 nats at 20 tokens per
+      parameter.** Tested on both pure 26-layer `DeltaLoop` (2.3704 vs
+      2.3561, +0.0143 nats; held-out 0.9880, fixed depot 1.3712, fixed
+      written 1.6709; 9,507 s) and 35-layer `mix2` (2.3313 vs 2.3132,
+      +0.0181 nats; held-out 0.9708 vs 0.9628, fixed depot 1.3337 vs
+      1.3276, fixed written 1.6490 vs 1.6364; 12,528 s), per-pass
+      Quantile Balancing cut looped-layer expert dead share from
+      20-30% to 0-5% and halved load variation (0.50-0.91 vs 1.1-1.6),
+      yet raised loss identically at both depths. **measured here**,
+      two paired architectures (`seed 195936478`). Confound:
+      `hash_layers` was lowered from 3 to 1 alongside
+      `loop_own_router=True` so layers 2 and 3 became routed across
+      passes; at 20 tokens per parameter over 52 experts, losing
+      deterministic token-hash lookup on layers 2-3 and halving the
+      tokens seen by each pass's router slows token-level
+      specialization (**hypothesis**; an ablation with
+      `loop_own_router=True` and `hash_layers=3` kept would separate
+      the two). Unexpectedly, on 35-layer `mix2` (where pass 1 receives
+      direct vocabulary gradients), `LOOM` pushed long-range recall to
+      new highs: `said_once_recall` 6.0 ± 0.4 of 12 (63%, vs 5.05 for
+      `mix2` and 4.55 for the anchor) and `distant_fact` level 12 at
+      94% (11.6 of 12 overall, vs 82.5% for `mix2` and 56% for the
+      anchor).
+    - **Three loop passes with `FERN` zero-homogeneous anchoring
+      (`loops=2`, `loop_fern_anchor=True`, 34 executed layers) lose to
+      two passes with a doubled coda (`mix2`, 35 executed layers) at
+      matched compute and do not beat two passes at 26 layers.** With
+      `LOOM` and `hash_layers=1` held equal, `3p-fern` reached 3.4977
+      at update 1,540 and 3.1107 at 3,080 (early stop at update 3,328,
+      2.9714), trailing compute-matched `mix2-loom` (3.4475 and 3.0614)
+      by +0.0493 nats and even trailing 2-pass `deltaloop-loom` (3.4922
+      and 3.1063, 26L) by +0.0044 nats. **measured here**, one seed
+      (`195936478`). At 20 tokens per parameter and 60M body
+      parameters, spending extra compute on a third pass through an
+      8-layer shared core yields no loss gain over two passes, whereas
+      spending that compute on post-coda pass-1 decoding (`mix2`) wins
+      by ~0.05 nats.
+    - **Shift-Residual Parallel (`loop_srp=True`, *OmegaLoop* Eqs.
+      10-11, constant parallel decode latency) nearly matches
+      sequential `DeltaLoop` in loss and speed while dropping deep
+      exact-fact recall.** Compared head-to-head against matched
+      26-layer `deltaloop-loom` (same `LOOM` + `hash_layers=1`, no
+      `DeltaLoop`), `srp` ran 4.2% faster (9,109 s vs 9,507 s) with
+      11.7% less activation VRAM (643 vs 728 KiB/tok), finished within
+      one inter-seed spread in validation loss (2.3777 vs 2.3704,
+      +0.0073 nats), held fixed depot within +0.0009 bpb (1.3721 vs
+      1.3712) and held-out within +0.0026 bpb (0.9906 vs 0.9880), and
+      beat `deltaloop-loom` on `said_once_recall` (3.8 vs 3.0 of 12)
+      and `contradiction` (3.3 vs 3.0 of 12), but dropped on
+      `distant_fact` (9.8 vs 10.7 of 12; level 12 fell from 81% to 22%)
+      and `copying` (3.2 vs 3.9 of 10), with 0 collapsed heads.
+      **measured here**, one seed (`195936478`). Mechanism,
+      **hypothesis**: removing same-position `DeltaLoop` write control
+      and shifting cross-loop state by one token (`t - 1`) eliminates
+      serial decode dependence at minimal perplexity cost, but weakens
+      same-position exact retrieval amplification over 512-1,024
+      distractor sentences.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -1873,29 +1939,63 @@ so it trained and its input did not vary.
   `hidden_keys` 4.5 ± 0.5 (45%, written 75%), `contradiction` 4.0 ± 0.2
   (68%), `said_once_recall` 4.3 ± 0.4 (52%), `language_fidelity`
   0.8 ± 0.1 (10%), and `copying` 5.6 ± 0.3 of 10.
+- Wave 4B clean ablations without `coda-last` or `CLR`
+  (`cobaye:256-26l-4k-c20-loopmoe-*`, `seed 195936478`, 1.21B tokens,
+  9,232 updates, A100-80GB-SXM, `WPT_DRAFTER=0`, `WPT_REPEAT=0`, commit
+  `2234e9cce5`, 0 collapsed heads across all completed runs):
+  `deltaloop-loom` (26L, `loop_own_router=True`, `hash_layers=1`)
+  reached val loss 3.4922 at 1,540, 3.1063 at 3,080, 2.8952 at 4,618,
+  2.7646 at 6,156, 2.5041 at 7,694, and final 2.3704 at 9,232 in
+  9,507 s (220.0 min with full eval), with held-out 0.9880 ± 0.0199 bpb
+  (2.3333 nats/token), fixed depot 1.3712 ± 0.0322 bpb, fixed written
+  1.6709 ± 0.0157 bpb, `distant_fact` 10.7 ± 0.2 (92%, 81% at level 12,
+  written 88%), `said_once_recall` 3.0 ± 0.4 (44%), `hidden_keys`
+  2.8 ± 0.4 (38%, written 56%), `contradiction` 3.0 ± 0.2 (57%),
+  `language_fidelity` 1.1 ± 0.1 (10%), and `copying` 3.9 ± 0.2 of 10.
+  `mix2-loom` (35L, `loop_mixture=2`, `loop_mixture_coda="each"`,
+  `loop_own_router=True`, `hash_layers=1`) reached val loss 3.4475 at
+  1,540, 3.0614 at 3,080, 2.8583 at 4,618, 2.7264 at 6,156, 2.4651 at
+  7,694, and final 2.3313 at 9,232 in 12,528 s (277.8 min with full
+  eval), with held-out 0.9708 ± 0.0197 bpb (2.2926 nats/token), fixed
+  depot 1.3337 ± 0.0325 bpb, fixed written 1.6490 ± 0.0155 bpb,
+  `said_once_recall` 6.0 ± 0.4 (63%, en 8.6), `distant_fact` 11.6 ± 0.1
+  (98%, 94% at level 12, written 94%), `contradiction` 4.1 ± 0.2 (64%),
+  `hidden_keys` 2.8 ± 0.4 (37%, written 69%), `language_fidelity`
+  0.7 ± 0.1 (9%), and `copying` 4.6 ± 0.2 of 10. `3p-fern` (34L,
+  `loops=2`, `loop_fern_anchor=True`, `loop_own_router=True`,
+  `hash_layers=1`) reached val loss 3.4977 at 1,540 (2,060 s), 3.1107
+  at 3,080 (3,935 s), and 2.9714 at 3,328 before graceful early stop.
+  `srp` (26L, `loop_srp=True`, `delta_loop=0`, `loop_own_router=True`,
+  `hash_layers=1`) reached val loss 3.4897 at 1,540, 3.1110 at 3,080,
+  2.9049 at 4,618, 2.7702 at 6,156, 2.5115 at 7,694, and final 2.3777
+  at 9,232 in 9,109 s (643 KiB/tok activation VRAM), with held-out
+  0.9906 ± 0.0201 bpb (2.3394 nats/token), fixed depot 1.3721 ± 0.0325
+  bpb, fixed written 1.6758 ± 0.0155 bpb, `said_once_recall` 3.8 ± 0.4
+  (49%), `distant_fact` 9.8 ± 0.2 (86%, 22% at level 12, written 94%),
+  `hidden_keys` 2.6 ± 0.4 (36%, written 25%), `contradiction`
+  3.3 ± 0.2 (63%), `language_fidelity` 1.1 ± 0.1 (11%), and `copying`
+  3.2 ± 0.2 of 10.
 
 ## Open
 
-- **Wave-4B loop ablations after settling `coda-last` and `CLR` on
-  `loopmoe-deltaloop`.** Wave 4A settled that exiting pass 1 before the
-  9-layer coda (`loop_mixture_coda="last"` with either probability
-  mixing or `loop_losses=[0.5, 0.5]`) degrades loss by +0.0246 to
-  +0.0614 nats against pure `DeltaLoop`, and that outer `loop_clr`
-  degrades loss by +0.0165 nats on top of `Attention Residuals`. The
-  remaining open Wave-4 hypotheses should therefore be tested without
-  `loop_mixture_coda="last"` or `loop_clr`: (1) `loop_own_router=True`
-  with `hash_layers=1` (per-pass LOOM MoE routing on all 8 looped
-  layers) on top of pure 26-layer `DeltaLoop` (testing whether LOOM
-  closes the -0.009 nat gap to the 26-layer anchor at 26 executed
-  layers and -30% wall time) and/or on top of 35-layer `mix2` (testing
-  whether LOOM pushes the reigning 2.3134 champion lower at zero extra
-  FLOPs); (2) 3-pass `DeltaLoop` with `loop_fern_anchor=True` and
-  `loop_own_router=True` without `coda-last` (34 executed layers,
-  ~682 MFLOP/tok, iso-compute against 35-layer `mix2` at 717 MFLOP/tok);
-  (3) `loop_srp=True` without `coda-last` (measuring the quality cost
-  of constant-latency parallel loop decoding); (4) real decode latency
-  of the second vocabulary projection and multi-pass drafter context
-  (`mix_passes=True`) at `pocket` vocabulary 65,536.
+- **Remaining Wave-4 questions after settling `coda-last`, `CLR`,
+  `LOOM+hash_layers=1`, `3p-fern`, and `SRP`.** Across Waves 3 and 4,
+  35-layer `loopmoe-deltaloop-mix2` (`hash_layers=3`, single router per
+  layer, `loop_mixture=2`, `loop_mixture_coda="each"`, 2-seed mean
+  2.3134 vs 2.3506 anchor) remains the overall champion. Three sharp
+  questions stay open: (1) separating `hash_layers=3` from
+  `loop_own_router=True` (`mix2` with `loop_own_router=True` and
+  `hash_layers=3` kept on layers 1-3, testing whether keeping
+  deterministic hash lookup on layers 2-3 recovers `mix2`'s 2.313 loss
+  while keeping `LOOM`'s record `said_once_recall` 6.0 / `distant_fact`
+  L12 94%); (2) `loop_srp=True` with `hash_layers=3` and single router
+  (and/or combined with `loop_mixture=2` coda-each) to test whether a
+  constant-latency parallel loop can match `DeltaLoop` pur (`2.356`) or
+  `mix2` (`2.313`) without the `+0.014` nat `LOOM+hash_layers=1`
+  penalty; (3) measuring real decode latency of `mix2`'s second
+  vocabulary projection and multi-pass drafter (`mix_passes=True`) at
+  `pocket` vocabulary 65,536, plus an iso-wall-time 26L `DeltaLoop`
+  control (more tokens in 3 h 59) against the 26L anchor.
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and
