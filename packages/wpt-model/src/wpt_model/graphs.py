@@ -90,7 +90,9 @@ class WindowGraphs:
             experts = layer.experts
             if not experts.hashed:
                 held[experts] = experts.histogram
-                self.counts[experts] = torch.zeros(experts.n, BINS, dtype=torch.long, device=inputs[0].device)
+                shape = ((len(experts.routers), experts.groups * experts.slots, BINS)
+                         if experts.own_router else (experts.groups * experts.slots, BINS))
+                self.counts[experts] = torch.zeros(shape, dtype=torch.long, device=inputs[0].device)
                 experts.histogram = self.counts[experts]
         # the parameters' gradient nodes last ran on the default stream, and the recording runs on its own
         torch.autograd.graph.set_override_stale_capture_stream(True)

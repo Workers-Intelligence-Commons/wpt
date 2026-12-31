@@ -132,12 +132,22 @@ def test_loop_own_router_independent_routers_balancing_and_routes():
     for p in model.layers[1].experts.routers.parameters():
         assert p.grad is not None and p.grad.abs().sum() > 0
 
-    # Quantile Balancing updates each pass's bias independently
-    assert all(h is not None for h in model.layers[1].experts.histograms)
+    # Quantile Balancing updates each pass's bias independently via the unified histogram tensor
+    hist = model.layers[1].experts.histogram
+    assert hist is not None and hist.shape[:2] == (3, 4)
+    assert all(hist[p].sum().item() > 0 for p in range(3))
     model.after_update(lambda t, op: t)
-    assert all(h is None for h in model.layers[1].experts.histograms)
+    assert model.layers[1].experts.histogram is None
     assert model.layers[1].experts.bias.shape == (3, 4)
     assert not torch.allclose(model.layers[1].experts.bias[0], model.layers[1].experts.bias[1])
+
+    # Unrun passes keep their bias unchanged when balancing
+    saved_bias = model.layers[1].experts.bias.clone()
+    model.layers[1].experts.histogram = torch.zeros_like(hist)
+    model.layers[1].experts.histogram[0] = hist[0]
+    model.after_update(lambda t, op: t)
+    assert torch.equal(model.layers[1].experts.bias[1], saved_bias[1])
+    assert torch.equal(model.layers[1].experts.bias[2], saved_bias[2])
 
     # Routes record & replay work per pass
     model.eval()

@@ -867,6 +867,68 @@ question; training on this task jumps from chance to exact.
     `loop_mixture_coda="last"` (pass-1 supervision without probability
     ensembling), and measuring decode latency at `pocket` vocabulary
     65,536 settle these confounds.
+  - **Palier 4A iso-compute 26-layer ablations on pure 8-layer
+    `DeltaLoop` (60M body, 20 tokens per parameter, `seed 195936478`,
+    26 executed layers / 555.3 MFLOP/tok): exiting pass 1 before a
+    long unshared coda hurts language modeling, and outer `CLR`
+    double-counts `Attention Residuals`.**
+    - **Skipping the 9-layer coda on pass 1 (`loop_mixture_coda="last"`)
+      loses both to `mix2` with coda on each pass and to plain
+      `DeltaLoop`.** With `1 + 8x2 + 9` (the 9-layer coda holds all
+      three second-half exact+sparse attention groups), projecting pass
+      1 straight from layer 9 into the shared `final_norm + head`
+      beside pass 2's post-coda layer-18 output degrades validation
+      loss by +0.0675 nats against 35-layer `mix2` (2.3807 vs 2.3132),
+      by +0.0339 nats against the 26-layer Gated DeltaNet + TTT anchor
+      (2.3468), and by +0.0246 nats against plain 26-layer `DeltaLoop`
+      with no mixture at all (2.3561), and raises held-out (0.9912 vs
+      0.9628 bpb), fixed depot (1.3601 vs 1.3276), and fixed written
+      (1.6713 vs 1.6364), while running in 2 h 46 (~30% faster than the
+      anchor). **measured here**, one seed (`195936478`). Mechanism,
+      **hypothesis**: forcing the shared vocabulary head to decode both
+      mid-network pre-coda features and post-coda features creates a
+      representation-space mismatch that hurts both passes; this also
+      settles the Wave-3 confound by showing that `mix2`'s -0.0461 nat
+      gain over pure `DeltaLoop` came from executing the 9-layer coda
+      on both passes (35 executed layers, 717.0 MFLOP/tok) and
+      ensembling two full post-coda predictions, not from free
+      mid-network pass-1 ensembling. Unexpectedly, `mix2-coda-last`
+      still matched 35-layer `mix2` on `distant_fact` (11.6 of 12, 84%
+      at level 12) and `contradiction` (4.1 of 12), and jumped to a new
+      high on `hidden_keys` (4.8 ± 0.5 of 17, 69% written, vs 3.20 for
+      35-layer `mix2` and 2.60 for the anchor), replicated by
+      `mix2-clr` (4.5 ± 0.5 of 17, 75% written), suggesting that
+      direct pass-1 vocabulary pressure sharpens early associative key
+      readout even while harming next-token calibration.
+    - **Direct cross-entropy on pass 1 before the coda
+      (`loop_losses=[0.5, 0.5]`, `loop_mixture_coda="last"`) hurts more
+      than twice as much as probability mixing.** At updates 1,540 and
+      3,080, pass-1 direct supervision trailed pure `DeltaLoop` by
+      +0.0457 and +0.0614 nats (3.5336 and 3.1596 vs 3.4879 and 3.0982)
+      and trailed `mix2-coda-last` by +0.0447 and +0.0514 nats before
+      early stop at update 3,080. **measured here**, one seed
+      (`195936478`). Mechanism, **proved** from the loss form:
+      `log(0.5*p1 + 0.5*p2)` can ignore a weak pre-coda pass-1 token
+      whenever pass 2 is confident, whereas `0.5*CE(p1) + 0.5*CE(p2)`
+      penalizes every token on pass 1 unconditionally and pulls the
+      shared core away from pass-2 representation quality.
+    - **Outer pre-norm Cross-Loop Residual (`loop_clr`, *OmegaLoop*
+      Eqs. 3-4) hurts when `Attention Residuals` (`loop_own_mix=True`)
+      is already present.** Added on top of `mix2-coda-last` at 2
+      passes with fused Triton kernels (+0.6% wall time, 10,006 s vs
+      9,944 s, 0 collapsed heads), `loop_clr=True` trailed
+      `mix2-coda-last` at every stage (+0.0107 at 1,540, +0.0133 at
+      3,080, +0.0135 at 4,618, +0.0165 at 6,156, +0.0181 at 7,694) and
+      finished +0.0165 nats worse in validation loss (2.3972 vs
+      2.3807), +0.0066 bpb held-out (0.9978 vs 0.9912), +0.0084 fixed
+      depot (1.3685 vs 1.3601), and +0.0100 fixed written (1.6813 vs
+      1.6713), while raising `copying` from 4.2 to 5.6 of 10.
+      **measured here**, one seed (`195936478`). Mechanism,
+      **hypothesis**: `Attention Residuals` already learns per-pass
+      softmax reads over every earlier block output, so wrapping the
+      looped core in a second outer `s + F(RMSNorm(s))` skip
+      double-counts the identity path and interferes with `DeltaLoop`'s
+      write control.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -1785,30 +1847,55 @@ so it trained and its input did not vary.
   level 12, written 94%), `said_once_recall` 5.0 ± 0.4 (56%),
   `contradiction` 3.8 ± 0.2 (53%), `hidden_keys` 3.4 ± 0.4 (40%,
   written 56%), and `language_fidelity` 0.9 ± 0.1 (11%).
+- Wave 4A iso-compute 26-layer ablations (`cobaye:256-26l-4k-c20-loopmoe-deltaloop-*`,
+  18 stored layers, 26 executed layers, 555.3 MFLOP/tok, `seed 195936478`,
+  1.21B tokens, 9,232 updates, A100-80GB-SXM, `WPT_DRAFTER=0`,
+  `WPT_REPEAT=0`, commit `dae1f885ab`, 0 collapsed heads):
+  `mix2-coda-last` (`loop_mixture=2`, `loop_mixture_coda="last"`)
+  reached val loss 3.4889 at 1,540, 3.1082 at 3,080, 2.9032 at 4,618,
+  2.7687 at 6,156, 2.5120 at 7,694, and final 2.3807 at 9,232 in
+  9,944 s (214.3 min with full eval), with held-out 0.9912 ± 0.0201 bpb
+  (2.3408 ± 0.0322 nats/token), fixed depot 1.3601 ± 0.0326 bpb, fixed
+  written 1.6713 ± 0.0154 bpb, `distant_fact` 11.6 ± 0.1 (97%, 84% at
+  level 12, written 94%), `hidden_keys` 4.8 ± 0.5 (46%, written 69%),
+  `contradiction` 4.1 ± 0.2 (65%), `said_once_recall` 4.4 ± 0.4 (52%),
+  `language_fidelity` 0.9 ± 0.1 (10%), and `copying` 4.2 ± 0.3 of 10.
+  `losses-coda-last` (`loop_losses=[0.5, 0.5]`, `loop_mixture_coda="last"`)
+  reached val loss 3.5336 at 1,540 (pass 1 3.5839, pass 2 3.5336,
+  1,983 s) and 3.1596 at 3,080 (pass 1 3.2235, pass 2 3.1596, 3,870 s)
+  before graceful early stop at update 3,163. `mix2-clr` (`loop_clr=True`
+  on `mix2-coda-last`) reached val loss 3.4996 at 1,540, 3.1215 at
+  3,080, 2.9167 at 4,618, 2.7852 at 6,156, 2.5301 at 7,694, and final
+  2.3972 at 9,232 in 10,006 s (211.1 min with full eval), with held-out
+  0.9978 ± 0.0203 bpb (2.3566 ± 0.0322 nats/token), fixed depot
+  1.3685 ± 0.0325 bpb, fixed written 1.6813 ± 0.0156 bpb,
+  `distant_fact` 11.3 ± 0.2 (96%, 91% at level 12, written 88%),
+  `hidden_keys` 4.5 ± 0.5 (45%, written 75%), `contradiction` 4.0 ± 0.2
+  (68%), `said_once_recall` 4.3 ± 0.4 (52%), `language_fidelity`
+  0.8 ± 0.1 (10%), and `copying` 5.6 ± 0.3 of 10.
 
 ## Open
 
-- **Mechanism, coda-compute control, and Wave-4 loop ablations on
-  `loopmoe-deltaloop`.** Confirmed across two seeds (`195936478` and
-  `1`), `loop_mixture=2` on the pure 8-layer `DeltaLoop` core beat the
-  26-layer Gated DeltaNet + TTT anchor by -0.0372 nats in mean
-  validation loss (2.3134 vs 2.3506) and won on every bits-per-byte
-  and recall probe while training 8% to 13% faster, but ran the 9-layer
-  coda twice (35 layer applications and 717.0 MFLOP/tok instead of 26
-  and 555.3 MFLOP/tok). Seven controlled Wave-4 orders in `cobaye.json`
-  separate the remaining effects: (1) `loop_mixture_coda="last"` (true
-  26-layer iso-compute `mix2`), (2) `loop_losses=[0.5, 0.5]` with
-  `loop_mixture_coda="last"` (pass-1 supervision alone without
-  probability ensembling), (3) `loop_own_router=True` with
-  `hash_layers=1` (per-pass LOOM MoE routing on all 8 looped layers),
-  (4) `loop_clr=True` (OmegaLoop pre-norm cross-loop residual) alone
-  and combined with `loop_own_router=True`, (5) 3-pass `DeltaLoop` with
-  `loop_fern_anchor=True` (testing whether zero-homogeneous anchoring
-  makes $K=3$ beat $K=2$ at 34 layer applications / 707.1 MFLOP/tok),
-  (6) `loop_srp=True` (constant-latency parallel decoding without
-  `DeltaLoop`), plus measuring real decode latency of the second head
-  projection and multi-pass drafter context (`mix_passes=True`) at
-  `pocket` vocabulary 65,536.
+- **Wave-4B loop ablations after settling `coda-last` and `CLR` on
+  `loopmoe-deltaloop`.** Wave 4A settled that exiting pass 1 before the
+  9-layer coda (`loop_mixture_coda="last"` with either probability
+  mixing or `loop_losses=[0.5, 0.5]`) degrades loss by +0.0246 to
+  +0.0614 nats against pure `DeltaLoop`, and that outer `loop_clr`
+  degrades loss by +0.0165 nats on top of `Attention Residuals`. The
+  remaining open Wave-4 hypotheses should therefore be tested without
+  `loop_mixture_coda="last"` or `loop_clr`: (1) `loop_own_router=True`
+  with `hash_layers=1` (per-pass LOOM MoE routing on all 8 looped
+  layers) on top of pure 26-layer `DeltaLoop` (testing whether LOOM
+  closes the -0.009 nat gap to the 26-layer anchor at 26 executed
+  layers and -30% wall time) and/or on top of 35-layer `mix2` (testing
+  whether LOOM pushes the reigning 2.3134 champion lower at zero extra
+  FLOPs); (2) 3-pass `DeltaLoop` with `loop_fern_anchor=True` and
+  `loop_own_router=True` without `coda-last` (34 executed layers,
+  ~682 MFLOP/tok, iso-compute against 35-layer `mix2` at 717 MFLOP/tok);
+  (3) `loop_srp=True` without `coda-last` (measuring the quality cost
+  of constant-latency parallel loop decoding); (4) real decode latency
+  of the second vocabulary projection and multi-pass drafter context
+  (`mix_passes=True`) at `pocket` vocabulary 65,536.
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and

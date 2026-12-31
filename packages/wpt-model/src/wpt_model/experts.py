@@ -222,12 +222,11 @@ class Experts(nn.Module):
                 with drawn_as("router"):
                     self.routers = nn.ModuleList(nn.Linear(D, G * self.slots, bias=False) for _ in range(P))
                 self.register_buffer("bias", torch.zeros(P, G * self.slots))  # per-pass Quantile Balancing's b
-                self.histograms = [None] * P  # per-pass counts so far; not a buffer
             else:
                 with drawn_as("router"):
                     self.router = nn.Linear(D, G * self.slots, bias=False)
                 self.register_buffer("bias", torch.zeros(G * self.slots))  # Quantile Balancing's b; saved, frozen for inference
-                self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
+            self.histogram = None  # this step's counts so far; not a buffer, which DDP would overwrite
         # with context_routing, the router reads its input less the token's normalized embedding, scaled per
         # dimension: what the context added, so that the choice is not the token's alone
         self.token_norm = nn.RMSNorm(D, eps=EPS) if config.context_routing and not hashed else None
@@ -292,9 +291,10 @@ class Experts(nn.Module):
         (k+1)-th largest biased score. s, bias: (rows, per), a row per
         token's slice; start: each row's group's first expert."""
         if self.own_router:
-            if self.histograms[loop] is None:
-                self.histograms[loop] = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
-            hist = self.histograms[loop]
+            if self.histogram is None:
+                self.histogram = torch.zeros(len(self.routers), self.groups * self.slots, BINS,
+                                             dtype=torch.long, device=s.device)
+            hist = self.histogram[loop]
         else:
             if self.histogram is None:
                 self.histogram = torch.zeros(self.groups * self.slots, BINS, dtype=torch.long, device=s.device)
@@ -317,13 +317,15 @@ class Experts(nn.Module):
     def _apply_balance(self, hist, bias_row, reduce):
         counts = reduce(hist, "sum").double()
         below = counts.cumsum(-1)
-        target = (1 - self.k / self.slots) * below[:, -1:]
+        total = below[:, -1:]
+        target = (1 - self.k / self.slots) * total
         index = (below < target).sum(-1, keepdim=True).clamp(max=BINS - 1)
         before = torch.where(index > 0, below.gather(1, (index - 1).clamp(min=0)), 0.0)
         inside = (target - before) / counts.gather(1, index).clamp(min=1)
         quantile = -bias_row + (-WINDOW + (index + inside.clamp(0, 1)) * (2 * WINDOW / BINS)).squeeze(1)
         bias = -quantile.view(self.groups, self.slots)
-        bias_row.copy_((bias - bias.mean(1, keepdim=True)).view(-1))
+        updated = (bias - bias.mean(1, keepdim=True)).view(-1)
+        bias_row.copy_(torch.where(total.squeeze(1) > 0, updated, bias_row))
 
     @torch.no_grad()
     def balance(self, reduce):
@@ -333,18 +335,14 @@ class Experts(nn.Module):
         mean 0. They route
         the next step."""
         self._balance_depth(reduce)
-        if self.hashed:
-            return
-        if self.own_router:
-            for p, hist in enumerate(self.histograms):
-                if hist is not None:
-                    self.histograms[p] = None
-                    self._apply_balance(hist, self.bias[p], reduce)
-            return
-        if self.histogram is None:
+        if self.hashed or self.histogram is None:
             return
         hist = self.histogram
         self.histogram = None
+        if self.own_router:
+            for p in range(len(self.routers)):
+                self._apply_balance(hist[p], self.bias[p], reduce)
+            return
         self._apply_balance(hist, self.bias, reduce)
 
     @torch.no_grad()
@@ -362,10 +360,7 @@ class Experts(nn.Module):
 
     def drop(self):
         """Forgets the step's statistics without balancing."""
-        if self.own_router:
-            self.histograms = [None] * len(self.routers)
-        else:
-            self.histogram = None
+        self.histogram = None
         self.passing = None
 
     def _passes(self, flat, collect):

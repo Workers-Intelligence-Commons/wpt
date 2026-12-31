@@ -366,3 +366,22 @@ def test_the_frames_are_found_past_a_weak_proxy_whose_object_is_gone():
     del target
     memory._frames()  # raised ReferenceError on the dead proxy
     del proxy
+
+
+def test_a_whole_probe_leaves_loop_own_router_histograms_untouched():
+    torch.manual_seed(0)
+    model = WPT(ModelConfig(**TINY, loops=1, loop_from=1, loop_layers=2, loop_own_router=True, hash_layers=1))
+    model.train()
+
+    class Nothing:
+        def allocated(self):
+            return 0
+
+        def start(self):
+            pass
+
+        def peak(self):
+            return 0
+
+    assert memory.probe(model, 32, Nothing(), torch.Generator().manual_seed(0), False, windows=2, whole=True) == 0
+    assert all(layer.experts.histogram is None for layer in model.every_layer() if not layer.experts.hashed)
