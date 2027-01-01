@@ -1119,6 +1119,32 @@ question; training on this task jumps from chance to exact.
     `Attention Residuals` (which already bound norms via non-negative
     weights, yet cannot express signed per-layer subtraction) is not
     measured in the paper.
+    - **Signed learned `Loop Connections` (`loop_connection=True`, 8
+      FP32 scalars initialized at `0`) on 35-layer `mix2` (`mix2-ltlc`,
+      60M body, 20 tokens per parameter, `seed 195936478`, commit
+      `ec5ad23362`).** At 2 passes on top of WPT's Block Attention
+      Residuals and `DeltaLoop`, `mix2-ltlc` matched `mix2 s0` to the
+      fourth decimal place in validation loss (2.3132 vs 2.3132;
+      held-out 0.9626 vs 0.9631 bpb) for +3.2% training time (12,874 s,
+      0 collapsed heads), while improving `fixed_depot` (1.3213 vs
+      1.3284 bpb) and `fixed_written` (1.6327 vs 1.6370 bpb), setting
+      a new `distant_fact` record (11.8 ± 0.1 of 12, 94% at level 12,
+      100% written vs 11.55 / 82.5% / 94% for `mix2`), tying the
+      `said_once_recall` record (6.0 ± 0.4 of 12 vs 5.05 for `mix2`),
+      and preserving `hidden_keys` (3.3 of 17 vs 3.20), with a dip in
+      `copying` (4.2 vs ~5.0) and `dead_share` unchanged (5.8-34.6%).
+      Reading `loop_connection.alpha` from the saved weights showed
+      `[+0.1295, -0.0776, +0.0029, +0.0158, +0.0666, +0.0151, +0.0367,
+      +0.0076]` across looped layers 2-9: unlike vanilla pre-norm LT
+      where 68/70 coefficients converge to `-1` to cancel additive norm
+      growth, none approached `-1` under WPT's Attention Residuals
+      (7 of 8 stayed small positive, with the largest magnitudes near
+      loop entry and the exact-attention layer 5). **measured here**,
+      one seed (`195936478`). Doubt: with validation loss tied to
+      0.0000 nats and `|alpha| <= 0.13`, whether the `fixed_depot`,
+      `distant_fact`, and `said_once_recall` gains hold over run-to-run
+      spread requires a second seed before paying +3.2% training time
+      at 2 passes.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -2157,29 +2183,40 @@ so it trained and its input did not vary.
   44.70% -> 45.31%); hidden-state RMS 10.3-13.1 vs 13.0-31.4; separate
   $T=3$ 6B-token trial beats $1/T$ residual scaling by 1.19% perplexity
   (-0.0120 NLL); overhead +1.29-1.39% latency and +0.014-0.031 GiB.
+- Wave 6A signed learned `Loop Connections` on 35-layer `mix2`
+  (`cobaye:256-26l-4k-c20-loopmoe-deltaloop-mix2-ltlc`, `seed
+  195936478`, 1.21B tokens, 9,232 updates, A100-80GB-SXM,
+  `WPT_DRAFTER=0`, `WPT_REPEAT=0`, commit `ec5ad23362`, 0 collapsed
+  heads): val loss 3.4484 at 1,540, 3.0636 at 3,080, 2.8518 at 4,618,
+  2.7086 at 6,156, 2.4469 at 7,694, final 2.3132 at 9,232 in 12,874 s
+  (264 min total), held-out 0.9626 ± 0.0196 bpb (2.2733 nats/token),
+  fixed depot 1.3213 ± 0.0323 bpb, fixed written 1.6327 ± 0.0152 bpb,
+  `distant_fact` 11.8 ± 0.1 of 12 (98%, 94% at level 12, 100% written),
+  `said_once_recall` 6.0 ± 0.4 of 12 (62%, fr 4.6, en 7.3, margin
+  +0.60), `hidden_keys` 3.3 ± 0.5 of 17 (40%, 44% written),
+  `contradiction` 3.8 ± 0.2 of 12 (57%), `language_fidelity` 0.8 ± 0.1
+  of 14, `copying` 4.2 ± 0.3 of 10 (128: 44%, 256: 12%), `dead_share`
+  0.0577-0.3462 on routed layers 4-18, and saved FP32
+  `loop_connection.alpha` = `[+0.1295, -0.0776, +0.0029, +0.0158,
+  +0.0666, +0.0151, +0.0367, +0.0076]`.
 
 ## Open
 
-- **Remaining post-Wave-5 questions (after 5 waves, with 35L `mix2`
-  at 2.3134 mean still champion and `mix2-loom-h3` at 2.3196
-  co-champion on recall).** Wave 5 settled that pure global exact
-  attention inside the loop (`mix2-exactcore`), expanding the looped
-  core from 8 to 14 layers (`mix2-core14`), and 12 stored layers x 3
-  passes with 86 single-routed experts (`12l-3p-e86-mix3`) all trail
-  `mix2` in perplexity, while `12l-3p-e86-mix3` revealed a strong
-  `copying` jump (`6.6 / 10`) alongside 14-35% dead experts. Remaining
-  open checks: (1) **signed learned `Loop Connections` (`LT-LC`,
-  arXiv 2612.48093) on `mix2`**: adding one learned signed scalar
-  $\alpha_j^{(t)}$ initialized at `0` per looped layer (8 parameters
-  on `mix2`) to feed $\alpha_j^{(t)} f_j^{(t-1)}$ into layer $j$ on
-  pass $t+1$ before attention tests whether signed per-layer
-  subtraction or momentum adds capacity that WPT's non-negative
-  softmax `Attention Residuals` cannot represent (avoiding fixed
-  $\alpha = -1$, which assumes a plain additive residual stream); (2)
-  a second seed of `mix2-loom-h3` to confirm whether per-pass routing
-  on layers 4-9 reliably trades ~0.006 nats for +0.7 to +1.0 on
-  `said_once_recall`, +11.5 pts on `distant_fact` L12, and 8x fewer
-  dead experts; (3) whether pairing per-pass routers (`LOOM`) or
+- **Remaining post-Wave-6A questions (with 35L `mix2` at 2.3134 mean
+  still overall champion, `mix2-ltlc` tied at 2.3132 with recall
+  records on 1 seed, and `mix2-loom-h3` at 2.3196 co-champion on recall
+  and expert health).** Wave 6A showed that on WPT's Attention
+  Residuals at 2 passes, learned `Loop Connections` do not enter the
+  `-1` erasure regime (7/8 small positive, max `|alpha| = 0.13`) and
+  tie `mix2` on validation loss while lifting `fixed_depot`,
+  `distant_fact`, and `said_once_recall` on one seed. Remaining open
+  checks: (1) a second seed of `mix2-loom-h3` (`6B`, already ordered)
+  to confirm whether per-pass routing on layers 4-9 reliably trades
+  ~0.006 nats for +0.7 to +1.0 on `said_once_recall`, +11.5 pts on
+  `distant_fact` L12, and 8x fewer dead experts; (2) a second seed of
+  `mix2-ltlc` (or testing `LT-LC` at `P >= 4` passes) to separate real
+  recall/bpb gains from 1-seed spread before paying +3.2% train time
+  at 2 passes; (3) whether pairing per-pass routers (`LOOM`) or
   `null_experts` with higher `E` at 100+ tokens per parameter prevents
   the 14-35% expert death seen in `12l-3p-e86-mix3`; (4) measuring
   real decode latency of `mix2`'s second vocabulary projection, 8
