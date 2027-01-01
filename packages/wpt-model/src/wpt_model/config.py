@@ -24,7 +24,7 @@ LOOP_RULES = {"loop_decay": None, "decay_last_pass": False, "loop_losses": None,
               "loop_halt_prior": 0.3, "loop_schedule": None, "loop_groups": 1, "loop_lora": 0, "delta_loop": 0,
               "loop_tbptt": 0, "loop_last_kv": False, "loop_transition": "none", "loop_mixture": 0,
               "loop_mixture_coda": "each", "loop_own_router": False, "loop_clr": False,
-              "loop_fern_anchor": False, "loop_srp": False}
+              "loop_fern_anchor": False, "loop_srp": False, "loop_connection": False}
 # how weights, multipliers and rates scale with width and depth (transfer.py), each with its value when it is off
 TRANSFER = {"parametrization": "standard", "base_width": 256, "base_depth": 11, "table_rate_exponent": 0.0,
             "depth_scale": "none"}
@@ -219,6 +219,9 @@ class ModelConfig:
                                     # x0 + sg(RMS(x0)) * W_h(h_prev / RMS(h_prev)) with detached RMS(x0)
     loop_srp: bool = False  # OmegaLoop Shift-Residual Parallel (arXiv 2612.35519, Eqs. 10-11): core pass k reads
                             # N_in(unit_rms(h_in_t) + [k>1,t>0] unit_rms(s_{t-1}^(k-1))) with same-position residual
+    loop_connection: bool = False  # Loop Connections (LT-LC, arXiv 2612.48093, Eq. 9): each looped layer caches its
+                                   # full residual update f_j from pass t and adds learned signed alpha_j^(t) * f_j
+                                   # to its input on pass t + 1 before attention (initialized at 0)
     sentinels: int = 0  # rows the embedding reads beyond the vocabulary, ids vocab_size to vocab_size + sentinels
                         # - 1, which no score predicts: the sentinels of denoised windows (text-windows'
                         # denoising); 0: none, the embedding is the vocabulary's alone
@@ -830,6 +833,17 @@ class ModelConfig:
             if self.loop_reads > 0:
                 problems.append("loop_srp shifts cross-loop states by one token, incompatible with loop_reads: "
                                 "leave one out")
+        if type(self.loop_connection) is not bool:
+            problems.append("loop_connection must be true or false")
+        elif self.loop_connection:
+            if self.loop_kv:
+                problems.append("loop_connection reuses each layer's previous-pass update, incompatible with "
+                                "loop_kv: leave one out")
+            if self.loop_srp:
+                problems.append("loop_connection reuses same-position previous-pass updates, incompatible with "
+                                "loop_srp: leave one out")
+            if self.loop_groups > 1:
+                problems.append("loop_connection applies to one shared loop core: leave loop_groups at 1")
         return problems
 
     def _halt_problems(self):

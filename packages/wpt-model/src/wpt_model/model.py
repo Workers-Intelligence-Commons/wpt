@@ -230,7 +230,7 @@ from .loglinear import LogLinearDeltaNet
 from .key_memory import KeyMemory
 from .latent import Router, Stepped, Thoughts, exits, mixture
 from .loop_halt import Pondering, penalty
-from .loop_ops import CrossLoopResidual, FernAnchor, ShiftResidualParallel
+from .loop_ops import CrossLoopResidual, FernAnchor, LoopConnection, ShiftResidualParallel
 from .loop_reads import LoopGate, LoopRead, Passes, Reader, anchored, draw, joined, scheduled
 from .spelling import Spelled, Spelling
 from .experts import SHARED_EXPERTS, ExpertPool, Experts, Routes
@@ -285,6 +285,7 @@ _PART_OF = ((("mtp",), MULTI_TOKEN_PREDICTION), (("future",), MULTI_TOKEN_PREDIC
             (("pass_residuals",), RESIDUALS), (("group_residuals",), RESIDUALS), (("loop_gates",), RESIDUALS),
             (("loop_readers",), RESIDUALS), (("loop_reads",), RESIDUALS), (("loop_transitions",), RESIDUALS),
             (("loop_clr",), RESIDUALS), (("loop_fern",), RESIDUALS), (("loop_srp",), RESIDUALS),
+            (("loop_connection",), RESIDUALS),
             (("branch_residuals",), RESIDUALS), (("fusion",), RESIDUALS), (("feedback",), FEEDBACK))
 
 
@@ -821,6 +822,10 @@ class WPT(nn.Module):
         if config.loop_srp:  # OmegaLoop Shift-Residual Parallel: shared input RMSNorm + Tail(1)
             with drawn_as("loop-srp"):
                 self.loop_srp = ShiftResidualParallel(config.d_model, config.most_passes)
+        self.loop_connection = None
+        if config.loop_connection:  # Loop Connections (LT-LC): learned signed per-layer scalar alpha_j^(t)
+            with drawn_as("loop-connection"):
+                self.loop_connection = LoopConnection(K, config.most_passes)
         if config.loop_draw is not None or config.loop_schedule is not None:  # training's updates so far, whose
             # number gives each one's passes
             self.register_buffer("loop_updates", torch.zeros((), dtype=torch.long))
@@ -1003,6 +1008,7 @@ class WPT(nn.Module):
                            or self.config.loop_transition != "none" or self.config.loop_mixture >= 2
                            or self.config.loop_mixture_coda != "each" or self.config.loop_own_router
                            or self.config.loop_clr or self.config.loop_fern_anchor or self.config.loop_srp
+                           or self.config.loop_connection
                            or self.config.feedback_mode != "single" or self.config.feedback_loss != "all"
                            or reads else WindowGraphs(self))
 
@@ -1603,6 +1609,7 @@ class WPT(nn.Module):
                 found[len(self.layers)] = hidden.float()
             return hidden, torch.cat([found[number] for number in features], -1) if features else None, None
         delta_cache = {} if self.config.delta_loop else None
+        lc_cache = {} if self.config.loop_connection else None
         s_prev = start if self.config.loop_transition == "local" else None
         clr_state = first if self.config.loop_clr else None
         clr_in = None
@@ -1615,6 +1622,7 @@ class WPT(nn.Module):
                 first, start = _detach_tree(first), _detach_tree(start)
                 given, made = _detach_tree(given), _detach_tree(made)
                 delta_cache = _detach_tree(delta_cache)
+                lc_cache = _detach_tree(lc_cache)
                 s_prev = _detach_tree(s_prev)
                 clr_state = _detach_tree(clr_state)
                 clr_in = None
@@ -1636,7 +1644,8 @@ class WPT(nn.Module):
                 tap(self, "pass_in", core_in)
                 out, found, bridge, handoff = self._pass(core_in, idx, canonical, embedding, record, replay, place, loop,
                                                          features if loop == last else (), given, handoff=made,
-                                                         delta_cache=delta_cache, **kept)
+                                                         delta_cache=delta_cache, lc_cache=lc_cache,
+                                                         record_lc=(lc_cache is not None and loop < last), **kept)
                 if self.config.loop_clr:
                     if loop < last and self.config.loop_transition == "none":
                         clr_state, clr_in = self.loop_clr.add_and_norm(clr_state, out)
@@ -1954,7 +1963,7 @@ class WPT(nn.Module):
 
     def _pass(self, first, idx, canonical, embedding, record, replay, sequence, loop, features, bridge=None,
               coda=False, memory=None, prelude=False, part=None, retained=None, passes=None, handoff=None,
-              delta_cache=None):
+              delta_cache=None, lc_cache=None, record_lc=False):
         """One pass through the layers the loop runs (every layer, without
         loop_layers), with prelude through the loop_from layers before them,
         or with coda through the layers after them, from its
@@ -2004,6 +2013,9 @@ class WPT(nn.Module):
                     found[number - 1] = h.float()
                 if passes is not None:
                     h = passes.read(j, h)
+                lc_shift = None
+                if lc_cache is not None and loop > 0 and number in lc_cache:
+                    h, lc_shift = self.loop_connection.apply(h, lc_cache[number], loop, place)
                 if number == self.config.first_half + 1 and not run:
                     bridge = h  # the first half's output, as Attention Residuals gives it to the second half
                 if self.config.value_residual and number == 1 and not run:  # its attention's values: one product
@@ -2035,7 +2047,9 @@ class WPT(nn.Module):
                     out, given = res
                 if given is not None and (not run or opening == 1.0):  # a partial second run keeps the first's
                     handoff = given
-                _join(sources, passes, j, h, out, how, run, opening)
+                attn_out = out
+                attn_join = (attn_out.float() + lc_shift.float()).to(attn_out.dtype) if lc_shift is not None else attn_out
+                _join(sources, passes, j, h, attn_join, how, run, opening)
                 h = sources.input(j + 1)
                 if passes is not None:
                     h = passes.read(j + 1, h)
@@ -2046,6 +2060,8 @@ class WPT(nn.Module):
                     out = feed(h, idx, embedding, sequence, collect=sequence.collect, record=record, replay=replay,
                                loop=loop)
                 _join(sources, passes, j + 1, h, out, how, run, opening)
+                if record_lc and (not run or opening == 1.0):
+                    lc_cache[number] = self.loop_connection.layer_delta(attn_out, out)
         return sources.end(), found, bridge, handoff
 
     @staticmethod

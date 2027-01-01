@@ -176,7 +176,8 @@
       "model.loop_own_router",
       "model.loop_clr",
       "model.loop_fern_anchor",
-      "model.loop_srp"
+      "model.loop_srp",
+      "model.loop_connection"
     ],
     "rows": [
       [
@@ -337,6 +338,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -503,6 +505,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -663,6 +666,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -829,6 +833,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -989,6 +994,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -1155,6 +1161,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -1315,6 +1322,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -1481,6 +1489,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -1641,6 +1650,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -1807,6 +1817,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -1967,6 +1978,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -2133,6 +2145,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -2293,6 +2306,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -2459,6 +2473,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -2619,6 +2634,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -2785,6 +2801,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -2945,6 +2962,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -3111,6 +3129,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -3271,6 +3290,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -3437,6 +3457,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -3597,6 +3618,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -3763,6 +3785,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -3923,6 +3946,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -4089,6 +4113,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -4249,6 +4274,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -4415,6 +4441,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -4575,6 +4602,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -4741,6 +4769,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -4901,6 +4930,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -5067,6 +5097,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -5227,6 +5258,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -5393,6 +5425,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -5553,6 +5586,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -5719,6 +5753,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -5879,6 +5914,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -6045,6 +6081,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -6205,6 +6242,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -6371,6 +6409,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -6531,6 +6570,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -6697,6 +6737,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -6857,6 +6898,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -7023,6 +7065,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -7171,6 +7214,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -7337,6 +7381,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -7497,6 +7542,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -7663,6 +7709,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -7823,6 +7870,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -7989,6 +8037,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -8149,6 +8198,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -8315,6 +8365,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -8475,6 +8526,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -8641,6 +8693,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -8801,6 +8854,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -8967,6 +9021,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -9127,6 +9182,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -9293,6 +9349,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -9453,6 +9510,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -9619,6 +9677,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -9779,6 +9838,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -9945,6 +10005,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -10105,6 +10166,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -10271,6 +10333,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -10431,6 +10494,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -10597,6 +10661,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -10757,6 +10822,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -10923,6 +10989,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -11083,6 +11150,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -11249,6 +11317,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -11409,6 +11478,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -11575,6 +11645,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -11735,6 +11806,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -11901,6 +11973,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -12061,6 +12134,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -12227,6 +12301,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -12387,6 +12462,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -12553,6 +12629,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -12713,6 +12790,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -12879,6 +12957,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -13039,6 +13118,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -13205,6 +13285,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -13365,6 +13446,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -13531,6 +13613,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -13691,6 +13774,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -13857,6 +13941,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -14017,6 +14102,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -14183,6 +14269,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -14343,6 +14430,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -14509,6 +14597,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -14669,6 +14758,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -14835,6 +14925,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -14995,6 +15086,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -15161,6 +15253,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -15321,6 +15414,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -15487,6 +15581,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -15647,6 +15742,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -15813,6 +15909,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -15973,6 +16070,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -16139,6 +16237,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -16299,6 +16398,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -16465,6 +16565,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -16625,6 +16726,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -16791,6 +16893,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -16951,6 +17054,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -17117,6 +17221,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -17277,6 +17382,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -17443,6 +17549,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -17603,6 +17710,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -17769,6 +17877,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -17932,6 +18041,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -18092,6 +18202,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -18260,6 +18371,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -18420,6 +18532,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -18586,6 +18699,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -18746,6 +18860,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -18914,6 +19029,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -19079,6 +19195,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -19239,6 +19356,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -19407,6 +19525,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -19569,6 +19688,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -19738,6 +19858,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -19900,6 +20021,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -20066,6 +20188,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -20229,6 +20352,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -20389,6 +20513,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -20557,6 +20682,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -20720,6 +20846,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -20880,6 +21007,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -21048,6 +21176,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -21210,6 +21339,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -21378,6 +21508,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -21540,6 +21671,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -21710,6 +21842,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -21872,6 +22005,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -22040,6 +22174,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -22205,6 +22340,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -22365,6 +22501,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -22533,6 +22670,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -22695,6 +22833,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -22863,6 +23002,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -23023,6 +23163,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -23189,6 +23330,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -23349,6 +23491,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -23515,6 +23658,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -23675,6 +23819,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -23841,6 +23986,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -24001,6 +24147,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -24167,6 +24314,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -24330,6 +24478,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -24490,6 +24639,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -24658,6 +24808,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -24820,6 +24971,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -24989,6 +25141,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -25149,6 +25302,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -25315,6 +25469,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -25475,6 +25630,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -25641,6 +25797,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -25804,6 +25961,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -25975,6 +26133,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -26135,6 +26294,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -26301,6 +26461,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -26461,6 +26622,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -26627,6 +26789,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -26787,6 +26950,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -26953,6 +27117,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -27113,6 +27278,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -27279,6 +27445,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -27439,6 +27606,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -27605,6 +27773,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -27765,6 +27934,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -27931,6 +28101,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -28091,6 +28262,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -28257,6 +28429,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -28417,6 +28590,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -28583,6 +28757,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -28743,6 +28918,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -28909,6 +29085,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -29069,6 +29246,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -29235,6 +29413,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -29395,6 +29574,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -29561,6 +29741,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -29721,6 +29902,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -29887,6 +30069,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -30050,6 +30233,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -30210,6 +30394,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -30379,6 +30564,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -30539,6 +30725,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -30705,6 +30892,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -30865,6 +31053,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -31031,6 +31220,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -31191,6 +31381,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -31357,6 +31548,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -31517,6 +31709,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -31683,6 +31876,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -31843,6 +32037,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -32009,6 +32204,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -32169,6 +32365,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -32335,6 +32532,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -32495,6 +32693,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -32662,6 +32861,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -32825,6 +33025,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -32985,6 +33186,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -33154,6 +33356,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -33314,6 +33517,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -33480,6 +33684,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -33640,6 +33845,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -33806,6 +34012,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -33966,6 +34173,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -34132,6 +34340,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -34292,6 +34501,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -34458,6 +34668,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -34618,6 +34829,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -34784,6 +34996,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -34944,6 +35157,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -35110,6 +35324,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -35270,6 +35485,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -35436,6 +35652,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -35596,6 +35813,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -35762,6 +35980,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -35922,6 +36141,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -36088,6 +36308,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -36248,6 +36469,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -36414,6 +36636,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -36574,6 +36797,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -36740,6 +36964,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -36900,6 +37125,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -37066,6 +37292,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -37229,6 +37456,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -37389,6 +37617,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -37557,6 +37786,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -37720,6 +37950,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -37880,6 +38111,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -38050,6 +38282,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -38210,6 +38443,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -38376,6 +38610,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -38548,6 +38783,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -38708,6 +38944,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -38874,6 +39111,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -39034,6 +39272,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -39200,6 +39439,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -39360,6 +39600,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -39528,6 +39769,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -39688,6 +39930,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -39857,6 +40100,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -39997,6 +40241,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -40169,6 +40414,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -40332,6 +40578,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -40492,6 +40739,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -40662,6 +40910,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -40829,6 +41078,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -40991,6 +41241,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -41163,6 +41414,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -41327,6 +41579,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -41495,6 +41748,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -41655,6 +41909,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -41822,6 +42077,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -41994,6 +42250,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -42163,6 +42420,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -42327,6 +42585,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -42498,6 +42757,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -42674,6 +42934,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -42838,6 +43099,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -43007,6 +43269,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -43183,6 +43446,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -43354,6 +43618,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -43516,6 +43781,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -43688,6 +43954,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -43852,6 +44119,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -44020,6 +44288,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -44180,6 +44449,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -44347,6 +44617,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -44519,6 +44790,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -44688,6 +44960,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -44852,6 +45125,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -45023,6 +45297,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -45199,6 +45474,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -45363,6 +45639,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -45532,6 +45809,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -45708,6 +45986,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -45879,6 +46158,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -46042,6 +46322,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -46202,6 +46483,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -46377,6 +46659,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -46546,6 +46829,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -46721,6 +47005,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -46893,6 +47178,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -47050,6 +47336,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -47213,6 +47500,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -47370,6 +47658,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -47533,6 +47822,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -47690,6 +47980,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -47853,6 +48144,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -48013,6 +48305,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -48170,6 +48463,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -48340,6 +48634,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -48507,6 +48802,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -48655,6 +48951,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -48809,6 +49106,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -48957,6 +49255,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -49111,6 +49410,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -49259,6 +49559,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -49413,6 +49714,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -49561,6 +49863,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -49715,6 +50018,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -49866,6 +50170,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -50014,6 +50319,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -50173,6 +50479,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -50344,6 +50651,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -50496,6 +50804,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -50654,6 +50963,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -50806,6 +51116,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -50964,6 +51275,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -51112,6 +51424,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -51266,6 +51579,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -51414,6 +51728,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -51577,6 +51892,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -51728,6 +52044,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -51876,6 +52193,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -52039,6 +52357,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -52190,6 +52509,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -52338,6 +52658,7 @@
         "golden",
         [],
         "last",
+        false,
         false,
         false,
         false,
@@ -52495,6 +52816,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -52646,6 +52968,7 @@
         false,
         true,
         false,
+        false,
         false
       ],
       [
@@ -52795,6 +53118,7 @@
         [],
         "each",
         true,
+        false,
         false,
         false,
         false
@@ -52948,6 +53272,7 @@
         true,
         false,
         false,
+        false,
         false
       ],
       [
@@ -53099,6 +53424,7 @@
         true,
         false,
         true,
+        false,
         false
       ],
       [
@@ -53250,7 +53576,8 @@
         true,
         false,
         false,
-        true
+        true,
+        false
       ],
       [
         "256-26l-4k-c20-loopmoe-deltaloop-mix2-loom-h3",
@@ -53399,6 +53726,7 @@
         [],
         "each",
         true,
+        false,
         false,
         false,
         false
@@ -53552,7 +53880,8 @@
         false,
         false,
         false,
-        true
+        true,
+        false
       ],
       [
         "256-26l-4k-c20-loopmoe-deltaloop-mix2-core14",
@@ -53700,6 +54029,7 @@
         "golden",
         [],
         "each",
+        false,
         false,
         false,
         false,
@@ -53854,6 +54184,7 @@
         false,
         false,
         false,
+        false,
         false
       ],
       [
@@ -54002,6 +54333,311 @@
         "golden",
         [],
         "each",
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        "256-26l-4k-c20-loopmoe-deltaloop-mix2-ltlc",
+        256,
+        2,
+        128,
+        128,
+        256,
+        605043820,
+        0.008,
+        131072,
+        0.95,
+        128,
+        2,
+        52,
+        1,
+        4,
+        36,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        4,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          }
+        ],
+        3,
+        1,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        2,
+        3,
+        false,
+        0.0,
+        false,
+        true,
+        true,
+        8,
+        1,
+        true,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        195936478,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        18,
+        "none",
+        8,
+        8,
+        32,
+        1,
+        0,
+        16,
+        0,
+        false,
+        [],
+        "none",
+        2,
+        "single",
+        "all",
+        "golden",
+        [],
+        "each",
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      [
+        "256-26l-4k-c20-loopmoe-deltaloop-mix2-loom-h3-seed1",
+        256,
+        2,
+        128,
+        128,
+        256,
+        605043820,
+        0.008,
+        131072,
+        0.95,
+        128,
+        2,
+        52,
+        1,
+        4,
+        36,
+        "steps",
+        0.0,
+        1.0,
+        0.1,
+        0.3,
+        0.1,
+        4,
+        [
+          {
+            "block_size": 128,
+            "share": 1
+          },
+          {
+            "block_size": 256,
+            "share": 1
+          },
+          {
+            "block_size": 512,
+            "share": 1
+          },
+          {
+            "block_size": 1024,
+            "share": 1
+          },
+          {
+            "block_size": 2048,
+            "share": 1
+          },
+          {
+            "block_size": 4096,
+            "share": 1
+          }
+        ],
+        3,
+        1,
+        false,
+        10,
+        false,
+        0.04,
+        0.95,
+        0,
+        false,
+        0.8,
+        0,
+        false,
+        1.0,
+        1,
+        1,
+        [],
+        50021,
+        0,
+        3,
+        1,
+        0,
+        false,
+        [],
+        0,
+        5.0,
+        "",
+        0,
+        [],
+        2,
+        3,
+        false,
+        0.0,
+        false,
+        true,
+        true,
+        8,
+        1,
+        true,
+        {
+          "sha256": "bc9f758318927f1b55144845ac3de72a7345ef51282121cf9d07e948a1189b0f",
+          "size": 16384
+        },
+        0,
+        false,
+        0,
+        0.3,
+        {},
+        0,
+        false,
+        0,
+        "complete",
+        1,
+        false,
+        "none",
+        0,
+        0,
+        0,
+        "plain",
+        1,
+        0,
+        0,
+        false,
+        0,
+        0.0,
+        [
+          1
+        ],
+        "keep",
+        [],
+        0,
+        0.0,
+        [],
+        "forward",
+        [],
+        4,
+        false,
+        [],
+        1,
+        18,
+        "none",
+        8,
+        8,
+        32,
+        1,
+        0,
+        16,
+        0,
+        false,
+        [],
+        "none",
+        2,
+        "single",
+        "all",
+        "golden",
+        [],
+        "each",
+        true,
         false,
         false,
         false,

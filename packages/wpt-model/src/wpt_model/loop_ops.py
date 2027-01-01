@@ -20,6 +20,13 @@
   r_t^(k) = F(s_hat_t^(k)), s_t^(k) = s_t^(k-1) + r_t^(k) (+D params).
   Carries one Tail(1) per pass transition so WHOLE, Carried, Split and
   generation Cache (extend, undo, select) all match identically.
+
+- LoopConnection (LT-LC, arXiv 2612.48093, Eq. 9):
+  Caches each looped layer's full residual update f_j(H) = attn_out + ffn_out
+  from pass t and adds alpha_j^(t) * f_j to layer j's input and residual
+  stream on pass t + 1 before attention, with one learned signed scalar
+  alpha_j^(t) initialized at 0 per looped layer and pass transition
+  (+(most_passes - 1) * looped_layers params, 1D AdamW vector).
 """
 
 import math
@@ -126,3 +133,29 @@ class ShiftResidualParallel(nn.Module):
             else:
                 u = uh
             return (_unit_rms_py(u) * self.weight.float()).to(h_in.dtype)
+
+
+class LoopConnection(nn.Module):
+    """Loop Connections (LT-LC, arXiv 2612.48093, Eq. 9): learned signed
+    scalar alpha_j^(t) (initialized at 0) per looped layer and pass transition
+    adding alpha_j^(t) * f_j(H^(t)) to layer j's input on pass t + 1."""
+
+    def __init__(self, looped_layers: int, most_passes: int):
+        super().__init__()
+        self.looped_layers = looped_layers
+        self.most_passes = most_passes
+        self.alpha = nn.Parameter(torch.zeros(max(0, most_passes - 1) * looped_layers))
+
+    def apply(self, h, prev_delta, loop: int, place: int):
+        """Returns (h_tilde, shift) = (h + alpha * prev_delta, alpha * prev_delta)
+        in h's dtype, computed in FP32 so small signed scalars stay accurate in BF16."""
+        with torch.autocast(h.device.type, enabled=False):
+            a = self.alpha[(loop - 1) * self.looped_layers + place].float()
+            shift = a * prev_delta.float()
+            h_tilde = h.float() + shift
+            return h_tilde.to(h.dtype), shift.to(h.dtype)
+
+    def layer_delta(self, attn_out, ffn_out):
+        """Full layer residual update f_j(H) = attn_out + ffn_out in attn_out's dtype."""
+        with torch.autocast(attn_out.device.type, enabled=False):
+            return (attn_out.float() + ffn_out.float()).to(attn_out.dtype)

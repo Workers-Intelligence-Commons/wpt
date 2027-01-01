@@ -204,6 +204,8 @@
                              "description": "with loops: FERN Zero-Homogeneous State Anchor (Eq. 1), pass k >= 1 reads x0 + sg(RMS(x0)) * W_h(h_prev / RMS(h_prev)) with detached RMS(x0); false or left out: off"},
         "loop_srp": {"type": "boolean",
                      "description": "with loops: OmegaLoop Shift-Residual Parallel (arXiv 2612.35519, Eqs. 10-11), core pass k reads N_in(unit_rms(h_in_t) + [k>1,t>0] unit_rms(s_{t-1}^(k-1))) with same-position residual; false or left out: off"},
+        "loop_connection": {"type": "boolean",
+                            "description": "with loops: Loop Connections (LT-LC, arXiv 2612.48093, Eq. 9), each looped layer caches its full residual update f_j from pass t and adds learned signed alpha_j^(t) * f_j (initialized at 0) to its input on pass t + 1 before attention; false or left out: off"},
         "branches": {"type": "integer", "minimum": 1,
                      "description": "above 1: the branch_layers layers after the first branch_from run as this many branches side by side, each with weights of its own, from the same input, and their outputs fused into one are what the layers after them read (Multi-Branch Transformer, arXiv 2611.19800); the layers of one branch count once among the model's layers; not with loops, grow_from, layer_losses, value_residual or expert_pool; left out or 1: one stream"},
         "branch_from": {"type": "integer", "minimum": 0,

@@ -323,7 +323,9 @@ def _counts(model: dict, active: bool) -> tuple[list[int], int]:
     transitions = helix_transition_parameters(model)
     loop_ops = ((D if model.get("loop_clr") else 0)
                 + (D * D if model.get("loop_fern_anchor") else 0)
-                + (D if model.get("loop_srp") else 0))
+                + (D if model.get("loop_srp") else 0)
+                + ((_most_passes(model) - 1) * sum(_looped(model, n) for n in built_layers(model))
+                   if model.get("loop_connection") else 0))
     return layers, (norm + multi_token + summary + facets + memory_head + spelling + gates + router + fusion(model)
             + feedback_parameters(model) + scorer + band_projections(model) + dm_extra + transitions + loop_ops)
 

@@ -12,7 +12,7 @@ import torch
 import torch.nn.functional as F
 
 from wpt_model import WPT, Drafter, DrafterConfig, ModelConfig, Routes, transfer
-from wpt_model.loop_ops import CrossLoopResidual, FernAnchor, ShiftResidualParallel
+from wpt_model.loop_ops import CrossLoopResidual, FernAnchor, LoopConnection, ShiftResidualParallel
 from wpt_model.model import part_of
 from wpt_orders import counts
 
@@ -331,3 +331,53 @@ def test_sparse_layers_zero_allows_pure_exact_looped_core():
     assert torch.allclose(torch.cat([a, b], 1), full, atol=1e-4, rtol=1e-4)
     with pytest.raises(ValueError, match="sparse_layers"):
         _cfg(sparse_layers=-1)
+
+
+def test_loop_connection_init_identity_grad_counts_and_extend_parity():
+    for bad in (dict(loop_kv=True), dict(loop_srp=True), dict(loop_groups=2)):
+        with pytest.raises(ValueError, match="loop_connection"):
+            _cfg(loops=1, loop_from=1, loop_layers=2, loop_connection=True, **bad)
+
+    cfg_off = _cfg(loops=2, loop_from=1, loop_layers=2, delta_loop=4, loop_mixture=2, loop_own_mix=True)
+    cfg_on = _cfg(loops=2, loop_from=1, loop_layers=2, delta_loop=4, loop_mixture=2, loop_own_mix=True,
+                  loop_connection=True)
+    _check_counts_match(cfg_on)
+
+    torch.manual_seed(11)
+    m_off = WPT(cfg_off)
+    torch.manual_seed(11)
+    m_on = WPT(cfg_on)
+    assert isinstance(m_on.loop_connection, LoopConnection)
+    assert m_on.loop_connection.alpha.shape == (4,)
+    assert part_of("loop_connection.alpha") == "residuals"
+    roles_by_name = {name: role for name, _, role, _ in m_on.optimizer_roles()}
+    assert roles_by_name["loop_connection.alpha"] == "vector"
+
+    # At initialization (alpha == 0), forward and logits match loop_connection=False bit for bit
+    idx = torch.randint(0, 64, (2, 10))
+    tgt = torch.randint(0, 64, (2, 10))
+    m_off.eval()
+    m_on.eval()
+    with torch.no_grad():
+        assert torch.equal(m_off(idx), m_on(idx))
+
+    # Backward produces non-zero gradients on all transition alphas
+    m_on.train()
+    m_on(idx, targets=(tgt,)).backward()
+    g = m_on.loop_connection.alpha.grad
+    assert g is not None and g.abs().min() > 0
+
+    # Non-zero signed alphas (e.g., negative erasure and positive momentum) preserve full vs extend parity
+    with torch.no_grad():
+        m_on.loop_connection.alpha.copy_(torch.tensor([-0.9, -0.5, 0.3, -1.0]))
+    m_on.eval()
+    with torch.no_grad():
+        full = m_on(idx)
+        assert not torch.allclose(full, m_off(idx), atol=1e-4)
+        cache = m_on.new_cache(2)
+        c1, _ = m_on.extend(idx[:, :4], cache)
+        c2, _ = m_on.extend(idx[:, 4:], cache)
+        assert torch.allclose(torch.cat([c1, c2], 1), full, atol=1e-4, rtol=1e-4)
+        cache_tok = m_on.new_cache(2)
+        parts = [m_on.extend(idx[:, i:i + 1], cache_tok)[0] for i in range(10)]
+        assert torch.allclose(torch.cat(parts, 1), full, atol=1e-4, rtol=1e-4)
