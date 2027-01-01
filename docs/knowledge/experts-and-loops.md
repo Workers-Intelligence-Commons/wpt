@@ -995,6 +995,50 @@ question; training on this task jumps from chance to exact.
       serial decode dependence at minimal perplexity cost, but weakens
       same-position exact retrieval amplification over 512-1,024
       distractor sentences.
+  - **Mini-Palier 4C clean `hash_layers=3` isolations on 35-layer
+    `mix2` (60M body, 20 tokens per parameter, `seed 195936478`):
+    keeping `hash_layers=3` recovers two-thirds of `LOOM`'s loss
+    penalty while preserving its long-range recall records, and
+    replacing `DeltaLoop` with `SRP` on `mix2` loses +0.0433 nats.**
+    - **Separating `hash_layers=3 -> 1` from `loop_own_router=True`
+      on 35-layer `mix2` (`mix2-loom-h3`, layers 4-9 per-pass routed,
+      layers 1-3 kept hashed).** Restoring `hash_layers=3` improved
+      `mix2-loom` by -0.0117 nats in validation loss (2.3196 vs 2.3313,
+      now within one inter-seed spread of the single-router `mix2`
+      champion at 2.3132), matched `mix2-seed1` on fixed depot (1.3294
+      vs 1.3292 bpb) and fixed written (1.6378 vs 1.6376 bpb), kept
+      held-out within +0.0027 bpb (0.9655 vs 0.9628), cut expert dead
+      share on looped layers 4-5 to 1.9-3.8%, and replicated `LOOM`'s
+      long-range recall gains: new overall record `distant_fact`
+      11.7 ± 0.1 of 12 (98%, 94% at level 12), `said_once_recall`
+      5.7 ± 0.4 of 12 (61%, vs 5.05 for `mix2` and 4.55 for the
+      anchor), `language_fidelity` 1.1 of 14, and `copying` 4.9 of 10
+      (75% at 128 words, 31% at 256), with `hidden_keys` at 2.3 of 17
+      (vs 3.20 for `mix2`). **measured here**, one seed (`195936478`).
+      This decomposes the Wave-4B `LOOM` penalty into +0.0117 nats
+      from losing deterministic token-hash routing on layers 2-3 and
+      only +0.0064 nats (inside one seed spread) from per-pass routers
+      on layers 4-9, while showing that per-pass routing consistently
+      boosts long-range rule and fact retrieval across both
+      `hash_layers=1` and `hash_layers=3`.
+    - **Replacing `DeltaLoop` with `Shift-Residual Parallel`
+      (`loop_srp=True`) on 35-layer `mix2` (`srp-mix2-h3`,
+      `hash_layers=3`, single router) degrades loss by +0.0433 nats.**
+      Running in 12,410 s (virtually identical to `mix2-loom-h3` at
+      12,443 s, 0 collapsed heads), `srp-mix2-h3` finished at 2.3565
+      val loss (vs 2.3132 for `mix2` with `DeltaLoop`, and no better
+      than 26-layer pure `DeltaLoop` at 2.3561 despite 35 executed
+      layers), 0.9816 held-out bpb, 1.3482 fixed depot, 1.6601 fixed
+      written, and dropped on `distant_fact` (10.4 of 12, level 12 44%
+      vs 82.5% for `mix2` and 94% for `mix2-loom-h3`),
+      `said_once_recall` (4.0 of 12), and `contradiction` (3.2 of 12),
+      while reaching 3.5 of 17 on `hidden_keys`. **measured here**, one
+      seed (`195936478`). Mechanism, **hypothesis**: `mix2`'s two-pass
+      probability mixture relies on `DeltaLoop`'s same-position write
+      erasure to make pass 2 refine token `t` beyond pass 1; shifting
+      cross-loop input to `t - 1` under `SRP` removes that
+      same-position refinement and eliminates almost the entire `mix2`
+      advantage.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -1975,27 +2019,73 @@ so it trained and its input did not vary.
   `hidden_keys` 2.6 ± 0.4 (36%, written 25%), `contradiction`
   3.3 ± 0.2 (63%), `language_fidelity` 1.1 ± 0.1 (11%), and `copying`
   3.2 ± 0.2 of 10.
+- Mini-Palier 4C clean `hash_layers=3` isolations on 35-layer `mix2`
+  (`cobaye:256-26l-4k-c20-loopmoe-*`, `seed 195936478`, 1.21B tokens,
+  9,232 updates, A100-80GB-SXM, `WPT_DRAFTER=0`, `WPT_REPEAT=0`, commit
+  `f3d517e97c`, 0 collapsed heads): `mix2-loom-h3` (`hash_layers=3`,
+  `loop_own_router=True`, `delta_loop=16`, `loop_mixture=2`,
+  `loop_mixture_coda="each"`) reached val loss 3.4643 at 1,540, 3.0658
+  at 3,080, 2.8537 at 4,618, 2.7133 at 6,156, 2.4544 at 7,694, and
+  final 2.3196 at 9,232 in 12,443 s (256.9 min with full eval), with
+  held-out 0.9655 ± 0.0196 bpb (2.2801 nats/token), fixed depot
+  1.3294 ± 0.0321 bpb, fixed written 1.6378 ± 0.0152 bpb,
+  `distant_fact` 11.7 ± 0.1 (98%, 94% at level 12, written 88%),
+  `said_once_recall` 5.7 ± 0.4 (61%, fr 4.6, en 6.8), `contradiction`
+  3.9 ± 0.2 (64%), `hidden_keys` 2.3 ± 0.4 (35%, written 38%),
+  `language_fidelity` 1.1 ± 0.1 (13%), and `copying` 4.9 ± 0.3 of 10
+  (75% at 128 words, 31% at 256). `srp-mix2-h3` (`hash_layers=3`,
+  single router, `loop_srp=True`, `delta_loop=0`, `loop_mixture=2`,
+  `loop_mixture_coda="each"`) reached val loss 3.4859 at 1,540, 3.0981
+  at 3,080, 2.8882 at 4,618, 2.7468 at 6,156, 2.4893 at 7,694, and
+  final 2.3565 at 9,232 in 12,410 s (259.2 min with full eval), with
+  held-out 0.9816 ± 0.0198 bpb (2.3182 nats/token), fixed depot
+  1.3482 ± 0.0323 bpb, fixed written 1.6601 ± 0.0154 bpb,
+  `distant_fact` 10.4 ± 0.2 (90%, 44% at level 12, written 94%),
+  `said_once_recall` 4.0 ± 0.4 (50%), `hidden_keys` 3.5 ± 0.4 (40%,
+  written 56%), `contradiction` 3.2 ± 0.2 (56%), `language_fidelity`
+  0.9 ± 0.1 (7%), and `copying` 3.9 ± 0.2 of 10.
 
 ## Open
 
-- **Remaining Wave-4 questions after settling `coda-last`, `CLR`,
-  `LOOM+hash_layers=1`, `3p-fern`, and `SRP`.** Across Waves 3 and 4,
-  35-layer `loopmoe-deltaloop-mix2` (`hash_layers=3`, single router per
-  layer, `loop_mixture=2`, `loop_mixture_coda="each"`, 2-seed mean
-  2.3134 vs 2.3506 anchor) remains the overall champion. Three sharp
-  questions stay open: (1) separating `hash_layers=3` from
-  `loop_own_router=True` (`mix2` with `loop_own_router=True` and
-  `hash_layers=3` kept on layers 1-3, testing whether keeping
-  deterministic hash lookup on layers 2-3 recovers `mix2`'s 2.313 loss
-  while keeping `LOOM`'s record `said_once_recall` 6.0 / `distant_fact`
-  L12 94%); (2) `loop_srp=True` with `hash_layers=3` and single router
-  (and/or combined with `loop_mixture=2` coda-each) to test whether a
-  constant-latency parallel loop can match `DeltaLoop` pur (`2.356`) or
-  `mix2` (`2.313`) without the `+0.014` nat `LOOM+hash_layers=1`
-  penalty; (3) measuring real decode latency of `mix2`'s second
-  vocabulary projection and multi-pass drafter (`mix_passes=True`) at
-  `pocket` vocabulary 65,536, plus an iso-wall-time 26L `DeltaLoop`
-  control (more tokens in 3 h 59) against the 26L anchor.
+- **Remaining post-Wave-4 questions after settling `mix2-loom-h3` and
+  `srp-mix2-h3`.** Across Waves 3 and 4 (10 controlled Wave-4 runs),
+  35-layer `loopmoe-deltaloop-mix2` (`hash_layers=3`, single router,
+  2-seed mean 2.3134 vs 2.3506 anchor) remains the overall perplexity
+  champion, while `mix2-loom-h3` (adding `loop_own_router=True` on
+  layers 4-9 while keeping `hash_layers=3`) stays within one seed
+  spread in loss (2.3196, matching `mix2-seed1` on fixed depot and
+  fixed written) and sets records on `distant_fact` (11.7 of 12, 94%
+  at level 12) and `said_once_recall` (5.7 of 12). Remaining open
+  checks: (1) a second seed of `mix2-loom-h3` if we want to confirm
+  whether per-pass routing on layers 4-9 reliably trades ~0.006 nats
+  for +0.7 to +1.0 on `said_once_recall` and +11.5 pts on
+  `distant_fact` L12; (2) measuring real decode latency of `mix2`'s
+  second vocabulary projection, 8 exact KV caches, and multi-pass
+  drafter (`mix_passes=True`) at `pocket` vocabulary 65,536, plus an
+  iso-wall-time 26L `DeltaLoop` control (more tokens in 3 h 59)
+  against the 26L anchor.
+- **Looping over global exact attention versus inference-viable
+  `HySparse2` groups, and higher expert sparsity under `P >= 2`
+  passes.** In our 18-layer `1 + 8 + 9` layout, 7 of the 8 looped core
+  layers use 128-token local window attention, so pass 2 cannot
+  re-attend globally across the full context inside the core. Two
+  distinct questions stay open: (1) **pure capability ceiling**: does
+  looping directly over full-context exact-attention blocks improve
+  loss and multi-hop recall (`distant_fact`, `hidden_keys`,
+  `said_once_recall`) over looping local-window blocks? **hypothesis**:
+  yes, because pass 1 can retrieve a distant fact and pass 2 can issue
+  a new global query conditioned on it; (2) **inference-viable
+  transfer via `HySparse2`**: does looping over `[Exact, Sparse,
+  Sparse]` groups (for example shifting the core/coda boundary inside
+  the same 18 stored layers to `1 + 11x2 + 6` or `1 + 14x2 + 3`, where
+  sparse layers reuse their exact layer's KV cache) retain the exact
+  loop's gain while keeping KV-cache memory bounded for real inference?
+  Alongside layout, because a layer run `P` times exposes each routed
+  expert to `P * k / E` token-visits per token, testing whether higher
+  expert sparsity (`E = 64-80` or `null_experts`, or 12 stored layers x
+  3 passes with `~76-80` experts at matched compute) pays without
+  starving experts remains open (especially at 100+ tokens per
+  parameter).
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and

@@ -91,7 +91,7 @@
       "properties": {
         "window_layers": {"type": "integer", "minimum": 1, "description": "window layers on each side of the exact layer of the first half"},
         "sparse_groups": {"type": "integer", "minimum": 1, "description": "groups of the second half, each one exact layer followed by sparse_layers sparse layers"},
-        "sparse_layers": {"type": "integer", "minimum": 1, "description": "sparse layers of each group; the model has 2 x window_layers + 1 + sparse_groups x (1 + sparse_layers) layers"},
+        "sparse_layers": {"type": "integer", "minimum": 0, "description": "sparse layers of each group; the model has 2 x window_layers + 1 + sparse_groups x (1 + sparse_layers) layers"},
         "d_model": {"type": "integer", "minimum": 1, "description": "width of the hidden states"},
         "attention_heads": {"type": "integer", "minimum": 1, "description": "query heads of every attention layer and of the multi-token prediction block"},
         "attention_head_dim": {"type": "integer", "minimum": 64, "multipleOf": 2, "description": "each query head and the one key-value head; a window layer rotates its last 64 dimensions"},

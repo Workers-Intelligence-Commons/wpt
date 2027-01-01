@@ -310,3 +310,24 @@ def test_drafter_mix_passes_negative_feature_and_roundtrip(tmp_path):
     cfg_path = tmp_path / "drafter.json"
     dcfg_mix.save(cfg_path)
     assert DrafterConfig.load(cfg_path) == dcfg_mix
+
+
+def test_sparse_layers_zero_allows_pure_exact_looped_core():
+    torch.manual_seed(7)
+    cfg = _cfg(window_layers=1, sparse_groups=3, sparse_layers=0, residual_groups=12,
+               loops=1, loop_from=1, loop_layers=4, delta_loop=4, loop_mixture=2, loop_own_mix=True)
+    assert cfg.kinds == ("window", "exact", "window", "exact", "exact", "exact")
+    _check_counts_match(cfg)
+    model = WPT(cfg)
+    idx = torch.randint(0, 64, (2, 10))
+    tgt = torch.randint(0, 64, (2, 10))
+    model(idx, targets=(tgt,)).backward()
+    model.eval()
+    with torch.no_grad():
+        full = model(idx)
+        cache = model.new_cache(2)
+        a, _ = model.extend(idx[:, :4], cache)
+        b, _ = model.extend(idx[:, 4:], cache)
+    assert torch.allclose(torch.cat([a, b], 1), full, atol=1e-4, rtol=1e-4)
+    with pytest.raises(ValueError, match="sparse_layers"):
+        _cfg(sparse_layers=-1)
