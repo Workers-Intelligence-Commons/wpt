@@ -1039,6 +1039,86 @@ question; training on this task jumps from chance to exact.
       cross-loop input to `t - 1` under `SRP` removes that
       same-position refinement and eliminates almost the entire `mix2`
       advantage.
+  - **Wave 5 layout, exact-attention ceiling, and 3-pass expert-sparsity
+    ablations (60M body, 20 tokens per parameter, `seed 195936478`,
+    commit `9a00896e70`): local sliding windows beat pure global exact
+    attention inside the loop, keeping a deep 9-layer coda beats
+    expanding the loop to 14 layers, and 12 layers x 3 passes with 86
+    experts sets a copying record (`6.6 / 10`) while losing perplexity
+    to 14-35% dead experts.**
+    - **Pure global exact attention (`mix2-exactcore`, `W E W + 15xE`,
+      `sparse_layers=0`, `1 + 14x2 + 3x2 = 35L`) versus inference-viable
+      `HySparse2` (`mix2-core14`, `1 + 14x2 + 3x2 = 35L`) inside the
+      loop.** At matched 35 executed layers, 18 stored layers, and
+      59.1-59.5M body parameters, replacing the early 128-token local
+      sliding windows and `HySparse2` sparse layers with 15 global exact
+      attention layers degraded validation loss by +0.0289 nats at
+      update 1,540 (3.4994 vs 3.4705) and +0.0321 nats at update 3,080
+      (3.1172 vs 3.0851, +0.0585 behind champion `mix2` at 3.0587),
+      while running 12% slower (4,833 s vs 4,328 s); cleanly early-stopped
+      per pre-registered threshold (`>= 3.085`). **measured here**, one
+      seed (`195936478`). Mechanistic explanation, **hypothesis**:
+      early local sliding-window layers provide an active local
+      inductive bias rather than a mere inference compromise; replacing
+      them with global exact attention dilutes attention mass and hurts
+      perplexity even before inference KV-cache constraints apply.
+    - **Expanding the looped core from 8 to 14 layers at fixed 18 stored
+      and 35 executed layers (`mix2-core14`, `1 + 14x2 + 3x2` vs
+      champion `mix2`, `1 + 8x2 + 9x2`).** At identical 35 executed
+      layers, 18 stored layers, and 8 exact KV passes, pulling two
+      `HySparse2` groups into the loop and shrinking the un-looped coda
+      from 9 layers to 3 degraded validation loss across 128-, 256-,
+      and 512-token stages: +0.0164 nats at update 1,540 (3.4705 vs
+      3.4541), +0.0264 at update 3,080 (3.0851 vs 3.0587), and +0.0277
+      at update 3,328 on 512-token windows (2.9444 vs 2.9167), with no
+      long-context catch-up; cleanly early-stopped per pre-registered
+      threshold (`>= 3.085`). **measured here**, one seed (`195936478`).
+      Mechanism, **hypothesis**: feeding deep global layer-14 states
+      back into early token-hashed local layers (`hash_layers=3`) while
+      cutting the dedicated post-loop coda from 9 layers to 3 degrades
+      both early local feature extraction and late decoding.
+    - **12 stored layers x 3 passes with 86 routed experts and 3-pass
+      probability mixture (`12l-3p-e86-mix3`, `1 + 8x3 + 3x3 = 34L`,
+      single router, `hash_layers=3`).** Running to completion in
+      13,546 s (0 collapsed heads), `12l-3p-e86-mix3` beat the prior
+      18L 3-pass run (`3p-fern`) by -0.0230 nats at update 3,080
+      (3.0877 vs 3.1107) and finished at 2.3584 val loss (0.9818
+      held-out bpb, 1.3475 fixed depot, 1.6566 fixed written), matching
+      the 26-layer anchor (2.3506) with 54% fewer stored layers, though
+      +0.0450 nats behind 18L `mix2` (2.3134). On behavioral probes it
+      set a new overall `copying` record of 6.6 ± 0.3 of 10 (94% at 128
+      words, 88% at 256 vs 31% for `mix2` and `mix2-loom-h3`, 56% at
+      512 words) and lifted `language_fidelity` to 1.5 of 14, while
+      scoring 11.2 of 12 on `distant_fact` (level 12 62%), 3.8 on
+      `said_once_recall`, 3.8 on `contradiction`, and 2.3 on
+      `hidden_keys`. Expert diagnostics showed 14.0-34.9% dead experts
+      across routed layers 4-12 despite `P = 3` passes. **measured
+      here**, one seed (`195936478`). Mechanism, **hypothesis**: at 20
+      tokens per parameter with a single shared router, raising `E` to
+      86 leaves ~25% of experts dead (wasting ~10M of the 60M body),
+      which together with reducing unique layers from 18 to 12 costs
+      +0.045 nats in perplexity, while looping two `HySparse2` groups
+      across 3 passes strongly amplifies long-span exact copying.
+  - **`Loop Connections` (`LT-LC`, 2026, arXiv 2612.48093): subtracting
+    a layer's own previous-loop residual update bounds hidden-state
+    norms and lowers language-modelling loss on standard pre-norm
+    looped transformers.** In a standard additive pre-norm looped
+    transformer, adding $\alpha_j^{(t)} f_j(\tilde{Z}_j^{(t)})$ to
+    layer $j$'s input in loop $t+1$ (where $f_j(H) = B_j(H) - H$)
+    learns negative coefficients near $-1$ (68 of 70 negative, 47 in
+    $[-1.1, -0.9]$ at $T=8$), and fixing $\alpha_j^{(t)} = -1$ (zero
+    extra parameters) replaces each layer's previous write while
+    preserving other layers' writes, keeping hidden-state RMS flat
+    (10.3-13.1 vs 13.0-31.4 in standard LT) and cutting NLL at 212M
+    unique parameters over 10B FineWeb-Edu tokens from 3.048 to 2.997
+    at $T=8$ (mean 5-benchmark accuracy 43.11% to 45.31%), 3.041 to
+    3.003 at $T=6$, and 3.049 to 3.022 at $T=4$, while beating uniform
+    $1/T$ residual scaling by 1.19% perplexity at $T=3$ for 1.3-1.4%
+    latency overhead. **published, one source** (checked against paper
+    text and Table 7). Interaction with WPT's softmax-weighted
+    `Attention Residuals` (which already bound norms via non-negative
+    weights, yet cannot express signed per-layer subtraction) is not
+    measured in the paper.
   - **`HelixLoop Local` on pure 8-layer `DeltaLoop` hurts loss on
     `seed 1`.** Adding `HelixLoop Local` on top of the 8-layer pure
     `DeltaLoop` core (`-loopmoe-deltaloop-helix-seed1`) degrades
@@ -2044,48 +2124,68 @@ so it trained and its input did not vary.
   `said_once_recall` 4.0 ± 0.4 (50%), `hidden_keys` 3.5 ± 0.4 (40%,
   written 56%), `contradiction` 3.2 ± 0.2 (56%), `language_fidelity`
   0.9 ± 0.1 (7%), and `copying` 3.9 ± 0.2 of 10.
+- Wave 5 layout, exact-attention ceiling, and 3-pass expert-sparsity
+  ablations (`cobaye:256-26l-4k-c20-loopmoe-deltaloop-*`, `seed
+  195936478`, 1.21B tokens, 9,232 updates, A100-80GB-SXM,
+  `WPT_DRAFTER=0`, `WPT_REPEAT=0`, commit `9a00896e70`, 0 collapsed
+  heads): `mix2-core14` (18L, `1 + 14x2 + 3x2 = 35L`, two `HySparse2`
+  groups in loop, 59.48M body) reached val loss 3.4705 at 1,540,
+  3.0851 at 3,080 (4,328 s), and 2.9444 at 3,328 on 512-token windows
+  before clean early stop (`>= 3.085` criterion); `mix2-exactcore`
+  (18L `W E W + 15xE`, `sparse_layers=0`, `1 + 14x2 + 3x2 = 35L`,
+  59.09M body) reached val loss 3.4994 at 1,540 and 3.1172 at 3,080
+  (4,833 s) before clean early stop (`>= 3.085` criterion);
+  `12l-3p-e86-mix3` (12L `W E W E S S E S S E S S`, `1 + 8x3 + 3x3 =
+  34L`, `n_experts=86`, `loop_mixture=3`, 59.81M body) ran full
+  training in 13,546 s (val loss 3.4716 at 1,540, 3.0877 at 3,080,
+  2.8822 at 4,618, 2.7427 at 6,156, 2.4873 at 7,694, final 2.3584 at
+  9,232), with held-out 0.9818 ± 0.0198 bpb (2.3186 nats/token), fixed
+  depot 1.3475 ± 0.0319 bpb, fixed written 1.6566 ± 0.0153 bpb,
+  `copying` 6.6 ± 0.3 of 10 (128: 94%, 256: 88%, 512: 56%),
+  `distant_fact` 11.2 ± 0.2 (95%, level 12 62%, written 94%),
+  `said_once_recall` 3.8 ± 0.4 (49%), `contradiction` 3.8 ± 0.2 (62%),
+  `hidden_keys` 2.3 ± 0.4 (35%, written 56%), `language_fidelity`
+  1.5 ± 0.2 (14%), and `dead_share` 0.1395-0.3488 on routed layers
+  4-12.
+- *Loop Connections: Improving In-Context Learning with Layer-Wise
+  Memory* (Chen, Chen, Xia, Dong, 2026, arXiv 2612.48093): 10 shared
+  Llama layers (212M unique params, up to 1.04B effective at $T=8$),
+  10B FineWeb-Edu tokens (Table 7 / Fig. 6-7): NLL 3.049 -> 3.029
+  (learned) -> 3.022 (fixed -1) at $T=4$ (5-benchmark mean 44.33% ->
+  44.36% -> 44.48%); 3.041 -> 3.014 -> 3.003 at $T=6$ (43.06% ->
+  45.23% -> 45.19%); 3.048 -> 3.011 -> 2.997 at $T=8$ (43.11% ->
+  44.70% -> 45.31%); hidden-state RMS 10.3-13.1 vs 13.0-31.4; separate
+  $T=3$ 6B-token trial beats $1/T$ residual scaling by 1.19% perplexity
+  (-0.0120 NLL); overhead +1.29-1.39% latency and +0.014-0.031 GiB.
 
 ## Open
 
-- **Remaining post-Wave-4 questions after settling `mix2-loom-h3` and
-  `srp-mix2-h3`.** Across Waves 3 and 4 (10 controlled Wave-4 runs),
-  35-layer `loopmoe-deltaloop-mix2` (`hash_layers=3`, single router,
-  2-seed mean 2.3134 vs 2.3506 anchor) remains the overall perplexity
-  champion, while `mix2-loom-h3` (adding `loop_own_router=True` on
-  layers 4-9 while keeping `hash_layers=3`) stays within one seed
-  spread in loss (2.3196, matching `mix2-seed1` on fixed depot and
-  fixed written) and sets records on `distant_fact` (11.7 of 12, 94%
-  at level 12) and `said_once_recall` (5.7 of 12). Remaining open
-  checks: (1) a second seed of `mix2-loom-h3` if we want to confirm
-  whether per-pass routing on layers 4-9 reliably trades ~0.006 nats
-  for +0.7 to +1.0 on `said_once_recall` and +11.5 pts on
-  `distant_fact` L12; (2) measuring real decode latency of `mix2`'s
-  second vocabulary projection, 8 exact KV caches, and multi-pass
-  drafter (`mix_passes=True`) at `pocket` vocabulary 65,536, plus an
-  iso-wall-time 26L `DeltaLoop` control (more tokens in 3 h 59)
-  against the 26L anchor.
-- **Looping over global exact attention versus inference-viable
-  `HySparse2` groups, and higher expert sparsity under `P >= 2`
-  passes.** In our 18-layer `1 + 8 + 9` layout, 7 of the 8 looped core
-  layers use 128-token local window attention, so pass 2 cannot
-  re-attend globally across the full context inside the core. Two
-  distinct questions stay open: (1) **pure capability ceiling**: does
-  looping directly over full-context exact-attention blocks improve
-  loss and multi-hop recall (`distant_fact`, `hidden_keys`,
-  `said_once_recall`) over looping local-window blocks? **hypothesis**:
-  yes, because pass 1 can retrieve a distant fact and pass 2 can issue
-  a new global query conditioned on it; (2) **inference-viable
-  transfer via `HySparse2`**: does looping over `[Exact, Sparse,
-  Sparse]` groups (for example shifting the core/coda boundary inside
-  the same 18 stored layers to `1 + 11x2 + 6` or `1 + 14x2 + 3`, where
-  sparse layers reuse their exact layer's KV cache) retain the exact
-  loop's gain while keeping KV-cache memory bounded for real inference?
-  Alongside layout, because a layer run `P` times exposes each routed
-  expert to `P * k / E` token-visits per token, testing whether higher
-  expert sparsity (`E = 64-80` or `null_experts`, or 12 stored layers x
-  3 passes with `~76-80` experts at matched compute) pays without
-  starving experts remains open (especially at 100+ tokens per
-  parameter).
+- **Remaining post-Wave-5 questions (after 5 waves, with 35L `mix2`
+  at 2.3134 mean still champion and `mix2-loom-h3` at 2.3196
+  co-champion on recall).** Wave 5 settled that pure global exact
+  attention inside the loop (`mix2-exactcore`), expanding the looped
+  core from 8 to 14 layers (`mix2-core14`), and 12 stored layers x 3
+  passes with 86 single-routed experts (`12l-3p-e86-mix3`) all trail
+  `mix2` in perplexity, while `12l-3p-e86-mix3` revealed a strong
+  `copying` jump (`6.6 / 10`) alongside 14-35% dead experts. Remaining
+  open checks: (1) **signed learned `Loop Connections` (`LT-LC`,
+  arXiv 2612.48093) on `mix2`**: adding one learned signed scalar
+  $\alpha_j^{(t)}$ initialized at `0` per looped layer (8 parameters
+  on `mix2`) to feed $\alpha_j^{(t)} f_j^{(t-1)}$ into layer $j$ on
+  pass $t+1$ before attention tests whether signed per-layer
+  subtraction or momentum adds capacity that WPT's non-negative
+  softmax `Attention Residuals` cannot represent (avoiding fixed
+  $\alpha = -1$, which assumes a plain additive residual stream); (2)
+  a second seed of `mix2-loom-h3` to confirm whether per-pass routing
+  on layers 4-9 reliably trades ~0.006 nats for +0.7 to +1.0 on
+  `said_once_recall`, +11.5 pts on `distant_fact` L12, and 8x fewer
+  dead experts; (3) whether pairing per-pass routers (`LOOM`) or
+  `null_experts` with higher `E` at 100+ tokens per parameter prevents
+  the 14-35% expert death seen in `12l-3p-e86-mix3`; (4) measuring
+  real decode latency of `mix2`'s second vocabulary projection, 8
+  exact KV caches, and multi-pass drafter (`mix_passes=True`) at
+  `pocket` vocabulary 65,536, plus an iso-wall-time 26L `DeltaLoop`
+  control against the 26L anchor.
 - **Looped CED with write control (`DeltaLoop`) and anchoring kept
   outside recurrent layers, and Recurloop at higher tokens per
   parameter.** Unnormalized CED over Gated DeltaNet layers collapsed and
